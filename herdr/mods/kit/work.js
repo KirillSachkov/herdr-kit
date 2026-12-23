@@ -53,7 +53,7 @@ export function status(t, p, x, glyphs, motion) {
 }
 
 const row = (t, id) => h_flex().id(id).w_full().h(34).pl(13).pr(7).gap(9).items_center().text_size(13);
-/** One quiet card over the field. Nothing to show: no card. `do`: { flip, peek, stop, now, edit, drop, hide } */
+/** One quiet card over the field. Nothing to show: no card. `do`: { flip, peek, show, stop, now, edit, drop } */
 export function tray(t, p, act, motion) {
   const s = p.state ?? {}, working = s.status && s.status !== "idle", key = JSON.stringify((s.plan ?? []).map(x => x.text));
   const plan = (s.plan ?? []).length && p.unplan !== key && (working || s.plan.some(x => x.st !== "done")) ? s.plan : null, jobs = (s.jobs ?? []).filter(j => j.back), queue = s.queue ?? [];

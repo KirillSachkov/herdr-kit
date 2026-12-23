@@ -1,7 +1,8 @@
 // Motion of the interface: short, only when something changed, drawn by Herdr itself without running this code.
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { exec, settings, window } from "herdr";
+import { exec, window } from "herdr";
+import { measured } from "./size.js";
 
 /** FADE: for what answers a press. MOVE: for what changes its place or size. GLIDE: for a long way. */
 export const FADE = { duration: 130, easing: "ease-out" }, MOVE = { duration: 190, easing: "ease-out" }, GLIDE = { duration: 340, easing: "ease-out" };
@@ -77,8 +78,8 @@ export class Motion {
     const s = this.folds.get(key);
     if (!open && !s) return null;
     if (s && s.open !== open) Object.assign(s, { open, step: 0, set: false });
-    const box = div().id(`fold-${key}`).w_full().flex_none(), inner = div().id("in").w_full().flex_none().child(make())
-      .on_size_change((z, cx) => { this.sizes.set(key, z.height / (settings().zoom || 1)); if (s?.wait) { s.wait = false; this.cx = cx; this.go(s, key); cx.notify(); } });
+    const box = div().id(`fold-${key}`).w_full().flex_none(), inner = measured(div().id("in").w_full().flex_none().child(make()),
+      ({ h }, cx) => { this.sizes.set(key, h); if (s?.wait) { s.wait = false; this.cx = cx; this.go(s, key); cx.notify(); } });
     if (gap) { box.mt(-gap); inner.pt(gap); }
     if (s) {
       const h = this.sizes.get(key), wide = s.step ? open : !open;

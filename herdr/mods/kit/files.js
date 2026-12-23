@@ -1,15 +1,17 @@
 // Files of the thread on screen: a tree with search, and in its place the open file.
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Editor, EditorState, Input, InputState, ScrollHandle, Scrollbar, TextView } from "gpui-base";
-import { checking, exec, nextCommand, settings, theme, window } from "herdr";
+import { checking, exec, nextCommand, theme, window } from "herdr";
 import { Engine } from "./engine.js";
 import { base } from "./model.js";
 import { isMarkdown, langOf, linesLabel, linesOf, locate, spanOf } from "./code.js";
 import { action, bubble, Draft, noteCard, sendButton } from "./comments.js";
 import { SIDE, WIDE } from "./changes.js";
-import { blocks, definitions, table } from "./markdown.js";
+import { blocks, definitions, table, target } from "./markdown.js";
 import { FADE, Motion } from "./motion.js";
 import { codeFont, empty, MARK, markColor, Place, Repo, Rows, treeName } from "./panel.js";
+import { FACE } from "./prose.js";
+import { inside, measured } from "./size.js";
 import * as store from "./store.js";
 import { icon, iconButton, picture, plus, segments } from "./ui.js";
 
@@ -18,9 +20,7 @@ const ROW = 27;
 const PORTION = 300;
 /** Checkouts whose open file stays ready. */
 const CHECKOUTS = 4;
-// The font Herdr ships for its own text has no bold.
-const FACE = ".SystemUIFont", PAGE = 14, LINE = 22, LANE = 36;
-const zoom = () => settings().zoom || 1;
+const PAGE = 14, LINE = 22, LANE = 36;
 const parent = path => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 
 export class Files {
@@ -40,7 +40,7 @@ export class Files {
     this.search = InputState.new({ placeholder: "Найти файл или текст" });
     this.search.on("change", (_e, cx) => { this.at = 0; cx.spawn(cx => this.look(cx)); cx.notify(); });
     this.search.on("submit", (_e, cx) => { this.pick(this.rows?.[this.at]); cx.notify(); });
-    this.seen = 0;
+    this.asks = store.files.reader();
     this.focus = cx.focus_handle();
     if (checking()) return;
     // The editor doesn't tell when its selection moves.
@@ -261,16 +261,12 @@ export class Files {
     if (!this.listed && !this.listing && this.engine.ws) { this.listing = true; this.list().finally(() => { this.listing = false; }); }
     this.repo.wake();
     if (this.late && !this.repo.away) this.reread();
-    const r = store.request();
-    if (r && r.at > this.seen) {
-      const fresh = Date.now() - r.at < 5000;
-      if (!fresh || r.find || r.root === place.root) this.seen = r.at;
-      // A drawing can't make an editor or a scroll, and a spawned task starts at once: wait till it's over.
-      if (fresh && r.find) cx.spawn(async cx => { await cx.sleep(1); if (this.doc) { this.draft?.close(); this.leave(); store.setFileOpen(false); } this.search.set_value(""); this.found = null; this.search.focus(); cx.notify(); });
-      else if (fresh && r.root === place.root) cx.spawn(async cx => { await cx.sleep(1); await this.show(r.path, r); cx.notify(); });
-    }
+    const r = this.asks(r => r.find || r.root === place.root);
+    // A drawing can't make an editor or a scroll, and a spawned task starts at once: wait till it's over.
+    if (r?.find) cx.spawn(async cx => { await cx.sleep(1); if (this.doc) { this.draft?.close(); this.leave(); store.setFileOpen(false); } this.search.set_value(""); this.found = null; this.search.focus(); cx.notify(); });
+    else if (r) cx.spawn(async cx => { await cx.sleep(1); await this.show(r.path, r); cx.notify(); });
     const d = this.doc, wide = d && this.width >= WIDE;
-    return v_flex().id("kit-files").size_full().min_h(0).text_size(13).text_color(t.foreground)
+    return measured(v_flex().id("kit-files").size_full().min_h(0).text_size(13).text_color(t.foreground)
       // An open file takes the keyboard for its shortcuts; browsing the tree leaves it in the thread.
       .when(Boolean(d), el => el.track_focus(this.focus))
       .on_key_down((e, cx) => {
@@ -279,8 +275,7 @@ export class Files {
         else if (e.key === "escape" && this.cards) this.cards = false;
         else return;
         cx.stop_propagation(); cx.notify();
-      })
-      .on_size_change((s, cx) => { const w = Math.floor(s.width / zoom()); if (w !== this.width) { this.width = w; cx.notify(); } })
+      }), (s, cx) => { const w = Math.floor(s.w); if (w !== this.width) { this.width = w; cx.notify(); } })
       .children(!d ? this.browser(t, place) : !wide ? this.file(t, d, place) : [h_flex().size_full().min_h(0).items_stretch()
         .child(v_flex().flex_1().min_w(0).min_h(0).children(this.file(t, d, place, wide)))
         .child(v_flex().w(SIDE).flex_none().min_h(0).border_l(1).border_color(t.border).children(this.browser(t, place)))]);
@@ -370,18 +365,17 @@ export class Files {
   /** The space a file is shown in. Knows where the button went up, for the bubble that offers a comment. */
   body(t, d, id, children) {
     const s = d.spot && !this.draft ? this.selection(d) : null, { w = 500, h = 600 } = this.box ?? {};
-    return div().id(id).flex_1().min_h(0).w_full().relative().overflow_hidden()
-      .on_size_change(s => { this.box = { w: s.width / zoom(), h: s.height / zoom() }; })
+    return measured(div().id(id).flex_1().min_h(0).w_full().relative().overflow_hidden(), s => { this.box = s; })
       .on_mouse_down("left", (_e, cx) => { this.held = true; d.range = d.spot = null; this.cards = false; cx.notify(); })
       .on_window_mouse_up("left", (e, cx) => {
         if (!this.held) return;
         this.held = false;
-        const at = e.local_position;
+        const at = inside(e);
         // The selection settles a moment later than the button.
         if (at) cx.timer.after(40, cx => {
           if (this.doc !== d || this.draft) return;
           const s = this.reading(d) ? d.range : d.at = d.editor.selected_range();
-          d.spot = s && s.end > s.start ? { x: at.x / zoom(), y: at.y / zoom() } : null;
+          d.spot = s && s.end > s.start ? at : null;
           cx.notify();
         });
       })
@@ -404,7 +398,7 @@ export class Files {
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).children(cards),
     ].filter(Boolean))
       .on_mouse_move((e, cx) => {
-        const y = Math.round(e.local_position.y / zoom()), at = e.pressed_button ? null : y;
+        const y = Math.round(inside(e).y), at = e.pressed_button ? null : y;
         if (at === this.hover || at != null && this.hover != null && Math.abs(at - this.hover) < 2) return;
         this.hover = at;
         cx.notify();
@@ -482,9 +476,8 @@ export class Files {
     }));
   }
   go(d, url, cx) {
-    if (/^[a-z]+:/i.test(url) && !url.startsWith("file:")) { exec("open", [url]).catch(() => {}); return; }
-    const parts = [...(url.startsWith("/") ? [] : parent(d.path).split("/")), ...decodeURIComponent(url.split("#")[0]).split("/")], to = [];
-    for (const p of parts) if (p === "..") to.pop(); else if (p && p !== ".") to.push(p);
-    if (to.length) cx.spawn(async cx => { await this.show(to.join("/")); cx.notify(); });
+    const to = target(d.root, parent(d.path), url);
+    if (to?.open) exec("open", [to.open]).catch(() => {});
+    else if (to) cx.spawn(async cx => { await this.show(to.path, to.line ? { a: to.line } : {}); cx.notify(); });
   }
 }

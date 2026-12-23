@@ -1,39 +1,42 @@
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { checking, nextCommand, panes, playSound, run, settings, window } from "herdr";
+import { checking, nextCommand, panes, playSound, run, spaces, window } from "herdr";
+import { Chats } from "./chats.js";
 import { Engine } from "./engine.js";
-import { ago, base, lastAway, limitsOf } from "./model.js";
+import { Folders } from "./folders.js";
+import { ago, base, lastAway, limitsOf, lookId, LOOKS, nextUp, ownOnly } from "./model.js";
 import { toggle as measure } from "./perf.js";
+import { measured, zoom } from "./size.js";
 import * as store from "./store.js";
+import { NAMES, plural } from "./talk.js";
 import { icon, iconButton, programIcon, spinner } from "./ui.js";
+import { folderOf } from "./where.js";
 
 /** The thread on screen and the two panels beside it, in place of a tab strip. */
 export class Bar {
   constructor(cx) {
-    this.sessions = []; this.chats = [];
-    this.engine = new Engine(cx, ["sessions", "chats"], (topic, d) => { if (topic === "chats") this.told(d); else { this.sessions = d; this.projects.learn(d); } });
-    this.projects = new store.Projects(this.engine);
+    this.sessions = []; this.chats = new Chats();
+    this.engine = new Engine(cx, ["sessions", "chats"], (topic, d) => { if (topic === "chats") return this.told(d); this.sessions = d; this.folders.learn(d); });
+    this.folders = new Folders(this.engine);
+    this.wishes = store.wishes.reader(); this.pastes = store.pastes.reader();
     // For keys.json and `herdr-app do`. The bar listens: it's on screen whatever else is hidden.
     if (!checking()) cx.spawn(async cx => {
       const commands = {
         search: store.openSearch, new: () => store.openNew(), file: store.findFile,
-        mode: () => { const l = ["split", "both", "threads", "projects"]; store.setLook({ list: l[(l.indexOf(store.look().list) + 1) % l.length] }); },
-        archive: () => { const r = store.threads(this.sessions, this.projects, this.chats).find(r => r.active && r.kind === "past" && r.key); if (r && r.status !== "working") store.putAway(r, this.engine); },
+        mode: () => { const { id, name, about, ...l } = LOOKS[(LOOKS.findIndex(x => x.id === lookId(store.look())) + 1) % LOOKS.length]; store.setLook(l); },
+        next: () => { const all = this.threads(), r = nextUp(store.look().own ? ownOnly(all) : all, store.closed()); if (r) store.openThread(r); },
+        archive: () => { const r = this.threads().find(r => r.active && r.kind === "past" && r.key); if (r && r.status !== "working") store.putAway(r, this.engine); },
         // Like a closed tab of a browser: the last one put away comes back, open.
-        reopen: () => { const r = lastAway(store.threads(this.sessions, this.projects, this.chats), store.closed()); if (r) store.reopen(r); },
+        reopen: () => { const r = lastAway(this.threads(), store.closed()); if (r) store.reopen(r); },
         perf: measure,
         files: () => this.toggle("files"), changes: () => this.toggle("changes"),
         do: async () => {
-          const { what, row: r } = store.pleased() ?? {};
-          try {
-            if (what === "rename") store.openRename(r);
-            else if (what === "terminal") await this.toTerminal(r);
-            else if (what === "chat") { store.openThread({ ...r, kind: "past" }); run("pane.close", { pane: r.pane }); }
-          } catch (e) { store.say("Не получилось", String(e.message ?? e)); }
+          const w = this.wishes();
+          if (w) await this.acts[w.what](w.row);
         },
         paste: async () => {
-          const { pane, at } = store.pasteTo() ?? {};
-          if (!pane || Date.now() - at > 3000) return;
+          const { pane } = this.pastes() ?? {};
+          if (!pane) return;
           // The menu gives the keyboard back first.
           await cx.sleep(120);
           run("pane.focus", { pane });
@@ -49,19 +52,41 @@ export class Bar {
       }
     });
   }
-  /** The chat lets go of the conversation, and a terminal goes on with it. */
-  async toTerminal(r) {
-    const session = r.chat ? (await this.engine.call("chat.release", { chat: r.chat })).session : r.session;
-    store.start(r.project, session ? store.RESUME[r.agent](session) : store.NEW[r.agent], r.cwd, this.projects.of);
+  threads() { return store.threads(this.sessions, this.folders, this.chats.list); }
+  /** What other parts ask for with `store.please`, by name. */
+  acts = {
+    rename: r => store.openRename(r),
+    away: r => store.putAway(r, this.engine),
+    chat: r => { store.openThread({ ...r, kind: "past" }); run("pane.close", { pane: r.pane }); },
+    /** The chat lets go of the conversation, and a terminal goes on with it. */
+    terminal: async r => {
+      const session = r.chat ? (await this.engine.call("chat.release", { chat: r.chat })).session : r.session;
+      await this.start(r.project, session ? store.RESUME[r.agent](session) : store.NEW[r.agent], r.cwd);
+    },
+    start: r => this.start(r.project, r.argv, r.folder),
+    /** A new chat with the comments of a folder waiting in it. */
+    notes: async ({ root, agent }) => {
+      const project = await this.projectOf(root);
+      store.setAgent(agent);
+      store.openNew({ project, tree: root === project ? null : root });
+    },
+  };
+  /** Known for sure, unlike what a list draws; without an engine a folder stands for itself. */
+  projectOf(dir) { return this.folders.find(dir).then(r => r.project, () => dir); }
+  /** A tab in the project's space; the first thread of a project makes the space. */
+  async start(project, argv, folder) {
+    const ps = panes(), all = spaces().filter(s => !s.machine), of = await Promise.all(all.map(s => this.projectOf(ps.find(p => p.cwd && s.tabs.some(tab => tab.id === p.tab))?.cwd ?? s.folder)));
+    const space = all[of.indexOf(project)], args = { folder: folder ?? project, ...(argv ? { argv } : {}) };
+    if (space) run("tab.new", { space: space.id, ...args });
+    else run("space.new", { name: base(project), ...args });
+    store.choose(project);
+    store.showTerminals();
   }
   /** A chat finished or waits while the person looks elsewhere: the same sounds Herdr has for terminals. */
-  told(chats) {
-    const now = store.chatShown() && window()?.active !== false ? store.opened().chat : null;
-    for (const c of chats) {
-      const was = this.chats.find(x => x.id === c.id)?.status;
-      if (was && was !== c.status && c.id !== now && (c.status === "blocked" || c.status === "idle" && was === "working")) playSound(c.status === "blocked" ? "blocked" : "done");
-    }
-    this.chats = chats;
+  told(d) {
+    const { shown, moved } = this.chats.hear(d), here = moved.length && store.chatShown() && window()?.active !== false ? store.opened().chat : null;
+    for (const { was, now } of moved) if (now.id !== here && (now.status === "blocked" || now.status === "idle" && was === "working")) playSound(now.status === "blocked" ? "blocked" : "done");
+    return shown;
   }
   /** Something else brought a terminal up (a notification, a key): show it. Closing one changes nothing here. */
   follow() {
@@ -77,19 +102,19 @@ export class Bar {
   render(t) {
     const sidebar = store.node("sidebar"), w = window();
     this.follow();
-    const all = store.threads(this.sessions, this.projects, this.chats).filter(r => r.active);
+    const all = this.threads().filter(r => r.active);
     const o = store.chatShown() ? store.opened() : null;
     const r = o?.new ? { title: "Новый тред", project: store.draft().project } : all.find(r => r.focused) ?? all[0] ?? (o && { ...o, kind: "past", title: o.title || "Новый тред" });
     const open = store.panelShown();
-    const lights = sidebar?.hidden && w?.platform === "macos" && !w.fullscreen ? (12 + 64) / settings().zoom : 0;
+    const lights = sidebar?.hidden && w?.platform === "macos" && !w.fullscreen ? 76 / zoom() : 0;
     const toggle = (id, glyph, label) => h_flex().id(`kit-${id}`).h(28).px(9).gap(6).flex_none().items_center().rounded(7).text_size(12.5).cursor_pointer()
       .text_color(open === id ? t.foreground : t.muted).when(open === id, el => el.bg(t.selected)).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click(() => this.toggle(id))
       .child(icon(glyph, 14)).child(label);
-    return h_flex().id("kit-bar").size_full().pt(4).pl(12 + lights).pr(8).gap(6).items_center()
+    return measured(h_flex().id("kit-bar").size_full().pt(4).pl(12 + lights).pr(8).gap(6).items_center(),
       // Every part of the window hears of it: told once the edge stands still.
-      .on_size_change((s, cx) => { const w = this.room = Math.round(s.width / (settings().zoom || 1)); cx.timer.after(120, () => { if (this.room === w) store.setRoom(w); }); })
+      (s, cx) => { const w = this.room = Math.round(s.w); cx.timer.after(120, () => { if (this.room === w) store.setRoom(w); }); })
       .when(Boolean(sidebar?.hidden), el => el.child(iconButton(t, "kit-sidebar", "sidebar", "Показать боковую панель", () => {
         run("layout.show", { id: "sidebar" });
         run("layout.hide", { id: "sheet-left-margin" });
@@ -99,7 +124,7 @@ export class Bar {
           .children(r.project ? [div().flex_none().max_w(200).truncate().text_color(t.muted).child(base(r.project)), div().flex_none().text_color(t.dim).child("/")] : [])
           .child(div().min_w(0).truncate().text_color(t.foreground).child(r.title))
           .children([
-            o?.new && r.project && iconButton(t, "kit-in-terminal", "terminal", `${NAMES[store.lastAgent()]} в терминале`, () => { const d = store.draft(); store.start(d.project, store.NEW[store.lastAgent()], d.tree && d.tree !== "new" ? d.tree : d.project, this.projects.of); }),
+            o?.new && r.project && iconButton(t, "kit-in-terminal", "terminal", `${NAMES[store.lastAgent()]} в терминале`, () => { const d = store.draft(); store.start(d.project, store.NEW[store.lastAgent()], folderOf(d)); }),
             r.kind === "past" && r.session && !r.elsewhere && iconButton(t, "kit-to-terminal", "terminal", "Продолжить в терминале", () => store.please("terminal", r)),
             r.kind === "agent" && r.session && r.status !== "working" && iconButton(t, "kit-to-chat", "comment", "Открыть в чате", () => store.please("chat", r)),
           ].filter(Boolean))))
@@ -109,15 +134,12 @@ export class Bar {
 }
 
 const SAMPLE = { claude: { windows: [{ name: "5 ч", percent: 42, resets: 1 }, { name: "Неделя", percent: 91, resets: null }] }, codex: { windows: [], error: "нет" } };
-const plural = (n, one, few, many) => { const a = n % 100, b = n % 10; return a > 10 && a < 20 ? many : b === 1 ? one : b > 1 && b < 5 ? few : many; };
 function until(resets, now) {
   const at = typeof resets === "string" ? Date.parse(resets) : resets;
   if (!at || at <= now) return "";
   const min = Math.ceil((at - now) / 60_000), h = Math.floor(min / 60), d = Math.floor(h / 24);
   return d > 0 ? `через ${d} ${plural(d, "день", "дня", "дней")}` : h > 0 ? `через ${h} ч ${min % 60} мин` : `через ${min} мин`;
 }
-
-const NAMES = { claude: "Claude", codex: "Codex" };
 
 /** One line: what's left of each plan, and Herdr's settings. A click asks again. */
 export class Foot {

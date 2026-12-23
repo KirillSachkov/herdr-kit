@@ -74,6 +74,22 @@ try {
   const quiet = await until(25_000, () => d.st.status === "idle"); check(quiet !== null, "an agent that ignores Stop is ended", quiet === null ? "not in 25 s" : `${quiet} ms`);
   const alive = x("ps", ["-axo", "command="]).toString().split("\n").filter(s => s.includes(d.st.session)).length; check(alive === 0, "and its process is gone");
 
+  // Settings changed in the middle of a turn are for the next one: this one goes on, and hears what is said on the way.
+  const m = await Link.open(), mc = await start(m, "storm 4 настройки"); await until(4000, () => m.st.status === "working" && m.items.size > 2);
+  await m.call("chat.set", { chat: mc, mode: "edits" }); const items = m.items.size; await m.call("chat.send", { chat: mc, text: "и ещё одно", files: [] });
+  await sleep(700); check(m.st.status === "working" && m.items.size > items && ![...m.items.values()].some(i => i.kind === "error" || i.text === "Остановлено"), "a changed setting doesn't cut the turn", `${m.st.status}, ${items} → ${m.items.size}`);
+  await until(15_000, () => m.st.status === "idle");
+
+  // A waiting message that can't go stays in the queue and says why.
+  const q = await Link.open(), qc = await start(q, "storm 2 очередь"); await until(4000, () => q.st.status === "working");
+  await q.call("chat.send", { chat: qc, text: "потом", files: [], later: true }); await q.call("chat.set", { chat: qc, mode: "edits" });
+  chmodSync(join(path, "claude"), 0o644); const why = await until(20_000, () => q.st.status === "idle" && [...q.items.values()].some(i => i.kind === "error"));
+  // Asked anew: a view alone may still show what the engine has forgotten.
+  await q.call("chat.open", { chat: qc, limit: 200 }); await sleep(200);
+  const shown = [...q.items.values()]; check(shown.some(i => i.text === "потом") || q.st.queue.some((x: any) => x.text === "потом"), "a waiting message is never lost"); check(why !== null, "and its trouble is told", shown.find(i => i.kind === "error")?.text ?? "");
+  check(shown.some(i => i.kind === "error"), "and stays when the chat is opened anew");
+  chmodSync(join(path, "claude"), 0o755);
+
   // More windows than the system lets in.
   const many: WebSocket[] = []; for (let i = 0; i < 300; i++) { const w = new WebSocket(`ws://127.0.0.1:${a.port}`); w.onerror = () => {}; many.push(w); }
   await sleep(2500); for (const w of many) w.close(); await sleep(1500);

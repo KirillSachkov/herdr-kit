@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ago, buildProjects, buildThreads, limitsOf, matches, folderRows, near, sessionOf, unfolded, kept, neat, sections, hueOf, lastAway, lively, LOOK, LOOKS, lookId } from "../herdr/mods/kit/model.js";
+import { ago, buildProjects, buildThreads, limitsOf, matches, folderRows, near, sessionOf, unfolded, kept, neat, sections, hueOf, lastAway, lively, LOOK, LOOKS, lookId, nextUp, ownOnly, saying, tally } from "../herdr/mods/kit/model.js";
 const id = (n: number) => `0000000${n}-0000-4000-8000-000000000000`;
 const now = new Date(2026, 11, 23, 15, 0).getTime(), min = 60_000;
 const claude = { key: "claude", name: "Claude Code", agent: true }, zsh = { key: "shell", name: "zsh", shell: true };
@@ -85,7 +85,7 @@ test("the list is cut by what it wants from the person", () => {
   const now = 1e12, H = 3_600_000, r = (id: string, more = {}) => ({ id, key: id, kind: "past", status: "idle", at: now - H, ...more });
   const all = [r("pin", { pinned: true, status: "working" }), r("ask", { status: "blocked" }), r("ready", { status: "done" }), r("busy", { status: "working" }), r("new"), r("old", { at: now - 30 * H }), r("shell", { kind: "shell", key: null, at: now - 90 * H }), r("here", { at: now - 90 * H, active: true })];
   const ids = (closed = {}) => Object.fromEntries(sections(all, closed, now).map((s: any) => [s.id, s.rows.map((x: any) => x.id)]));
-  expect(ids()).toEqual({ pinned: ["pin"], waits: ["ask", "ready"], works: ["busy"], recent: ["new", "shell", "here"], archive: ["old"] });
+  expect(ids()).toEqual({ pinned: ["pin"], waits: ["ask"], check: ["ready"], works: ["busy"], recent: ["new", "shell", "here"], archive: ["old"] });
   // Put away: gone at once, back when something new comes or it works again.
   expect(ids({ new: now, ready: now, busy: now }).archive.sort()).toEqual(["new", "old", "ready"]);
   expect(ids({ new: now - 2 * H }).recent).toContain("new");
@@ -99,14 +99,14 @@ test("the list is cut by time or not at all, and the archive waits as long as as
   expect(ids({ group: "time", keep: 0 })).toEqual({ today: ["noon"], yesterday: ["eve"], week: ["ask", "mon"], older: ["old"] });
   expect(ids({ group: "none", keep: 7 })).toEqual({ all: ["noon", "eve", "ask", "mon"], archive: ["old"] });
   expect(ids({ group: "none", keep: 0 }, { eve: now }).archive).toEqual(["eve"]);
-  expect(ids({ keep: 0, held: "noon" }).waits.sort()).toEqual(["ask", "noon"]);
+  expect(ids({ keep: 0, held: "noon" })).toMatchObject({ waits: ["ask"], check: ["noon"] });
   // The one put away last comes back first.
   expect(lastAway(all, { eve: now - 5, mon: now, noon: now - 9 * H })?.id).toBe("mon");
   expect(lastAway(all, {})).toBe(null);
 });
 test("every starting look is known by its choices", () => {
-  expect(LOOKS.map(({ id, name, ...x }) => lookId({ ...LOOK, scale: 1.2, keep: 7, ...x }))).toEqual(LOOKS.map(x => x.id));
-  expect([lookId(LOOK), lookId({ ...LOOK, icon: "none" })]).toEqual(["herdr", null]);
+  expect(LOOKS.map(({ id, name, about, ...x }) => lookId({ ...LOOK, scale: 1.2, keep: 7, ...x }))).toEqual(LOOKS.map(x => x.id));
+  expect([lookId(LOOK), lookId({ ...LOOK, icon: "none" })]).toEqual(["focus", null]);
 });
 test("the lower part has only what goes on", () => {
   const r = (id: string, more = {}) => ({ id, key: id, kind: "past", status: "idle", at: 1e12, ...more });
@@ -116,4 +116,44 @@ test("the lower part has only what goes on", () => {
 test("a project has its own colour and a title no noise", () => {
   expect(hueOf("/x/shop")).toBe(hueOf("/y/shop"));
   expect(["[Image #1] Какой-то", "https://t.me/data/1", "[Image #2]"].map(neat)).toEqual(["Какой-то", "t.me/data/1", "Картинка"]);
+});
+
+const chat = (n: number, more = {}) => ({ id: `c${n}`, agent: "claude", session: id(n), title: `t${n}`, status: "idle", seen: true, live: false, updated: now - n * min, end: "ok", line: "", project: "/w/app", cwd: "/w/app", ...more });
+test("a finished thread waits for the person's word, whatever was opened", () => {
+  const sessions = [1, 2, 3, 4, 5, 6].map(n => session(n)), at = (more = {}) => ({ since: now - 60 * min, at: {}, ...more });
+  const chats = [chat(1, { seen: false, line: "Готов отчёт" }), chat(2), chat(3, { end: "stopped" }), chat(4, { end: "error", line: "Лимит" }), chat(5, { updated: 0 })];
+  const show = (o: any) => Object.fromEntries(build({ sessions, chats, ...o }).map((r: any) => [r.title, [r.status, r.fresh]]));
+  expect(show({ review: at() })).toEqual({ t1: ["done", true], t2: ["done", false], t3: ["idle", false], t4: ["failed", false], t5: ["idle", false], t6: ["idle", false] });
+  // Checked; finished before anybody kept count; the same answered again.
+  expect(show({ review: at({ at: { [`claude:${id(1)}`]: now, [`claude:${id(2)}`]: now - 5 * min } }) })).toMatchObject({ t1: ["idle", true], t2: ["done", false] });
+  expect(show({ review: at({ since: now }) }).t2[0]).toBe("idle");
+  // Without a review one that was opened is done with.
+  expect(show({})).toMatchObject({ t1: ["done", true], t2: ["idle", false], t4: ["idle", false] });
+});
+test("an agent in a terminal is to be checked once it has worked", () => {
+  const o = (since: number, at = {}) => ({ sessions: [session(1)], terminals: [{ address: "t1", argv: ["claude", "--resume", id(1)], created_ms: now - 20 * min }], panes: [pane(1, claude)], spaces: [space([tab(1)])],
+    agents: [{ pane: "p1", status: "idle", since, title: "x" }], review: { since: now - 60 * min, at } });
+  const st = (x: any) => build(x)[0].status;
+  expect([st(o(now)), st(o(now, { [`claude:${id(1)}`]: now })), st({ ...o(now - 20 * min), sessions: [session(30)].map(s => ({ ...s, session: id(1) })) })]).toEqual(["done", "idle", "idle"]);
+});
+test("other programs' threads can be left out", () => {
+  const rows = build({ sessions: [session(1), session(2), session(3), session(4), session(5, { live: { pid: 1, app: "orca", busy: true } })], chats: [chat(1), chat(2, { updated: 0 })], mine: { [`claude:${id(3)}`]: 1 }, pins: [session(4)] });
+  expect(ownOnly(rows).map((r: any) => r.title).sort()).toEqual(["t1", "t3", "t4"]);
+});
+test("a row says what goes on, a folded project how many of each", () => {
+  const rows = build({ sessions: [session(1), session(2)], chats: [chat(1, { status: "working", live: true, line: "Чтение a.rs" }), chat(2, { status: "blocked", live: true })] });
+  expect(rows.map(saying)).toEqual(["Ждёт ответа", "Чтение a.rs"]);
+  expect(saying({ status: "idle", line: "x" })).toBe(null);
+  expect(tally(["working", "done", "blocked", "done"])).toEqual([["blocked", 1], ["done", 2], ["working", 1]]);
+});
+test("the next one that wants the person", () => {
+  const r = (key: string, status: string, more = {}) => ({ id: key, key, status, at: 5, fresh: false, active: false, ...more });
+  const next = (...l: any[]) => nextUp(l, { gone: 1e12 })?.id ?? null;
+  expect(next(r("w", "working"), r("seen", "done"), r("new", "done", { fresh: true }), r("ask", "blocked"))).toBe("ask");
+  expect(next(r("a", "done", { active: true }), r("b", "done"), r("new", "done", { fresh: true }))).toBe("new");
+  // Pressed again and again it comes to each of them.
+  const seen: any[] = []; let on = "a";
+  for (let i = 0; i < 4; i++) { on = next(...["a", "b", "c"].map(k => r(k, "blocked", { active: k === on })), r("d", "done")); seen.push(on); }
+  expect(seen).toEqual(["b", "c", "a", "b"]);
+  expect([next(r("a", "done", { active: true }), r("b", "done")), next(r("a", "done"), r("b", "done", { active: true })), next(r("a", "done", { active: true })), next(r("gone", "blocked"))]).toEqual(["b", "a", null, null]);
 });

@@ -138,11 +138,8 @@ pub fn picture(path: &Path, dir: &Path) -> Result<Value> {
     let to = dir.join(&name);
     if !to.exists() {
         std::fs::create_dir_all(dir)?;
-        let now = std::time::UNIX_EPOCH.elapsed()?.as_secs() as i64;
-        for e in std::fs::read_dir(dir)?.flatten() {
-            if e.metadata().is_ok_and(|m| now - m.ctime() > 7 * 86_400) { let _ = std::fs::remove_file(e.path()); }
-        }
-        if std::fs::hard_link(path, &to).is_err() { std::fs::copy(path, &to)?; }
+        crate::cache::expire(dir, 7);
+        if std::fs::hard_link(path, &to).is_err() { crate::cache::write(&to, std::fs::read(path)?)?; }
     }
     let (w, h) = crate::diagram::size(&to).unwrap_or_default();
     Ok(json!({"name": name, "w": w, "h": h}))

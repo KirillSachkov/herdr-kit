@@ -1,4 +1,5 @@
 // A Markdown source as blocks that are drawn and commented on one at a time. Pure: tests/markdown.test.ts runs it.
+import { place, resolve } from "./talk.js";
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/, LIST = /^ {0,3}([-*+]|\d+[.)])(\s|$)/, HEAD = /^ {0,3}(#{1,6})(\s|$)/, RULE = /^ {0,3}([-*_])(\s*\1){2,}\s*$/, TABLE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 const blank = l => !l.trim();
@@ -84,3 +85,13 @@ export function table(source) {
 
 /** Codex names its sources with a mark of its own app: here it's a link to the file. */
 export const cited = text => text.includes(":codex-file-citation{") ? text.replace(/:codex-file-citation\{([^{}\n]*)\}/g, (all, a) => { const path = /path="([^"]+)"/.exec(a)?.[1]; return path ? `[${path.split("/").at(-1)}](<${path}>)` : ""; }) : text;
+
+/** Where a link on a page leads: { path, line } inside `root`, { open } for another program, null for a place on the same page. `dir`: the folder of the page. */
+export function target(root, dir, url) {
+  const file = /^file:/i.test(url);
+  if (!file && /^[a-z]+:(?!\d+$)/i.test(url)) return { open: url };
+  const { path, line } = place(url.replace(/#(?!L\d)[^#]*$/, "")), own = path.startsWith(`${root}/`);
+  if (file && !own) return { open: path };
+  const to = path && resolve(dir, own ? path.slice(root.length) : path).slice(1);
+  return to ? { path: to, ...(line ? { line } : {}) } : null;
+}

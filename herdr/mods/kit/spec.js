@@ -3,7 +3,7 @@ import { formula } from "./formula.js";
 
 /** The first line of such a block. */
 export const VISUAL = /^\s*(`{3,}|~{3,})\s*visual\b/;
-export const SERIES = 8, POINTS = 400;
+const SERIES = 8, POINTS = 400;
 const SIZE = 100_000, BLOCKS = 80, DEPTH = 5;
 
 // Reading

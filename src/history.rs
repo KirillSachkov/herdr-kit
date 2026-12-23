@@ -1,5 +1,5 @@
 //! Past sessions, read (never written) from the agents' own files.
-use crate::{home, tools};
+use crate::{attach, home, tools};
 use serde_json::{Value, json};
 use std::{collections::HashMap, fs::File, io::{Read, Seek, SeekFrom}, path::{Path, PathBuf}, sync::Mutex, time::{SystemTime, UNIX_EPOCH}};
 
@@ -35,8 +35,11 @@ pub fn project_of(cwd: &str) -> String {
     cwd.split_once("/.claude/worktrees/").map_or(cwd, |x| x.0).into()
 }
 
+pub fn claude_dir() -> PathBuf {
+    std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| home().join(".claude"))
+}
 pub fn projects_dir() -> PathBuf {
-    std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).unwrap_or_else(|| home().join(".claude")).join("projects")
+    claude_dir().join("projects")
 }
 
 pub fn claude_file(session: &str) -> Option<PathBuf> {
@@ -68,28 +71,17 @@ pub fn tail(path: &Path, len: u64) -> Option<String> {
     Some(String::from_utf8_lossy(&b).trim_start_matches('\u{fffd}').to_owned())
 }
 
-/// What the person typed, or None for the records Claude Code writes on its own.
+/// What the person typed, without the pictures, or None for the records Claude Code writes on its own.
 fn typed(o: &Value) -> Option<String> {
     if o["type"] != "user" || o["isMeta"] == true || o["isSidechain"] == true || o["isCompactSummary"] == true {
         return None;
     }
     let c = &o["message"]["content"];
-    let s = match c {
-        Value::String(s) => s.clone(),
-        Value::Array(a) => {
-            if a.iter().any(|b| b["type"] == "tool_result") {
-                return None;
-            }
-            // A picture of ours has its path next to it.
-            let pictures = a.iter().any(|b| b["text"].as_str().is_some_and(|t| t.contains("[Изображение: /")));
-            let own = |s: &&str| !s.trim_start().starts_with("<system-reminder>");
-            a.iter().filter_map(|b| if b["type"] == "image" { if pictures { None } else { Some("[изображение]") } } else { b["text"].as_str() }).filter(own).collect::<Vec<_>>().join("\n")
-        }
-        _ => return None,
-    };
+    if c.as_array().is_some_and(|a| a.iter().any(|b| b["type"] == "tool_result")) { return None }
+    let s = attach::words(c)?;
     let t = s.trim();
     let noise = ["<command-", "<local-command", "<task-notification", "<system-reminder", "[Request interrupted", "Caveat:"];
-    (!t.is_empty() && !noise.iter().any(|n| t.starts_with(n))).then(|| t.to_owned())
+    (!noise.iter().any(|n| t.starts_with(n))).then(|| t.to_owned())
 }
 
 type Listed = (u64, Option<Value>);
@@ -116,7 +108,7 @@ fn claude_entry(path: &Path, at: u64) -> Option<Value> {
         }
     }
     let cwd = cwd?;
-    let first = first.map(|f| crate::attach::split(&f)["text"].as_str().unwrap_or("").to_owned()).map(|f| if f.is_empty() { "Файлы".into() } else { f });
+    let first = first.map(|f| attach::split(&f)["text"].as_str().unwrap_or("").to_owned()).map(|f| if f.is_empty() { "Файлы".into() } else { f });
     let tail = chunk(path, true, 512 * 1024).unwrap_or_default();
     // The branch it was on last; HEAD says there was none.
     let branch = tail.lines().rev().find_map(|l| l.split_once("\"gitBranch\":\"")?.1.split_once('"')).map(|x| x.0).filter(|b| !b.is_empty() && *b != "HEAD");
@@ -215,12 +207,12 @@ fn claude_parse(text: &str, cwd: &str) -> (Vec<Value>, Vec<Value>) {
             items.push(json!({"id": o["uuid"], "kind": "note", "text": "Контекст сжат"}));
         } else if o["attachment"]["type"] == "queued_command" {
             // Sent while the agent worked.
-            if o["attachment"]["commandMode"] == "prompt" && let Some(t) = typed(&json!({"type": "user", "message": {"content": o["attachment"]["prompt"]}})) {
-                let m = tools::message(&t, &o["attachment"]["prompt"]);
+            if o["attachment"]["commandMode"] == "prompt" && typed(&json!({"type": "user", "message": {"content": o["attachment"]["prompt"]}})).is_some() {
+                let m = attach::received(&o["attachment"]["prompt"]);
                 items.push(json!({"id": o["uuid"], "kind": "user", "mid": true, "text": m["text"], "files": m["files"], "ts": ts}));
             }
-        } else if let Some(t) = typed(&o) {
-            let m = tools::message(&t, &o["message"]["content"]);
+        } else if typed(&o).is_some() {
+            let m = attach::received(&o["message"]["content"]);
             // The same place in the conversation answered twice: the person went back and wrote it anew.
             if let Some(p) = o["parentUuid"].as_str() {
                 match asked.get(p) {
@@ -282,9 +274,6 @@ mod tests {
         let f = i[0]["files"][0]["path"].as_str().unwrap();
         assert_eq!((i[0]["text"].as_str(), i[0]["files"][0]["image"].as_bool()), (Some("смотри"), Some(true)));
         assert_eq!(std::fs::read(f).unwrap(), [0x89, b'P', b'N', b'G']);
-        std::fs::remove_file(f).unwrap();
-        let m = tools::message("[изображение]\nвот", &json!([{"type": "localImage", "path": "/a/b.png"}, {"type": "text", "text": "вот"}]));
-        assert_eq!((m["text"].as_str(), m["files"][0]["path"].as_str()), (Some("вот"), Some("/a/b.png")));
     }
     #[test]
     fn a_message_written_anew_replaces_what_followed_it() {

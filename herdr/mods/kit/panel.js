@@ -2,18 +2,19 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle, Scrollbar } from "gpui-base";
 import { checking, panes, settings, spaces, window } from "herdr";
+import { Folders } from "./folders.js";
 import { base, near } from "./model.js";
 import * as store from "./store.js";
 import { icon } from "./ui.js";
+import { folderOf } from "./where.js";
 
 /** The folder of the thread on screen. */
 export class Place {
-  constructor(engine) { this.engine = engine; this.tops = new Map(); }
+  constructor(engine) { this.folders = new Folders(engine); }
   look() {
     if (store.chatShown()) {
-      const o = store.opened(), d = store.draft();
-      const cwd = o.new ? (d.tree && d.tree !== "new" ? d.tree : d.project) : o.cwd;
-      return this.in(cwd, null);
+      const o = store.opened();
+      return this.in(o.new ? folderOf(store.draft()) : o.cwd, null);
     }
     const space = spaces().find(s => s.active), tab = space?.tabs.find(t => t.active);
     if (space?.machine) return { away: true };
@@ -24,16 +25,12 @@ export class Place {
     return this.in(p?.cwd ?? space?.folder, p?.program?.agent ? p.pane : null);
   }
   in(cwd, pane) {
-    if (cwd && !this.tops.has(cwd)) {
-      if (this.engine.ws && this.asking !== cwd) {
-        this.asking = cwd;
-        this.engine.call("root", { dir: cwd }).then(r => this.tops.set(cwd, r.top), () => {}).finally(() => { this.asking = null; });
-      }
-      return this.now ?? null;
-    }
     if (!cwd) return null;
-    const top = this.tops.get(cwd), home = top ?? cwd;
-    return this.now = { home, root: top ? store.treeOf(home) : home, git: Boolean(top), pane };
+    const at = this.folders.at(cwd);
+    // The last one stays on screen until this one is known.
+    if (!at) return this.now ?? null;
+    const home = at.top ?? cwd;
+    return this.now = { home, root: at.top ? store.treeOf(home) : home, git: Boolean(at.top), pane };
   }
 }
 

@@ -4,8 +4,11 @@ import { checking, exec, props, run } from "herdr";
 import { Engine } from "./engine.js";
 import { ago, base, buildProjects, matches, statusText } from "./model.js";
 import { locate } from "./code.js";
+import { Chats } from "./chats.js";
+import { Folders } from "./folders.js";
 import * as store from "./store.js";
-import { icon, mark, programIcon, spinner } from "./ui.js";
+import { NAMES } from "./talk.js";
+import { icon, line, mark, programIcon, spinner } from "./ui.js";
 
 /** Arrow keys, Enter and Esc over a list of `{ action }`. */
 function keys(view, items) {
@@ -15,7 +18,7 @@ function keys(view, items) {
     else if ((e.key === "down" || e.key === "up") && n) {
       view.at = (view.at + (e.key === "down" ? 1 : n - 1)) % n;
       view.scroll?.scroll_to_item(view.at);
-    } else if (e.key === "enter") items()[view.at]?.action();
+    } else if (e.key === "enter") items()[view.at]?.action(cx);
     else return;
     cx.stop_propagation();
     cx.notify();
@@ -27,9 +30,8 @@ export class Menu {
     this.at = 0;
     this.focus = cx.focus_handle();
     this.focus.focus();
-    this.engine = new Engine(cx, [], () => {});
-    this.projects = new store.Projects(this.engine);
-    if (props().send) cx.spawn(cx => this.recount(cx, store.waiting(props().send.root)));
+    // Only comments need the engine here: what takes time the bar does, a closed menu can't.
+    if (props().send) { this.engine = new Engine(cx, [], () => {}); cx.spawn(cx => this.recount(cx, store.waiting(props().send.root))); }
   }
   /** Code moves while comments wait: the agent gets the line numbers of now. */
   async recount(cx, list) {
@@ -42,31 +44,33 @@ export class Menu {
       for (const n of list) if (n.path === path && !n.old) { const { a, b, lost } = locate(lines, n); if (!lost) this.moved.set(n.id, { a, b }); }
     }
   }
-  items(cx) {
+  items() {
     const { project, thread: r, send, trees, file, scope: view } = props();
-    const item = (glyph, label, action, separated) => ({ glyph, label, separated, action: () => { store.dismiss(); action(); } });
+    // `cx` is of the press: the one of the drawing is over by then.
+    const item = (glyph, label, action) => ({ glyph, label, action: cx => { store.dismiss(); action(cx); } });
     const fresh = path => [
       item("comment", "Новый чат", () => store.openNew({ project: path, tree: null })),
-      { ...item(null, "Claude в терминале", () => store.start(path, store.NEW.claude, null, this.projects.of)), agent: "claude", separated: true },
-      { ...item(null, "Codex в терминале", () => store.start(path, store.NEW.codex, null, this.projects.of)), agent: "codex" },
-      item("terminal", "Терминал", () => store.start(path, null, null, this.projects.of)),
+      { ...item(null, "Claude в терминале", () => store.start(path, store.NEW.claude)), agent: "claude", separated: true },
+      { ...item(null, "Codex в терминале", () => store.start(path, store.NEW.codex)), agent: "codex" },
+      item("terminal", "Терминал", () => store.start(path, null)),
     ];
     if (r) return [
+      ...(["done", "failed"].includes(r.status) && store.look().check === "hand" ? [item("check", "Проверено", () => store.markChecked([r]))] : []),
       ...(r.key ? [item(r.pinned ? "pin-off" : "pin", r.pinned ? "Открепить" : "Закрепить", () => store.togglePinnedThread(r))] : []),
       ...(r.kind !== "past" ? [item("square-pen", "Переименовать", () => run("tab.rename", { id: r.tab }))] : r.session ? [item("square-pen", "Переименовать", () => store.please("rename", r))] : []),
       ...(r.kind === "agent" && r.session && r.status !== "working" ? [item("comment", "Открыть в чате", () => store.please("chat", r))] : []),
       ...(r.kind === "past" && r.session && !r.elsewhere ? [item("terminal", "Продолжить в терминале", () => store.please("terminal", r))] : []),
       ...(r.session ? [item("git-branch", "Продолжить в копии", () => store.openCopy(r))] : []),
-      item("folder", "Скопировать путь", () => cx.write_to_clipboard(r.cwd ?? r.project)),
+      item("folder", "Скопировать путь", cx => cx.write_to_clipboard(r.cwd ?? r.project)),
       ...(r.filed ? store.closed()[r.key] ? [{ ...item("undo", "Вернуть в список", () => store.bringBack(r)), separated: true }] : []
-        : r.status !== "working" || r.kind !== "past" ? [{ ...item(r.kind === "past" ? "archive" : "x", r.kind === "past" ? "Убрать в архив" : "Закрыть терминал", () => store.putAway(r, this.engine)), separated: true }] : []),
+        : r.status !== "working" || r.kind !== "past" ? [{ ...item(r.kind === "past" ? "archive" : "x", r.kind === "past" ? "Убрать в архив" : "Закрыть терминал", () => store.please("away", r)), separated: true }] : []),
     ];
     if (send) {
       const list = store.waiting(send.root).map(n => ({ ...n, ...this.moved?.get(n.id) }));
       return [
-        ...(send.pane ? [item("chevron-right", "В открытый тред", () => store.sendHere(cx, list, send.home, send.pane))] : []),
-        ...["claude", "codex"].map(agent => ({ ...item(null, `Новый чат ${agent === "claude" ? "Claude" : "Codex"}`, () => store.sendNew(send.root, agent, this.projects)), agent })),
-        { ...item("files", "Скопировать текстом", () => store.copyNotes(cx, list, send.home)), separated: true },
+        ...(send.pane ? [item("chevron-right", "В открытый тред", cx => store.sendHere(cx, list, send.home, send.pane))] : []),
+        ...["claude", "codex"].map(agent => ({ ...item(null, `Новый чат ${NAMES[agent]}`, () => store.please("notes", { root: send.root, agent })), agent })),
+        { ...item("files", "Скопировать текстом", cx => store.copyNotes(cx, list, send.home)), separated: true },
       ];
     }
     if (view) {
@@ -76,24 +80,24 @@ export class Menu {
     }
     if (trees) return trees.list.map(w => item(w.path === trees.root ? "check" : "git-branch", `${w.branch ?? "без ветки"} · ${base(w.path)}`, () => store.setTree(trees.home, w.path)));
     if (file) return [
-      item("files", "Скопировать путь", () => cx.write_to_clipboard(file.path)),
+      item("files", "Скопировать путь", cx => cx.write_to_clipboard(file.path)),
       item("folder", "Показать в Finder", () => { exec("open", ["-R", file.path]).catch(() => {}); }),
     ];
     return [
       ...fresh(project.path),
       { ...item(project.pinned ? "pin-off" : "pin", project.pinned ? "Открепить" : "Закрепить", () => store.togglePinnedProject(project.path)), separated: true },
-      item("folder", "Скопировать путь", () => cx.write_to_clipboard(project.path)),
+      item("folder", "Скопировать путь", cx => cx.write_to_clipboard(project.path)),
       ...(store.addedProjects().includes(project.path) ? [item("x", "Убрать из списка", () => store.removeProject(project.path))] : []),
     ];
   }
-  render(t, cx) {
-    const items = this.items(cx);
+  render(t) {
+    const items = this.items();
     return v_flex().id("kit-menu").track_focus(this.focus).w_full().min_h(0).p(5).bg(t.popover).text_size(12.8).on_key_down(keys(this, () => items))
       .children(items.map((x, i) => {
         const row = h_flex().id(`kit-item-${i}`).h(31).px(8).gap(9).rounded(7).items_center().flex_none().text_color(t.foreground)
-          .when(i === this.at, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer().on_click(() => x.action())
+          .when(i === this.at, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer().on_click((_e, cx) => x.action(cx))
           .child(x.agent ? programIcon(t, x) : icon(x.glyph, 14).text_color(t.muted)).child(div().flex_1().min_w(0).truncate().child(x.label)).when(Boolean(x.about), el => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(x.about)));
-        return x.separated ? v_flex().flex_none().child(div().mx(7).my(4).h(1).bg(t.border)).child(row) : row;
+        return x.separated ? v_flex().flex_none().child(line(t).mx(7)).child(row) : row;
       }));
   }
 }
@@ -106,11 +110,14 @@ export class Rename {
     this.input = InputState.new({ placeholder: "Название", value: row.title });
     this.input.on("submit", (_e, cx) => cx.spawn(async () => {
       const title = this.input.value().trim();
-      if (title) {
-        const { chat } = row.chat ? row : await this.engine.call("chat.new", { agent: row.agent, session: row.session, cwd: row.cwd, title: row.title, updated: row.at });
-        await this.engine.call("chat.set", { chat, title });
-      }
-      store.dismiss();
+      // What failed keeps the window: the new name is still in it.
+      try {
+        if (title) {
+          const { chat } = row.chat ? row : await this.engine.call("chat.new", { agent: row.agent, session: row.session, cwd: row.cwd, title: row.title, updated: 0 });
+          await this.engine.call("chat.set", { chat, title });
+        }
+        store.dismiss();
+      } catch (e) { store.say("Не переименовалось", String(e?.message ?? e)); }
     }));
     if (checking()) return;
     this.input.focus();
@@ -129,9 +136,9 @@ export class Search {
     this.sessions = [];
     this.scroll = ScrollHandle.new();
     this.focus = cx.focus_handle();
-    this.chats = [];
-    this.engine = new Engine(cx, ["sessions", "chats"], (topic, d) => { if (topic === "chats") this.chats = d; else { this.sessions = d; this.projects.learn(d); } });
-    this.projects = new store.Projects(this.engine);
+    this.chats = new Chats();
+    this.engine = new Engine(cx, ["sessions", "chats"], (topic, d) => { if (topic === "chats") return this.chats.hear(d).shown; this.sessions = d; this.folders.learn(d); });
+    this.folders = new Folders(this.engine);
     this.input = InputState.new({ placeholder: "Название треда или проекта" });
     this.input.on("change", (_e, cx) => { this.query = this.input.value().trim(); this.at = 0; this.dig(cx); cx.notify(); });
     this.input.on("submit", () => this.found?.[this.at]?.action());
@@ -147,11 +154,11 @@ export class Search {
       if (this.query !== q) return;
       const l = await this.engine.call("sessions.find", { q }).catch(() => []);
       if (this.query !== q) return;
-      this.old = l; this.projects.learn(l); this.digging = false; cx.notify();
+      this.old = l; this.folders.learn(l); this.digging = false; cx.notify();
     });
   }
   results() {
-    const have = new Set(this.sessions.map(s => s.session)), threads = store.threads([...this.sessions, ...(this.old ?? []).filter(s => !have.has(s.session))], this.projects, this.chats);
+    const have = new Set(this.sessions.map(s => s.session)), threads = store.threads([...this.sessions, ...(this.old ?? []).filter(s => !have.has(s.session))], this.folders, this.chats.list);
     const projects = buildProjects({ threads, pins: store.pinnedProjects(), extra: store.addedProjects(), now: Date.now() });
     const go = action => () => { store.dismiss(); action(); };
     return [

@@ -1,11 +1,12 @@
 // Pins, the chosen project and the way from a click to an open thread.
-import { closeOverlay, openOverlay, agents, layout, notify, panes, props, run, setShared, shared, spaces, terminals } from "herdr";
-import { base, buildThreads, LOOK } from "./model.js";
+import { closeOverlay, openOverlay, agents, layout, notify, panes, pickFolder, props, run, setShared, shared, spaces, terminals } from "herdr";
+import { buildThreads, LOOK } from "./model.js";
 import { format } from "./code.js";
+import { mail } from "./mail.js";
 
-const PINNED_PROJECTS = "kit.pins.projects", PINNED_THREADS = "kit.pins.threads", ADDED = "kit.projects", CHOSEN = "kit.project", LOOKED = "kit.look", FOCUS = "kit.focus", SHARE = "kit.share", ONE = "kit.one", FOLDS = "kit.folds", AGENT = "kit.agent", CLOSED = "kit.closed", ARCHIVE = "kit.archive";
+const PINNED_PROJECTS = "kit.pins.projects", PINNED_THREADS = "kit.pins.threads", ADDED = "kit.projects", CHOSEN = "kit.project", LOOKED = "kit.look", FOCUS = "kit.focus", SHARE = "kit.share", ONE = "kit.one", FOLDS = "kit.folds", AGENT = "kit.agent", CLOSED = "kit.closed", CHECKED = "kit.checked", MINE = "kit.mine", ARCHIVE = "kit.archive";
 export const pinnedProjects = () => shared(PINNED_PROJECTS) ?? [];
-export const pinnedThreads = () => shared(PINNED_THREADS) ?? [];
+const pinnedThreads = () => shared(PINNED_THREADS) ?? [];
 export const addedProjects = () => shared(ADDED) ?? [];
 export const chosen = () => shared(CHOSEN) ?? null;
 export const choose = path => { if (path !== chosen()) setShared(CHOSEN, path); };
@@ -49,32 +50,39 @@ export const bringBack = r => { const { [r.key]: _, ...rest } = closed(); setSha
 export function reopen(r) { bringBack(r); openThread(r); }
 export const archiveOpen = () => shared(ARCHIVE) === true;
 export const setArchiveOpen = on => setShared(ARCHIVE, on);
-export function addProject(path) {
+/** What the person has checked, by thread, and since when finished threads wait for it: the past before that asks for nothing. */
+const checked = () => shared(CHECKED) ?? { since: Infinity, at: {} };
+export const startChecks = () => { if (!shared(CHECKED)) setShared(CHECKED, { since: Date.now(), at: {} }); };
+export function markChecked(rows) {
+  const keys = new Set(rows.map(r => r.key).filter(Boolean)), { since, at } = checked(), now = Date.now();
+  if (keys.size) setShared(CHECKED, { since, at: Object.fromEntries([...[...keys].map(k => [k, now]), ...Object.entries(at).filter(([k]) => !keys.has(k)).slice(0, 499)]) });
+}
+/** Sessions once open in a terminal here: they are Herdr's after it's closed too. */
+const mine = () => shared(MINE) ?? {};
+export function remember(rows) {
+  const l = mine(), fresh = rows.filter(r => r.kind === "agent" && r.key && !l[r.key]);
+  if (fresh.length) setShared(MINE, Object.fromEntries([...fresh.map(r => [r.key, 1]), ...Object.entries(l).slice(0, 999)]));
+}
+function addProject(path) {
   if (!addedProjects().includes(path)) setShared(ADDED, [...addedProjects(), path]);
   choose(path);
 }
 export const removeProject = path => setShared(ADDED, addedProjects().filter(p => p !== path));
 
-/** Which repository a folder is in. Unknown ones are asked once; the answer redraws whoever asked. */
-export class Projects {
-  constructor(engine) { this.engine = engine; this.known = new Map(); this.asking = new Set(); }
-  learn(sessions) { for (const s of sessions) { this.known.set(s.cwd, s.project); this.known.set(s.project, s.project); } }
-  of = folder => {
-    if (!folder) return null;
-    if (this.known.has(folder)) return this.known.get(folder);
-    if (!this.asking.has(folder) && this.engine.ws) {
-      this.asking.add(folder);
-      this.engine.call("root", { dir: folder }).then(r => this.known.set(folder, r.project), () => {}).finally(() => this.asking.delete(folder));
-    }
-    return folder;
-  };
+/** Asks for a folder and adds the project it's in. Tells which one; null when the person thought better of it. */
+export async function askProject(folders) {
+  const dir = await pickFolder({ prompt: "Добавить" });
+  if (!dir) return null;
+  const { project } = await folders.find(dir);
+  addProject(project);
+  return project;
 }
 
-export const threads = (sessions, projects, chats = []) =>
-  buildThreads({ sessions, chats, opened: chatShown() ? opened() : null, agents: agents(), terminals: terminals(), panes: panes(), spaces: spaces(), pins: pinnedThreads(), projectOf: projects.of });
+export const threads = (sessions, folders, chats) =>
+  buildThreads({ sessions, chats, opened: chatShown() ? opened() : null, agents: agents(), terminals: terminals(), panes: panes(), spaces: spaces(), pins: pinnedThreads(), projectOf: folders.project, mine: mine(), review: look().check === "hand" ? checked() : null });
 
 // The centre: the open terminals, or a chat in their place. One chat view shows any of them.
-const OPENED = "kit.open", DRAFT = "kit.draft", TASTE = "kit.taste", DO = "kit.do", SAY = "kit.say";
+const OPENED = "kit.open", DRAFT = "kit.draft", TASTE = "kit.taste";
 /** What the chat view shows: { new: true }, or { chat?, session?, agent, cwd, project, title }. */
 export const opened = () => shared(OPENED) ?? { new: true };
 export const chatShown = () => node("center")?.active === "chat";
@@ -91,7 +99,7 @@ export function openNew(d) {
   setShared(OPENED, { new: true, at: Date.now() });
   centre("chat");
 }
-/** Where a new chat goes: `tree` is a checkout's path, "new" (from the branch `from`), or null for the project's own. */
+/** Where a new chat goes; where.js reads it. */
 export const draft = () => shared(DRAFT) ?? { project: chosen(), tree: null };
 export const setDraft = d => setShared(DRAFT, { ...draft(), ...d });
 /** Model, effort and access last chosen for each agent. Nothing chosen: the agent's own settings. */
@@ -110,23 +118,14 @@ export function keepDraft(id, d) {
 export const keyboard = { chat: false, feed: null };
 export const inChat = () => keyboard.chat || Boolean(keyboard.feed?.is_focused());
 
-/** Work the bar does, since menus close before it's done: { what: "terminal" | "chat" | "rename", row }. */
-export function please(what, row) { setShared(DO, { what, row, at: Date.now() }); run("kit.do"); }
-export const pleased = () => { const d = shared(DO); return d && Date.now() - d.at < 5000 ? d : null; };
-/** Comments of a folder go to the chat on screen. */
-export const sayNotes = root => setShared(SAY, { root, at: Date.now() });
-export const toSay = () => shared(SAY) ?? null;
-
-/** A tab in the project's space; the first thread of a project makes the space. */
-export function start(project, argv, folder, projectOf, task) {
-  const ps = panes();
-  const space = spaces().find(s => !s.machine && projectOf(ps.find(p => p.cwd && s.tabs.some(tab => tab.id === p.tab))?.cwd ?? s.folder) === project);
-  const args = { folder: folder ?? project, ...(argv ? { argv } : {}), ...(task ? { task } : {}) };
-  if (space) run("tab.new", { space: space.id, ...args });
-  else run("space.new", { name: base(project), ...args });
-  choose(project);
-  showTerminals();
-}
+const box = (key, fresh) => mail(() => shared(key), v => setShared(key, v), fresh);
+/** Work the bar does: a menu closes, and its link with it, before anything is done. { what, row }, `what` is one of Bar's `acts`. */
+export const wishes = box("kit.do");
+export function please(what, row) { wishes.post({ what, row }); run("kit.do"); }
+/** A tab in the project's space. `argv`: null for a shell. */
+export const start = (project, argv, folder = project) => please("start", { project, argv, folder });
+/** Comments of a folder go to the chat on screen: { root }. */
+export const said = box("kit.say");
 
 export const NEW = { shell: null, claude: ["claude"], codex: ["codex", "--no-daemon"] };
 export const RESUME = { claude: id => ["claude", "--resume", id], codex: id => ["codex", "--no-daemon", "resume", id] };
@@ -154,7 +153,7 @@ export const openLook = () => open({ kind: "popup", width: 336, props: { view: "
 export const openMenu = (data, width = 230) => open({ kind: "popup", width, props: { view: "menu", ...data } });
 
 // The right panel. A list of names is narrow, code is wide; each keeps the width the person gave it.
-const WIDTHS = "kit.widths", FILE = "kit.file", TREES = "kit.trees", CHANGE = "kit.change", SCOPE = "kit.view", TREE = "kit.tree", ALL = "kit.all", SPLIT = "kit.split", ROOM = "kit.room", NOTES = "kit.notes", PASTE = "kit.paste", PREVIEW = "kit.preview", READING = "kit.reading";
+const WIDTHS = "kit.widths", TREES = "kit.trees", SCOPE = "kit.view", TREE = "kit.tree", ALL = "kit.all", SPLIT = "kit.split", ROOM = "kit.room", NOTES = "kit.notes", PREVIEW = "kit.preview", READING = "kit.reading";
 export function node(id, n = layout()) {
   if (n?.id === id) return n;
   for (const c of n?.children ?? []) { const f = node(id, c); if (f) return f; }
@@ -179,14 +178,14 @@ export function showPanel(id, wide) {
 }
 export const hidePanel = () => run("layout.hide", { id: "panel" });
 
-/** Asks the files view to show a file (`path`), its search (`find`) or the tree. The newest request wins. */
-export const request = () => shared(FILE) ?? null;
+/** Asks the files view to show a file, { root, path, a?, b?, from? }, or its search, { find }. The newest request wins. */
+export const files = box("kit.file");
 export function openFile(root, path, more = {}) {
-  setShared(FILE, { root, path, ...more, at: Date.now() });
+  files.post({ root, path, ...more });
   showPanel("files", true);
 }
 export function findFile() {
-  setShared(FILE, { find: true, at: Date.now() });
+  files.post({ find: true });
   showPanel("files", false);
 }
 
@@ -203,10 +202,10 @@ export const all = () => shared(ALL) === true;
 export const setAll = on => setShared(ALL, on);
 export const split = () => shared(SPLIT) ?? null;
 export const setSplit = h => setShared(SPLIT, Math.round(h));
-/** Asks the changes view to show one file's diff. */
-export const changeRequest = () => shared(CHANGE) ?? null;
+/** Asks the changes view to show one file's diff: { root, path }. */
+export const diffs = box("kit.change");
 export function openChange(root, path) {
-  setShared(CHANGE, { root, path, at: Date.now() });
+  diffs.post({ root, path });
   showPanel("changes", true);
 }
 export const preview = () => shared(PREVIEW) !== false;
@@ -220,21 +219,14 @@ export const waiting = root => notes().filter(n => n.root === root && !n.sent);
 export const addNote = n => setNotes([...notes(), { ...n, id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}` }]);
 export const editNote = (id, text) => setNotes(notes().map(n => n.id === id ? { ...n, text, sent: undefined } : n));
 export const removeNote = id => setNotes(notes().filter(n => n.id !== id));
-const sent = list => { const ids = new Set(list.map(n => n.id)); setNotes(notes().map(n => ids.has(n.id) ? { ...n, sent: Date.now() } : n)); };
+export const markSent = list => { const ids = new Set(list.map(n => n.id)); setNotes(notes().map(n => ids.has(n.id) ? { ...n, sent: Date.now() } : n)); };
 
-/** Comments go into the open thread's message field, not sent: the person may want to add a word. */
+/** Comments go into the open thread's message field, not sent: the person may want to add a word. The bar pastes them: { pane }. */
+export const pastes = box("kit.paste", 3000);
 export function sendHere(cx, list, home, pane) {
   cx.write_to_clipboard(format(list, home));
-  setShared(PASTE, { pane, at: Date.now() });
+  pastes.post({ pane });
   run("kit.paste");
-  sent(list);
+  markSent(list);
 }
-export const pasteTo = () => shared(PASTE);
-/** A new chat with the comments waiting in it. */
-export function sendNew(home, agent, projects) {
-  const project = projects.of(home);
-  setAgent(agent);
-  openNew({ project, tree: home === project ? null : home });
-}
-export const markSent = list => sent(list);
 export const copyNotes = (cx, list, home) => cx.write_to_clipboard(format(list, home));

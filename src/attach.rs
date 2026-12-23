@@ -1,13 +1,15 @@
 //! Files that go with a message. The agent gets their paths as lines after the text, and pictures
 //! as pictures too; a view gets them back as a list, live and from the history alike.
-use crate::state_dir;
+use crate::{cache, state_dir};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tokio::process::Command;
 
 const IMAGE: &str = "[Изображение: ";
 const FILE: &str = "[Файл: ";
+/// Stands for a picture that can't be shown.
+pub const PICTURE: &str = "[изображение]";
 
 fn media(p: &str) -> Option<&'static str> {
     match Path::new(p).extension()?.to_str()?.to_lowercase().as_str() {
@@ -41,6 +43,66 @@ pub fn split(text: &str) -> Value {
     json!({"text": own.join("\n").trim(), "files": files})
 }
 
+/// The person's words in a message as an agent keeps it: a string or blocks. None: neither words nor pictures. Cheap: no picture is touched.
+pub fn words(content: &Value) -> Option<String> {
+    if let Value::String(s) = content { return Some(s.clone()).filter(|s| !s.trim().is_empty()) }
+    let mut any = false;
+    let words: Vec<String> = content.as_array()?.iter().filter_map(|b| {
+        any |= is_picture(b);
+        match b["type"].as_str()? {
+            "skill" | "mention" => Some(format!("${}", b["name"].as_str()?)),
+            // Claude Code adds its own words in blocks like the person's.
+            _ => b["text"].as_str().filter(|s| !s.trim_start().starts_with("<system-reminder>")).map(str::to_owned),
+        }
+    }).collect();
+    (any || words.iter().any(|w| !w.trim().is_empty())).then(|| words.join("\n"))
+}
+fn is_picture(b: &Value) -> bool {
+    matches!(b["type"].as_str(), Some("image" | "localImage" | "input_image"))
+}
+
+/// `{text, files}` of a message as an agent keeps it, sent from this app or another. Pictures another app kept inside the session become files.
+pub fn received(content: &Value) -> Value {
+    let mut m = split(&words(content).unwrap_or_default());
+    let blocks: Vec<&Value> = content.as_array().into_iter().flatten().filter(|b| is_picture(b)).collect();
+    // A picture of ours has its path in the text.
+    if blocks.is_empty() || m["files"].as_array().is_some_and(|f| f.iter().any(|f| f["image"] == true)) { return m }
+    let mut found: Vec<String> = blocks.iter().filter_map(|b| b["path"].as_str()).filter(|p| is_image(p)).map(str::to_owned).collect();
+    let inline: Vec<Value> = blocks.iter().filter_map(|b| {
+        let (head, data) = b["url"].as_str().or(b["image_url"].as_str())?.strip_prefix("data:")?.split_once(";base64,")?;
+        Some(json!({"type": "image", "data": data, "mimeType": head}))
+    }).collect();
+    found.extend(pictures(content));
+    found.extend(pictures(&inline.into()));
+    let mut t = m["text"].as_str().unwrap_or("").to_owned();
+    if found.is_empty() {
+        m["text"] = format!("{PICTURE}\n{t}").trim().into();
+        return m;
+    }
+    // Marks another app left in the words for them.
+    for n in 1..=found.len().max(20) { t = t.replace(&format!("[Image #{n}] "), "").replace(&format!("[Image #{n}]"), ""); }
+    m["text"] = t.trim().into();
+    if let Some(f) = m["files"].as_array_mut() { f.splice(0..0, found.iter().map(|p| json!({"path": p, "name": "Картинка", "image": true}))); }
+    m
+}
+
+fn shown() -> PathBuf { state_dir().join("shown") }
+/// Pictures inside a message or a tool's result, as files: a view draws only those.
+pub fn pictures(c: &Value) -> Vec<String> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    c.as_array().into_iter().flatten().filter(|b| b["type"] == "image").take(8).filter_map(|b| {
+        let (data, kind) = (b["source"]["data"].as_str().or(b["data"].as_str())?, b["source"]["media_type"].as_str().or(b["mimeType"].as_str()).unwrap_or("image/png"));
+        let mut h = DefaultHasher::new();
+        data.hash(&mut h);
+        let name = format!("{:016x}.{}", h.finish(), match kind { "image/jpeg" => "jpg", "image/gif" => "gif", "image/webp" => "webp", _ => "png" });
+        cache::made(&shown(), &name, || Ok(data_encoding::BASE64.decode(data.as_bytes())?)).ok().map(|p| p.to_string_lossy().into_owned())
+    }).collect()
+}
+/// They come back out of the sessions when they're needed: old ones needn't stay. What was pasted here has no other copy and is kept.
+pub fn tidy() {
+    cache::expire(&shown(), 14);
+}
+
 /// A picture for Claude's API, made smaller when it's over what the API takes.
 pub async fn block(path: &str) -> Option<Value> {
     const MAX: u64 = 3_500_000;
@@ -59,7 +121,7 @@ pub async fn block(path: &str) -> Option<Value> {
 /// A long paste goes as a file: the message stays readable and the agent reads what it needs.
 pub fn text(s: &str) -> Result<Value> {
     let p = state_dir().join("pasted").join(format!("text-{}.txt", &uuid::Uuid::new_v4().simple().to_string()[..8]));
-    crate::write_private(&p, s)?;
+    cache::write(&p, s)?;
     Ok(json!([p]))
 }
 
@@ -88,7 +150,7 @@ pub async fn clipboard(board: &str) -> Result<Value> {
     }
     let o = Command::new("xclip").args(["-selection", "clipboard", "-t", "image/png", "-o"]).output().await?;
     if !o.status.success() || o.stdout.is_empty() { return Ok(json!([])) }
-    std::fs::write(&to, o.stdout)?;
+    cache::write(&to, o.stdout)?;
     Ok(json!([to]))
 }
 
@@ -102,5 +164,22 @@ mod tests {
         assert_eq!(split(&sent), json!({"text": "Смотри\nсюда", "files": [{"path": "/a/b c.png", "name": "b c.png", "image": true}, {"path": "/a/x.rs", "name": "x.rs", "image": false}]}));
         assert_eq!(split("a [Файл: x] b")["files"], json!([]));
         assert_eq!(join("", &["/x.rs".into()]), "[Файл: /x.rs]");
+    }
+    #[test]
+    fn a_message_from_any_app_and_agent_gives_its_words_and_pictures() {
+        let of = |c: Value| { let m = received(&c); (m["text"].as_str().unwrap().to_owned(), m["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap().to_owned()).collect::<Vec<_>>()) };
+        // Ours: the path is in the words, and the picture beside them is the same one.
+        let ours = join("вот", &["/a/b.png".into()]);
+        assert_eq!(of(json!([{"type": "text", "text": ours}, {"type": "image", "source": {"data": "iVBORw=="}}])), ("вот".into(), vec!["/a/b.png".into()]));
+        assert_eq!(of(json!([{"type": "localImage", "path": "/a/b.png"}, {"type": "text", "text": "вот"}])), ("вот".into(), vec!["/a/b.png".into()]));
+        assert_eq!(of(json!([{"type": "skill", "name": "review"}, {"type": "text", "text": "код"}])), ("$review\nкод".into(), vec![]));
+        assert_eq!(of(json!([{"type": "text", "text": "<system-reminder>x</system-reminder>"}, {"type": "text", "text": "привет"}])).0, "привет");
+        // Kept inside the session, two ways.
+        for b in [json!({"type": "image", "source": {"media_type": "image/png", "data": "iVBORw=="}}), json!({"type": "image", "url": "data:image/png;base64,iVBORw=="})] {
+            let (t, f) = of(json!([b, {"type": "text", "text": "[Image #1] смотри"}]));
+            assert_eq!((t.as_str(), std::fs::read(&f[0]).unwrap()), ("смотри", vec![0x89, b'P', b'N', b'G']));
+        }
+        assert_eq!(of(json!([{"type": "image", "source": {"data": "?"}}])), (PICTURE.into(), vec![]));
+        assert_eq!((words(&json!([{"type": "image"}])), words(&json!([{"type": "tool"}]))), (Some(String::new()), None));
     }
 }

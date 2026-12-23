@@ -1,5 +1,5 @@
 //! The WebSocket door: a token first, then `{id, op, …}` requests and topic events.
-use crate::{attach, chat::Chats, files, git, history, hub::{Client, Hub}, sessions::Sessions, usage::Usage, watch::Watches};
+use crate::{agent::Agent, attach, catalog::Catalog, chat::Chats, claude::{self, Claude}, codex::{self, Codex}, files, git, history, hub::{Client, Hub}, sessions::Sessions, state_dir, usage::Usage, watch::Watches};
 use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -11,6 +11,7 @@ pub struct App {
     token: String,
     hub: Arc<Hub>,
     pub chats: Arc<Chats>,
+    codex: Arc<Codex>,
     watches: Watches,
     usage: Usage,
     sessions: Arc<Sessions>,
@@ -20,18 +21,21 @@ pub struct App {
 impl App {
     pub fn new(token: String) -> Arc<Self> {
         let hub = Arc::new(Hub::default());
-        Arc::new(Self { token, chats: Chats::new(hub.clone()), watches: Watches::new(hub.clone()), usage: Usage::new(), sessions: Arc::new(Sessions::new(hub.clone())), hub, ids: AtomicU64::new(1) })
+        let catalog = Catalog::new(hub.clone(), state_dir().join("catalog.json"), vec![("claude", claude::settings), ("codex", codex::settings)]);
+        let codex = Codex::new(catalog.clone());
+        let agents: Vec<(&str, Arc<dyn Agent>)> = vec![("claude", Arc::new(Claude::new(catalog.clone()))), ("codex", codex.clone())];
+        Arc::new(Self { token, chats: Chats::new(hub.clone(), state_dir(), catalog, agents), codex, watches: Watches::new(hub.clone()), usage: Usage::new(), sessions: Arc::new(Sessions::new(hub.clone())), hub, ids: AtomicU64::new(1) })
     }
 }
 
 pub async fn run(app: Arc<App>, l: TcpListener) -> Result<()> {
-    tokio::spawn(app.sessions.clone().run(app.chats.clone()));
+    tokio::spawn(app.sessions.clone().run(app.chats.clone(), app.codex.clone()));
     let a = app.clone();
     tokio::spawn(async move {
         loop {
             // Only while a window shows the limits.
             if a.hub.watched("usage") {
-                a.usage.read(&a.chats, 4 * 60_000).await;
+                a.usage.read(&a.codex, &a.hub, 4 * 60_000).await;
             }
             tokio::time::sleep(Duration::from_secs(30)).await;
         }
@@ -75,7 +79,8 @@ async fn client(app: Arc<App>, s: TcpStream) -> Result<()> {
     let id = app.ids.fetch_add(1, Ordering::Relaxed);
     let c = app.hub.add(id);
     let out = c.clone();
-    let writer = tokio::spawn(async move {
+    // Ends by itself once the hub forgets the client, with a proper goodbye.
+    tokio::spawn(async move {
         while let Some(m) = out.next().await {
             if tx.send(Message::text(m)).await.is_err() { break }
         }
@@ -99,7 +104,6 @@ async fn client(app: Arc<App>, s: TcpStream) -> Result<()> {
         });
     }
     app.hub.remove(id);
-    writer.abort();
     Ok(())
 }
 
@@ -130,14 +134,14 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
                 "catalog" => chats.catalog(),
                 "usage" => {
                     let a = app.clone();
-                    tokio::spawn(async move { a.usage.read(&a.chats, 4 * 60_000).await });
+                    tokio::spawn(async move { a.usage.read(&a.codex, &a.hub, 4 * 60_000).await });
                     app.usage.last()
                 }
                 _ => Value::Null,
             })
         }
         "unsub" => { client.subscribe(s("topic"), false); Ok(Value::Null) }
-        "usage" => Ok(app.usage.read(chats, 15_000).await),
+        "usage" => Ok(app.usage.read(&app.codex, &app.hub, 15_000).await),
         "root" => { let d = s("dir").to_owned(); Ok(json!({"top": git::top(Path::new(&d)).await, "project": history::project_of(&d)})) }
         "tree" => { let d = list("dirs"); off(move || files::tree(&root, &d)).await }
         "find" => { let q = s("q").to_owned(); off(move || Ok(json!(files::find(&root, &q)))).await }
@@ -174,7 +178,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
             if v["session"].is_null() && v["fork"].is_null() {
                 let (chats, c) = (chats.clone(), c.clone());
                 tokio::spawn(async move {
-                    if let Err(e) = chats.warm(&c).await { c.note("error", &format!("{e:#}")); }
+                    if let Err(e) = chats.warm(&c).await { c.with(|t| t.note("error", &format!("{e:#}"))); }
                 });
             }
             let m = c.lock().meta.clone();
@@ -184,8 +188,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
             let c = chats.get(s("chat"))?;
             client.subscribe(&format!("chat:{}", c.id), true);
             let loaded = chats.load(&c).await;
-            chats.snapshot(&c, client, v["limit"].as_u64().unwrap_or(120) as usize);
-            chats.publish_list();
+            c.show(client, v["limit"].as_u64().unwrap_or(120) as usize);
             loaded.map(|_| Value::Null)
         }
         "chat.send" => {
@@ -202,7 +205,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
         "chat.stop" => chats.stop(&chats.get(s("chat"))?).await.map(|_| Value::Null),
         "chat.answer" => chats.answer(&chats.get(s("chat"))?, &v).await.map(|_| Value::Null),
         "chat.set" => chats.set(&chats.get(s("chat"))?, &v).map(|_| Value::Null),
-        "sessions.find" => app.sessions.find(chats, s("q")).await,
+        "sessions.find" => app.sessions.find(chats, &app.codex, s("q")).await,
         "chat.release" => chats.release(&chats.get(s("chat"))?).await,
         "chat.prepare" => chats.prepare(&v).await.map(|_| Value::Null),
         op => bail!("unknown op {op}"),

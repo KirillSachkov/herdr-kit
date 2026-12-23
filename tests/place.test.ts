@@ -1,0 +1,151 @@
+import { expect, test } from "bun:test";
+import { build, keyOf, names, noteHeight } from "../herdr/mods/kit/diff.js";
+import { Folders } from "../herdr/mods/kit/folders.js";
+import { mail } from "../herdr/mods/kit/mail.js";
+import { target } from "../herdr/mods/kit/markdown.js";
+import { folderOf, startOf, where } from "../herdr/mods/kit/where.js";
+
+// Folders
+
+const engine = (known: any) => { const asked: string[] = []; return { ws: {} as any, asked, call: async (_op: string, { dir }: any) => { asked.push(dir); if (!known[dir]) throw new Error("Движок перезапускается"); return known[dir]; } }; };
+const REPO = { "/r": { top: "/r", project: "/r" }, "/r/web": { top: "/r", project: "/r" }, "/trees/x": { top: "/trees/x", project: "/r" }, "/notes": { top: null, project: "/notes" } };
+test("a folder is asked about once, by whoever comes first", async () => {
+  const e = engine(REPO), f = new Folders(e);
+  expect(f.at("/r/web")).toBeNull();
+  const [a, b] = await Promise.all([f.find("/r/web"), f.find("/r/web")]);
+  expect([a.top, b.project, f.at("/r/web")!.top, e.asked]).toEqual(["/r", "/r", "/r", ["/r/web"]]);
+});
+test("a list draws a folder nobody knows yet as itself, an act waits for the answer", async () => {
+  const f = new Folders(engine(REPO));
+  expect(f.project("/trees/x")).toBe("/trees/x");
+  expect((await f.find("/trees/x")).project).toBe("/r");
+  expect(f.project("/trees/x")).toBe("/r");
+  expect(f.project(null)).toBeNull();
+});
+test("sessions tell the projects, not the checkouts", async () => {
+  const e = engine(REPO), f = new Folders(e);
+  f.learn([{ cwd: "/trees/x", project: "/r" }]);
+  expect([f.project("/trees/x"), f.project("/r"), e.asked.length, f.at("/trees/x")]).toEqual(["/r", "/r", 0, null]);
+  expect((await f.find("/trees/x")).top).toBe("/trees/x");
+});
+test("a folder outside git is its own project, and a failed question is asked again", async () => {
+  const e = engine(REPO), f = new Folders(e);
+  expect(await f.find("/notes")).toEqual({ top: null, project: "/notes" });
+  await expect(f.find("/gone")).rejects.toThrow("Движок");
+  await expect(f.find("/gone")).rejects.toThrow("Движок");
+  expect(e.asked).toEqual(["/notes", "/gone", "/gone"]);
+  // Drawn without a link nothing is asked.
+  e.ws = null; f.at("/other"); expect(e.asked.length).toBe(3);
+});
+
+// Requests between copies of the mod
+
+const box = (fresh?: number) => { let v: any = null, now = 1000; const m = mail(() => v, x => { v = x; }, fresh, () => now); return { ...m, pass: (ms: number) => { now += ms; } }; };
+test("a request is taken once by each reader, while it's fresh", () => {
+  const b = box(), one = b.reader(), two = b.reader();
+  b.post({ path: "a" });
+  expect([one()?.path, one(), two()?.path]).toEqual(["a", null, "a"]);
+  b.post({ path: "b" }); b.post({ path: "c" });
+  expect([one()?.path, one()]).toEqual(["c", null]);
+  b.post({ path: "d" }); b.pass(6000);
+  expect(one()).toBeNull();
+});
+test("a request for another folder waits until that one is on screen", () => {
+  const b = box(), take = b.reader();
+  b.post({ root: "/a" });
+  expect(take(r => r.root === "/b")).toBeNull();
+  expect(take(r => r.root === "/a")?.root).toBe("/a");
+});
+test("who comes later may ignore what was said before", () => {
+  const b = box(3000);
+  b.post({ x: 1 });
+  expect([b.reader(false)(), b.reader()()?.x]).toEqual([null, 1]);
+});
+
+// The list of a diff
+
+const row = (k: string, o: number, n: number, s: string) => ({ k, o, n, s }), file = (path: string, more = {}) => ({ path, m: "M", add: 1, del: 1, v: "1", ...more });
+const DIFF = () => ({ rows: [{ k: "h", o: 1, n: 1, s: "" }, row(" ", 1, 1, "a"), { k: "-", o: 2, s: "old" }, { k: "+", n: 2, s: "new" }, row(" ", 3, 3, "c")] });
+const say = (id: string, a: number, quote: string, more = {}) => ({ id, root: "/r", path: "x.js", a, b: a, quote, text: id, ...more });
+const show = (o: any) => build({ sections: [{ id: "work", files: [file("x.js")] }], diffs: new Map([["work:x.js", DIFF()]]), notes: [], folds: new Map(), all: false, active: null, draft: null, cols: 80, line: 20, room: 600, ...o });
+const kinds = (l: any[]) => l.map(x => x.k === "row" ? x.r.k + x.r.s : x.k === "note" ? `note:${x.n.id}${x.label ? "?" : ""}` : x.k);
+test("a comment stands under its line, on a removed one too, and one outside the diff at its end", () => {
+  const notes = [say("now", 2, "new"), say("was", 2, "old", { old: true }), say("far", 90, "far away")];
+  expect(kinds(show({ notes }))).toEqual(["pad", " a", "-old", "note:was", "+new", "note:now", " c", "note:far?"]);
+  // Comments of other files stay with them.
+  expect(kinds(show({ notes: [say("x", 2, "new", { path: "y.js" })] }))).not.toContain("note:x");
+});
+test("a file in both parts shows its comment once", () => {
+  const sections = [{ id: "work", files: [file("x.js")] }, { id: "branch", files: [file("x.js")] }], diffs = new Map([["work:x.js", DIFF()], ["branch:x.js", DIFF()]]), folds = new Map([["work:x.js", false], ["branch:x.js", false]]);
+  const at = (notes: any[]) => kinds(show({ sections, diffs, folds, all: true, notes })).filter(k => k.startsWith("note") || k === "sect");
+  expect(at([say("n", 2, "new")])).toEqual(["sect", "note:n", "sect"]);
+  expect(at([say("far", 90, "far")])).toEqual(["sect", "sect", "note:far?"]);
+});
+test("a comment being changed is a field in place of its card, a new one stands under its line", () => {
+  const n = say("n", 2, "new"), draft = (target: any) => ({ at: "work:x.js", target, height: 38 });
+  expect(kinds(show({ notes: [n], draft: draft(n) }))).toEqual(["pad", " a", "-old", "+new", "draft", " c"]);
+  expect(kinds(show({ draft: draft({ a: 1, b: 1 }) }))).toEqual(["pad", " a", "draft", "-old", "+new", " c"]);
+  expect(kinds(show({ draft: draft({ a: 2, b: 2, old: true }) }))).toEqual(["pad", " a", "-old", "draft", "+new", " c"]);
+  expect(kinds(show({ draft: { ...draft({ a: 1, b: 1 }), at: "branch:x.js" } }))).not.toContain("draft");
+});
+test("a diff that isn't there says why, a folded file is only its name", () => {
+  expect(show({ diffs: new Map() })[1]).toMatchObject({ k: "say", text: "Загружаю…" });
+  expect(show({ diffs: new Map(), error: "нет связи" })[1].text).toBe("нет связи");
+  expect(show({ diffs: new Map([["work:x.js", { rows: [], binary: true }]]) })[1].text).toBe("Это не текст");
+  expect(kinds(show({ all: true, folds: new Map([["work:x.js", true]]) }))).toEqual(["file"]);
+  // Long lines are taller, and a card has room for its words.
+  expect(show({ cols: 2, diffs: new Map([["work:x.js", { rows: [row(" ", 1, 1, "abcdef")] }]]) })[1].h).toBeGreaterThan(20);
+  expect(noteHeight(say("n", 1, "x", { text: "а\nб" }), {}, 500)).toBe(noteHeight(say("n", 1, "x"), {}, 500) + 20);
+});
+test("the names go by parts, or as a tree", () => {
+  const s = [{ id: "work", title: "Не в коммите", files: [file("src/a.js"), file("b.js")] }, { id: "branch", title: "В коммитах", files: [file("src/a.js")] }];
+  expect(names(s, false).map((x: any) => x.name ?? x.title)).toEqual(["Не в коммите", "a.js", "b.js", "В коммитах", "a.js"]);
+  expect(names(s, true, new Set(["work:src"])).map((x: any) => x.name ?? x.title)).toEqual(["Не в коммите", "src", "b.js", "В коммитах", "src", "a.js"]);
+  expect(keyOf("work", { path: "a" })).toBe("work:a");
+});
+
+// Where a new chat works
+
+const CO = { branch: "main", branches: ["main", "old"], trees: [{ path: "/r", branch: "main" }, { path: "/trees/x", branch: "x" }] };
+test("a new chat works in the project, in a worktree, or in a new one", () => {
+  expect(folderOf({ project: "/r", tree: null })).toBe("/r");
+  expect(folderOf({ project: "/r", tree: "/trees/x" })).toBe("/trees/x");
+  // A new one isn't there yet: until then it's the project.
+  expect(folderOf({ project: "/r", tree: "new" })).toBe("/r");
+  expect(startOf({ project: "/r", tree: "new", from: "old" })).toEqual({ cwd: "/r", tree: "new", from: "old" });
+  expect(startOf({ project: "/r", tree: "/trees/x" })).toEqual({ cwd: "/trees/x" });
+});
+test("a branch with a folder of its own is worked on there, one without in a new worktree", () => {
+  const at = where({ project: "/r", tree: null }, CO);
+  expect([at.fresh, at.linked, at.branch, at.names]).toEqual([false, false, "main", ["main", "x", "old"]]);
+  expect(at.pick("x")).toEqual({ tree: "/trees/x", from: null });
+  expect(at.pick("main")).toEqual({ tree: null, from: null });
+  expect(at.pick("old")).toEqual({ tree: "new", from: "old" });
+  expect(at.anew()).toEqual({ tree: "new", from: "main" });
+  const x = where({ project: "/r", tree: "/trees/x" }, CO);
+  expect([x.linked, x.branch, x.here.path, x.stay()]).toEqual([true, "x", "/trees/x", { tree: "/trees/x", from: null }]);
+});
+test("a new worktree keeps the branch it goes from", () => {
+  const at = where({ project: "/r", tree: "new", from: "x" }, CO);
+  expect([at.fresh, at.branch, at.pick("main")]).toEqual([true, "x", { tree: "new", from: "main" }]);
+  expect(at.stay()).toEqual({ tree: "/trees/x", from: null });
+  // A checkout that is gone, and a repository nobody has told of yet.
+  expect(where({ project: "/r", tree: "/gone" }, CO).here.path).toBe("/r");
+  expect(where({ project: "/r", tree: null }, {}).names).toEqual([]);
+});
+
+// Links of a page
+
+test("a link on a page leads to a file, a program or nowhere", () => {
+  const go = (url: string) => target("/r", "docs", url);
+  expect(go("a.md")).toEqual({ path: "docs/a.md" });
+  expect(go("../src/x.js#L12")).toEqual({ path: "src/x.js", line: 12 });
+  expect(go("/README.md#part")).toEqual({ path: "README.md" });
+  expect(go("file:///r/src/x%20y.js:3")).toEqual({ path: "src/x y.js", line: 3 });
+  expect(go("file:///etc/hosts")).toEqual({ open: "/etc/hosts" });
+  expect(go("https://x.y/z")).toEqual({ open: "https://x.y/z" });
+  expect(go("mailto:a@b.c")).toEqual({ open: "mailto:a@b.c" });
+  // A sign that isn't one, and a place on the same page.
+  expect(go("100%.md")).toEqual({ path: "docs/100%.md" });
+  expect(go("#part")).toBeNull();
+});

@@ -1,13 +1,13 @@
 // The message field: text, attached files, and the lists that open on "/" and "@".
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Textarea, TextareaState, Popup, ScrollHandle } from "gpui-base";
+import { unbroken } from "./code.js";
 import { base } from "./model.js";
 import { pasted, pick, wanted } from "./talk.js";
 import { FADE } from "./motion.js";
 import { icon, picture } from "./ui.js";
 
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
-export const isImage = path => IMAGE.test(path);
 
 /** The field takes arrows and Enter before anyone; a binding around it comes first. Once per window. */
 export function bindKeys(cx) {
@@ -50,13 +50,14 @@ export class Composer {
     this.ta.on("blur", (_e, cx) => { host.focused(false); cx.notify(); });
     this.ta.on("submit", (e, cx) => {
       if (e.shift) return;
-      // The field has already put the new line in.
-      const v = this.ta.value(), at = this.ta.selected_range().start;
-      if (v[at - 1] === "\n") { this.ta.set_value(v.slice(0, at - 1) + v.slice(at)); this.ta.set_selected_range({ start: at - 1, end: at - 1 }); }
+      const v = this.ta.value(), at = this.ta.selected_range().start, said = unbroken(v, at);
+      if (said !== v) { this.ta.set_value(said); this.ta.set_selected_range({ start: at - 1, end: at - 1 }); }
       host.send(cx, e.secondary);
       cx.notify();
     });
   }
+  /** Everything in it, as `set` and `put` take it. */
+  get held() { return { text: this.ta.value(), files: this.files }; }
   get text() { return this.ta.value().trim(); }
   get full() { return Boolean(this.text || this.files.length); }
   focus() { this.ta.focus(); }
@@ -68,10 +69,12 @@ export class Composer {
     this.set(this.recalled ?? "");
   }
   set(text) { this.was = text; this.ta.set_value(text); this.ta.set_selected_range({ start: text.length, end: text.length }); }
+  /** Comes into the field before what is there already. */
+  put({ text = "", files = [] }) { this.set([text, this.text].filter(Boolean).join("\n\n")); this.files = [...files, ...this.files.filter(f => !files.some(x => x.path === f.path))]; }
   clear() { this.was = ""; this.recalled = null; this.ta.set_value(""); this.files = []; this.list = null; }
   release() { this.ta.release(); this.scroll.release(); }
   attach(paths) {
-    for (const path of paths ?? []) if (!this.files.some(f => f.path === path)) this.files.push({ path, name: base(path), image: isImage(path) });
+    for (const path of paths ?? []) if (!this.files.some(f => f.path === path)) this.files.push({ path, name: base(path), image: IMAGE.test(path) });
     this.host.changed();
   }
 

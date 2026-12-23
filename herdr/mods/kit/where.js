@@ -1,0 +1,23 @@
+// Where a new chat will work. A draft says { project, tree, from }: `tree` is a checkout's path, "new" (from the branch `from`), or null for the project's own. No drawing here, tests/place.test.ts runs it.
+
+/** The folder of a draft; a new worktree isn't there yet, so it's the project. */
+export const folderOf = d => d.tree && d.tree !== "new" ? d.tree : d.project;
+/** The same for the engine. */
+export const startOf = d => ({ cwd: folderOf(d), ...(d.tree === "new" ? { tree: "new", from: d.from ?? undefined } : {}) });
+
+/** `git`: { trees, branches } of the project, the main checkout first.
+ *  `fresh`: in a new worktree; `here`: the checkout it's in or goes from; `linked`: that isn't the main one; `branch`, and `names` of all there are, that one first.
+ *  `tree(name)`: the checkout of a branch, if it has one of its own beside the main. `pick`, `stay` and `anew` tell what changes in the draft. */
+export function where(d, { trees = [], branches = [] }) {
+  const fresh = d.tree === "new", home = trees[0], at = name => trees.find(x => x.branch === name);
+  const here = fresh ? at(d.from) ?? home : trees.find(x => x.path === d.tree) ?? home, branch = fresh ? d.from ?? home?.branch : here?.branch;
+  const go = x => ({ tree: x && x !== home ? x.path : null, from: null });
+  return {
+    fresh, here, branch, linked: Boolean(here && here !== home), names: [...new Set([branch, ...trees.map(x => x.branch), ...branches].filter(Boolean))],
+    tree: name => { const x = at(name); return x && x !== home ? x : null; },
+    // A branch without a folder of its own can only be worked on in a new one: switching this folder would pull it from under others.
+    pick: name => fresh || !at(name) ? { tree: "new", from: name } : go(at(name)),
+    stay: () => go(here),
+    anew: () => ({ tree: "new", from: branch ?? null }),
+  };
+}

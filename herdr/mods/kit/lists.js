@@ -1,8 +1,11 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { checking, pickFolder, run, setAgentOrder, settings, window } from "herdr";
+import { checking, run, setAgentOrder, window } from "herdr";
+import { Chats } from "./chats.js";
 import { Engine } from "./engine.js";
-import { ago, appName, base, buildProjects, kept, lively, sections, statusText, unfolded } from "./model.js";
+import { Folders } from "./folders.js";
+import { ago, appName, base, buildProjects, kept, lively, ownOnly, saying, sections, statusText, tally, unfolded } from "./model.js";
+import { measured, pointer, zoom } from "./size.js";
 import * as store from "./store.js";
 import { Motion } from "./motion.js";
 import { folder, icon, iconButton, mark, programIcon } from "./ui.js";
@@ -10,6 +13,8 @@ import { folder, icon, iconButton, mark, programIcon } from "./ui.js";
 const PAGE = 40;
 // Beside the threads: the projects in use, the rest by a press.
 const SOME = 6;
+// However many wait for a check, those at work stay in sight.
+const READY = 8;
 const { openMenu: menu, openSearch } = store;
 // `herdr-app check` has no engine: draw one of each row so it tests the drawing too.
 const SAMPLE = [{ agent: "claude", session: "a", title: "Пример", project: "/a", cwd: "/a", updated: Date.now() },
@@ -18,7 +23,7 @@ const SAMPLE = [{ agent: "claude", session: "a", title: "Пример", project:
 /** The row the window buttons stand in: the sidebar's own button, and a new thread. */
 export class Top {
   render(t) {
-    const w = window(), lights = w?.platform === "macos" && !w.fullscreen ? 76 / (settings().zoom || 1) : 0;
+    const w = window(), lights = w?.platform === "macos" && !w.fullscreen ? 76 / zoom() : 0;
     return h_flex().size_full().pt(8).pl(8 + lights).pr(8).items_center()
       .child(iconButton(t, "kit-sidebar-hide", "sidebar", "Скрыть боковую панель", () => { run("layout.hide", { id: "sidebar" }); run("layout.show", { id: "sheet-left-margin" }); }, 15).size(28).rounded(8))
       .child(div().flex_1())
@@ -31,9 +36,10 @@ export class Sidebar {
   constructor(cx) {
     this.sessions = checking() ? SAMPLE : [];
     this.ready = checking();
-    this.chats = [];
-    this.engine = new Engine(cx, ["sessions", "chats"], (topic, d) => { if (topic === "chats") this.chats = d; else { this.sessions = d; this.projects.learn(d); this.ready = true; } });
-    this.projects = new store.Projects(this.engine);
+    if (!checking()) store.startChecks();
+    this.chats = new Chats(["line"]);
+    this.engine = new Engine(cx, ["sessions", "chats"], (topic, d) => { if (topic === "chats") return this.chats.hear(d).shown; this.sessions = d; this.folders.learn(d); this.ready = true; });
+    this.folders = new Folders(this.engine);
     this.hovered = null;
     this.motion = new Motion();
     /** Rows on their way out. */
@@ -70,10 +76,7 @@ export class Sidebar {
 
   add(cx) {
     cx.spawn(async cx => {
-      const dir = await pickFolder({ prompt: "Добавить" });
-      if (!dir) return;
-      const r = await this.engine.call("root", { dir });
-      store.addProject(r.project ?? dir);
+      try { await store.askProject(this.folders); } catch (e) { store.say("Проект не добавлен", String(e?.message ?? e)); }
       cx.notify();
     });
   }
@@ -85,6 +88,12 @@ export class Sidebar {
       .child(iconButton(t, "kit-look", "sliders", "Вид списка", () => store.openLook(), 14).size(28).rounded(8));
   }
 
+  /** Working spins, the rest are dots; a ring is for a finished thread that was opened and not checked yet. */
+  sign(t, status, fresh = true) {
+    if (status === "failed") return h_flex().size(12).flex_none().items_center().justify_center().child(div().size(7).rounded(4).bg(t.ansi1));
+    if (status === "done" && !fresh) return h_flex().size(12).flex_none().items_center().justify_center().child(div().size(8).rounded(4).border_1().border_color(t.done));
+    return mark(t, status);
+  }
   /** The row shrinks away, then the thread is put away for good. */
   close(cx, r) {
     if (this.going.has(r.id)) return;
@@ -110,7 +119,7 @@ export class Sidebar {
         hot && this.small(t, `new-in-${p.path}`, "plus", `Новый тред в ${p.name}`, () => store.openNew({ project: p.path, tree: null }))].filter(Boolean))
       .children(L.count && !hot && p.count ? [div().flex_none().text_size(z(12)).text_color(t.dim).child(String(p.count))] : [])
       // Unfolded, the threads say it themselves.
-      .children(open ? [] : p.marks.slice(0, 3).map(s => mark(t, s)));
+      .children(open ? [] : tally(p.marks).map(([s, n]) => h_flex().flex_none().gap(2).items_center().text_size(z(12)).text_color(t.muted).child(this.sign(t, s, s !== "done" || p.fresh)).children(n > 1 ? [String(n)] : [])));
   }
 
   unfold(path, open) {
@@ -123,18 +132,22 @@ export class Sidebar {
 
   /** `nested`: under its project, in one line or two. `filed`: in the archive. */
   thread(t, r, now, nested, filed) {
-    const { z, y, look: L } = this, quiet = r.status === "idle", hot = this.hovered === r.id, row = nested ? L.nest : filed ? "line" : L.row, dent = nested && L.mark !== "none" ? z(23) : 0, urgent = r.status === "blocked" || r.status === "done";
+    const { z, y, look: L } = this, quiet = r.status === "idle", hot = this.hovered === r.id, row = filed || quiet && L.calm === "line" ? "line" : nested ? L.nest : L.row, dent = nested && L.mark !== "none" ? z(23) : 0, urgent = ["blocked", "failed"].includes(r.status) || r.status === "done" && r.fresh;
     const where = r.elsewhere ? appName(r.elsewhere) : null, small = z(12), dim = s => div().flex_none().text_size(small).text_color(t.dim).child(s);
     const lead = L.icon === "none" ? null : L.icon === "project" && !nested ? folder(t, r.project, z(14)) : programIcon(t, r, z(14));
-    const title = div().min_w(0).truncate().text_color(filed || quiet && !r.active && nested ? t.muted : t.foreground).when(urgent, el => el.font_medium()).child(r.title);
+    const title = div().min_w(0).truncate().text_color(filed || quiet && !r.active && (nested || L.calm === "line") ? t.muted : t.foreground).when(urgent, el => el.font_medium()).child(r.title);
     // Under the pointer the buttons take the place of the time.
     const act = hot ? [
+      L.check === "hand" && ["done", "failed"].includes(r.status) && this.small(t, `check-${r.id}`, "check", "Проверено", () => store.markChecked([r])),
       r.key && !filed && this.small(t, `pin-${r.id}`, r.pinned ? "pin-off" : "pin", r.pinned ? "Открепить" : "Закрепить", () => store.togglePinnedThread(r)),
       filed && store.closed()[r.key] && this.small(t, `back-${r.id}`, "undo", "Вернуть в список", () => store.bringBack(r)),
       !filed && r.status !== "working" && this.small(t, `close-${r.id}`, "x", r.kind === "past" ? "Убрать в архив" : "Закрыть терминал", cx => this.close(cx, r)),
     ].filter(Boolean) : [];
-    const said = act.length ? act : [dim(nested && where ? where : ago(r.at, now))], right = h_flex().flex_none().h(z(20)).gap(act.length ? 0 : 6).items_center().children(said).children(!quiet && !act.length ? [mark(t, r.status)] : []);
-    const place = [L.group !== "status" && r.status === "blocked" && div().flex_none().text_color(t.blocked).child("Ждёт ответа"), row === "two" && !nested && div().flex_none().max_w(z(130)).truncate().child(base(r.project)), L.branch && r.branch && div().min_w(0).truncate().text_color(row === "two" && !nested ? t.dim : t.muted).child(r.branch), where && div().flex_none().text_color(t.dim).child(where)].filter(Boolean);
+    // In two lines the name has the first one to itself; in one line a mark tells enough.
+    const time = dim(nested && where ? where : ago(r.at, now)), said = act.length ? act : row === "two" || row === "line" && !quiet ? [] : [time], right = h_flex().flex_none().h(z(20)).gap(act.length ? 0 : 6).items_center().children(said).children(!quiet && !act.length ? [this.sign(t, r.status, r.fresh)] : []);
+    // What it asks, does or has said tells more than its branch.
+    const say = L.step ? saying(r) : null, tone = { blocked: t.blocked, failed: t.ansi1 }[r.status] ?? (row === "card" ? t.muted : t.dim);
+    const place = [row === "two" && !nested && div().flex_none().max_w(z(130)).truncate().child(base(r.project)), say && div().flex_1().min_w(0).truncate().text_color(tone).child(say), !say && L.branch && r.branch && div().min_w(0).truncate().text_color(row === "two" && !nested ? t.dim : t.muted).child(r.branch), where && !(nested && row === "two") && div().flex_none().text_color(t.dim).child(where)].filter(Boolean);
     const under = h_flex().min_w(0).gap(5).items_center().text_size(small).line_height(`${z(16)}px`).text_color(t.muted).children(place.flatMap((x, i) => i ? [div().flex_none().text_color(t.dim).child("·"), x] : [x]));
     const box = this.hover((row === "line" ? h_flex().items_center() : row === "two" ? h_flex().items_start() : v_flex()).id(`thread-${r.id}`).w_full().flex_none().rounded(row === "card" ? 10 : 8).cursor_pointer(), r.id)
       .when(r.active, el => el.bg(t.selected)).when(!r.active, el => el.hover(s => s.bg(t.hover)))
@@ -142,9 +155,9 @@ export class Sidebar {
       .on_click(() => store.openThread(r))
       .on_mouse_down("right", () => menu({ thread: { ...r, filed: Boolean(filed) } }));
     if (row === "line") return box.h(y(30)).pl(8 + dent).pr(8).gap(z(9)).children(lead ? [lead] : [])
-      .child(h_flex().flex_1().min_w(0).gap(8).child(title).children(nested ? [] : [div().flex_1().min_w(0).truncate().text_size(small).text_color(t.dim).child(base(r.project))])).child(right);
+      .child(h_flex().flex_1().min_w(0).gap(8).child(title).children(nested ? [] : [div().flex_1().min_w(z(36)).truncate().text_size(small).text_color(t.dim).child(base(r.project))])).child(right);
     if (row === "two") return box.pl(8 + dent).pr(8).pt(z(5) + this.pad).pb(z(6) + this.pad).gap(z(9)).children(lead ? [h_flex().h(z(20)).flex_none().items_center().child(lead)] : [])
-      .child(v_flex().flex_1().min_w(0).child(h_flex().w_full().h(z(20)).gap(8).items_center().child(div().flex_1().min_w(0).child(title)).child(right)).child(under));
+      .child(v_flex().flex_1().min_w(0).child(h_flex().w_full().h(z(20)).gap(8).items_center().child(div().flex_1().min_w(0).child(title)).child(right)).child(h_flex().w_full().gap(8).items_center().child(div().flex_1().min_w(0).child(under)).child(time)));
     // A card says the project first, then the thread, then its branch.
     return box.px(10).pt(z(7) + this.pad).pb(z(8) + this.pad).gap(z(2)).child(h_flex().w_full().h(z(20)).gap(z(7)).items_center().children(lead ? [lead] : []).child(div().flex_1().min_w(0).truncate().text_size(small).text_color(t.muted).child(base(r.project))).child(right))
       .child(title.w_full().text_size(z(13.5)).line_height(`${z(19)}px`).font_medium())
@@ -167,9 +180,10 @@ export class Sidebar {
       ...(left > 0 ? [this.further(t, `more-${p.path}`, Math.min(left, 20), true, () => this.more.set(p.path, shown + 20))] : [])];
   }
   projectRows(t, all, list, now) {
-    const folds = store.folds(), one = this.look.unfold === "one" ? store.unfoldedOne() : null;
+    const folds = store.folds(), one = this.look.unfold === "one" ? store.unfoldedOne() : null, under = this.look.list === "split" && this.look.first === "threads";
     return list.flatMap(p => {
-      const open = one === null ? unfolded(p, folds) : one === p.path;
+      // Under the live threads a project unfolds only when asked: what goes on in it is already above.
+      const open = one === null ? under ? folds[p.path] === true : unfolded(p, folds) : one === p.path;
       return [this.project(t, p, open), this.motion.fold(p.path, open, () => v_flex().w_full().children(this.under(t, p, all, now)))].filter(Boolean);
     });
   }
@@ -188,12 +202,12 @@ export class Sidebar {
   }
   threadRows(t, parts, now) {
     return parts.flatMap(({ id, title, rows }) => {
-      const filed = id === "archive", open = !filed || store.archiveOpen(), shown = this.shown.get(id) ?? PAGE, left = rows.length - shown;
+      const filed = id === "archive", open = !filed || store.archiveOpen(), shown = this.shown.get(id) ?? (id === "recent" && this.look.rest || (id === "check" ? READY : PAGE)), left = rows.length - shown;
       const more = left > 0 ? [this.further(t, `more-${id}`, Math.min(left, PAGE), false, () => this.shown.set(id, shown + PAGE))] : [];
-      const head = this.head(t, id, title, rows.length, filed ? { open, flip: () => { this.motion.flip("archive"); store.setArchiveOpen(!open); this.shown.delete(id); if (!open) this.motion.after(240, () => this.scrolls[this.look.list].scroll_to_item(this.sightAt)); } } : null);
+      const head = this.head(t, id, title, rows.length, filed ? { open, flip: () => { this.motion.flip("archive"); store.setArchiveOpen(!open); this.shown.delete(id); if (!open) this.motion.after(240, () => this.scrolls[this.look.list === "split" && this.look.first === "threads" ? "upper" : this.look.list].scroll_to_item(this.sightAt)); } } : null, id === "check" && this.look.check === "hand" ? [this.small(t, "check-all", "check", "Отметить все проверенными", () => store.markChecked(rows))] : []);
       // Unfolded at the very bottom it would stay out of sight: the list goes up to this point, a few rows into it.
       if (filed) return [head, this.sight = div().h(0).flex_none().relative().top(Math.min(rows.length, 7) * this.z(30)), this.motion.fold("archive", open, () => v_flex().w_full().children([...rows.slice(0, shown).map(r => this.thread(t, r, now, false, true)), ...more]))].filter(Boolean);
-      return [head, ...rows.slice(0, shown).map(r => this.motion.enter(`${id}-${r.id}`, this.leaving(r, this.thread(t, r, now, false)), { rise: 0, place: x => x.w_full().flex_none() })), ...more];
+      return [head, ...rows.filter((r, i) => i < shown || r.active).map(r => this.motion.enter(`${id}-${r.id}`, this.leaving(r, this.thread(t, r, now, false)), { rise: 0, place: x => x.w_full().flex_none() })), ...more];
     });
   }
 
@@ -204,12 +218,13 @@ export class Sidebar {
     /** Heights have a knob of their own; `pad` is the same for rows that grow with what's in them. */
     this.y = n => Math.round(n * L.scale * L.high * 2) / 2;
     this.pad = Math.max(-4, Math.round(22 * (L.high - 1) * L.scale) / 2);
-    const all = store.threads(this.sessions, this.projects, this.chats);
+    const every = store.threads(this.sessions, this.folders, this.chats.list), all = L.own && !checking() ? ownOnly(every) : every;
+    if (this.ready) store.remember(every);
     // The chosen project follows the thread on screen: a new thread starts there.
     const active = all.find(r => r.active);
     if (active && active.id !== this.tab) store.choose(active.project);
     // A finished thread is seen once it's opened; its row waits for the next one before it goes.
-    if (active?.id !== this.tab) this.held = this.done?.has(active?.id) ? active.id : null;
+    if (active?.id !== this.tab) this.held = L.check === "open" && this.done?.has(active?.id) ? active.id : null;
     this.done = new Set(all.filter(r => r.status === "done").map(r => r.id));
     this.tab = active?.id;
     const list = buildProjects({ threads: all, pins: store.pinnedProjects(), extra: store.addedProjects(), now });
@@ -230,21 +245,21 @@ export class Sidebar {
     const area = (id, kids) => v_flex().id(`kit-${id}`).min_h(0).w_full().px(8).pb(8).overflow_y_scrollbar().mode("hover").track_scroll(this.scrolls[id]).children(kids);
     const box = v_flex().size_full().min_h(0).text_size(this.z(13)).child(this.top(t));
     if (none || !split) return box.child(area(L.list, rows).flex_1());
-    return box.child(this.halves(t, area("upper", tree()), area("split", rows.length ? rows : [this.note(t, "Сейчас ничего не запущено")]).flex_1()));
+    const live = rows.length ? rows : [this.note(t, "Сейчас ничего не запущено")], [upper, lower] = L.first === "threads" ? [live, tree()] : [tree(), live];
+    return box.child(this.halves(t, area("upper", upper), area("split", lower).flex_1()));
   }
   /** Two lists with a line between them to pull. The upper one is no taller than what's in it. */
   halves(t, upper, lower) {
-    const zoom = settings().zoom || 1, share = this.pull?.share ?? store.share();
-    return v_flex().id("kit-halves").flex_1().min_h(0).w_full()
-      .on_size_change((s, cx) => { const h = Math.floor(s.height / zoom); if (h !== this.tall) { this.tall = h; cx.notify(); } })
+    const share = this.pull?.share ?? store.share();
+    return measured(v_flex().id("kit-halves").flex_1().min_h(0).w_full(), (s, cx) => { const h = Math.floor(s.h); if (h !== this.tall) { this.tall = h; cx.notify(); } })
       .on_window_mouse_move((e, cx) => {
         if (!this.pull) return;
-        this.pull.share = Math.max(0.15, Math.min(0.85, this.pull.from + (e.position.y - this.pull.y) / zoom / (this.tall || 600)));
+        this.pull.share = Math.max(0.15, Math.min(0.85, this.pull.from + (pointer(e).y - this.pull.y) / (this.tall || 600)));
         cx.notify();
       })
       .on_window_mouse_up("left", (_e, cx) => { if (!this.pull) return; store.setShare(this.pull.share); this.pull = null; cx.notify(); })
-      .child(upper.flex_none().max_h(Math.round((this.tall || 600) * share)).on_size_change(s => { this.upper = s.height / zoom; }))
-      .child(div().id("kit-halves-pull").h(11).w_full().flex_none().px(8).cursor_row_resize().flex().items_center().on_mouse_down("left", (e, cx) => { const from = (this.upper || 300) / (this.tall || 600); this.pull = { y: e.position.y, from, share: from }; cx.stop_propagation(); }).child(div().h(1).w_full().bg(t.border)))
+      .child(measured(upper.flex_none().max_h(Math.round((this.tall || 600) * share)), s => { this.upper = s.h; }))
+      .child(div().id("kit-halves-pull").h(11).w_full().flex_none().px(8).cursor_row_resize().flex().items_center().on_mouse_down("left", (e, cx) => { const from = (this.upper || 300) / (this.tall || 600); this.pull = { y: pointer(e).y, from, share: from }; cx.stop_propagation(); }).child(div().h(1).w_full().bg(t.border)))
       .child(lower);
   }
 }

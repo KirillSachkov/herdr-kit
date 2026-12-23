@@ -1,0 +1,60 @@
+//! What a chat asks of its agent, whichever it is. Two answer: Claude Code, a program for each chat, and Codex, one server for all.
+use crate::chat::{Chat, Meta};
+use anyhow::Result;
+use serde_json::Value;
+use std::{pin::Pin, sync::Arc};
+
+pub type Fut<'a, T = ()> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'a>>;
+
+pub struct Message<'a> {
+    pub id: &'a str,
+    pub text: &'a str,
+    pub files: &'a [String],
+    /// Into the turn that goes on, at its next step.
+    pub mid: bool,
+}
+/// A conversation as the agent keeps it on disk.
+#[derive(Default)]
+pub struct Past {
+    pub items: Vec<Value>,
+    pub plan: Vec<Value>,
+}
+impl Past {
+    /// A copy ends before a message (Codex: a turn) of the conversation it was made of.
+    pub fn until(mut self, before: Option<&str>) -> Self {
+        if let Some(n) = before.and_then(|b| self.items.iter().position(|i| i["id"] == b || i["turn"] == b)) { self.items.truncate(n) }
+        self
+    }
+}
+
+/// Calls for one chat come one at a time, except `stop`, `answer` and `stop_job`: those reach a turn that goes on.
+/// What the agent says meanwhile goes to the chat's `Talk`.
+pub trait Agent: Send + Sync {
+    /// Runs a program of its own for each chat: worth starting while the person still writes, and ending when nobody needs it.
+    fn solo(&self) -> bool { false }
+    /// Its program for this chat runs.
+    fn live(&self, _: &Chat) -> bool { false }
+    /// Ready for a message: started, with the chat's settings and its past. A turn that goes on is left alone.
+    fn ready<'a>(&'a self, c: &'a Arc<Chat>) -> Fut<'a>;
+    fn send<'a>(&'a self, c: &'a Arc<Chat>, m: Message<'a>) -> Fut<'a>;
+    /// Ends the turn; the agent says itself that it ended.
+    fn stop<'a>(&'a self, c: &'a Arc<Chat>) -> Fut<'a>;
+    fn answer(&self, c: &Arc<Chat>, ask: &Value, a: &Value) -> Result<()>;
+    /// False: it has no such call, the word `/compact` does it.
+    fn compact<'a>(&'a self, _: &'a Arc<Chat>) -> Fut<'a, bool> { Box::pin(async { Ok(false) }) }
+    /// Forgets a message of the person and all after it.
+    fn back<'a>(&'a self, c: &'a Arc<Chat>, to: &'a Value) -> Fut<'a>;
+    /// The conversation from the disk; None: what is `loaded` still holds.
+    fn past<'a>(&'a self, c: &'a Arc<Chat>, loaded: bool) -> Fut<'a, Option<Past>>;
+    fn stop_job<'a>(&'a self, c: &'a Arc<Chat>, job: &'a Value) -> Fut<'a>;
+    /// Lets go of the session, so that another program may take it.
+    fn leave<'a>(&'a self, c: &'a Arc<Chat>) -> Fut<'a>;
+    /// The chat's model, effort or mode changed.
+    fn changed(&self, _: &Chat) {}
+    /// A name the agent gave the conversation itself.
+    fn title(&self, _: &Meta) -> Option<String> { None }
+    /// Slash commands or skills in a folder.
+    fn commands<'a>(&'a self, cwd: &'a str) -> Fut<'a, Value>;
+    /// The daemon ends.
+    fn close<'a>(&'a self, chats: &'a [Arc<Chat>]) -> Fut<'a>;
+}

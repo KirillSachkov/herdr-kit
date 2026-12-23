@@ -114,6 +114,18 @@ all["limits of a stop"] = async () => {
   await l.until("sent by hand", () => /papaya/i.test(l.said) && l.st.status === "idle", 40);
   check("and it goes by hand", !l.st.queue.length);
 };
+for (const agent of ["claude", "codex"]) all[`${agent} stop and settings`] = async () => {
+  const l = await Chat.open(agent);
+  // Before the turn even has a name.
+  const sent = l.send("Count from 1 to 300, one number a line."); await l.until("begins", () => l.st.status === "working", 30);
+  await l.call("chat.stop", { chat: l.id }); await sent; await l.until("stops", () => l.st.status === "idle", 30);
+  check(`${agent} stops right after a message`, !l.items.some(i => i.kind === "error") && !/\b300\b/.test(l.said), l.items.slice(-4));
+  // New settings in the middle of a turn: it goes on, the next one has them.
+  await l.send("Run `sleep 4` in the terminal, then answer with one word: melon."); await l.until("works", () => l.items.at(-1).tool?.st === "run", 40);
+  await l.call("chat.set", { chat: l.id, effort: "medium" }); await l.send("And add the word: cherry."); await l.idle("ends");
+  check(`${agent} keeps the turn through new settings`, /cherry/i.test(l.said) && !l.items.slice(-6).some(i => i.kind === "error" || i.tool?.st === "stopped"), l.items.slice(-6));
+  check(`${agent} goes on with them`, /melon/i.test(await l.turn("Which of the two words came first? One word.")), l.items.slice(-4));
+};
 const want = process.argv[2] ?? "";
 const t0 = performance.now();
 await Promise.all(Object.entries(all).filter(([n]) => new RegExp(want).test(n)).map(([n, f]) => f().catch(e => { bad++; console.log("FAIL", n, e.message); })));

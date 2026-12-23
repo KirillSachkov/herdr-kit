@@ -1,56 +1,64 @@
 // The chat in the middle: a new one, or a conversation with Claude or Codex.
 import { div } from "gpui-kit";
-import { h_flex, v_flex, Input, InputState, Popover, ScrollHandle, Scrollbar } from "gpui-base";
-import { checking, exec, nextCommand, pickFiles, pickFolder, settings, window } from "herdr";
-import { format } from "./code.js";
+import { h_flex, v_flex, Input, InputState, ScrollHandle, Scrollbar } from "gpui-base";
+import { checking, exec, nextCommand, pickFiles, window } from "herdr";
+import { Chats } from "./chats.js";
 import { action } from "./comments.js";
 import { bindKeys, chip, Composer } from "./composer.js";
+import { Conversation, outgoing } from "./conversation.js";
 import { Engine } from "./engine.js";
-import { appName, base, buildProjects } from "./model.js";
-import { codeFont } from "./panel.js";
-import { FACE, prose } from "./prose.js";
+import { aim, around, HEAD, markAt, PAD, plan } from "./feed.js";
+import { Folders } from "./folders.js";
+import { Fresh } from "./fresh.js";
+import { down, Menus } from "./menus.js";
+import { appName, base } from "./model.js";
+import { prose } from "./prose.js";
+import { measured, zoom } from "./size.js";
 import * as store from "./store.js";
-import { aim, around, EFFORTS, modelName, MODES, nearby, parts, place, span, turns } from "./talk.js";
+import { EFFORTS, modelName, MODES, NAMES, parts, place, resolve } from "./talk.js";
 import { FADE, GLIDE, Motion, pill } from "./motion.js";
 import { changes, drop, output, Turn } from "./turn.js";
-import { icon, iconButton, pictures, programIcon, shot, shown, spinner } from "./ui.js";
+import { icon, iconButton, line, linked, pictures, shot, shown, programIcon, spinner } from "./ui.js";
+import { folderOf, startOf } from "./where.js";
 import { tray } from "./work.js";
 
 const WIDTH = 736;
 /** Turns drawn at once; earlier ones come by a button. */
 const TURNS = 10, ITEMS = 200;
-// The parts of the feed: earlier turns, a mark, the rest, its end. HEAD: the room «Показать раньше» takes.
-const MARK = 1, END = 3, HEAD = 84;
-// Heights around the field of a new chat: how far it has to go when the first message is sent.
-const FRESH = { title: 58, row: 34, said: 20, under: 70 }, FOOT = 34;
-const NAMES = { claude: "Claude", codex: "Codex" };
+// The parts of the feed: earlier turns, a mark, the rest, its end.
+const MARK = 1, END = 3;
 /** Conversations kept ready to be shown at once; the engine has the others. */
 const PAGES = 8;
-const zoom = () => settings().zoom || 1;
 
 /** Whether a view shows this already. The things in a turn are replaced when they change, so it's enough to compare which they are. */
 const same = (s, w) => s.look === w.look && s.near === w.near && s.x.user === w.x.user && s.x.rest.length === w.x.rest.length && s.x.rest.every((i, n) => i === w.x.rest[n]);
 
+/** What is unfolded on a page. `rev` moves with every change: one thing folded and another unfolded are as many as before. */
+class Open extends Set {
+  rev = 0;
+  add(id) { if (!this.has(id)) this.rev++; return super.add(id); }
+  delete(id) { const had = super.delete(id); if (had) this.rev++; return had; }
+  flip(id) { if (!this.delete(id)) this.add(id); }
+}
+
 export class Chat {
   constructor(cx) {
-    this.sessions = []; this.chats = []; this.catalog = {};
+    this.sessions = []; this.chats = new Chats(); this.catalog = {};
     /** Good at any time, unlike the one a press brings. */
     this.cx = cx;
     /** Everything known about a chat on this screen, by the engine's id; "new" is the one being written. */
     this.pages = new Map();
     this.skills = new Map();
     this.motion = new Motion();
-    this.checkouts = new Map();
+    this.menus = new Menus(this.motion, () => this.now?.composer.focus());
     this.engine = new Engine(cx, ["chats", "catalog", "sessions"], (topic, d) => this.hear(topic, d));
-    this.projects = new store.Projects(this.engine);
+    this.folders = new Folders(this.engine);
+    this.fresh = new Fresh(this);
     this.focus = store.keyboard.feed = cx.focus_handle();
-    this.seen = store.toSay()?.at ?? 0;
+    this.said = store.said.reader(false);
     if (checking()) { this.sample(cx); return; }
     bindKeys(cx);
-    this.filter = InputState.new({ placeholder: "Найти проект" });
-    this.filter.on("change", (_e, cx) => cx.notify());
-    this.branch = InputState.new({ placeholder: "Найти ветку" });
-    this.branch.on("change", (_e, cx) => cx.notify());
+    this.fresh.fields();
     this.query = InputState.new({ placeholder: "Найти в чате" });
     this.query.on("change", (_e, cx) => this.search(cx));
     cx.timer.every(90, cx => this.watch(cx));
@@ -64,14 +72,16 @@ export class Chat {
   page(cx, id, agent, cwd) {
     let p = this.pages.get(id);
     if (p) return p;
-    p = { id, agent, cwd, items: [], index: new Map(), state: null, limit: ITEMS, shown: TURNS, tail: 0, seats: new Map(), gone: [], ticks: 0, open: new Set(), set: new Map(), fresh: new Map(), stick: true, scroll: ScrollHandle.new(), picked: {} };
+    // The conversation, and how it's shown here.
+    p = Object.assign(new Conversation(), { id, agent, cwd, limit: ITEMS, shown: TURNS, tail: 0, seats: new Map(), gone: [], ticks: 0, open: new Open(), set: new Map(), stick: true, scroll: ScrollHandle.new() });
     p.composer = new Composer(cx, {
       rows: id === "new" ? 2 : 1, placeholder: id === "new" ? "Напиши задачу. @ – файлы, / – команды" : "Сообщение",
       engine: this.engine, agent: () => p.agent, focused: on => { store.keyboard.chat = on; },
       send: (cx, later) => this.send(cx, p, later), long: (cx, text) => this.long(cx, p, text), changed: cx => this.keep(cx, p),
       past: () => p.items.filter(i => i.kind === "user" && i.text).map(i => i.text).reverse(),
       paste: cx => this.paste(cx, p), escape: cx => this.escape(cx, p),
-      find: async q => { const root = await this.root(p); return this.engine.call("find", { root, q }); },
+      // As the agent will read it: from the folder it works in.
+      find: q => this.engine.call("find", { root: p.cwd, q }),
       commands: async () => {
         const key = `${p.agent} ${p.cwd}`;
         if (!this.skills.has(key)) this.skills.set(key, this.engine.call("commands", { agent: p.agent, cwd: p.cwd }).catch(e => { this.skills.delete(key); throw e; }));
@@ -79,11 +89,10 @@ export class Chat {
       },
     });
     const d = store.draftOf(id);
-    if (d) { p.composer.set(d.text); p.composer.files = [...d.files]; }
+    if (d) p.composer.put(d);
     this.pages.set(id, p);
     return p;
   }
-  async root(p) { return (await this.engine.call("root", { dir: p.cwd })).top ?? p.cwd; }
   get now() { return this.pages.get(this.at) ?? null; }
 
   /** Follows what the person opened. Runs outside of drawing: it makes fields and scrolls. */
@@ -96,7 +105,7 @@ export class Chat {
     } else {
       let id = o.chat;
       if (!id) {
-        const known = o.session && this.chats.find(c => c.session === o.session);
+        const known = o.session && this.chats.list.find(c => c.session === o.session);
         // The page of a chat not known yet: its name is on the bar, the rest comes in a moment.
         if (!known) { this.leave(); this.at = null; cx.notify(); }
         const r = known ? { chat: known.id } : await this.engine.call("chat.new", { agent: o.agent, cwd: o.cwd, session: o.session, fork: o.fork, before: o.before, title: o.title, updated: o.fork ? undefined : 0 });
@@ -111,13 +120,14 @@ export class Chat {
       this.home(p); p.limit = ITEMS;
       this.forget(p);
       await this.engine.call("chat.open", { chat: id, limit: p.limit });
-      this.engine.call("git.trees", { root: p.cwd }).then(r => { p.branch = r.branch; }, () => {});
+      this.branch(p);
     }
     // The press that opened it gives the keyboard to what's under it; take it once that's over.
     await cx.sleep(40);
     if (this.want === o.at && store.chatShown()) this.now?.composer.focus();
     cx.notify();
   }
+  branch(p) { this.engine.call("git.trees", { root: p.cwd }).then(r => { p.branch = r.branch; }, () => {}); }
   forget(p) {
     this.pages.delete(p.id); this.pages.set(p.id, p);
     for (const [id, old] of this.pages) {
@@ -130,37 +140,26 @@ export class Chat {
   /** A chat off screen isn't followed: the list tells when it finishes or asks. */
   leave() {
     if (this.at && this.at !== "new") this.engine.call("unsub", { topic: `chat:${this.at}` }).catch(() => {});
-    this.pop = this.big = this.found = null;
+    this.menus.now = this.big = this.found = null;
   }
 
   hear(topic, d) {
     // Lists of all threads come whenever any agent anywhere does something. On screen here is only whether this one is open elsewhere, and the names of projects.
-    if (topic === "sessions") { const was = this.elsewhere(); this.sessions = d; this.projects.learn(d); return this.at === "new" || this.elsewhere() !== was; }
+    if (topic === "sessions") { const was = this.elsewhere(); this.sessions = d; this.folders.learn(d); return this.at === "new" || this.elsewhere() !== was; }
     else if (topic === "catalog") this.catalog = d ?? {};
     else if (topic === "chats") {
-      this.chats = d;
+      const { shown } = this.chats.hear(d);
       // The first thing a new link says: what was followed before has to be asked for again.
-      if (this.link !== this.engine.ws) { this.link = this.engine.ws; if (this.at && this.at !== "new") this.engine.call("chat.open", { chat: this.at, limit: this.now.limit }).catch(e => { this.failed = String(e.message ?? e); }); }
-      return this.at === "new";
+      if (this.link !== this.engine.ws) { this.link = this.engine.ws; linked(); if (this.at && this.at !== "new") this.engine.call("chat.open", { chat: this.at, limit: this.now.limit }).catch(e => { this.failed = String(e.message ?? e); }); }
+      return this.at === "new" && shown;
     } else if (topic.startsWith("chat:")) {
       const p = this.pages.get(topic.slice(5));
       // One we left before it was opened: the request to follow it came last.
       if (!p || topic.slice(5) !== this.at) { this.engine.call("unsub", { topic }).catch(() => {}); return false; }
-      let first = false;
-      if (d.snapshot) {
-        p.items = d.snapshot.items; p.older = d.snapshot.older; p.state = d.snapshot.state; p.ready = true;
-        p.index = new Map(p.items.map((x, i) => [x.id, i]));
-      } else if (d.item) {
-        const i = p.index.get(d.item.id);
-        first = !p.items.length;
-        if (i === undefined) { if (!p.draft || p.items.length) p.fresh.set(d.item.id, Date.now()); p.index.set(d.item.id, p.items.length); p.items.push(d.item); } else p.items[i] = d.item;
-      } else if (d.state) {
-        // The way there folds itself when the answer is ready.
-        const last = p.state?.status === "working" && d.state.status === "idle" && turns(p.items, true).at(-1);
-        if (last && !p.open.has(last.id)) p.seats.get(last.id)?.motion.flip(last.id);
-        p.state = d.state; p.ticks++;
-      }
-      p.turns = null;
+      const { first, done } = p.hear(d);
+      // The way there folds itself when the answer is ready.
+      if (done && !p.open.has(done)) p.seats.get(done)?.motion.flip(done);
+      if (d.state) p.ticks++;
       if (p.stick) p.scroll.scroll_to_item(END);
       else if (d.snapshot && p.mark?.wait) { p.mark.wait = false; p.scroll.scroll_to_item(MARK); }
       const moved = this.settle(p);
@@ -172,22 +171,12 @@ export class Chat {
 
   // The turns on screen, each a view of its own: a word that comes redraws one of them
 
-  list(p) { return p.draft && !p.items.length ? turns([{ id: "draft", kind: "user", text: p.draft }], true) : p.turns ??= turns(p.items, Boolean(p.state && p.state.status !== "idle")); }
-  /** What has to be drawn now: { all, older, body }, the last two of { key, x, last, next, side, look }. `look`: all else a turn shows, as one text. */
+  /** What has to be drawn now: what `plan` says, and for each turn `look`: all else it shows, as one text. */
   plan(p) {
-    const all = this.list(p), { from, to } = span(all.length, p), seen = all.slice(from, to), hit = p.mark?.hit;
-    const cut = p.mark ? Math.max(0, seen.findIndex(x => x.id === p.mark.id || x.rest.at(-1)?.id === p.mark.last)) : 0;
-    // A place found by a search may be deep in a turn: the turn is cut in two there.
-    const half = hit && seen[cut] && hit !== seen[cut].id;
-    const make = (x, n, side) => {
-      const last = from + n === all.length - 1, next = all[from + n + 1]?.user;
-      return { key: side === "after" ? `${x.id}/after` : x.id, x, last, next, side, look: `${this.wide} ${zoom()} ${p.state?.status} ${p.state?.session} ${last} ${next?.id} ${next?.turn} ${x.live} ${x.live ? p.ticks : 0} ${p.open.size} ${side} ${hit ?? ""} ${Boolean(this.found)} ${pictures()}` };
-    };
-    const older = seen.slice(0, cut + (half ? 1 : 0)).map((x, i) => make(x, i, half && i === cut ? "before" : null)), body = seen.slice(cut).map((x, i) => make(x, cut + i, half && !i ? "after" : null));
-    // Where each of them stands, as far as it's known: the same paddings as in `feed`.
-    let y = 26 + (from > 0 || p.older > 0 ? 58 : 0);
-    for (const w of [...older, ...body]) { const h = p.seats.get(w.key)?.h; w.near = nearby(p.range, y, h); y += (h ?? 0) + 30; }
-    return { all, from, older, body, half, cut };
+    const o = plan(p.turns, { shown: p.shown, tail: p.tail, older: p.older, mark: p.mark, range: p.range, height: key => p.seats.get(key)?.h });
+    const all = `${this.wide} ${zoom()} ${p.state?.status} ${p.state?.session} ${p.open.rev} ${p.mark?.hit ?? ""} ${Boolean(this.found)} ${pictures()}`;
+    for (const w of [...o.older, ...o.body]) w.look = `${all} ${w.last} ${w.next?.id} ${w.next?.turn} ${w.x.live} ${w.x.live || w.x.back ? p.ticks : 0} ${w.side}`;
+    return o;
   }
   /** Which stretch of the conversation is drawn; true when it moved. */
   watched(p) {
@@ -255,7 +244,7 @@ export class Chat {
 
   /** What is begun here outlives the app. */
   keep(cx, p) {
-    const n = p.kept = (p.kept ?? 0) + 1, save = () => { if (p.kept === n) store.keepDraft(p.id, p.edit ? null : { text: p.composer.ta.value(), files: p.composer.files }); };
+    const n = p.kept = (p.kept ?? 0) + 1, save = () => { if (p.kept === n) store.keepDraft(p.id, p.edit ? null : p.composer.held); };
     if (cx) cx.timer.after(400, save); else save();
   }
   long(cx, p, text) { cx.spawn(cx => this.guard(cx, async () => { p.composer.attach(await this.engine.call("text", { text })); })); }
@@ -270,7 +259,7 @@ export class Chat {
   acts(p) {
     const call = (cx, op, args) => cx.spawn(cx => this.guard(cx, () => this.engine.call(op, { chat: p.id, ...args })));
     return {
-      flip: id => { if (!p.open.delete(id)) p.open.add(id); },
+      flip: id => p.open.flip(id),
       peek: (cx, j) => { if (p.peek?.id === j.id) p.peek = null; else { p.peek = { id: j.id, at: 0 }; this.read(cx, p); } },
       show: (cx, j) => { p.open.add(j.item); this.jump(cx, p, j.item, 0); },
       stop: (cx, j) => call(cx, "chat.job", { of: j.id, do: "stop" }),
@@ -278,7 +267,7 @@ export class Chat {
       drop: (cx, q) => call(cx, "chat.queue", { of: q.id, do: "drop" }),
       edit: (cx, q) => cx.spawn(cx => this.guard(cx, async () => {
         const r = await this.engine.call("chat.queue", { chat: p.id, of: q.id, do: "drop" });
-        p.composer.set([r.text, p.composer.text].filter(Boolean).join("\n\n")); p.composer.attach(r.files); p.composer.focus();
+        p.composer.put({ text: r.text }); p.composer.attach(r.files); p.composer.focus();
       })),
     };
   }
@@ -317,16 +306,16 @@ export class Chat {
         await this.engine.call("chat.open", { chat: p.id, limit: p.limit }).catch(() => {});
         await Promise.race([landed, cx.sleep(1500)]);
       }
-      const list = turns(p.items, p.state?.status !== "idle"), at = list.findIndex(x => x.user?.id === id || x.rest.some(i => i.id === id));
+      const list = p.turns, at = list.findIndex(x => x.user?.id === id || x.rest.some(i => i.id === id));
       if (at < 0) return done();
       const x = list[at];
-      p.turns = list; Object.assign(p, around(list.length, Math.max(0, at - 1), TURNS));
+      Object.assign(p, around(list.length, Math.max(0, at - 1), TURNS));
       if (x.steps.some(i => i.id === id)) p.open.add(x.id);
       const g = [...parts(x.steps), ...parts(x.answer)].find(y => y.group?.some(i => i.id === id)), i = p.items[p.index.get(id)];
       if (g) { p.open.add(g.id); if (i.kind === "think" || !i.tool?.title.toLowerCase().includes((this.found?.q ?? "").toLowerCase())) p.open.add(id); }
       if (i.kind === "user") p.open.add(`m-${id}`);
       // A scroll goes only as far as it takes to show a point. So first one a screen below the place, then one a little above it: from either side the place ends up near the top.
-      const over = this.found ? 100 : 60, to = y => { p.mark = { id: x.id, last: x.rest.at(-1)?.id, hit: id, y }; if (this.settle(p)) cx.notify(); p.scroll.scroll_to_item(MARK); cx.notify(); };
+      const over = this.found ? 100 : 60, to = y => { p.mark = markAt(x, { y, hit: id }); if (this.settle(p)) cx.notify(); p.scroll.scroll_to_item(MARK); cx.notify(); };
       to(p.scroll.viewport_size().height - over);
       await cx.sleep(60);
       to(-over);
@@ -336,76 +325,78 @@ export class Chat {
     }));
   }
 
+  /** The checkout a page is in; outside git, and until it's known, its folder. */
+  top(p) { return this.folders.at(p.cwd)?.top ?? p.cwd; }
   /** Comments left in the files of this chat go with the message. */
-  notes(p) {
-    if (p.quiet) return [];
-    const top = p.cwd && this.projects.top?.get(p.cwd);
-    return store.notes().filter(n => !n.sent && (n.root === top || n.root === p.cwd));
-  }
-  message(p) {
-    const list = this.notes(p);
-    return { list, text: [p.composer.text, list.length ? `Комментарии к коду:\n\n${format(list, list[0].root)}` : ""].filter(Boolean).join("\n\n") };
-  }
+  notes(p, root) { return p.notes(store.notes(), [this.top(p), p.cwd, root]); }
 
-  /** `later`: after the turn that is going, not into it. */
-  send(cx, p, later) {
+  /** `later`: after the turn that is going, not into it. `root`: a folder whose comments go, too. */
+  send(cx, p, later, root) {
     if (p.busy) return;
-    const { text, list } = this.message(p), files = p.composer.files.map(f => f.path), ask = p.state?.asks?.[0];
+    const list = this.notes(p, root), { text, title } = outgoing(p.composer.text, list), files = p.composer.files.map(f => f.path), ask = p.state?.asks?.[0], kept = p.composer.held, edit = p.edit;
     if (!text && !files.length) return;
     // Words instead of a button: an answer to a question, or why not.
     if (ask && !files.length) {
-      p.composer.clear();
-      if (ask.kind === "question") this.reply(cx, p, ask, text);
-      else this.answer(cx, p, ask, { choice: "deny", message: text });
+      p.composer.clear(); this.keep(null, p);
+      if (ask.kind === "question") this.reply(cx, p, [...p.asked.on, text], list, kept);
+      else this.answer(cx, p, ask, { choice: "deny", message: text }, list, kept);
       return;
     }
     p.busy = true;
     cx.spawn(async cx => {
+      this.failed = null;
+      // `q`: the chat it goes to. Once it's there the words are its own, and come back into its field if they didn't get through.
+      let q = null;
       try {
-        let id = p.id;
-        if (id === "new") {
-          const d = store.draft(), agent = store.lastAgent(), project = d.project;
-          if (!project) throw new Error("Выбери проект");
-          const title = (p.composer.text || (list.length ? "Комментарии к коду" : "Файлы")).split("\n")[0].slice(0, 60);
-          const r = await this.engine.call("chat.new", { agent, cwd: d.tree && d.tree !== "new" ? d.tree : project, tree: d.tree === "new" ? "new" : undefined, from: d.tree === "new" ? d.from ?? undefined : undefined, title, ...this.chosen(p) });
-          id = r.chat;
-          const q = this.page(cx, id, agent, r.cwd);
-          q.ready = true; q.draft = text; q.fresh.set("draft", Date.now());
-          // The field goes down from the middle to its place under the conversation.
-          q.from = { at: Date.now(), rise: this.rise() };
-          store.setFold(r.project, true);
-          store.openChat({ chat: id, agent, cwd: r.cwd, project: r.project, title });
-          this.want = store.opened().at; this.at = id;
-          await this.engine.call("chat.open", { chat: id, limit: ITEMS });
-          this.engine.call("git.trees", { root: r.cwd }).then(b => { q.branch = b.branch; }, () => {});
-          if (d.tree === "new") { store.setDraft({ tree: null, from: null }); this.checkouts.delete(project); }
-        }
-        const q = this.pages.get(id);
+        const made = p.id === "new";
+        q = made ? await this.begin(cx, p, text, title) : p;
         this.home(q);
-        const kept = { text: p.composer.ta.value(), files: p.composer.files };
         p.composer.clear();
+        if (edit) this.unedit(null, p); else this.keep(null, p);
         this.settle(q);
         cx.notify();
-        const edit = p.edit;
-        if (edit) this.unedit(null, p); else this.keep(null, p);
-        try { await this.engine.call("chat.send", { chat: id, text, files, ...(edit ? { instead: edit.id } : later ? { later: true } : {}) }); }
-        catch (e) { q.composer.set(kept.text); q.composer.files = kept.files; q.edit = edit; throw e; }
-        finally { q.draft = null; }
+        if (made) await this.engine.call("chat.open", { chat: q.id, limit: ITEMS });
+        await this.engine.call("chat.send", { chat: q.id, text, files, ...(edit ? { instead: edit.id } : later ? { later: true } : {}) });
         if (list.length) store.markSent(list);
         q.composer.focus();
-      } catch (e) { this.failed = String(e.message ?? e); }
+      } catch (e) {
+        this.failed = String(e.message ?? e);
+        if (q && edit) { q.composer.set(kept.text); q.composer.files = kept.files; q.edit = edit; } else q?.composer.put(kept);
+      }
+      if (p.id === "new") q?.say(null);
       p.busy = false;
+      if (q && this.now === q) this.settle(q);
       cx.notify();
     });
     cx.notify();
   }
-  answer(cx, p, ask, a) { cx.spawn(cx => this.guard(cx, () => this.engine.call("chat.answer", { chat: p.id, ask: ask.id, ...a }))); p.picked = {}; }
+  /** Makes a chat for its first message and shows it, with the message in it already. */
+  async begin(cx, p, text, title) {
+    const d = store.draft(), agent = store.lastAgent();
+    if (!d.project) throw new Error("Выбери проект");
+    const r = await this.engine.call("chat.new", { agent, ...startOf(d), title, ...this.chosen(p) }), q = this.page(cx, r.chat, agent, r.cwd);
+    q.ready = true; q.say(text);
+    // The field goes down from the middle to its place under the conversation.
+    q.from = { at: Date.now(), rise: this.fresh.rise(this.height) };
+    store.setFold(r.project, true);
+    store.openChat({ chat: r.chat, agent, cwd: r.cwd, project: r.project, title });
+    this.want = store.opened().at; this.at = r.chat;
+    this.branch(q);
+    if (d.tree === "new") { store.setDraft({ tree: null, from: null }); this.fresh.forget(d.project); }
+    return q;
+  }
+  /** `list`: comments said with it; `kept`: what was in the field, to put back if it doesn't get there. */
+  answer(cx, p, ask, a, list = [], kept = null) {
+    cx.spawn(cx => this.guard(cx, async () => {
+      try { await this.engine.call("chat.answer", { chat: p.id, ask: ask.id, ...a }); }
+      catch (e) { if (kept) p.composer.put(kept); throw e; }
+      if (list.length) store.markSent(list);
+    }));
+  }
   /** Goes to the next question, or sends the answers once all are there. */
-  reply(cx, p, ask, words) {
-    const s = p.picked, q = ask.questions[s.n ?? 0];
-    s.answers = { ...s.answers, [q.id]: [...(s.on ?? []), ...(words ? [words] : [])] };
-    s.on = null; s.n = (s.n ?? 0) + 1;
-    if (s.n >= ask.questions.length) this.answer(cx, p, ask, { choice: "allow", answers: s.answers });
+  reply(cx, p, words, list = [], kept = null) {
+    const ask = p.state.asks[0], notes = [...p.asked.notes, ...list], answers = p.reply(words, list);
+    if (answers) this.answer(cx, p, ask, { choice: "allow", answers }, notes, kept);
     cx.notify();
   }
 
@@ -428,14 +419,15 @@ export class Chat {
   warm(cx, p) {
     const d = store.draft();
     if (p.id !== "new" || p.agent !== "claude" || d.tree === "new" || !d.project || !p.composer.full) return;
-    const a = { agent: "claude", cwd: d.tree ?? d.project, ...this.chosen(p) }, key = JSON.stringify(a);
+    const a = { agent: "claude", cwd: folderOf(d), ...this.chosen(p) }, key = JSON.stringify(a);
     if (this.warmed?.key === key && Date.now() - this.warmed.at < 240_000) return;
     this.warmed = { key, at: Date.now() };
     cx.spawn(async cx => { await cx.sleep(400); if (this.warmed.key === key) this.engine.call("chat.prepare", a).catch(() => {}); });
   }
 
+  /** `path` as the agent wrote it: from the folder it works in. */
   open(p, path, line) {
-    const top = this.projects.top?.get(p.cwd) ?? p.cwd, full = path.startsWith("/") ? path : `${top}/${path}`;
+    const top = this.top(p), full = resolve(p.cwd, path);
     if (full.startsWith(`${top}/`)) store.openFile(top, full.slice(top.length + 1), line ? { a: line } : {});
     else exec("open", [full]).catch(() => {});
   }
@@ -455,14 +447,11 @@ export class Chat {
       // A drawing can't make a field or a scroll, and a spawned task starts at once: wait till it's over.
       cx.spawn(async cx => { await cx.sleep(1); await this.guard(cx, () => this.turn(cx, o)); });
     }
-    const p = this.now, say = store.toSay();
-    if (p && p.id === "new") { p.agent = store.lastAgent(); p.cwd = this.draftCwd(); this.warm(cx, p); }
-    if (say && say.at > this.seen) {
-      this.seen = say.at;
-      if (p && Date.now() - say.at < 5000) cx.spawn(async cx => { await cx.sleep(1); this.send(cx, p); });
-    }
-    if (p?.cwd) this.top(p.cwd);
-    const root = v_flex().id("kit-chat").size_full().min_h(0).relative().bg(t.background).text_color(t.foreground).text_size(13).track_focus(this.focus)
+    const p = this.now, say = this.said();
+    if (p && p.id === "new") { p.agent = store.lastAgent(); p.cwd = folderOf(store.draft()); this.warm(cx, p); }
+    // «Отправить» beside the code is about all of them, also those taken off here before.
+    if (say && p) cx.spawn(async cx => { await cx.sleep(1); p.quiet(null); this.send(cx, p, false, say.root); });
+    const root = measured(v_flex().id("kit-chat").size_full().min_h(0).relative().bg(t.background).text_color(t.foreground).text_size(13).track_focus(this.focus)
       // A press on the text leaves the keyboard here: what is typed next still belongs in the field.
       .key_context("KitChat").on_action("kit_find", (_e, cx) => { this.look(cx); cx.notify(); })
       .on_key_down((e, cx) => {
@@ -472,11 +461,10 @@ export class Chat {
         else if (e.key_char) { p.composer.focus(); p.composer.ta.replace(e.key_char); }
         else return;
         cx.stop_propagation(); cx.notify();
-      })
-      .on_size_change((s, cx) => { const w = Math.floor(s.width / zoom()), h = Math.floor(s.height / zoom()); if (w !== this.width || h !== this.height) { this.width = w; this.height = h; cx.notify(); } })
+      }), (s, cx) => { const w = Math.floor(s.w), h = Math.floor(s.h); if (w !== this.width || h !== this.height) { this.width = w; this.height = h; cx.notify(); } })
       .on_drop((e, cx) => { if (p) { p.composer.attach(e.paths); p.composer.focus(); cx.notify(); } });
     if (!p) return root.child(h_flex().size_full().items_center().justify_center().text_color(t.dim).child(this.failed ?? this.engine.error ?? (this.engine.ws ? "" : "Подключаюсь…")));
-    return p.id === "new" ? root.child(this.fresh(t, p)) : root.child(this.feed(t, p)).child(this.dock(t, p)).children(this.motion.presence("large", Boolean(this.big), () => this.large(t), { rise: 0, how: FADE, place: x => x.absolute().inset_0() }));
+    return p.id === "new" ? root.child(this.motion.box("fresh", this.fresh.render(t, this.wide, { write: this.write(t, p), right: this.pickMode(t, p), said: this.failed && this.trouble(t) }), x => x.flex_1().min_h(0).w_full())) : root.child(this.feed(t, p)).child(this.dock(t, p)).children(this.motion.presence("large", Boolean(this.big), () => this.large(t), { rise: 0, how: FADE, place: x => x.absolute().inset_0() }));
   }
   /** One picture over the whole chat. */
   large(t) {
@@ -507,118 +495,22 @@ export class Chat {
       .child(iconButton(t, "kit-find-up", "arrow-up", "Раньше ↵", (_e, cx) => { this.step_find(cx, -1); cx.notify(); }, 14)).child(iconButton(t, "kit-find-down", "arrow-down", "Позже ⇧↵", (_e, cx) => { this.step_find(cx, 1); cx.notify(); }, 14))
       .child(iconButton(t, "kit-find-close", "x", "Закрыть Esc", (_e, cx) => { this.unfind(this.now); cx.notify(); }, 13));
   }
-  draftCwd() { const d = store.draft(); return d.tree && d.tree !== "new" ? d.tree : d.project; }
-  /** The checkout a folder is in, asked once. */
-  top(cwd) {
-    const m = this.projects.top ??= new Map();
-    if (m.has(cwd) || !this.engine.ws) return;
-    m.set(cwd, null);
-    this.engine.call("root", { dir: cwd }).then(r => m.set(cwd, r.top ?? cwd), () => m.delete(cwd));
-  }
+  threads() { return store.threads(this.sessions, this.folders, this.chats.list); }
   get wide() { return Math.min(WIDTH, (this.width ?? 800) - 40); }
   column(el) { return h_flex().w_full().flex_none().justify_center().child(el.w(this.wide)); }
 
-  // A new chat
-
-  fresh(t, p) {
-    const d = store.draft();
-    return this.motion.box("fresh", v_flex().size_full().justify_center().items_center().pb(FRESH.under)
-      .child(h_flex().w(this.wide).h(FRESH.title).pb(22).justify_center().items_end().font_family(FACE).text_size(27).line_height("36px").gap(8)
-        .child(div().flex_none().child(d.project ? "Что делаем в" : "Что делаем?")).children(d.project ? [h_flex().min_w(0).child(div().min_w(0).truncate().font_semibold().child(base(d.project))).child(div().flex_none().child("?"))] : []))
-      .child(div().id("kit-fresh-write").w(this.wide).on_size_change(s => { this.tall = s.height / zoom(); }).child(this.write(t, p)))
-      .child(h_flex().w(this.wide).h(FRESH.row).pt(6).px(6).gap(2).items_center().text_size(12.5)
-        .child(this.pickProject(t, d)).children(d.project ? this.pickTree(t, d) : [])
-        .child(div().flex_1()).child(this.pickMode(t, p)))
-      .child(h_flex().w(this.wide).h(FRESH.said).px(8).children(this.failed ? [this.trouble(t)] : [])), x => x.flex_1().min_h(0).w_full());
-  }
   trouble(t) { return div().id("kit-trouble").min_w(0).truncate().text_size(12.5).text_color(t.blocked).tooltip(this.failed).child(this.failed); }
 
-  /** A quiet button with a menu that opens from it. `items` are drawn only while it's open. */
-  menu(t, id, label, { width = 250, anchor = "bottom_left", about, items }) {
-    const on = this.pop === id;
-    return Popover.new(`kit-pop-${id}`).anchor(anchor).open(on)
-      .on_open_change((open, cx) => { this.pop = open ? id : this.pop === id ? null : this.pop; if (!open) this.now?.composer.focus(); cx.notify(); })
-      .trigger(h_flex().id(`kit-${id}`).h(28).max_w(260).px(8).gap(6).flex_none().items_center().rounded(8).cursor_pointer().text_size(12.5).text_color(on ? t.foreground : t.muted).when(on, el => el.bg(t.hover))
-        .hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip(about).accessibility_label(about).children(label))
-      .content(!on ? div() : this.motion.enter(`menu-${id}`, v_flex().id(`kit-menu-${id}`).w(width).max_h(420).p(5).my(6).rounded(12).border_1().border_color(t.border).bg(t.popover).shadow_lg().text_size(13).text_color(t.foreground).overflow_y_scroll().children(items()), { rise: anchor.startsWith("top") ? -5 : 5, how: FADE, place: x => x }));
-  }
-  /** `lead` stands before the words, `tail` is a quiet word after them. */
-  item(t, id, on, label, about, run, lead, tail) {
-    return h_flex().id(id).w_full().px(9).py(about ? 6 : 0).when(!about, el => el.h(31)).gap(9).flex_none().items_center().rounded(8).cursor_pointer().hover(s => s.bg(t.hover))
-      .on_click((_e, cx) => { this.pop = null; run(cx); this.now?.composer.focus(); cx.notify(); })
-      .children(lead ? [lead] : [])
-      .child(v_flex().flex_1().min_w(0).child(div().truncate().child(label)).when(Boolean(about), el => el.child(div().text_size(12).line_height("16px").text_color(t.dim).child(about))))
-      .children(tail ? [div().flex_none().text_size(12).text_color(t.dim).child(tail)] : [])
-      .child(div().w(14).flex_none().children(on ? [icon("check", 13).text_color(t.accent)] : []));
-  }
-  line(t) { return div().mx(8).my(4).h(1).flex_none().bg(t.border); }
-  down(t) { return icon("chevron-down", 11).text_color(t.dim); }
-
-  pickProject(t, d) {
-    const label = [icon("folder", 13), div().min_w(0).truncate().child(d.project ? base(d.project) : "Выбрать проект"), this.down(t)];
-    return this.menu(t, "project", label, { about: "Проект", width: 270, anchor: "top_left", items: () => {
-      const threads = store.threads(this.sessions, this.projects, this.chats), q = this.filter?.value().trim().toLowerCase() ?? "";
-      const list = buildProjects({ threads, pins: store.pinnedProjects(), extra: store.addedProjects(), now: Date.now() }).filter(x => x.path.startsWith("/"));
-      return [
-        ...(list.length > 8 ? [this.sift(t, this.filter), this.line(t)] : []),
-        ...list.filter(x => x.name.toLowerCase().includes(q)).slice(0, 40).map(x => this.item(t, `kit-project-${x.path}`, x.path === d.project, x.hint ? `${x.name} · ${x.hint}` : x.name, null, () => this.setProject(x.path))),
-        this.line(t),
-        this.item(t, "kit-project-add", false, "Добавить папку…", null, cx => cx.spawn(cx => this.guard(cx, async () => {
-          const dir = await pickFolder({ prompt: "Добавить" });
-          if (!dir) return;
-          const { project } = await this.engine.call("root", { dir });
-          store.addProject(project ?? dir);
-          this.setProject(project ?? dir);
-        })), icon("folder-plus", 13).text_color(t.muted)),
-      ];
-    } });
-  }
-  setProject(project) { this.filter?.set_value(""); store.setDraft({ project, tree: null }); store.choose(project); }
-
-  /** Two choices: the branch, and whether to work where it is or in a new worktree from it. */
-  pickTree(t, d) {
-    let c = this.checkouts.get(d.project);
-    if (this.engine.ws && (!c || Date.now() - c.at > 15_000)) {
-      this.checkouts.set(d.project, c = { ...c, at: Date.now() });
-      this.engine.call("git.trees", { root: d.project }).then(r => Object.assign(c, r), () => { c.none = true; });
-    }
-    if (!c || c.none) return [];
-    const { trees = [], branches = [] } = c, fresh = d.tree === "new", home = trees[0], at = b => trees.find(x => x.branch === b);
-    const here = fresh ? at(d.from) ?? home : trees.find(x => x.path === d.tree) ?? home, branch = fresh ? d.from ?? home?.branch : here?.branch;
-    const go = x => store.setDraft({ tree: x && x !== home ? x.path : null, from: null }), linked = here && here !== home;
-    const names = [...new Set([branch, ...trees.map(x => x.branch), ...branches].filter(Boolean))];
-    return [
-      this.menu(t, "branch", [icon("git-branch", 13), div().min_w(0).truncate().child(fresh ? `от ${branch ?? "текущей"}` : branch ?? "без ветки"), this.down(t)], { about: fresh ? "Ветка, от которой начать" : "Ветка", width: 290, anchor: "top_left", items: () => {
-        const q = this.branch?.value().trim().toLowerCase() ?? "";
-        const found = names.filter(b => b.toLowerCase().includes(q)).slice(0, 60);
-        return [
-          ...(names.length > 8 ? [this.sift(t, this.branch), this.line(t)] : []),
-          ...found.map(b => this.item(t, `kit-branch-${b}`, b === branch, b, null, () => {
-            this.branch?.set_value("");
-            // A branch without a folder of its own can only be worked on in a new one: switching this folder would pull it from under others.
-            if (fresh || !at(b)) store.setDraft({ tree: "new", from: b }); else go(at(b));
-          }, null, at(b) && at(b) !== home ? "worktree" : null)),
-          ...(found.length ? [] : [div().p(9).text_color(t.dim).child("Такой ветки нет")]),
-        ];
-      } }),
-      this.menu(t, "place", [icon(fresh || linked ? "worktree" : "folder", 13), div().min_w(0).truncate().child(fresh ? "New worktree" : linked ? "Current worktree" : "Current checkout"), this.down(t)], { about: "Где работать", width: 230, anchor: "top_left", items: () => [
-        this.item(t, "kit-place-here", !fresh, linked ? "Current worktree" : "Current checkout", null, () => go(here), icon(linked ? "worktree" : "folder", 14).text_color(t.muted)).tooltip(here?.path ?? d.project),
-        this.item(t, "kit-place-new", fresh, "New worktree", null, () => { if (!fresh) store.setDraft({ tree: "new", from: branch ?? null }); }, icon("worktree", 14).text_color(t.muted)).tooltip(`Отдельная папка и своя ветка от ${branch ?? "текущей"}.\nНезакоммиченное останется здесь`),
-      ] }),
-    ];
-  }
-  /** A field over a long list. */
-  sift(t, state) { return h_flex().h(32).px(9).gap(8).flex_none().items_center().child(icon("search", 13).text_color(t.dim)).child(Input.new(state).flex_1().h(26).text_size(13).text_color(t.foreground)); }
   /** What the agent may do without asking. */
   pickMode(t, p) {
     const now = this.catalog[p.agent]?.now ?? {}, mode = MODES.find(m => m.id === (this.chosen(p).mode ?? now.mode));
-    return this.menu(t, "mode", [icon("shield", 13), ...(this.wide < 400 ? [] : [mode?.name ?? "Как настроено"])], { about: `Доступ: ${mode?.name ?? "как настроено"}`, width: 300, anchor: p.id === "new" ? "top_right" : "bottom_right", items: () => MODES.map(m => this.item(t, `kit-mode-${m.id}`, m === mode, m.name, m.about, cx => this.choose(cx, p, { mode: m.id }))) });
+    return this.menus.menu(t, "mode", [icon("shield", 13), ...(this.wide < 400 ? [] : [mode?.name ?? "Как настроено"])], { about: `Доступ: ${mode?.name ?? "как настроено"}`, width: 300, anchor: p.id === "new" ? "top_right" : "bottom_right", items: () => MODES.map(m => this.menus.item(t, `kit-mode-${m.id}`, m === mode, m.name, m.about, cx => this.choose(cx, p, { mode: m.id }))) });
   }
 
   // The field, with everything the message goes with
 
   write(t, p) {
-    const c = p.composer, s = p.state, working = s && s.status !== "idle", now = this.catalog[p.agent]?.now ?? {}, set = this.chosen(p), stop = working && !c.full;
+    const c = p.composer, s = p.state, working = p.working, now = this.catalog[p.agent]?.now ?? {}, set = this.chosen(p), stop = working && !c.full;
     const list = this.notes(p), ready = c.full || list.length > 0;
     const button = h_flex().id("kit-go").size(30).ml(5).flex_none().items_center().justify_center().rounded(15).cursor_pointer()
       .bg(stop || ready ? t.solid : t.hover).text_color(stop || ready ? t.solid_foreground : t.dim).hover(s => s.opacity(0.85)).active(s => s.opacity(0.65))
@@ -630,7 +522,7 @@ export class Chat {
       note: p.edit && h_flex().w_full().h(34).pl(15).pr(9).gap(8).items_center().border_b(1).border_color(t.border).text_size(12.5).text_color(t.muted).child(icon("square-pen", 13)).child(div().flex_1().min_w(0).truncate().child("Правишь сообщение. Разговор после него начнётся заново, файлы останутся как есть"))
         .child(iconButton(t, "kit-edit-off", "x", "Не править Esc", (_e, cx) => { this.unedit(cx, p); cx.notify(); }, 12)),
       width: this.wide, focused: store.keyboard.chat, button, motion: this.motion,
-      chips: list.length ? [chip(t, "kit-notes-chip", { name: `Комментарии к коду: ${list.length}`, glyph: "comment" }, { drop: () => { p.quiet = true; } })] : [],
+      chips: list.length ? [chip(t, "kit-notes-chip", { name: `Комментарии к коду: ${list.length}`, glyph: "comment" }, { drop: () => p.quiet(list) })] : [],
       left: [
         iconButton(t, "kit-attach", "plus", "Прикрепить файлы", (_e, cx) => this.attach(cx, p), 16).size(28).rounded(8),
       ],
@@ -643,24 +535,24 @@ export class Chat {
     if (!used || !room) return div();
     const share = Math.min(1, used / room), k = n => n >= 1e6 ? `${Math.round(n / 1e5) / 10} млн` : `${Math.round(n / 1000)} тыс.`;
     const bar = div().w(26).h(4).rounded(2).bg(t.selected).child(div().id("kit-ctx-fill").h(4).rounded(2).w(Math.max(3, Math.round(26 * share))).transition("width", GLIDE).bg(share > 0.85 ? t.blocked : t.muted)), say = `Контекст: ${k(used)} из ${k(room)}, ${Math.round(share * 100)}%`;
-    return this.menu(t, "ctx", [bar], { about: say, width: 270, anchor: "bottom_right", items: () => [div().px(9).pt(6).pb(8).flex_none().text_size(12.5).text_color(t.dim).child(say),
-      this.item(t, "kit-compact", false, "Сжать контекст", "Агент оставит себе краткий пересказ разговора", cx => cx.spawn(cx => this.guard(cx, () => this.engine.call("chat.compact", { chat: p.id }))))] });
+    return this.menus.menu(t, "ctx", [bar], { about: say, width: 270, anchor: "bottom_right", items: () => [div().px(9).pt(6).pb(8).flex_none().text_size(12.5).text_color(t.dim).child(say),
+      this.menus.item(t, "kit-compact", false, "Сжать контекст", "Агент оставит себе краткий пересказ разговора", cx => cx.spawn(cx => this.guard(cx, () => this.engine.call("chat.compact", { chat: p.id }))))] });
   }
   pickModel(t, p, set, now) {
     const models = (this.catalog[p.agent]?.models ?? []).filter(m => m.id !== "default"), id = set.model ?? p.state?.actual_model ?? now.model;
     const name = modelName(id, models) ?? "Модель", known = models.find(m => m.id === id) ?? models.find(m => modelName(m.id, models) === name), effort = set.effort ?? now.effort;
-    const label = [programIcon(t, { agent: p.agent }, 13), div().min_w(0).truncate().text_color(t.foreground).child(name), ...(effort && this.wide >= 330 ? [div().flex_none().text_color(t.dim).child(EFFORTS[effort] ?? effort)] : []), this.down(t)];
-    return this.menu(t, "model", label, { about: "Модель", width: 290, anchor: "bottom_right", items: () => {
+    const label = [programIcon(t, { agent: p.agent }, 13), div().min_w(0).truncate().text_color(t.foreground).child(name), ...(effort && this.wide >= 330 ? [div().flex_none().text_color(t.dim).child(EFFORTS[effort] ?? effort)] : []), down(t)];
+    return this.menus.menu(t, "model", label, { about: "Модель", width: 290, anchor: "bottom_right", items: () => {
       const few = this.every ? models : models.filter((m, i) => i < 5 || m === known), efforts = known?.efforts ?? [];
       return [
         ...(p.id === "new" ? [h_flex().relative().flex_none().p(2).mb(5).rounded(9).bg(t.hover).child(pill(t, "kit-agent", p.agent === "claude" ? 2 : 139, 137, 28, 2, 7)).children(["claude", "codex"].map(a => h_flex().id(`kit-agent-${a}`).flex_1().h(28).gap(7).items_center().justify_center().rounded(7).cursor_pointer()
           .text_color(a === p.agent ? t.foreground : t.dim).on_click((_e, cx) => { store.setAgent(a); this.every = false; cx.notify(); }).child(programIcon(t, { agent: a }, 13)).child(NAMES[a])))] : []),
-        ...few.map(m => this.item(t, `kit-model-${m.id}`, m === known, modelName(m.id, models), null, cx => this.choose(cx, p, { model: m.id, ...(set.effort && m.efforts && !m.efforts.includes(set.effort) ? { effort: null } : {}) }))),
+        ...few.map(m => this.menus.item(t, `kit-model-${m.id}`, m === known, modelName(m.id, models), null, cx => this.choose(cx, p, { model: m.id, ...(set.effort && m.efforts && !m.efforts.includes(set.effort) ? { effort: null } : {}) }))),
         ...(few.length < models.length ? [h_flex().id("kit-models-all").h(29).px(9).flex_none().items_center().rounded(8).cursor_pointer().text_size(12.5).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { this.every = true; cx.notify(); }).child(`Ещё ${models.length - few.length}`)] : []),
         ...(!models.length ? [div().p(9).text_color(t.dim).child("Узнаю список моделей…")] : []),
-        ...(efforts.length ? [this.line(t), div().px(9).pt(3).pb(5).flex_none().text_size(12).text_color(t.dim).child("Усилие"),
+        ...(efforts.length ? [line(t), div().px(9).pt(3).pb(5).flex_none().text_size(12).text_color(t.dim).child("Усилие"),
           h_flex().px(5).pb(4).gap(3).flex_none().flex_wrap().children(efforts.map(e => h_flex().id(`kit-effort-${e}`).h(26).px(9).items_center().rounded(7).cursor_pointer().text_size(12.5).text_color(e === effort ? t.foreground : t.muted).when(e === effort, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
-            .on_click((_e, cx) => { this.pop = null; this.choose(cx, p, { effort: e }); p.composer.focus(); }).child(EFFORTS[e] ?? e)))] : []),
+            .on_click((_e, cx) => { this.choose(cx, p, { effort: e }); this.menus.close(); }).child(EFFORTS[e] ?? e)))] : []),
       ];
     } });
   }
@@ -668,21 +560,21 @@ export class Chat {
   // A conversation
 
   feed(t, p) {
-    const { all, from, older: before, body: rest, half, cut } = this.plan(p), more = from > 0 || p.older > 0, seen = p.seats, wants = [...before, ...rest];
+    const { from, more, older: before, body: rest, half, cut } = this.plan(p), all = p.turns, seen = p.seats, wants = [...before, ...rest];
     // Something a turn shows has changed with a press here: its view learns it right after this drawing.
     if (!this.late && wants.some(w => !seen.has(w.key) || !same(seen.get(w.key), w))) { this.late = true; this.cx.spawn(async cx => { await cx.sleep(1); this.late = false; if (this.now === p && this.settle(p)) cx.notify(); }); }
-    const part = l => l.flatMap(w => seen.has(w.key) ? [seen.get(w.key).view] : []), column = kids => v_flex().w(this.wide).flex_none().gap(30).children(kids.filter(Boolean));
+    const part = l => l.flatMap(w => seen.has(w.key) ? [seen.get(w.key).view] : []), column = kids => v_flex().w(this.wide).flex_none().gap(PAD.gap).children(kids.filter(Boolean));
     const older = column([
       more && h_flex().justify_center().child(action(t, "kit-older", "Показать раньше", false, cx => {
         const first = all[from], ask = from < TURNS && p.older > 0;
         // What was at the top stays there, the earlier turns go above it.
-        if (first) { p.mark = { id: first.id, last: first.rest.at(-1)?.id, y: p.scroll.viewport_size().height + p.scroll.offset().y - HEAD, wait: ask }; p.scroll.scroll_to_item(MARK); }
+        if (first) { p.mark = markAt(first, { y: p.scroll.viewport_size().height + p.scroll.offset().y - HEAD, wait: ask }); p.scroll.scroll_to_item(MARK); }
         p.stick = false; p.wheel = Date.now() + 200; p.shown += TURNS;
         this.settle(p);
         if (ask) { p.limit = Math.max(p.limit, p.items.length) + ITEMS; cx.spawn(cx => this.guard(cx, () => this.engine.call("chat.open", { chat: p.id, limit: p.limit }))); }
-      }).h(28)),
+      }).h(PAD.more)),
       ...part(before),
-    ]).pt(26).when(more || cut > 0 || half, el => el.pb(half ? 12 : 30));
+    ]).pt(PAD.top).when(more || cut > 0 || half, el => el.pb(half ? PAD.cut : PAD.gap));
     const body = column([...part(rest), !all.length && p.ready && div().py(40).text_center().text_color(t.dim).child("Напиши первое сообщение")]).pb(18);
     const row = el => h_flex().w_full().flex_none().items_start().justify_center().child(el);
     const view = div().size_full().relative()
@@ -696,12 +588,6 @@ export class Chat {
     const place = x => x.flex_1().min_h(0).w_full();
     return p.ready && !p.from ? this.motion.enter(`feed-${p.id}`, view, { rise: 0, how: FADE, place }) : this.motion.box(`feed-${p.id}`, view, place);
   }
-  /** How far over its place in a conversation the field of a new chat stands. */
-  rise() {
-    const h = this.height ?? 0, tall = this.tall ?? 110, block = FRESH.title + tall + FRESH.row + FRESH.said;
-    return Math.min(0, (h - FRESH.under - block) / 2 + FRESH.title + tall - (h - FOOT));
-  }
-
   /** The next or the previous picture of the same row. */
   leaf(d) {
     const b = this.big, n = (b?.n ?? 0) + d, path = b?.list?.[n], pic = path && shown(this.engine, path);
@@ -712,18 +598,17 @@ export class Chat {
   unedit(cx, p, was = p.edit.was) { p.edit = null; p.composer.clear(); p.composer.set(was.text); p.composer.files = was.files; this.keep(cx, p); }
   /** An earlier message goes back into the field. The conversation changes only when it's sent. */
   rewrite(cx, p, u) {
-    p.edit = { id: u.id, was: p.edit ? p.edit.was : { text: p.composer.ta.value(), files: p.composer.files } };
+    p.edit = { id: u.id, was: p.edit ? p.edit.was : p.composer.held };
     p.composer.set(u.text); p.composer.files = [...(u.files ?? [])];
     p.composer.focus(); cx.notify(); this.again();
   }
-
 
   // Under the conversation: questions of the agent, the field, where it all happens
 
   dock(t, p) {
     const ask = p.state?.asks?.[0], row = this.sessions.find(s => s.session && s.session === p.state?.session), away = row?.live && !p.state?.live && p.state?.status === "idle" ? row.live.app : null;
     return this.column(v_flex().flex_none().pb(4).gap(8).children([
-      ask && this.motion.enter(`ask-${ask.id}-${p.picked.n ?? 0}`, ask.kind === "question" ? this.question(t, p, ask) : this.permission(t, p, ask), { rise: 10 }),
+      ask && this.motion.enter(`ask-${ask.id}-${p.asked?.n ?? 0}`, ask.kind === "question" ? this.question(t, p, ask) : this.permission(t, p, ask), { rise: 10 }),
       this.failed && h_flex().px(8).child(this.trouble(t)),
       away && h_flex().w_full().px(14).py(9).gap(10).items_center().rounded(12).border_1().border_color(t.border).child(div().flex_1().min_w(0).text_color(t.muted).child(`Разговор открыт в ${appName(away)}. Закрой его там, чтобы продолжить здесь`))
         .child(action(t, "kit-away", "Продолжить в копии", false, () => store.openCopy({ session: p.state.session, agent: p.agent, cwd: p.cwd, project: p.state.project, title: p.state.title }))),
@@ -749,20 +634,19 @@ export class Chat {
     ]);
   }
   question(t, p, ask) {
-    const s = p.picked, n = s.n ?? 0, q = ask.questions[n];
-    if (!q) return null;
-    const on = s.on ?? new Set();
+    const { n, question: q, on } = p.asked;
     return this.card(t, `kit-ask-${ask.id}`, [
       h_flex().gap(8).items_start().child(div().flex_1().min_w(0).font_medium().text_size(13.5).line_height("20px").child(q.text)).children(ask.questions.length > 1 ? [div().flex_none().text_size(12).text_color(t.dim).child(`${n + 1} из ${ask.questions.length}`)] : []),
       v_flex().id(`kit-options-${ask.id}`).w_full().gap(3).max_h(Math.max(160, (window()?.height ?? 900) / zoom() * 0.36)).overflow_y_scroll().children((q.options ?? []).map((o, i) => h_flex().id(`kit-option-${n}-${i}`).w_full().flex_none().px(10).py(8).ml(-4).gap(10).items_start().rounded(9).cursor_pointer().when(on.has(o.label), el => el.bg(t.selected)).hover(st => st.bg(t.hover))
         .on_click((_e, cx) => {
-          if (!q.multi) { s.on = new Set([o.label]); this.reply(cx, p, ask); return; }
-          s.on = new Set(on); if (!s.on.delete(o.label)) s.on.add(o.label); cx.notify();
+          if (!q.multi) { this.reply(cx, p, [o.label]); return; }
+          if (!on.delete(o.label)) on.add(o.label);
+          cx.notify();
         })
         .child(h_flex().size(18).mt(1).flex_none().items_center().justify_center().rounded(q.multi ? 5 : 9).border_1().border_color(on.has(o.label) ? t.accent : t.input).text_size(11).text_color(t.dim).when(on.has(o.label), el => el.bg(t.accent).text_color(t.accent_foreground)).child(on.has(o.label) ? icon("check", 11) : String(i + 1)))
         .child(v_flex().flex_1().min_w(0).child(div().line_height("20px").child(o.label)).children(o.description ? [div().text_size(12.5).line_height("18px").text_color(t.dim).child(o.description)] : [])))),
       h_flex().gap(7).items_center().children([
-        q.multi && action(t, "kit-reply", n + 1 < ask.questions.length ? "Дальше" : "Ответить", on.size > 0, cx => { if (on.size) this.reply(cx, p, ask); }).h(30).px(13).rounded(8).text_size(13),
+        q.multi && action(t, "kit-reply", n + 1 < ask.questions.length ? "Дальше" : "Ответить", on.size > 0, cx => { if (on.size) this.reply(cx, p, [...on]); }).h(30).px(13).rounded(8).text_size(13),
         div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child("Или напиши свой ответ внизу"),
       ].filter(Boolean)),
     ]);
@@ -782,7 +666,7 @@ export class Chat {
     p.items.push({ id: "ag", kind: "tool", ts: 1, tool: { icon: "agent", title: "Субагент: проверка", st: "run", steps: 2, now: "x", detail: "Проверь", kids: [{ id: "k", icon: "terminal", title: "ls", st: "ok" }, { id: "k2", icon: "say", title: "Смотрю", st: "ok" }] } }, { id: "er", kind: "error", why: "limit", until: Date.now() + 9e6, text: "Лимит исчерпан", ts: 1 });
     p.open.add("ag").add("plan"); p.peek = { id: "j", at: Date.now(), text: "a\nb" }; p.edit = { id: "u" };
     Object.assign(p.state, { doing: { k: "retry", n: 1, max: 10, until: Date.now() + 5000, why: "Сервер перегружен" }, plan: [{ id: "1", text: "Раз", st: "done" }, { id: "2", text: "Два", st: "now" }], jobs: [{ id: "j", item: "x", kind: "shell", title: "npm run dev", back: true, since: Date.now() }], queue: [{ id: "w", text: "Потом", files: [] }] });
-    this.pop = "model"; this.found = { hits: [{ id: "u" }], n: 0, q: "п" };
+    this.menus.now = "model"; this.found = { hits: [{ id: "u" }], n: 0, q: "п" };
     this.settle(p);
     this.big = { name: "x.png", w: 100, h: 50, path: "/a/x.png" };
   }

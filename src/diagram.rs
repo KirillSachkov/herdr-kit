@@ -16,8 +16,7 @@ pub fn draw(source: &str, look: &Value, dir: &Path) -> Result<Value> {
     let mut h = DefaultHasher::new();
     (source, look.to_string(), env!("CARGO_PKG_VERSION")).hash(&mut h);
     let name = format!("{:016x}.png", h.finish());
-    let to = dir.join(&name);
-    if !to.exists() {
+    let to = crate::cache::made(dir, &name, || {
         static FONTS: OnceLock<Arc<Database>> = OnceLock::new();
         let fonts = FONTS.get_or_init(|| { let mut d = Database::new(); d.load_system_fonts(); Arc::new(d) }).clone();
         let svg = render_with_options(source, RenderOptions { theme: theme(look), ..Default::default() })?;
@@ -28,9 +27,8 @@ pub fn draw(source: &str, look: &Value, dir: &Path) -> Result<Value> {
         let scale = SCALE.min((24_000_000.0 / (w * h)).sqrt());
         let mut p = Pixmap::new((w * scale).ceil() as u32, (h * scale).ceil() as u32).context("Пустая схема")?;
         resvg::render(&tree, Transform::from_scale(scale, scale), &mut p.as_mut());
-        std::fs::create_dir_all(dir)?;
-        crate::write_atomic(&to, &p.encode_png()?)?;
-    }
+        Ok(p.encode_png()?)
+    })?;
     let (w, h) = size(&to).context("Нет картинки")?;
     Ok(json!({"name": name, "w": w as f32 / SCALE, "h": h as f32 / SCALE}))
 }

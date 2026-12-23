@@ -38,6 +38,8 @@ export function locateInDiff(rows, note) {
   return at.lost && lines[note.a - 1] === undefined ? null : at;
 }
 
+/** The text without the new line a field has put before its cursor: Enter sends here. */
+export const unbroken = (text, at) => text[at - 1] === "\n" ? text.slice(0, at - 1) + text.slice(at) : text;
 export const linesLabel = n => `${n.old ? "Удалено, " : ""}${n.a === n.b ? (n.old ? "строка" : "Строка") : (n.old ? "строки" : "Строки")} ${n.a}${n.a === n.b ? "" : `–${n.b}`}`;
 
 const QUOTE = 14;

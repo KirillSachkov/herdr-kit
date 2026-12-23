@@ -1,250 +1,288 @@
 //! Claude Code over its own stream-json protocol: the user's CLI, login and settings.
-use crate::{attach, chat::{Chat, Chats, problem}, history, tools};
+use crate::{agent::{Agent, Fut, Message, Past}, attach, catalog::Catalog, chat::{Chat, Meta}, history, proc::{self, Proc}, talk::{Talk, problem}, tools};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
-use std::{collections::HashMap, process::Stdio, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}, time::Duration};
-use tokio::{io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader}, process::{Child, Command}, sync::mpsc, time::Instant};
+use std::{collections::HashMap, path::Path, sync::{Arc, Mutex, MutexGuard}, time::Duration};
+use tokio::process::Command;
 
-/// Dropping it ends the agent's whole process group.
-pub struct Proc {
-    tx: mpsc::UnboundedSender<Value>,
-    pid: i32,
-    up: Arc<AtomicBool>,
+/// What Claude Code keeps of a chat between its calls. Only this module looks inside.
+/// Taken after the chat's own lock or without it, never before it.
+#[derive(Default)]
+pub struct Hold(Mutex<Held>);
+#[derive(Default)]
+struct Held {
+    proc: Option<Proc>,
+    /// The person went back: it resumes from this record of the session.
+    cut: Option<String>,
+    /// Model, effort or mode changed: it starts anew on the same session before the next turn.
+    stale: bool,
+    /// Size of the session file when it was read or our own agent left it: more than that was added by another program.
+    size: u64,
 }
-impl Proc {
-    pub fn alive(&self) -> bool {
-        self.up.load(Ordering::Relaxed)
-    }
-    fn write(&self, v: Value) -> Result<()> {
-        self.tx.send(v).ok().context("Claude Code завершился")
-    }
+impl Hold {
+    fn lock(&self) -> MutexGuard<'_, Held> { self.0.lock().unwrap() }
 }
-impl Proc {
-    /// Ends the agent and waits until it let go of the session: two of them in one would spoil it.
-    pub async fn end(self) {
-        let up = self.up.clone();
-        drop(self);
-        for _ in 0..140 {
-            if !up.load(Ordering::Relaxed) { break }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    }
+/// Our agent is gone. What it wrote is on the screen already, with the notes and errors that no file keeps.
+fn left(c: &Arc<Chat>, error: Option<String>) {
+    let session = c.lock().meta.session.clone();
+    c.claude.lock().size = size(session.as_deref().and_then(history::claude_file).as_deref());
+    c.with(|t| { t.gone(); if let Some(e) = error && !t.idle() { t.done(Some(problem(e))) } });
 }
-impl Drop for Proc {
-    fn drop(&mut self) {
-        if self.alive() {
-            unsafe { libc::killpg(self.pid, libc::SIGTERM) };
-            // Some are too stuck to be asked.
-            let (up, pid) = (self.up.clone(), self.pid);
-            if let Ok(rt) = tokio::runtime::Handle::try_current() {
-                rt.spawn(async move {
-                    tokio::time::sleep(Duration::from_secs(4)).await;
-                    if up.load(Ordering::Relaxed) { unsafe { libc::killpg(pid, libc::SIGKILL) }; }
-                });
-            }
-        }
-    }
+fn size(file: Option<&Path>) -> u64 {
+    file.and_then(|p| p.metadata().ok()).map_or(0, |m| m.len())
 }
 
-/// Gives every message a program prints to `on`, until it ends. Its end counts, not its output's: a command it left behind may hold that open.
-/// What isn't JSON or even text is skipped.
-pub async fn listen(child: &mut Child, mut on: impl FnMut(Value)) {
-    let mut out = BufReader::with_capacity(1 << 16, child.stdout.take().unwrap());
-    let (mut line, mut over) = (vec![], None);
-    loop {
-        // What it said just before the end is still to be read.
-        let last = over.unwrap_or_else(|| Instant::now() + Duration::from_secs(3600));
-        tokio::select! {
-            n = out.read_until(b'\n', &mut line) => if !matches!(n, Ok(1..)) { break },
-            _ = child.wait(), if over.is_none() => { over = Some(Instant::now() + Duration::from_secs(1)); continue }
-            _ = tokio::time::sleep_until(last) => if over.is_some() { break } else { continue },
-        }
-        if let Ok(v) = serde_json::from_slice(&line) { on(v) }
-        line.clear();
-    }
-    let _ = child.wait().await;
+pub struct Claude {
+    known: Arc<Known>,
 }
-
-/// The agent must not think it runs inside the terminal or app that started the daemon.
-pub fn clean_env(c: &mut Command) {
-    const OWN: [&str; 5] = ["CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT", "CLAUDE_AGENT_SDK_VERSION", "CLAUDE_CODE_ENTRYPOINT"];
-    const PREFIX: [&str; 9] = ["HC_", "ORCA_", "CLAUDE_CODE_SESSION", "CLAUDE_CODE_CHILD", "CLAUDE_CODE_MESSAGING", "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_STARTER", "CLAUDE_CODE_ARTIFACT", "CLAUDE_CODE_EMIT"];
-    for (k, _) in std::env::vars_os() {
-        let k = k.to_string_lossy().into_owned();
-        if OWN.contains(&k.as_str()) || PREFIX.iter().any(|p| k.starts_with(p)) {
-            c.env_remove(k);
-        }
+struct Known {
+    catalog: Arc<Catalog>,
+    /// Commands by folder: projects have their own.
+    commands: Mutex<HashMap<String, Value>>,
+}
+impl Known {
+    /// The CLI's answer to `hello`.
+    fn learn(&self, cwd: &str, v: &Value) -> Value {
+        let r = &v["response"]["response"];
+        let commands: Value = r["commands"].as_array().into_iter().flatten().map(|m| json!({"name": m["name"], "about": m["description"]})).collect();
+        self.commands.lock().unwrap().insert(cwd.into(), commands.clone());
+        self.catalog.learn("claude", r["models"].as_array().into_iter().flatten().map(|m| json!({"id": m["value"], "name": m["displayName"], "about": m["description"], "efforts": m["supportedEffortLevels"]})).collect());
+        commands
     }
 }
+fn is_hello(v: &Value) -> bool { v["type"] == "control_response" && v["response"]["request_id"] == "init" }
 
+/// Our access modes in its words.
+const MODES: [(&str, &str); 4] = [("ask", "default"), ("edits", "acceptEdits"), ("plan", "plan"), ("full", "bypassPermissions")];
 fn mode(m: &str) -> &str {
-    match m { "ask" => "default", "edits" => "acceptEdits", "full" => "bypassPermissions", m => m }
+    MODES.iter().find(|x| x.0 == m).map_or(m, |x| x.1)
+}
+/// What the person set Claude Code to use everywhere.
+pub fn settings() -> Value {
+    let text = std::fs::read_to_string(history::claude_dir().join("settings.json")).unwrap_or_default();
+    set_in(&serde_json::from_str(&text).unwrap_or(Value::Null))
+}
+fn set_in(v: &Value) -> Value {
+    let word = v["permissions"]["defaultMode"].as_str().unwrap_or("default");
+    json!({"model": v["model"], "effort": v["effortLevel"], "mode": MODES.iter().find(|x| x.1 == word).map(|x| x.0)})
 }
 
 fn command(cwd: &str) -> Command {
     let mut cmd = Command::new("claude");
     cmd.args(["-p", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose"]).arg("--plugin-dir").arg(crate::agent_dir());
-    clean_env(&mut cmd);
     // A task list, and a word when the agent has nothing left to do.
     cmd.env("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1").env("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1");
-    cmd.current_dir(cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
+    cmd.current_dir(cwd);
     cmd
 }
 fn hello() -> Value {
     json!({"type": "control_request", "request_id": "init", "request": {"subtype": "initialize"}})
 }
-/// Models and commands out of the answer to `hello`.
-fn about(v: &Value) -> Value {
-    let r = &v["response"]["response"];
-    json!({
-        "models": r["models"].as_array().into_iter().flatten().map(|m| json!({"id": m["value"], "name": m["displayName"], "about": m["description"], "efforts": m["supportedEffortLevels"]})).collect::<Vec<_>>(),
-        "commands": r["commands"].as_array().into_iter().flatten().map(|m| json!({"name": m["name"], "about": m["description"]})).collect::<Vec<_>>(),
-    })
-}
-/// Asks the CLI what it offers in a folder, without a conversation.
-pub async fn ask_about(cwd: &str) -> Result<Value> {
-    let mut child = command(cwd).kill_on_drop(true).spawn().context("Не удалось запустить claude")?;
-    let mut stdin = child.stdin.take().unwrap();
-    stdin.write_all(format!("{}\n", hello()).as_bytes()).await?;
-    let mut lines = BufReader::with_capacity(1 << 16, child.stdout.take().unwrap()).lines();
-    let read = async {
-        while let Some(l) = lines.next_line().await? {
-            let v: Value = serde_json::from_str(&l).unwrap_or(Value::Null);
-            if v["type"] == "control_response" { return Ok(about(&v)) }
-        }
-        bail!("Claude Code не ответил")
-    };
-    tokio::time::timeout(Duration::from_secs(20), read).await?
-}
 
-pub async fn start(all: &Arc<Chats>, c: &Arc<Chat>) -> Result<()> {
-    let (meta, old) = { let mut i = c.lock(); i.stale = false; (i.meta.clone(), i.claude.take()) };
-    if let Some(old) = old { old.end().await }
-    let mut cmd = command(&meta.cwd);
-    cmd.args(["--include-partial-messages", "--permission-prompt-tool", "stdio", "--thinking-display", "summarized"]);
-    if let Some(m) = &meta.model { cmd.args(["--model", m]); }
-    if let Some(e) = &meta.effort { cmd.args(["--effort", e]); }
-    if let Some(m) = &meta.mode {
-        cmd.args(["--permission-mode", mode(m)]);
-        if m == "full" { cmd.arg("--allow-dangerously-skip-permissions"); }
+impl Claude {
+    pub fn new(catalog: Arc<Catalog>) -> Self {
+        Self { known: Arc::new(Known { catalog, commands: Mutex::default() }) }
     }
-    let session = meta.session.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    match &meta.fork {
-        _ if history::claude_file(&session).is_some() => {
-            cmd.args(["--resume", &session]);
-            if let Some(p) = c.lock().cut.take() { cmd.args(["--resume-session-at", &p]); }
+    /// Two programs writing one session corrupt it: refuse while another one has it open.
+    fn free(&self, c: &Chat) -> Result<()> {
+        if c.claude.lock().proc.is_some() { return Ok(()) }
+        if c.lock().meta.session.as_ref().is_some_and(|s| history::claude_live().contains_key(s)) {
+            bail!("Эта сессия открыта в другом приложении (терминал или Orca). Закрой её там, и чат продолжит разговор.");
         }
-        Some(from) => match meta.before.as_deref().and_then(|b| history::claude_before(&history::claude_file(from)?, b)) {
-            // A copy up to the first message is a new conversation.
-            Some(None) => { cmd.args(["--session-id", &session]); }
-            at => {
-                cmd.args(["--resume", from, "--fork-session", "--session-id", &session]);
-                if let Some(Some(p)) = at { cmd.args(["--resume-session-at", &p]); }
+        Ok(())
+    }
+    async fn start(&self, c: &Arc<Chat>) -> Result<()> {
+        self.leave(c).await?;
+        let meta = c.lock().meta.clone();
+        let mut cmd = command(&meta.cwd);
+        cmd.args(["--include-partial-messages", "--permission-prompt-tool", "stdio", "--thinking-display", "summarized"]);
+        if let Some(m) = &meta.model { cmd.args(["--model", m]); }
+        if let Some(e) = &meta.effort { cmd.args(["--effort", e]); }
+        if let Some(m) = &meta.mode {
+            cmd.args(["--permission-mode", mode(m)]);
+            if m == "full" { cmd.arg("--allow-dangerously-skip-permissions"); }
+        }
+        let session = meta.session.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        match &meta.fork {
+            _ if history::claude_file(&session).is_some() => {
+                cmd.args(["--resume", &session]);
+                if let Some(p) = &c.claude.lock().cut { cmd.args(["--resume-session-at", p]); }
             }
-        },
-        None => { cmd.args(["--session-id", &session]); }
-    }
-    let mut child = cmd.spawn().context("Не удалось запустить claude")?;
-    let (tx, mut rx) = mpsc::unbounded_channel::<Value>();
-    let up = Arc::new(AtomicBool::new(true));
-    let mut stdin = child.stdin.take().unwrap();
-    tokio::spawn(async move {
-        while let Some(v) = rx.recv().await {
-            if stdin.write_all(format!("{v}\n").as_bytes()).await.is_err() { break }
+            Some(from) => match meta.before.as_deref().and_then(|b| history::claude_before(&history::claude_file(from)?, b)) {
+                // A copy up to the first message is a new conversation.
+                Some(None) => { cmd.args(["--session-id", &session]); }
+                at => {
+                    cmd.args(["--resume", from, "--fork-session", "--session-id", &session]);
+                    if let Some(Some(p)) = at { cmd.args(["--resume-session-at", &p]); }
+                }
+            },
+            None => { cmd.args(["--session-id", &session]); }
         }
-    });
-    let err = Arc::new(Mutex::new(String::new()));
-    let (mut stderr, tail) = (child.stderr.take().unwrap(), err.clone());
-    tokio::spawn(async move {
-        let mut b = [0u8; 4096];
-        while let Ok(n @ 1..) = stderr.read(&mut b).await {
-            let mut t = tail.lock().unwrap();
-            t.push_str(&String::from_utf8_lossy(&b[..n]));
-            if t.len() > 8192 {
-                let cut = (t.len() - 4096..t.len()).find(|n| t.is_char_boundary(*n)).unwrap_or(0);
-                t.drain(..cut);
+        let (chat, last, known) = (Arc::downgrade(c), Arc::downgrade(c), self.known.clone());
+        let mut m = Mapper { cwd: meta.cwd.clone(), ..Default::default() };
+        // Held while it starts: one that ends at once must find itself here.
+        let mut h = c.claude.lock();
+        let p = Proc::start(cmd, move |v, reply| {
+            if is_hello(&v) { known.learn(&m.cwd, &v); return }
+            if let Some(c) = chat.upgrade() { c.with(|t| m.on(t, &v, reply)); }
+        }, move |pid, words| {
+            let Some(c) = last.upgrade() else { return };
+            // Ours to clear only if no newer one took over.
+            let mine = { let mut h = c.claude.lock(); let mine = h.proc.as_ref().is_some_and(|p| p.pid() == pid); if mine { h.proc = None } mine };
+            if mine { left(&c, Some(if words.is_empty() { "Claude Code завершился".into() } else { words })) }
+        })?;
+        p.write(hello())?;
+        (h.proc, h.cut, h.stale) = (Some(p), None, false);
+        drop(h);
+        c.lock().meta.session = Some(session);
+        Ok(())
+    }
+}
+fn write(c: &Chat, v: Value) -> Result<()> {
+    c.claude.lock().proc.as_ref().context("Claude Code не запущен")?.write(v)
+}
+fn control(c: &Chat, request: Value) -> Result<()> {
+    write(c, json!({"type": "control_request", "request_id": uuid::Uuid::new_v4().to_string(), "request": request}))
+}
+
+impl Agent for Claude {
+    fn solo(&self) -> bool { true }
+    fn live(&self, c: &Chat) -> bool { c.claude.lock().proc.as_ref().is_some_and(Proc::alive) }
+    fn changed(&self, c: &Chat) { c.claude.lock().stale = true; }
+    fn title(&self, m: &Meta) -> Option<String> { history::claude_title(&history::claude_file(m.session.as_deref()?)?) }
+
+    fn ready<'a>(&'a self, c: &'a Arc<Chat>) -> Fut<'a> {
+        Box::pin(async move {
+            // New settings wait for the end of the turn: a restart would cut it.
+            let busy = !c.lock().talk.idle();
+            if self.live(c) && (busy || !c.claude.lock().stale) { return Ok(()) }
+            self.free(c)?;
+            self.start(c).await
+        })
+    }
+    fn send<'a>(&'a self, c: &'a Arc<Chat>, m: Message<'a>) -> Fut<'a> {
+        Box::pin(async move {
+            let mut content = vec![json!({"type": "text", "text": attach::join(m.text, m.files)})];
+            for p in m.files.iter().filter(|p| attach::is_image(p)) {
+                content.extend(attach::block(p).await);
             }
-        }
-    });
-    let pid = child.id().unwrap_or(0) as i32;
-    {
-        let mut i = c.lock();
-        i.meta.session = Some(session);
-        i.claude = Some(Proc { tx: tx.clone(), pid, up: up.clone() });
+            let session = c.lock().meta.session.clone();
+            let mut v = json!({"type": "user", "uuid": m.id, "message": {"role": "user", "content": content}, "parent_tool_use_id": null, "session_id": session});
+            if m.mid { v["priority"] = "next".into(); }
+            write(c, v)
+        })
     }
-    tx.send(hello())?;
-    let (chat, all) = (Arc::downgrade(c), Arc::downgrade(all));
-    tokio::spawn(async move {
-        let mut m = Mapper::default();
-        listen(&mut child, |v| {
-            let Some(c) = chat.upgrade() else { return };
-            if v["type"] == "control_response" && v["response"]["request_id"] == "init" {
-                let cwd = c.lock().meta.cwd.clone();
-                if let Some(a) = all.upgrade() { a.learn("claude", &cwd, about(&v)); }
-                return;
+    fn stop<'a>(&'a self, c: &'a Arc<Chat>) -> Fut<'a> {
+        Box::pin(async move {
+            control(c, json!({"subtype": "interrupt", "cancel_queued": true}))?;
+            // One that doesn't hear is ended, if it's still the same turn.
+            let (turn, c) = (c.lock().talk.turns(), Arc::downgrade(c));
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                let Some(c) = c.upgrade() else { return };
+                if { let i = c.lock(); i.talk.idle() || i.talk.turns() != turn } { return }
+                let old = c.claude.lock().proc.take();
+                if let Some(p) = old { p.end().await; left(&c, None); }
+                c.with(|t| if !t.idle() { t.stopped = true; t.done(None) });
+            });
+            Ok(())
+        })
+    }
+    fn answer(&self, c: &Arc<Chat>, ask: &Value, a: &Value) -> Result<()> {
+        write(c, json!({"type": "control_response", "response": {"subtype": "success", "request_id": ask["id"], "response": reply(ask, a)}}))
+    }
+    fn back<'a>(&'a self, c: &'a Arc<Chat>, to: &'a Value) -> Fut<'a> {
+        Box::pin(async move {
+            self.free(c)?;
+            let id = to["id"].as_str().unwrap_or("").to_owned();
+            let (session, copy) = { let i = c.lock(); (i.meta.session.clone(), i.meta.fork.is_some()) };
+            let file = session.as_deref().and_then(history::claude_file);
+            // A copy that hasn't begun will just end earlier.
+            if file.is_none() && copy {
+                c.lock().meta.before = Some(id);
+                return self.leave(c).await;
             }
-            m.on(&c, &v);
-        }).await;
-        up.store(false, Ordering::Relaxed);
-        let Some(c) = chat.upgrade() else { return };
-        // Ours to clear only if no newer process took over.
-        let mine = { let mut i = c.lock(); let mine = i.claude.as_ref().is_some_and(|p| p.pid == pid); if mine { i.claude = None } mine };
-        if mine { c.gone(); }
-        if mine && c.lock().status != "idle" {
-            let e = err.lock().unwrap().trim().to_owned();
-            c.turn_done(Some(problem(if e.is_empty() { "Claude Code завершился".into() } else { e })));
-        }
-    });
-    Ok(())
-}
-
-/// `mid`: into the turn that is going, at its next step.
-pub async fn send(c: &Arc<Chat>, id: &str, text: &str, files: &[String], mid: bool) -> Result<()> {
-    let mut content = vec![json!({"type": "text", "text": attach::join(text, files)})];
-    for p in files.iter().filter(|p| attach::is_image(p)) {
-        content.extend(attach::block(p).await);
+            let cut = match file {
+                Some(f) => tokio::task::spawn_blocking(move || history::claude_before(&f, &id)).await?.context("К этому сообщению вернуться нельзя: оно ушло посреди работы")?,
+                None => None,
+            };
+            {
+                let mut i = c.lock();
+                (i.meta.fork, i.meta.before) = (None, None);
+                if cut.is_none() { i.meta.session = None; }
+            }
+            c.claude.lock().cut = cut;
+            self.leave(c).await
+        })
     }
-    let i = c.lock();
-    let mut m = json!({"type": "user", "uuid": id, "message": {"role": "user", "content": content}, "parent_tool_use_id": null, "session_id": i.meta.session});
-    if mid { m["priority"] = "next".into(); }
-    i.claude.as_ref().context("Claude Code не запущен")?.write(m)
-}
-fn control(c: &Arc<Chat>, request: Value) -> Result<()> {
-    let i = c.lock();
-    let Some(p) = &i.claude else { bail!("Агент не запущен") };
-    p.write(json!({"type": "control_request", "request_id": uuid::Uuid::new_v4().to_string(), "request": request}))
-}
-pub fn stop_job(c: &Arc<Chat>, id: &str) -> Result<()> {
-    control(c, json!({"subtype": "stop_task", "task_id": id}))
+    fn past<'a>(&'a self, c: &'a Arc<Chat>, loaded: bool) -> Fut<'a, Option<Past>> {
+        Box::pin(async move {
+            if loaded && self.live(c) { return Ok(None) }
+            let meta = c.lock().meta.clone();
+            // A copy has no file of its own until its first turn.
+            let own = meta.session.as_deref().and_then(history::claude_file);
+            let (file, before) = match (own, &meta.fork) { (None, Some(from)) => (history::claude_file(from), meta.before.clone()), (own, _) => (own, None) };
+            let size = size(file.as_deref());
+            if std::mem::replace(&mut c.claude.lock().size, size) == size && loaded { return Ok(None) }
+            let Some(file) = file else { return Ok(Some(Past::default())) };
+            let (items, plan) = tokio::task::spawn_blocking(move || history::claude_items(&file, &meta.cwd)).await?;
+            Ok(Some(Past { items, plan }.until(before.as_deref())))
+        })
+    }
+    fn stop_job<'a>(&'a self, c: &'a Arc<Chat>, job: &'a Value) -> Fut<'a> {
+        Box::pin(async move { control(c, json!({"subtype": "stop_task", "task_id": job["id"]})) })
+    }
+    fn leave<'a>(&'a self, c: &'a Arc<Chat>) -> Fut<'a> {
+        Box::pin(async move {
+            let old = c.claude.lock().proc.take();
+            if let Some(p) = old {
+                p.end().await;
+                left(c, None);
+            }
+            Ok(())
+        })
+    }
+    fn commands<'a>(&'a self, cwd: &'a str) -> Fut<'a, Value> {
+        Box::pin(async move {
+            if let Some(v) = self.known.commands.lock().unwrap().get(cwd) { return Ok(v.clone()) }
+            let v = proc::ask(command(cwd), hello(), |v| is_hello(v).then(|| v.clone())).await?;
+            Ok(self.known.learn(cwd, &v))
+        })
+    }
+    fn close<'a>(&'a self, chats: &'a [Arc<Chat>]) -> Fut<'a> {
+        Box::pin(async move { futures_util::future::join_all(chats.iter().map(|c| self.leave(c))).await; Ok(()) })
+    }
 }
 
-pub fn interrupt(c: &Arc<Chat>) -> Result<()> {
-    control(c, json!({"subtype": "interrupt", "cancel_queued": true}))
+/// The plan's limits, as the CLI tells them.
+pub async fn limits() -> Result<Value> {
+    let mut c = Command::new("claude");
+    c.args(["-p", "--safe-mode", "--no-session-persistence", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]).current_dir(crate::home());
+    proc::ask(c, json!({"type": "control_request", "request_id": "u", "request": {"subtype": "get_usage", "skip_behaviors": true}}), |v| (v["type"] == "control_response").then(|| v["response"]["response"].clone())).await
 }
 
-pub fn answer(c: &Arc<Chat>, ask: &Value, a: &Value) -> Result<()> {
+/// The person's answer in the words of the protocol.
+fn reply(ask: &Value, a: &Value) -> Value {
     let input = &ask["raw"]["input"];
-    let r = if !a["answers"].is_null() {
+    if !a["answers"].is_null() {
         // Claude keys the answers by the question's text.
         let given: HashMap<&str, String> = ask["questions"].as_array().into_iter().flatten().filter_map(|q| {
             let v = a["answers"][q["id"].as_str()?].as_array()?;
             Some((q["text"].as_str()?, v.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")))
         }).collect();
-        json!({"behavior": "allow", "updatedInput": {"questions": input["questions"], "answers": given}})
-    } else {
-        match a["choice"].as_str() {
-            Some("allow") => json!({"behavior": "allow", "updatedInput": input}),
-            Some("always") => json!({"behavior": "allow", "updatedInput": input, "updatedPermissions": ask["raw"]["permission_suggestions"]}),
-            _ => json!({"behavior": "deny", "message": a["message"].as_str().filter(|s| !s.is_empty()).unwrap_or("Пользователь отклонил действие")}),
-        }
-    };
-    let i = c.lock();
-    i.claude.as_ref().context("Claude Code не запущен")?.write(json!({"type": "control_response", "response": {"subtype": "success", "request_id": ask["id"], "response": r}}))
+        return json!({"behavior": "allow", "updatedInput": {"questions": input["questions"], "answers": given}});
+    }
+    match a["choice"].as_str() {
+        Some("allow") => json!({"behavior": "allow", "updatedInput": input}),
+        Some("always") => json!({"behavior": "allow", "updatedInput": input, "updatedPermissions": ask["raw"]["permission_suggestions"]}),
+        _ => json!({"behavior": "deny", "message": a["message"].as_str().filter(|s| !s.is_empty()).unwrap_or("Пользователь отклонил действие")}),
+    }
 }
 
-/// Protocol records → chat items.
+/// Records of the protocol → what the conversation shows.
 #[derive(Default)]
 struct Mapper {
+    cwd: String,
     msg: String,
     streamed: std::collections::HashSet<String>,
     blocks: HashMap<u64, (String, &'static str)>,
@@ -261,67 +299,67 @@ fn thousands(v: &Value) -> Option<u64> {
     v.as_u64().map(|n| n.div_ceil(1000))
 }
 impl Mapper {
-    fn on(&mut self, c: &Arc<Chat>, v: &Value) {
+    fn on(&mut self, t: &mut Talk, v: &Value, reply: &dyn Fn(Value)) {
         let sub = v["parent_tool_use_id"].as_str().map(|s| self.under.get(s).cloned().unwrap_or_else(|| s.to_owned()));
         let sub = sub.as_deref();
         match v["type"].as_str().unwrap_or("") {
-            "stream_event" if sub.is_none() => self.stream(c, &v["event"]),
-            "assistant" => self.assistant(c, v, sub),
+            "stream_event" if sub.is_none() => self.stream(t, &v["event"]),
+            "assistant" => self.assistant(t, v, sub),
             "user" if sub.is_none() => {
                 for b in v["message"]["content"].as_array().into_iter().flatten().filter(|b| b["type"] == "tool_result") {
                     // What went to the background answers at once and works on.
-                    c.edit(b["tool_use_id"].as_str().unwrap_or(""), |i| if i["tool"]["back"] != true { tools::answered(&mut i["tool"], b, &v["tool_use_result"]); i["end"] = history::now().into(); });
+                    t.edit(b["tool_use_id"].as_str().unwrap_or(""), |i| if i["tool"]["back"] != true { tools::answered(&mut i["tool"], b, &v["tool_use_result"]); i["end"] = history::now().into(); });
                 }
-                if let (Some(id), Some(f)) = (v["tool_use_result"]["backgroundTaskId"].as_str(), v["tool_use_result"]["backgroundOutputPath"].as_str()) { c.job_edit(id, |j| j["file"] = f.into()); }
-                let new = { let mut i = c.lock(); tools::plan_after(&mut i.plan, &v["tool_use_result"]) };
-                if new { c.changed(); }
+                if let (Some(id), Some(f)) = (v["tool_use_result"]["backgroundTaskId"].as_str(), v["tool_use_result"]["backgroundOutputPath"].as_str()) { t.job_edit(id, |j| j["file"] = f.into()); }
+                if tools::plan_after(&mut t.plan, &v["tool_use_result"]) { t.changed(); }
             }
             "user" => for b in v["message"]["content"].as_array().into_iter().flatten().filter(|b| b["type"] == "tool_result") {
-                c.edit(sub.unwrap_or(""), |i| if let Some(k) = i["tool"]["kids"].as_array_mut().into_iter().flatten().find(|k| k["id"] == b["tool_use_id"]) { k["st"] = if b["is_error"] == true { "error" } else { "ok" }.into(); });
+                t.edit(sub.unwrap_or(""), |i| if let Some(k) = i["tool"]["kids"].as_array_mut().into_iter().flatten().find(|k| k["id"] == b["tool_use_id"]) { k["st"] = if b["is_error"] == true { "error" } else { "ok" }.into(); });
             },
-            "control_request" => ask(c, v),
-            "control_cancel_request" => { c.unask(v["request_id"].as_str().unwrap_or("")); }
+            "control_request" if v["request"]["subtype"] == "can_use_tool" => t.ask(question(v, &self.cwd)),
+            // The CLI waits for these: say no rather than hang. It expects silence for request_user_dialog.
+            "control_request" if v["request"]["subtype"] != "request_user_dialog" => reply(json!({"type": "control_response", "response": {"subtype": "error", "request_id": v["request_id"], "error": "not supported by herdr-kit"}})),
+            "control_cancel_request" => { t.unask(v["request_id"].as_str().unwrap_or("")); }
             "system" => match v["subtype"].as_str().unwrap_or("") {
                 "init" => {
-                    c.lock().actual_model = v["model"].as_str().map(str::to_owned);
+                    t.model = v["model"].as_str().map(str::to_owned);
                     // A turn the CLI began itself (a background task reported back).
-                    c.set_status("working");
-                    c.changed();
+                    t.set_status("working");
+                    t.changed();
                 }
                 "compact_boundary" => {
-                    c.doing(Value::Null);
+                    t.doing(Value::Null);
                     let m = &v["compact_metadata"];
-                    c.note("note", &match (thousands(&m["pre_tokens"]), thousands(&m["post_tokens"])) { (Some(a), Some(b)) => format!("Контекст сжат: {a} → {b} тыс."), _ => "Контекст сжат".into() });
+                    t.note("note", &match (thousands(&m["pre_tokens"]), thousands(&m["post_tokens"])) { (Some(a), Some(b)) => format!("Контекст сжат: {a} → {b} тыс."), _ => "Контекст сжат".into() });
                 }
                 "status" => {
-                    if v["status"] == "compacting" { c.doing(json!({"k": "compact"})) } else if c.lock().doing["k"] == "compact" { c.doing(Value::Null) }
-                    if v["compact_result"] == "failed" { c.note("note", &format!("Сжать контекст не вышло. {}", v["compact_error"].as_str().unwrap_or("")).trim()); }
+                    if v["status"] == "compacting" { t.doing(json!({"k": "compact"})) } else { t.done_with("compact") }
+                    if v["compact_result"] == "failed" { t.note("note", &format!("Сжать контекст не вышло. {}", v["compact_error"].as_str().unwrap_or("")).trim()); }
                 }
                 "api_retry" => {
                     let why = match v["error_status"].as_u64() { None => "Нет связи", Some(429) => "Слишком много запросов", Some(500..) => "Сервер перегружен", _ => "Ошибка запроса" };
-                    c.doing(json!({"k": "retry", "n": v["attempt"], "max": v["max_retries"], "until": history::now() + v["retry_delay_ms"].as_u64().unwrap_or(0), "why": why}));
+                    t.doing(json!({"k": "retry", "n": v["attempt"], "max": v["max_retries"], "until": history::now() + v["retry_delay_ms"].as_u64().unwrap_or(0), "why": why}));
                 }
                 "model_refusal_fallback" if v["scope"] != "local" => {
-                    c.lock().actual_model = v["fallback_model"].as_str().map(str::to_owned);
-                    c.note("note", &format!("Модель сменилась: {} → {}", v["original_model"].as_str().unwrap_or(""), v["fallback_model"].as_str().unwrap_or("")));
+                    t.model = v["fallback_model"].as_str().map(str::to_owned);
+                    t.note("note", &format!("Модель сменилась: {} → {}", v["original_model"].as_str().unwrap_or(""), v["fallback_model"].as_str().unwrap_or("")));
                 }
                 // The last word about a turn: nothing of it is left, not even a message sent on the way.
-                "session_state_changed" if v["state"] == "idle" => { if c.lock().status != "idle" { c.turn_done(None); } if !self.held { c.next(); } }
-                s => self.task(c, s, v),
+                "session_state_changed" if v["state"] == "idle" => { if !t.idle() { t.done(None); } if !self.held { t.next(); } }
+                s => self.task(t, s, v),
             },
             "rate_limit_event" => self.limit = v["rate_limit_info"]["resetsAt"].as_u64().filter(|_| v["rate_limit_info"]["status"] == "rejected").map(|s| s * 1000),
             "result" => {
                 if let Some(w) = v["modelUsage"].as_object().and_then(|m| m.values().filter_map(|u| u["contextWindow"].as_u64()).max()) {
-                    let mut i = c.lock();
-                    i.ctx = i.ctx.map(|x| (x.0, w));
+                    t.ctx = t.ctx.map(|x| (x.0, w));
                 }
                 let stopped = v["terminal_reason"].as_str().is_some_and(|r| r.starts_with("aborted"));
                 let bad = v["is_error"] == true && !stopped;
                 let text = v["result"].as_str().filter(|s| !s.is_empty()).map(str::to_owned).or_else(|| v["errors"][0].as_str().map(str::to_owned));
-                if stopped { c.note("note", "Остановлено"); }
+                if stopped { t.stopped = true; t.note("note", "Остановлено"); }
                 let said = self.failed.take();
                 self.held = stopped || bad;
-                c.turn_done((bad || said.is_some() && !stopped).then(|| {
+                t.done((bad || said.is_some() && !stopped).then(|| {
                     let (why, words) = said.unwrap_or_default();
                     match why.as_str() {
                         "authentication_failed" | "oauth_org_not_allowed" => json!({"why": "login", "text": "Claude Code вышел из аккаунта. Открой терминал и выполни /login"}),
@@ -334,60 +372,47 @@ impl Mapper {
         }
     }
     /// Sub-agents and commands: https://docs.claude.com/en/api/agent-sdk/typescript calls them tasks.
-    fn task(&mut self, c: &Arc<Chat>, what: &str, v: &Value) {
+    fn task(&mut self, t: &mut Talk, what: &str, v: &Value) {
         let (id, item) = (v["task_id"].as_str().unwrap_or(""), v["tool_use_id"].as_str().unwrap_or(""));
         match what {
             "task_started" if v["ambient"] != true && v["skip_transcript"] != true => {
                 let (back, agent) = (v["is_backgrounded"] == true, v["task_type"] == "local_agent");
-                c.edit(item, |i| { i["tool"]["job"] = id.into(); i["tool"]["back"] = back.into(); });
-                c.job(json!({"id": id, "item": item, "kind": if agent { "agent" } else { "shell" }, "title": v["description"], "since": history::now(), "back": back, "file": v["output_file"]}));
+                t.job(json!({"id": id, "item": item, "kind": if agent { "agent" } else { "shell" }, "title": v["description"], "since": history::now(), "back": back, "file": v["output_file"]}));
             }
             "task_progress" => {
-                c.job_edit(id, |j| { j["now"] = v["description"].clone(); if let Some(n) = v["usage"]["total_tokens"].as_u64() { j["tokens"] = n.into(); } });
+                t.job_edit(id, |j| { j["now"] = v["description"].clone(); if let Some(n) = v["usage"]["total_tokens"].as_u64() { j["tokens"] = n.into(); } });
             }
-            "task_updated" if v["patch"]["is_backgrounded"] == true => self.back(c, id),
+            "task_updated" if v["patch"]["is_backgrounded"] == true => t.job_back(id),
             "background_tasks_changed" => {
                 let live: Vec<&str> = v["tasks"].as_array().into_iter().flatten().filter_map(|t| t["task_id"].as_str()).collect();
-                let known: Vec<(String, bool)> = c.lock().jobs.iter().filter_map(|j| Some((j["id"].as_str()?.to_owned(), j["back"] == true))).collect();
+                let known: Vec<(String, bool)> = t.jobs().iter().filter_map(|j| Some((j["id"].as_str()?.to_owned(), j["back"] == true))).collect();
                 for (id, back) in &known {
-                    if !back && live.contains(&id.as_str()) { self.back(c, id) }
+                    if !back && live.contains(&id.as_str()) { t.job_back(id) }
                 }
             }
             "task_notification" => {
-                let job = c.job_end(id);
-                let item = job.as_ref().and_then(|j| j["item"].as_str()).unwrap_or(item).to_owned();
+                let job = t.job_end(id);
+                let item = job.as_ref().and_then(|j| j["item"].as_str()).unwrap_or(item);
+                // One of this turn is told by its result.
+                if t.item(item).is_none_or(|i| i["tool"]["back"] != true) { return }
                 let out = v["output_file"].as_str().filter(|_| job.as_ref().is_some_and(|j| j["kind"] == "shell")).and_then(|f| history::tail(std::path::Path::new(f), 12_000));
-                c.edit(&item, |i| {
-                    let t = &mut i["tool"];
-                    if t["back"] != true { return }
-                    t["back"] = false.into();
-                    t["st"] = match v["status"].as_str() { Some("failed") => "error", Some("stopped") => "stopped", _ => "ok" }.into();
-                    t["out"] = out.unwrap_or_else(|| tools::clip(v["summary"].as_str().unwrap_or(""), 12_000)).into();
-                    i["end"] = history::now().into();
-                });
+                t.job_over(item, match v["status"].as_str() { Some("failed") => "error", Some("stopped") => "stopped", _ => "ok" }, Some(out.unwrap_or_else(|| tools::clip(v["summary"].as_str().unwrap_or(""), 12_000))));
             }
             _ => {}
         }
     }
-    fn back(&self, c: &Arc<Chat>, id: &str) {
-        c.job_edit(id, |j| j["back"] = true.into());
-        let item = c.lock().jobs.iter().find(|j| j["id"] == id).and_then(|j| j["item"].as_str().map(str::to_owned));
-        if let Some(i) = item { c.edit(&i, |i| { i["tool"]["back"] = true.into(); i["tool"]["st"] = "run".into(); }); }
-    }
-    fn stream(&mut self, c: &Arc<Chat>, e: &Value) {
+    fn stream(&mut self, t: &mut Talk, e: &Value) {
         let n = e["index"].as_u64().unwrap_or(0);
         match e["type"].as_str().unwrap_or("") {
             "message_start" => {
-                if c.lock().doing["k"] == "retry" { c.doing(Value::Null) }
+                t.done_with("retry");
                 self.msg = e["message"]["id"].as_str().unwrap_or("").into();
                 self.streamed.insert(self.msg.clone());
                 self.blocks.clear();
                 let u = &e["message"]["usage"];
                 let used: u64 = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"].iter().filter_map(|k| u[k].as_u64()).sum();
                 if used > 0 {
-                    let mut i = c.lock();
-                    let w = i.ctx.map_or(0, |x| x.1);
-                    i.ctx = Some((used, w));
+                    t.ctx = Some((used, t.ctx.map_or(0, |x| x.1)));
                 }
             }
             "content_block_start" => {
@@ -397,23 +422,22 @@ impl Mapper {
                     "thinking" => { self.blocks.insert(n, (format!("{}:{n}", self.msg), "think")); }
                     "tool_use" => {
                         let (id, name) = (b["id"].as_str().unwrap_or(""), b["name"].as_str().unwrap_or(""));
-                        let mut t = tools::claude(name, &json!({}), "");
-                        t["st"] = "run".into();
-                        c.put(json!({"id": id, "kind": "tool", "tool": t}));
+                        let mut x = tools::claude(name, &json!({}), "");
+                        x["st"] = "run".into();
+                        t.put(json!({"id": id, "kind": "tool", "tool": x}));
                     }
                     _ => {}
                 }
             }
             "content_block_delta" => if let Some((id, kind)) = self.blocks.get(&n) {
-                if let Some(t) = e["delta"]["text"].as_str().or(e["delta"]["thinking"].as_str()).filter(|t| !t.is_empty()) {
-                    c.append(id, kind, t);
+                if let Some(s) = e["delta"]["text"].as_str().or(e["delta"]["thinking"].as_str()).filter(|s| !s.is_empty()) {
+                    t.append(id, kind, s);
                 }
             },
             _ => {}
         }
     }
-    fn assistant(&mut self, c: &Arc<Chat>, v: &Value, sub: Option<&str>) {
-        let cwd = c.lock().meta.cwd.clone();
+    fn assistant(&mut self, t: &mut Talk, v: &Value, sub: Option<&str>) {
         let mid = v["message"]["id"].as_str().unwrap_or("");
         if let (Some(e), None) = (v["error"].as_str(), sub) {
             self.failed = Some((e.into(), v["message"]["content"][0]["text"].as_str().unwrap_or("").into()));
@@ -422,42 +446,34 @@ impl Mapper {
         for (n, b) in v["message"]["content"].as_array().into_iter().flatten().enumerate() {
             match (b["type"].as_str().unwrap_or(""), sub) {
                 ("tool_use", Some(parent)) => {
-                    let t = tools::claude(b["name"].as_str().unwrap_or(""), &b["input"], &cwd);
-                    if t["icon"] == "agent" { self.under.insert(b["id"].as_str().unwrap_or("").into(), parent.into()); }
-                    c.kid(parent, json!({"id": b["id"], "icon": t["icon"], "title": t["title"], "path": t["path"], "st": "run"}));
+                    let x = tools::claude(b["name"].as_str().unwrap_or(""), &b["input"], &self.cwd);
+                    if x["icon"] == "agent" { self.under.insert(b["id"].as_str().unwrap_or("").into(), parent.into()); }
+                    t.kid(parent, json!({"id": b["id"], "icon": x["icon"], "title": x["title"], "path": x["path"], "st": "run"}));
                 }
-                ("text", Some(parent)) => c.kid(parent, json!({"id": format!("{mid}:{n}"), "icon": "say", "title": tools::clip(b["text"].as_str().unwrap_or("").trim(), 400), "st": "ok"})),
+                ("text", Some(parent)) => t.kid(parent, json!({"id": format!("{mid}:{n}"), "icon": "say", "title": tools::clip(b["text"].as_str().unwrap_or("").trim(), 400), "st": "ok"})),
                 ("tool_use", None) => {
-                    let mut t = tools::claude(b["name"].as_str().unwrap_or(""), &b["input"], &cwd);
-                    t["st"] = "run".into();
-                    c.put(json!({"id": b["id"], "kind": "tool", "tool": t}));
+                    let mut x = tools::claude(b["name"].as_str().unwrap_or(""), &b["input"], &self.cwd);
+                    x["st"] = "run".into();
+                    t.put(json!({"id": b["id"], "kind": "tool", "tool": x}));
                 }
                 // Only what wasn't streamed: messages the CLI makes itself.
-                ("text", None) if !self.streamed.contains(mid) => c.put(json!({"id": format!("{mid}:{n}"), "kind": "text", "text": b["text"]})),
+                ("text", None) if !self.streamed.contains(mid) => t.put(json!({"id": format!("{mid}:{n}"), "kind": "text", "text": b["text"]})),
                 _ => {}
             }
         }
     }
 }
 
-fn ask(c: &Arc<Chat>, v: &Value) {
+/// What the agent asks the person: leave to use a tool, a plan to accept, or its own questions.
+fn question(v: &Value, cwd: &str) -> Value {
     let (id, r) = (&v["request_id"], &v["request"]);
     let i = &r["input"];
-    if r["subtype"] != "can_use_tool" {
-        // The CLI waits for these: say no rather than hang. It expects silence for request_user_dialog.
-        if r["subtype"] != "request_user_dialog"
-            && let Some(p) = &c.lock().claude
-        {
-            let _ = p.write(json!({"type": "control_response", "response": {"subtype": "error", "request_id": id, "error": "not supported by herdr-kit"}}));
-        }
-        return;
-    }
     let name = r["tool_name"].as_str().unwrap_or("");
-    let q = if name == "AskUserQuestion" {
+    if name == "AskUserQuestion" {
         let qs: Vec<Value> = i["questions"].as_array().into_iter().flatten().enumerate().map(|(n, q)| json!({"id": n.to_string(), "header": q["header"], "text": q["question"], "multi": q["multiSelect"], "options": q["options"]})).collect();
         json!({"id": id, "kind": "question", "questions": qs, "raw": {"input": i}})
     } else {
-        let t = tools::claude(name, i, &c.lock().meta.cwd);
+        let t = tools::claude(name, i, cwd);
         let plan = name == "ExitPlanMode";
         let mut choices = vec![json!({"id": "allow", "label": if plan { "Принять план" } else { "Разрешить" }})];
         if !plan && r["permission_suggestions"].as_array().is_some_and(|s| !s.is_empty()) {
@@ -466,6 +482,102 @@ fn ask(c: &Arc<Chat>, v: &Value) {
         choices.push(json!({"id": "deny", "label": if plan { "Доработать" } else { "Отклонить" }}));
         json!({"id": id, "kind": "tool", "title": if plan { "План готов".into() } else { t["title"].clone() }, "detail": if plan { i["plan"].clone() } else { t["detail"].clone() },
             "markdown": plan, "diff": t["diff"], "choices": choices, "raw": {"input": i, "permission_suggestions": r["permission_suggestions"]}})
-    };
-    c.ask(q);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Records of the protocol one after another; what was answered at once.
+    fn hear(t: &mut Talk, m: &mut Mapper, l: &[Value]) -> Vec<Value> {
+        let back = std::cell::RefCell::new(vec![]);
+        for v in l { m.on(t, v, &|r| back.borrow_mut().push(r)); }
+        back.into_inner()
+    }
+    fn sys(what: &str, more: Value) -> Value { let mut v = json!({"type": "system", "subtype": what}); for (k, x) in more.as_object().unwrap() { v[k] = x.clone(); } v }
+    fn use_(id: &str, name: &str, input: Value) -> Value { json!({"type": "assistant", "message": {"id": format!("m{id}"), "content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}}) }
+    fn result(id: &str, text: &str) -> Value { json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": id, "content": text}]}}) }
+    fn begun() -> (Talk, Mapper) { let mut t = Talk::new(0); t.said("u", &json!({"text": "x"})); t.news(); (t, Mapper { cwd: "/r".into(), ..Default::default() }) }
+    fn st<'a>(t: &'a Talk, id: &str) -> &'a str { t.item(id).unwrap()["tool"]["st"].as_str().unwrap() }
+
+    #[test]
+    fn modes_read_back_as_they_were_given() {
+        for (m, _) in MODES { assert_eq!(set_in(&json!({"permissions": {"defaultMode": mode(m)}}))["mode"], m); }
+        assert_eq!(set_in(&json!({"model": "opus"})), json!({"model": "opus", "effort": null, "mode": "ask"}));
+        assert_eq!(set_in(&json!({"permissions": {"defaultMode": "dontAsk"}}))["mode"], Value::Null);
+    }
+    #[test]
+    fn words_come_once_whether_streamed_or_whole() {
+        let (mut t, mut m) = begun();
+        let whole = |id: &str| json!({"type": "assistant", "message": {"id": id, "content": [{"type": "text", "text": "привет"}]}});
+        hear(&mut t, &mut m, &[
+            json!({"type": "stream_event", "event": {"type": "message_start", "message": {"id": "a", "usage": {"input_tokens": 5}}}}),
+            json!({"type": "stream_event", "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "text"}}}),
+            json!({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"text": "привет"}}}),
+            whole("a"), whole("b"),
+            json!({"type": "result", "modelUsage": {"x": {"contextWindow": 200}}}),
+        ]);
+        assert_eq!(t.items().iter().skip(1).map(|i| i["text"].as_str().unwrap()).collect::<Vec<_>>(), ["привет", "привет"]);
+        assert_eq!((t.idle(), t.ctx), (true, Some((5, 200))));
+    }
+    #[test]
+    fn a_background_command_outlives_the_turn_and_a_plain_one_ends_with_its_result() {
+        let (mut t, mut m) = begun();
+        hear(&mut t, &mut m, &[
+            use_("b", "Bash", json!({"command": "dev"})), sys("task_started", json!({"task_id": "1", "tool_use_id": "b", "is_backgrounded": true, "task_type": "local_bash"})), result("b", "running"),
+            use_("f", "Bash", json!({"command": "ls"})), sys("task_started", json!({"task_id": "2", "tool_use_id": "f", "task_type": "local_bash"})), sys("task_notification", json!({"task_id": "2", "tool_use_id": "f", "status": "completed", "summary": "s"})), result("f", "a.rs"),
+            json!({"type": "result"}),
+        ]);
+        assert_eq!((t.idle(), st(&t, "b"), st(&t, "f"), t.item("f").unwrap()["tool"]["out"].as_str(), t.jobs().len()), (true, "run", "ok", Some("a.rs"), 1));
+        hear(&mut t, &mut m, &[sys("task_notification", json!({"task_id": "1", "tool_use_id": "b", "status": "stopped", "summary": "конец"}))]);
+        assert_eq!((st(&t, "b"), t.item("b").unwrap()["tool"]["out"].as_str(), t.quiet()), ("stopped", Some("конец"), true));
+    }
+    #[test]
+    fn steps_of_a_sub_agents_sub_agent_show_in_the_first_ones_row() {
+        let (mut t, mut m) = begun();
+        let under = |p: &str, mut v: Value| { v["parent_tool_use_id"] = p.into(); v };
+        hear(&mut t, &mut m, &[use_("a", "Agent", json!({"description": "x"})), under("a", use_("k", "Agent", json!({"description": "y"}))), under("k", use_("z", "Bash", json!({"command": "ls"}))), under("k", result("z", "ok"))]);
+        let kids = t.item("a").unwrap()["tool"]["kids"].as_array().unwrap();
+        assert_eq!((t.items().len(), kids.len(), kids[1]["st"].as_str()), (2, 2, Some("ok")));
+    }
+    #[test]
+    fn the_queue_goes_after_a_whole_turn_and_waits_after_a_stopped_or_failed_one() {
+        let idle = || sys("session_state_changed", json!({"state": "idle"}));
+        for (r, goes) in [(json!({"type": "result"}), true), (json!({"type": "result", "terminal_reason": "aborted_streaming"}), false), (json!({"type": "result", "is_error": true, "result": "беда"}), false)] {
+            let (mut t, mut m) = begun();
+            hear(&mut t, &mut m, &[r]);
+            assert!(!t.news().next && t.idle());
+            hear(&mut t, &mut m, &[idle()]);
+            assert_eq!(t.news().next, goes);
+        }
+    }
+    #[test]
+    fn a_used_up_limit_and_a_lost_login_are_told_apart() {
+        for (kind, why) in [("rate_limit", "limit"), ("authentication_failed", "login")] {
+            let (mut t, mut m) = begun();
+            hear(&mut t, &mut m, &[json!({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 7}}), json!({"type": "assistant", "error": kind, "message": {"content": [{"text": "w"}]}}), json!({"type": "result", "is_error": true})]);
+            let e = t.items().last().unwrap();
+            assert_eq!((e["kind"].as_str(), e["why"].as_str()), (Some("error"), Some(why)));
+            if why == "limit" { assert_eq!(e["until"], 7000) }
+        }
+    }
+    #[test]
+    fn a_retry_is_told_until_the_answer_goes_on() {
+        let (mut t, mut m) = begun();
+        hear(&mut t, &mut m, &[sys("api_retry", json!({"attempt": 2, "max_retries": 10, "error_status": 529}))]);
+        assert_eq!(t.state()["doing"]["why"], "Сервер перегружен");
+        hear(&mut t, &mut m, &[json!({"type": "stream_event", "event": {"type": "message_start", "message": {"id": "a"}}})]);
+        assert_eq!(t.state()["doing"], Value::Null);
+    }
+    #[test]
+    fn what_nobody_can_answer_is_refused_and_a_question_waits() {
+        let (mut t, mut m) = begun();
+        let ask = |s: &str, more: Value| json!({"type": "control_request", "request_id": s, "request": {"subtype": s, "tool_name": more["n"], "input": more["i"], "permission_suggestions": [1]}});
+        let r = hear(&mut t, &mut m, &[ask("hook", json!({})), ask("request_user_dialog", json!({})), ask("can_use_tool", json!({"n": "AskUserQuestion", "i": {"questions": [{"question": "Как?", "options": []}]}}))]);
+        assert_eq!((r.len(), r[0]["response"]["request_id"].as_str(), t.status()), (1, Some("hook"), "blocked"));
+        assert_eq!(reply(&t.asks[0], &json!({"answers": {"0": ["a", "b"]}}))["updatedInput"]["answers"], json!({"Как?": "a, b"}));
+        let q = question(&ask("can_use_tool", json!({"n": "Bash", "i": {"command": "ls"}})), "/r");
+        assert_eq!(q["choices"].as_array().unwrap().len(), 3);
+        assert_eq!((reply(&q, &json!({"choice": "always"}))["updatedPermissions"].clone(), reply(&q, &json!({"choice": "deny"}))["behavior"].as_str()), (json!([1]), Some("deny")));
+    }
 }

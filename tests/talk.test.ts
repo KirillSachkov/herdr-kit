@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ago, aim, around, changed, doing, modelName, nearby, parts, pasted, pick, place, since, span, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
+import { ago, changed, doing, modelName, parts, pasted, pick, place, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
 const user = (id: string, ts = 1000) => ({ id, kind: "user", text: id, ts }), text = (id: string, more = {}) => ({ id, kind: "text", text: id, ts: 5000, ...more });
 const tool = (id: string, icon = "terminal", more = {}) => ({ id, kind: "tool", tool: { icon, title: id, st: "ok", ...more }, ts: 3000 });
 
@@ -70,39 +70,7 @@ test("a turn says what the agent is at", () => {
   expect(at([], { doing: { k: "compact" } })).toEqual(["Сжимает контекст", false]);
   expect(at([], { doing: { k: "retry", n: 2, max: 10, until: 4000, why: "Сервер перегружен" } })).toEqual(["Сервер перегружен. Попытка 2 из 10 через 3 с", true]);
 });
-test("a long turn is drawn from near its end, and stands still while it's read", () => {
-  expect(since(10, undefined, { follow: true })).toBe(0);
-  expect(since(500, undefined, { follow: true })).toBe(460);
-  // Grows by leaps, not with every step, and only for one who watches the end.
-  expect(since(530, 460, { follow: true })).toBe(460);
-  expect(since(541, 460, { follow: true })).toBe(501);
-  expect(since(900, 460, { follow: false })).toBe(460);
-  // What a search found is always there.
-  expect(since(500, undefined, { follow: false, hit: 12 })).toBe(12);
-  expect(since(5, 460, { follow: false })).toBe(0);
-});
-test("of a long conversation a few turns are drawn: the last ones, or those around a place", () => {
-  expect(span(100, { shown: 10, tail: 0 })).toEqual({ from: 90, to: 100 });
-  expect(around(100, 5, 10)).toEqual({ shown: 95, tail: 85 });
-  expect(span(100, around(100, 5, 10))).toEqual({ from: 5, to: 15 });
-  expect(around(100, 95, 10)).toEqual({ shown: 10, tail: 0 });
-  expect(span(3, { shown: 10, tail: 5 })).toEqual({ from: 0, to: 3 });
-});
-test("only what is near the screen is drawn, and the edge moves by leaps", () => {
-  // off: where the screen begins, vh: its height, total: the whole conversation
-  const r = aim(null, { off: 5000, vh: 1000, total: 20000 });
-  expect(r).toEqual({ a: 3400, b: 7600 });
-  expect(aim(r, { off: 5500, vh: 1000, total: 20000 })).toBe(r);
-  expect(aim(r, { off: 6100, vh: 1000, total: 20000 })).toEqual({ a: 4500, b: 8700 });
-  // At an end of the conversation there is nothing further to draw.
-  const end = aim(null, { off: 19000, vh: 1000, total: 20000 });
-  expect(aim(end, { off: 19000, vh: 1000, total: 20000 })).toBe(end);
-  expect(aim(end, { off: 19500, vh: 1000, total: 20500 })).toBe(end);
-  // The part of a turn that starts at `top` and is `h` tall; "" is all of it, "-" none.
-  expect(nearby(r, 0, 1000)).toBe("-");
-  expect(nearby(r, 3500, 1000)).toBe("");
-  expect(nearby(r, 3000, 10000)).toBe("400 4600");
-  expect(nearby(r, 3000, undefined)).toBe("");
-  // The words being written come after the height known so far.
-  expect(nearby(r, 3000, 2000)).toBe("400 Infinity");
+test("work left in the background is known: its clock runs after the turn", () => {
+  const back = tool("d", "agent", { title: "Субагент: x", st: "run", back: true });
+  expect(turns([user("u"), back, text("готово"), user("v"), text("ок")]).map((t: any) => t.back)).toEqual([true, false]);
 });

@@ -1,9 +1,8 @@
 //! Plan limits, asked of the official CLIs: no keys or keychain are read here.
-use crate::{chat::Chats, claude::clean_env, history::ms};
-use anyhow::{Context, Result};
+use crate::{claude, codex::Codex, history::ms, hub::Hub};
+use anyhow::Result;
 use serde_json::{Value, json};
-use std::{process::Stdio, sync::{Arc, Mutex}, time::{Duration, SystemTime}};
-use tokio::{io::{AsyncBufReadExt, AsyncWriteExt, BufReader}, process::Command};
+use std::{sync::Mutex, time::SystemTime};
 
 pub struct Usage {
     last: Mutex<Value>,
@@ -40,26 +39,6 @@ fn codex_windows(r: &Value) -> Vec<Value> {
     out
 }
 
-async fn ask_claude() -> Result<Value> {
-    let mut c = Command::new("claude");
-    c.args(["-p", "--safe-mode", "--no-session-persistence", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]);
-    clean_env(&mut c);
-    let mut child = c.current_dir(crate::home()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true).spawn()?;
-    let mut stdin = child.stdin.take().context("stdin")?;
-    stdin.write_all(b"{\"type\":\"control_request\",\"request_id\":\"u\",\"request\":{\"subtype\":\"get_usage\",\"skip_behaviors\":true}}\n").await?;
-    let mut lines = BufReader::new(child.stdout.take().context("stdout")?).lines();
-    let read = async {
-        while let Some(l) = lines.next_line().await? {
-            let v: Value = serde_json::from_str(&l).unwrap_or_default();
-            if v["type"] == "control_response" {
-                return Ok(v["response"]["response"].clone());
-            }
-        }
-        anyhow::bail!("claude не ответил")
-    };
-    tokio::time::timeout(Duration::from_secs(20), read).await.context("claude не ответил")?
-}
-
 /// The last numbers, so a new window shows them at once.
 fn cache() -> std::path::PathBuf {
     crate::state_dir().join("usage.json")
@@ -73,22 +52,22 @@ impl Usage {
         self.last.lock().unwrap().clone()
     }
     /// Fresh numbers at most every `age` ms; a failed read keeps the old ones and says so.
-    pub async fn read(&self, chats: &Arc<Chats>, age: u64) -> Value {
+    pub async fn read(&self, codex: &Codex, hub: &Hub, age: u64) -> Value {
         let _one = self.busy.lock().await;
         let old = self.last();
         let now = ms(SystemTime::now());
         if now.saturating_sub(old["at"].as_u64().unwrap_or(0)) < age {
             return old;
         }
-        let (a, b) = tokio::join!(ask_claude(), chats.codex.limits(chats));
+        let (a, b) = tokio::join!(claude::limits(), codex.limits());
         let make = |r: Result<Value>, f: fn(&Value) -> Vec<Value>, k: &str| match r {
             Ok(v) => json!({"windows": f(&v), "at": now}),
             Err(e) => { let mut o = if old[k].is_object() { old[k].clone() } else { json!({"windows": []}) }; o["error"] = e.to_string().into(); o }
         };
         let v = json!({"at": now, "claude": make(a, claude_windows, "claude"), "codex": make(b, codex_windows, "codex")});
         *self.last.lock().unwrap() = v.clone();
-        let _ = crate::write_private(&cache(), &v.to_string());
-        chats.hub.publish("usage", Some("all"), v.clone());
+        let _ = crate::cache::write(&cache(), v.to_string());
+        hub.publish("usage", Some("all"), v.clone());
         v
     }
 }

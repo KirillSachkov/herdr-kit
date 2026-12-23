@@ -1,24 +1,28 @@
 //! herdr-kitd: one small daemon behind the `kit` mod of the Herdr app.
 //! Files, git, agent chats and plan limits over a token-guarded local WebSocket.
+mod agent;
 mod attach;
+mod cache;
+mod catalog;
 mod chat;
 mod claude;
 mod codex;
-mod defaults;
 mod diagram;
 mod files;
 mod git;
 mod history;
 mod hub;
+mod proc;
 mod server;
 mod sessions;
+mod talk;
 mod tools;
 mod usage;
 mod watch;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde_json::{Value, json};
-use std::{io::Write, os::unix::fs::OpenOptionsExt, os::unix::process::CommandExt, path::PathBuf, time::Duration};
+use std::{os::unix::process::CommandExt, path::PathBuf, time::Duration};
 
 pub fn home() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").expect("HOME"))
@@ -26,22 +30,9 @@ pub fn home() -> PathBuf {
 
 /// Where the daemon keeps its address, chat list and log. The mod is told by `ensure`.
 pub fn state_dir() -> PathBuf {
+    // Tests make pictures and chats too: not among the person's own.
+    if cfg!(test) { return std::env::temp_dir().join(format!("herdr-kit-test-{}", std::process::id())) }
     std::env::var_os("HERDR_KIT_STATE").map(PathBuf::from).unwrap_or_else(|| home().join(".local/state/herdr-kit"))
-}
-
-/// Writes through a private temp file, so readers never see half a file.
-pub fn write_private(path: &std::path::Path, text: &str) -> Result<()> {
-    write_atomic(path, text.as_bytes())
-}
-pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
-    std::fs::create_dir_all(path.parent().context("no parent")?)?;
-    // Its own name for each: agents that finish together save at the same moment.
-    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let tmp = path.with_extension(format!("tmp{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
-    f.write_all(bytes)?;
-    std::fs::rename(tmp, path)?;
-    Ok(())
 }
 
 /// What agents of this chat learn on top of their own skills: how to draw in it. Laid out as a Claude Code plugin; Codex reads its `skills`.
@@ -53,20 +44,10 @@ pub fn agent_dir() -> PathBuf {
         for (name, text) in [(".claude-plugin/plugin.json", include_str!("../herdr/agent/.claude-plugin/plugin.json")), ("skills/visual/SKILL.md", include_str!("../herdr/agent/skills/visual/SKILL.md"))] {
             let path = dir.join(name);
             if std::fs::read_to_string(&path).is_ok_and(|t| t == text) { continue }
-            if let Err(e) = write_private(&path, text) { eprintln!("agent dir: {e:#}"); }
+            if let Err(e) = cache::write(&path, text) { eprintln!("agent dir: {e:#}"); }
         }
     });
     dir
-}
-
-fn build_id() -> String {
-    std::env::current_exe()
-        .and_then(|p| p.metadata())
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_millis().to_string())
-        .unwrap_or_default()
 }
 
 fn address() -> Option<Value> {
@@ -101,11 +82,11 @@ fn ensure() -> Result<()> {
             Ok(())
         });
     }
-    let pid = cmd.spawn()?.id() as u64;
+    cmd.spawn()?;
     for _ in 0..100 {
         std::thread::sleep(Duration::from_millis(30));
         // Another `ensure` may have won the race: any live daemon will do.
-        if let Some(a) = address().filter(|a| alive(a) && (a["pid"] == pid || !a["pid"].is_null())) {
+        if let Some(a) = address().filter(alive) {
             println!("{a}");
             return Ok(());
         }
@@ -147,14 +128,15 @@ async fn serve() -> Result<()> {
     std::fs::create_dir_all(state_dir())?;
     let lock = std::fs::File::create(state_dir().join("daemon.lock"))?;
     if unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        anyhow::bail!("already running");
+        // Two windows opened at once: the other one's daemon serves both.
+        return Ok(());
     }
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let token = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
     let app = server::App::new(token.clone());
-    write_private(
+    cache::write(
         &state_dir().join("daemon.json"),
-        &json!({"pid": std::process::id(), "port": listener.local_addr()?.port(), "token": token, "build": build_id()}).to_string(),
+        json!({"pid": std::process::id(), "port": listener.local_addr()?.port(), "token": token}).to_string(),
     )?;
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     tokio::select! {

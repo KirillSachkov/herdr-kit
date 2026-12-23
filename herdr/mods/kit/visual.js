@@ -316,10 +316,10 @@ export class Visual extends View {
       .children(node?.text ? [v_flex().w_full().pl(11).border_l(2).border_color(hue(t, 0)).gap(3).child(div().font_medium().child(node.title)).child(prose(t, this.id(b, `about-${now}`), fill(String(node.text), s), this.host.go, w - 13).text_size(13).line_height("20px").text_color(t.muted))] : []);
   }
   cards_(t, b, s, w) {
-    const per = Math.max(1, Math.min(b.items.length, Math.floor((w + 10) / 220))), cw = Math.floor((w - (per - 1) * 10) / per), mark = (n, i, sign, text, c) => h_flex().w_full().gap(7).items_start().text_size(12.5).line_height("18px").child(div().w(9).flex_none().text_color(c).child(sign)).child(div().flex_1().min_w(0).text_color(t.muted).child(fill(text, s)));
+    const per = Math.max(1, Math.min(b.items.length, Math.floor((w + 10) / 220))), cw = Math.floor((w - (per - 1) * 10) / per), mark = (sign, text, c) => h_flex().w_full().gap(7).items_start().text_size(12.5).line_height("18px").child(div().w(9).flex_none().text_color(c).child(sign)).child(div().flex_1().min_w(0).text_color(t.muted).child(fill(text, s)));
     return h_flex().w_full().flex_wrap().gap(10).items_stretch().children(b.items.map((x, n) => v_flex().id(this.id(b, n)).w(cw).flex_none().p(13).gap(7).rounded(12).border_1().border_color(x.pick ? hue(t, 0) : t.border)
       .child(h_flex().w_full().gap(8).items_center().child(div().flex_1().min_w(0).font_semibold().child(fill(x.title, s))).children(x.badge ? [div().flex_none().text_size(11.5).text_color(t.muted).child(fill(String(x.badge), s))] : []))
-      .children([x.text && div().w_full().text_size(12.5).line_height("18px").text_color(t.muted).child(fill(x.text, s)), ...x.good.map((l, i) => mark(n, `g${i}`, "+", l, t.ansi2)), ...x.bad.map((l, i) => mark(n, `b${i}`, "−", l, t.blocked)),
+      .children([x.text && div().w_full().text_size(12.5).line_height("18px").text_color(t.muted).child(fill(x.text, s)), ...x.good.map(l => mark("+", l, t.ansi2)), ...x.bad.map(l => mark("−", l, t.blocked)),
         x.ask && h_flex().mt_auto().pt(4).child(action(t, this.id(b, `ask${n}`), "Выбрать", false, () => this.host.say(fill(String(x.ask), s))).h(26))].filter(Boolean))));
   }
   ask_(t, b, s) {

@@ -1,0 +1,49 @@
+//! Files the engine makes: whole or not at all, and gone when nobody needs them.
+use anyhow::{Context, Result};
+use std::{io::Write, os::unix::fs::{MetadataExt, OpenOptionsExt}, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
+
+/// Writes through a private temp file, so readers never see half a file.
+pub fn write(path: &Path, bytes: impl AsRef<[u8]>) -> Result<()> {
+    std::fs::create_dir_all(path.parent().context("no parent")?)?;
+    // Its own name for each: agents that finish together save at the same moment.
+    static N: AtomicU64 = AtomicU64::new(0);
+    let tmp = path.with_extension(format!("tmp{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    let done = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp).and_then(|mut f| f.write_all(bytes.as_ref())).and_then(|_| std::fs::rename(&tmp, path));
+    if done.is_err() { let _ = std::fs::remove_file(&tmp); }
+    Ok(done?)
+}
+/// A file named after what is in it, made only if it isn't there yet.
+pub fn made(dir: &Path, name: &str, make: impl FnOnce() -> Result<Vec<u8>>) -> Result<PathBuf> {
+    let to = dir.join(name);
+    if !to.exists() { write(&to, make()?)?; }
+    Ok(to)
+}
+/// Removes what was put here longer ago than `days`.
+pub fn expire(dir: &Path, days: i64) {
+    let now = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs() as i64);
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        // The change of the entry, not of the content: a link to an old file is new.
+        if e.metadata().is_ok_and(|m| m.is_file() && now - m.ctime() > days * 86_400) { let _ = std::fs::remove_file(e.path()); }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn made_once_and_nothing_is_left_of_a_failure() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(made(d.path(), "a", || anyhow::bail!("no")).is_err() && !d.path().join("a").exists());
+        made(d.path(), "a", || Ok(b"1".into())).unwrap();
+        assert_eq!(std::fs::read(made(d.path(), "a", || panic!("made twice")).unwrap()).unwrap(), b"1");
+        std::fs::create_dir(d.path().join("taken")).unwrap();
+        assert!(write(&d.path().join("taken"), "x").is_err());
+        let mut left: Vec<_> = std::fs::read_dir(d.path()).unwrap().flatten().map(|e| e.file_name()).collect();
+        left.sort();
+        assert_eq!(left, ["a", "taken"]);
+        expire(d.path(), 1);
+        assert!(d.path().join("a").exists());
+        expire(d.path(), -1);
+        assert!(!d.path().join("a").exists() && d.path().join("taken").is_dir());
+    }
+}

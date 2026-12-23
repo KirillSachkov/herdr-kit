@@ -1,7 +1,8 @@
 // Comments on lines: the field, the card and the buttons around them.
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Textarea, TextareaState } from "gpui-base";
-import { breaks, linesLabel } from "./code.js";
+import { linesLabel, unbroken } from "./code.js";
+import { draftHeight, noteAbout, ROOM } from "./diff.js";
 import * as store from "./store.js";
 import { icon, iconButton } from "./ui.js";
 
@@ -9,8 +10,7 @@ export const action = (t, id, label, primary, run) => h_flex().id(id).h(26).px(1
   .bg(primary ? t.solid : t.hover).text_color(primary ? t.solid_foreground : t.foreground)
   .hover(s => s.opacity(0.85)).active(s => s.opacity(0.65)).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { run(cx); cx.notify(); }).child(label);
 
-const LINE = 20;
-const rowsOf = (text, width) => text.split("\n").reduce((n, l) => n + breaks(l, Math.max(16, Math.floor(width / 7.1))).length, 0);
+const LINE = ROOM.note;
 
 /** Writing one, in a field as tall as its text: Enter adds it, Shift+Enter is a new line, Esc drops it. */
 export class Draft {
@@ -24,9 +24,7 @@ export class Draft {
     this.input.on("change", (_e, cx) => cx.notify());
     this.input.on("submit", (e, cx) => {
       if (e.shift) return;
-      // The field has already put the new line in.
-      const v = this.input.value(), at = this.input.selected_range().start;
-      this.save(v[at - 1] === "\n" ? v.slice(0, at - 1) + v.slice(at) : v);
+      this.save(unbroken(this.input.value(), this.input.selected_range().start));
       cx.notify();
     });
     // The press that opened it gives the keyboard to what's under it; take it once that's over.
@@ -39,7 +37,7 @@ export class Draft {
     this.close();
   }
   close() { if (this.closed) return; this.closed = true; this.input.blur(); this.input.release(); this.done(); }
-  height(width) { return Math.min(8, rowsOf(this.input.value(), width - 60)) * LINE + 18; }
+  height(width) { return draftHeight(this.input.value(), width); }
   render(t) {
     const full = Boolean(this.input.value().trim());
     return h_flex().id("kit-draft").w_full().pl(11).pr(5).py(4).gap(6).items_end().bg(t.background).border_1().border_color(t.accent).rounded(9)
@@ -51,11 +49,9 @@ export class Draft {
   }
 }
 
-const meta = (n, at, label) => [label && linesLabel({ ...n, ...at }), at.lost && "код изменился", n.sent && "отправлен"].filter(Boolean).join(" · ");
-export const noteHeight = (n, at, width, label) => rowsOf(n.text, width - 84) * LINE + 14 + (meta(n, at, label) ? 17 : 0);
-/** `at`: where its lines are now. `label`: names them, for a card that stands away from them. `go`: shows them. */
+/** `at`: where its lines are now. `label`: names them, for a card that stands away from them. `go`: shows them. How tall it is, diff.js knows. */
 export function noteCard(t, n, at, { go, edit, label }) {
-  const about = meta(n, at, label);
+  const about = noteAbout(n, at, label);
   return h_flex().id(`kit-note-${n.id}`).w_full().flex_none().pl(11).pr(5).py(7).gap(6).items_start().rounded(9).bg(t.raised).when(Boolean(n.sent), el => el.opacity(0.6))
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .child(v_flex().id(`kit-note-at-${n.id}`).flex_1().min_w(0).when(Boolean(go), el => el.cursor_pointer().on_click((_e, cx) => { go(at); cx.notify(); }))
@@ -75,5 +71,5 @@ export const bubble = (t, x, y, run) => h_flex().id("kit-bubble").absolute().lef
 export function sendButton(t, place) {
   const n = store.waiting(place.root).length;
   if (!n) return null;
-  return action(t, "kit-send", `Отправить ${n}`, true, () => store.chatShown() ? store.sayNotes(place.root) : store.openMenu({ send: { root: place.root, home: place.home, pane: place.pane } }));
+  return action(t, "kit-send", `Отправить ${n}`, true, () => store.chatShown() ? store.said.post({ root: place.root }) : store.openMenu({ send: { root: place.root, home: place.home, pane: place.pane } }));
 }

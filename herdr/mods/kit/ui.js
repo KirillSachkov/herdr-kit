@@ -12,6 +12,9 @@ export const iconButton = (t, id, glyph, label, action, size = 14) => h_flex().i
   .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
   .on_click((e, cx) => { cx.stop_propagation(); action(e, cx); }).child(icon(glyph, size));
 
+/** A thin line between parts of a list. */
+export const line = t => div().mx(8).my(4).h(1).flex_none().bg(t.border);
+
 /** Something goes on. Herdr turns a picture 30 times a second: the fading tail hides the steps a plain arc shows. */
 export const spinner = (size = 13) => icon("comet", size).spin(1300);
 
@@ -35,11 +38,12 @@ export const folder = (t, path, size = 14, letters = false) => {
   return letters ? h_flex().size(size + 4).ml(-2).mr(-2).flex_none().items_center().justify_center().rounded(5).bg(`${c.slice(0, 7)}24`).text_color(c).text_size(Math.round(size * 0.6)).font_semibold().child(initials(path)) : icon("folder", size).text_color(c);
 };
 
-/** Working spins, waiting and finished are dots; quiet threads get none. */
+/** Working spins, waiting, failed and finished are dots; quiet threads get none. */
 export function mark(t, status) {
   const cell = h_flex().size(12).flex_none().items_center().justify_center();
   if (status === "working") return cell.child(spinner(12).text_color(t.working));
-  if (status === "blocked" || status === "done") return cell.child(div().size(7).rounded(4).bg(t[status]));
+  const c = { blocked: t.blocked, done: t.done, failed: t.ansi1 }[status];
+  if (c) return cell.child(div().size(7).rounded(4).bg(c));
   return cell;
 }
 
@@ -52,15 +56,20 @@ export function programIcon(t, r, size = 14) {
 /** Pictures of the engine, by what was asked for: Herdr draws only what lies in its own folder. null: on its way. */
 const made = new Map();
 let arrived = 0;
-/** Grows with every picture that is ready: what waits for one draws again. */
+/** Grows with every picture that is ready: what waits for one draws again. `linked`: there is a new link, so what the old one took with it can be asked for. */
 export const pictures = () => arrived;
+export const linked = () => { arrived++; };
 function make(engine, key, op, args, again) {
   const v = made.get(key);
-  // A file that wasn't there may have come since.
-  if (v !== undefined && !(again && v?.failed && Date.now() - v.at > 5000) || !engine?.ws) return v ?? null;
+  // A file that wasn't there may have come since; what took too long may be faster next time.
+  if (v !== undefined && !(v?.failed && (again || v.slow && v.tries < 3) && Date.now() - v.at > 5000) || !engine?.ws) return v ?? null;
   if (made.size > 600) made.clear();
   made.set(key, null);
-  engine.call(op, { ...args, dir: `${appHome()}/cache/kit` }).then(v => made.set(key, v), e => made.set(key, { failed: String(e.message ?? e), at: Date.now() })).then(() => { arrived++; });
+  engine.call(op, { ...args, dir: `${appHome()}/cache/kit` }).then(v => made.set(key, v), e => {
+    const failed = String(e.message ?? e);
+    // The link went, not the picture.
+    if (failed.startsWith("Движок")) made.delete(key); else made.set(key, { failed, at: Date.now(), slow: failed.includes("слишком долго"), tries: (v?.tries ?? 0) + 1 });
+  }).then(() => { arrived++; });
   return null;
 }
 /** { name, w, h } of a picture from anywhere on the disk; null until it's there. */

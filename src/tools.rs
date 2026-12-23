@@ -1,5 +1,5 @@
 //! What a tool call looks like, the same for every agent.
-use crate::git::text_rows;
+use crate::{attach::{self, pictures}, git::text_rows};
 use serde_json::{Value, json};
 
 pub fn clip(s: &str, max: usize) -> String {
@@ -71,56 +71,12 @@ pub fn report(s: &str) -> String {
     t.lines().map(|l| l.strip_prefix("  ").unwrap_or(l)).collect::<Vec<_>>().join("\n")
 }
 
-/// Pictures in a tool's result, as files: a view draws only those.
-pub fn pictures(c: &Value) -> Vec<String> {
-    use std::hash::{DefaultHasher, Hash, Hasher};
-    c.as_array().into_iter().flatten().filter(|b| b["type"] == "image").take(8).filter_map(|b| {
-        let (data, kind) = (b["source"]["data"].as_str().or(b["data"].as_str())?, b["source"]["media_type"].as_str().or(b["mimeType"].as_str()).unwrap_or("image/png"));
-        let mut h = DefaultHasher::new();
-        data.hash(&mut h);
-        let to = crate::state_dir().join("shown").join(format!("{:016x}.{}", h.finish(), match kind { "image/jpeg" => "jpg", "image/gif" => "gif", "image/webp" => "webp", _ => "png" }));
-        if !to.exists() {
-            std::fs::create_dir_all(to.parent()?).ok()?;
-            std::fs::write(&to, data_encoding::BASE64.decode(data.as_bytes()).ok()?).ok()?;
-        }
-        Some(to.to_string_lossy().into_owned())
-    }).collect()
-}
-
-/// Text and files of a message a person sent, from this app or another: pictures another app kept inside the session become files.
-pub fn message(text: &str, content: &Value) -> Value {
-    let mut m = crate::attach::split(text);
-    if m["files"].as_array().is_some_and(|f| f.iter().any(|f| f["image"] == true)) { return m }
-    let mut found: Vec<String> = content.as_array().into_iter().flatten().filter_map(|b| if b["type"] == "localImage" { b["path"].as_str() } else { None }).filter(|p| crate::attach::is_image(p)).map(str::to_owned).collect();
-    let inline: Vec<Value> = content.as_array().into_iter().flatten().filter_map(|b| {
-        let (head, data) = b["url"].as_str().or(b["image_url"].as_str())?.strip_prefix("data:")?.split_once(";base64,")?;
-        Some(json!({"type": "image", "data": data, "mimeType": head}))
-    }).collect();
-    found.extend(pictures(content));
-    found.extend(pictures(&inline.into()));
-    if found.is_empty() { return m }
-    // Marks that stood for the pictures: "[Image #2]" and our own word for one.
-    let own: Vec<&str> = m["text"].as_str().unwrap_or("").lines().filter(|l| l.trim() != "[изображение]").collect();
-    let mut t = own.join("\n");
-    for n in 1..=found.len().max(20) { t = t.replace(&format!("[Image #{n}] "), "").replace(&format!("[Image #{n}]"), ""); }
-    m["text"] = t.trim().into();
-    if let Some(f) = m["files"].as_array_mut() { f.splice(0..0, found.iter().map(|p| json!({"path": p, "name": "Картинка", "image": true}))); }
-    m
-}
-/// Files made from pictures inside sessions come back when they're needed: old ones needn't stay.
-pub fn tidy() {
-    let old = std::time::Duration::from_secs(14 * 86_400);
-    for f in std::fs::read_dir(crate::state_dir().join("shown")).into_iter().flatten().flatten() {
-        if f.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e > old)) { let _ = std::fs::remove_file(f.path()); }
-    }
-}
-
 /// What a tool answered, put on its item. `whole`: Claude's own record of the result.
 pub fn answered(t: &mut Value, b: &Value, whole: &Value) {
     let own = if t["icon"] == "agent" { whole["content"].as_array().map(|_| result_text(&whole["content"])).filter(|s| !s.is_empty()) } else { None };
     t["out"] = own.unwrap_or_else(|| report(&result_text(&b["content"]))).into();
     t["st"] = if b["is_error"] == true { "error" } else { "ok" }.into();
-    let read = t["path"].as_str().filter(|p| t["icon"] == "file" && crate::attach::is_image(p)).map(|p| vec![p.to_owned()]);
+    let read = t["path"].as_str().filter(|p| t["icon"] == "file" && attach::is_image(p)).map(|p| vec![p.to_owned()]);
     let pics = read.unwrap_or_else(|| pictures(&b["content"]));
     if !pics.is_empty() { t["pics"] = pics.into(); }
 }
@@ -129,12 +85,21 @@ pub fn answered(t: &mut Value, b: &Value, whole: &Value) {
 pub fn result_text(c: &Value) -> String {
     let s = match c {
         Value::String(s) => s.clone(),
-        Value::Array(a) => a.iter().map(|b| b["text"].as_str().unwrap_or(if b["type"] == "image" { "[изображение]" } else { "" })).collect::<Vec<_>>().join("\n"),
+        Value::Array(a) => a.iter().map(|b| b["text"].as_str().unwrap_or(if b["type"] == "image" { attach::PICTURE } else { "" })).collect::<Vec<_>>().join("\n"),
         _ => String::new(),
     };
     clip(s.trim_end(), 12_000)
 }
 
+/// A word of a shell without the quotes around it; those inside are the command's own.
+fn unquoted(s: &str) -> String {
+    let inside = |q: char| s.strip_prefix(q).and_then(|s| s.strip_suffix(q));
+    match (inside('\''), inside('"')) {
+        (Some(s), _) => s.replace(r"'\''", "'").replace(r#"'"'"'"#, "'"),
+        (_, Some(s)) => s.replace(r#"\""#, "\"").replace(r"\$", "$"),
+        _ => s.into(),
+    }
+}
 /// A Codex item as a tool, or None when it isn't one.
 pub fn codex(i: &Value, cwd: &str) -> Option<Value> {
     let s = |k: &str| i[k].as_str().unwrap_or("");
@@ -144,7 +109,7 @@ pub fn codex(i: &Value, cwd: &str) -> Option<Value> {
         "commandExecution" => {
             // `/bin/zsh -lc '…'` is Codex's wrapper, not the command.
             let c = s("command");
-            let c = c.split_once(" -lc ").map_or(c, |x| x.1).trim_matches(['\'', '"']);
+            let c = &c.split_once(" -lc ").map_or_else(|| c.to_owned(), |x| unquoted(x.1));
             json!({"icon": "terminal", "title": clip(c.lines().next().unwrap_or(""), 120), "detail": clip(c, 4000), "out": clip(s("aggregatedOutput").trim_end(), 12_000), "job": i["processId"]})
         }
         "fileChange" => {
@@ -202,6 +167,11 @@ mod tests {
     fn codex_wrapper_is_not_the_command() {
         let v = codex(&json!({"type": "commandExecution", "command": "/bin/zsh -lc 'ls -la'", "status": "completed", "aggregatedOutput": "a\n"}), "/r").unwrap();
         assert_eq!((v["title"].as_str(), v["st"].as_str(), v["out"].as_str()), (Some("ls -la"), Some("ok"), Some("a")));
+        let of = |c: &str| codex(&json!({"type": "commandExecution", "command": c}), "/r").unwrap()["title"].as_str().unwrap().to_owned();
+        assert_eq!(of(r#"/bin/zsh -lc 'echo "a"'"#), r#"echo "a""#);
+        assert_eq!(of(r#"/bin/zsh -lc 'it'\''s'"#), "it's");
+        assert_eq!(of(r#"/bin/zsh -lc "echo 'a' \"b\"""#), r#"echo 'a' "b""#);
+        assert_eq!(of("ls 'a b'"), "ls 'a b'");
     }
     #[test]
     fn an_edit_becomes_a_diff_with_a_short_path() {
