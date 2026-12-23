@@ -60,9 +60,14 @@ async fn ask_claude() -> Result<Value> {
     tokio::time::timeout(Duration::from_secs(20), read).await.context("claude не ответил")?
 }
 
+/// The last numbers, so a new window shows them at once.
+fn cache() -> std::path::PathBuf {
+    crate::state_dir().join("usage.json")
+}
+
 impl Usage {
     pub fn new() -> Self {
-        Self { last: Mutex::new(json!({"at": 0, "claude": null, "codex": null})), busy: Default::default() }
+        Self { last: Mutex::new(std::fs::read_to_string(cache()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(json!({"at": 0, "claude": null, "codex": null}))), busy: Default::default() }
     }
     pub fn last(&self) -> Value {
         self.last.lock().unwrap().clone()
@@ -82,6 +87,7 @@ impl Usage {
         };
         let v = json!({"at": now, "claude": make(a, claude_windows, "claude"), "codex": make(b, codex_windows, "codex")});
         *self.last.lock().unwrap() = v.clone();
+        let _ = crate::write_private(&cache(), &v.to_string());
         chats.hub.publish("usage", Some("all"), v.clone());
         v
     }

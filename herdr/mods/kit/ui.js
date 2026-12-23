@@ -8,9 +8,6 @@ export const iconButton = (t, id, glyph, label, action, size = 14) => h_flex().i
   .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
   .on_click((e, cx) => { cx.stop_propagation(); action(e, cx); }).child(icon(glyph, size));
 
-export const heading = (t, title) => h_flex().h(30).flex_none().pl(16).pr(9).gap(2).items_center()
-  .text_size(11.5).font_medium().text_color(t.dim).child(div().flex_1().min_w(0).truncate().child(title));
-
 /** Working spins, waiting and finished are dots; quiet threads get none. */
 export function mark(t, status) {
   const cell = h_flex().size(12).flex_none().items_center().justify_center();

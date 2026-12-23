@@ -139,9 +139,14 @@ export function matches(r, query) {
   return query.toLowerCase().split(/\s+/).every(w => text.includes(w));
 }
 
-/** The two windows people plan by; a model's own limit stays in the tooltip. */
+/** What is left in the window that runs out first; the rest is for the tooltip. */
 export function limitsOf(data) {
-  const windows = data?.windows ?? [];
-  const get = n => windows.find(w => w.name === n) ?? null;
-  return { short: windows.find(w => /^\d+ ч$/.test(w.name)) ?? null, week: get("Неделя"), all: windows, error: data?.error ?? null };
+  const all = data?.windows ?? [];
+  // A model's own weekly limit stops that model only: it doesn't speak for the plan.
+  const plan = all.filter(w => /^(\d+ (ч|дн)|Неделя)$/.test(w.name));
+  const used = plan.length ? Math.max(...plan.map(w => w.percent)) : null;
+  return { left: used === null ? null : Math.max(0, Math.round(100 - used)), all, error: data?.error ?? null };
 }
+
+/** Whether a project shows its threads: as the person left it, else open when something is going on in it. */
+export const unfolded = (p, folds) => folds[p.path] ?? (p.open || p.marks.length > 0);

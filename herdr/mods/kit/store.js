@@ -2,14 +2,19 @@
 import { closeOverlay, openOverlay, agents, notify, panes, props, run, setShared, shared, spaces, terminals } from "herdr";
 import { base, buildThreads } from "./model.js";
 
-const PINNED_PROJECTS = "kit.pins.projects", PINNED_THREADS = "kit.pins.threads", ADDED = "kit.projects", CHOSEN = "kit.project", ONLY = "kit.only";
+const PINNED_PROJECTS = "kit.pins.projects", PINNED_THREADS = "kit.pins.threads", ADDED = "kit.projects", CHOSEN = "kit.project", MODE = "kit.mode", FOLDS = "kit.folds", AGENT = "kit.agent";
 export const pinnedProjects = () => shared(PINNED_PROJECTS) ?? [];
 export const pinnedThreads = () => shared(PINNED_THREADS) ?? [];
 export const addedProjects = () => shared(ADDED) ?? [];
 export const chosen = () => shared(CHOSEN) ?? null;
 export const choose = path => { if (path !== chosen()) setShared(CHOSEN, path); };
-export const only = () => shared(ONLY) === true;
-export const toggleOnly = () => setShared(ONLY, !only());
+export const mode = () => shared(MODE) === "threads" ? "threads" : "projects";
+export const setMode = m => setShared(MODE, m);
+export const folds = () => shared(FOLDS) ?? {};
+export const setFold = (path, open) => setShared(FOLDS, { ...folds(), [path]: open });
+/** What the last new thread was started with. */
+export const lastAgent = () => shared(AGENT) ?? "claude";
+export const setAgent = a => setShared(AGENT, a);
 
 export function togglePinnedProject(path) {
   const l = pinnedProjects();
@@ -54,7 +59,7 @@ export function start(project, argv, folder, projectOf) {
   choose(project);
 }
 
-export const NEW = { claude: ["claude"], codex: ["codex", "--no-daemon"] };
+export const NEW = { shell: null, claude: ["claude"], codex: ["codex", "--no-daemon"] };
 const RESUME = { claude: id => ["claude", "--resume", id], codex: id => ["codex", "--no-daemon", "resume", id] };
 const FORK = { claude: id => ["claude", "--resume", id, "--fork-session"], codex: id => ["codex", "--no-daemon", "fork", id] };
 

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ago, buildProjects, buildThreads, limitsOf, matches, sessionOf } from "../herdr/mods/kit/model.js";
+import { ago, buildProjects, buildThreads, limitsOf, matches, sessionOf, unfolded } from "../herdr/mods/kit/model.js";
 const id = (n: number) => `0000000${n}-0000-4000-8000-000000000000`;
 const now = new Date(2026, 11, 23, 15, 0).getTime(), min = 60_000;
 const claude = { key: "claude", name: "Claude Code", agent: true }, zsh = { key: "shell", name: "zsh", shell: true };
@@ -57,7 +57,15 @@ test("ages read like speech", () => {
   expect([now - 1000, now - 5 * min, now - 3 * 60 * min, now - 16 * 60 * min, now - 3 * 86_400_000, new Date(2026, 10, 12).getTime()].map((a) => ago(a, now)))
     .toEqual(["сейчас", "5 мин", "3 ч", "вчера", "3 дн", "12 ноя"]);
 });
-test("search takes words in any order; a missing limit is not zero", () => {
+test("search takes words in any order", () => {
   expect([matches({ title: "Починить вход", project: "/w/app" }, "app вход"), matches({ title: "Починить вход", project: "/w/app" }, "выход")]).toEqual([true, false]);
-  expect(limitsOf({ windows: [{ name: "Неделя", percent: 3 }] })).toMatchObject({ short: null, week: { percent: 3 } });
+});
+test("limits show what's left of the tightest plan window; no data is not zero", () => {
+  const w = (name: string, percent: number) => ({ name, percent });
+  expect(limitsOf({ windows: [w("5 ч", 21), w("Неделя", 24), w("Fable", 99)] }).left).toBe(76);
+  expect([limitsOf({ windows: [w("Неделя", 104)] }).left, limitsOf(null).left]).toEqual([0, null]);
+});
+test("a busy project unfolds itself until the person folds it", () => {
+  const p = { path: "/a", open: true, marks: [] };
+  expect([unfolded(p, {}), unfolded(p, { "/a": false }), unfolded({ ...p, open: false }, {})]).toEqual([true, false, false]);
 });

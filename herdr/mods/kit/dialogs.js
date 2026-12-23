@@ -127,3 +127,48 @@ export class Search {
           : [div().p(12).text_color(t.dim).child(this.engine.error ?? "Ничего не нашлось")]));
   }
 }
+
+const AGENTS = [["claude", "Claude"], ["codex", "Codex"], ["shell", "Терминал"]];
+
+/** A new thread: who, then where. Enter starts it in the project on screen; Tab changes the agent. */
+export class Create {
+  constructor(cx) {
+    this.at = 0;
+    this.query = "";
+    this.sessions = [];
+    this.agent = store.lastAgent();
+    this.scroll = ScrollHandle.new();
+    this.focus = cx.focus_handle();
+    this.engine = new Engine(cx, ["sessions"], (_topic, d) => { this.sessions = d; this.projects.learn(d); });
+    this.projects = new store.Projects(this.engine);
+    this.input = InputState.new({ placeholder: "В каком проекте?" });
+    this.input.on("change", (_e, cx) => { this.query = this.input.value().trim(); this.at = 0; cx.notify(); });
+    this.input.on("submit", () => this.found?.[this.at]?.action());
+    if (checking()) return;
+    cx.bind_keys([{ keystroke: "tab", action: "kit_next_agent", context: "KitNew > Input" }, { keystroke: "tab", action: "kit_next_agent", context: "KitNew" }]);
+    this.input.focus();
+  }
+  pick(agent, cx) { this.agent = agent; store.setAgent(agent); this.input.focus(); cx.notify(); }
+  render(t) {
+    const threads = store.threads(this.sessions, this.projects), chosen = store.chosen();
+    const found = this.found = buildProjects({ threads, pins: store.pinnedProjects(), extra: store.addedProjects(), now: Date.now() })
+      .filter(p => !this.query || matches({ name: p.name, project: p.path }, this.query))
+      .sort((a, b) => (b.path === chosen) - (a.path === chosen))
+      .map(p => ({ ...p, action: () => { store.dismiss(); store.setFold(p.path, true); store.start(p.path, store.NEW[this.agent], null, this.projects.of); } }));
+    this.at = Math.min(this.at, Math.max(0, found.length - 1));
+    return v_flex().id("kit-create").key_context("KitNew").track_focus(this.focus).size_full().min_h(0).bg(t.popover).text_size(13).text_color(t.foreground)
+      .on_key_down(keys(this, () => found))
+      .on_action("kit_next_agent", (_e, cx) => this.pick(AGENTS[(AGENTS.findIndex(a => a[0] === this.agent) + 1) % AGENTS.length][0], cx))
+      .child(h_flex().p(10).pb(4).gap(6).flex_none().children(AGENTS.map(([id, name]) => h_flex().id(`kit-agent-${id}`).flex_1().h(34).gap(8).items_center().justify_center().rounded(8)
+        .border_1().border_color(this.agent === id ? t.accent : t.border).when(this.agent === id, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer()
+        .on_click((_e, cx) => this.pick(id, cx))
+        .child(id === "shell" ? icon("terminal", 14).text_color(t.muted) : programIcon(t, { agent: id })).child(name))))
+      .child(h_flex().h(42).flex_none().px(17).gap(10).items_center().border_b(1).border_color(t.border)
+        .child(icon("folder", 14).text_color(t.dim)).child(Input.new(this.input).flex_1().h(28).text_size(13.5).text_color(t.foreground)))
+      .child(v_flex().id("kit-where").flex_1().min_h(0).p(6).overflow_y_scrollbar().mode("hover").track_scroll(this.scroll)
+        .children(found.length ? found.map((p, i) => h_flex().id(`where-${p.path}`).h(32).px(11).gap(8).rounded(7).flex_none().items_center().cursor_pointer()
+          .when(i === this.at, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).on_click(() => p.action())
+          .child(div().flex_none().child(p.name)).child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(p.hint ?? "")))
+          : [div().p(12).text_color(t.dim).child(this.engine.error ?? "Такого проекта нет. Добавь его в боковой панели")]));
+  }
+}

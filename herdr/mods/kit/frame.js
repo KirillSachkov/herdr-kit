@@ -1,10 +1,10 @@
 import { div } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
+import { h_flex } from "gpui-base";
 import { checking, layout, run, settings, window } from "herdr";
 import { Engine } from "./engine.js";
 import { ago, base, limitsOf } from "./model.js";
 import * as store from "./store.js";
-import { icon, iconButton } from "./ui.js";
+import { icon, iconButton, programIcon } from "./ui.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -57,31 +57,41 @@ function until(resets, now) {
   return d > 0 ? `через ${d} ${plural(d, "день", "дня", "дней")}` : h > 0 ? `через ${h} ч ${min % 60} мин` : `через ${min} мин`;
 }
 
-export class Limits {
+const NAMES = { claude: "Claude", codex: "Codex" };
+
+/** One line: what's left of each plan, and Herdr's settings. A click asks again. */
+export class Foot {
   constructor(cx) {
     this.data = checking() ? SAMPLE : null;
     this.engine = new Engine(cx, ["usage"], (_topic, d) => { this.data = d; });
   }
+  refresh(cx) {
+    if (this.busy) return;
+    this.busy = true;
+    cx.notify();
+    cx.spawn(async cx => {
+      try { this.data = await this.engine.call("usage"); } catch {}
+      this.busy = false;
+      cx.notify();
+    });
+  }
   render(t) {
     const now = Date.now();
-    const cell = w => {
-      const p = w ? Math.min(100, Math.round(w.percent)) : null;
-      const color = p >= 90 ? t.blocked : p >= 75 ? t.working : t.muted;
-      return h_flex().flex_1().min_w(0).gap(6).items_center()
-        .child(div().flex_1().min_w(0).h(4).rounded(2).bg(t.selected).overflow_hidden().when(p !== null, el => el.child(div().h_full().w(`${Math.max(p, 2)}%`).rounded(2).bg(color))))
-        .child(div().w(30).flex_none().text_right().child(p === null ? "–" : `${p}%`));
-    };
-    const line = (id, name) => {
+    const item = id => {
       const l = limitsOf(this.data?.[id]);
-      const about = l.all.map(w => `${w.name}: ${Math.round(w.percent)}%${w.resets ? `, сброс ${until(w.resets, now)}` : ""}`);
+      const about = [NAMES[id], ...l.all.map(w => `${w.name}: осталось ${Math.max(0, Math.round(100 - w.percent))}%${until(w.resets, now) && `, сброс ${until(w.resets, now)}`}`)];
       if (l.error) about.push(`Не обновилось: ${l.error}`);
-      const at = this.data?.[id]?.at;
-      if (at) about.push(`Обновлено: ${ago(at, now)}`);
-      return h_flex().id(`limit-${id}`).h(19).gap(10).items_center().tooltip(about.join("\n") || "Загружаю…")
-        .child(div().w(42).flex_none().text_color(l.error ? t.dim : t.muted).child(name)).child(cell(l.short)).child(cell(l.week));
+      if (this.data?.[id]?.at) about.push(`Обновлено: ${ago(this.data[id].at, now)}`);
+      const color = l.left === null || l.error ? t.dim : l.left <= 10 ? t.blocked : l.left <= 25 ? t.working : t.muted;
+      return h_flex().id(`limit-${id}`).gap(5).items_center().tooltip(about.join("\n"))
+        .child(programIcon(t, { agent: id }, 13)).child(div().text_color(color).child(l.left === null ? "–" : `${l.left}%`));
     };
-    return v_flex().size_full().px(16).pt(8).text_size(11.5).text_color(t.dim).border_t(1).border_color(t.border)
-      .child(h_flex().h(17).gap(10).items_center().child(div().w(42).flex_none()).child(div().flex_1().child("5 часов")).child(div().flex_1().child("Неделя")))
-      .child(line("claude", "Claude")).child(line("codex", "Codex"));
+    return h_flex().size_full().px(8).items_center().border_t(1).border_color(t.border).text_size(12).text_color(t.dim)
+      .child(h_flex().id("kit-limits").h(26).px(8).gap(11).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
+        .on_click((_e, cx) => this.refresh(cx))
+        .child("Осталось").child(item("claude")).child(item("codex"))
+        .when(Boolean(this.busy), el => el.child(icon("spinner", 12).spin(900))))
+      .child(div().flex_1())
+      .child(iconButton(t, "kit-settings", "settings", "Настройки", () => run("app.settings"), 15));
   }
 }

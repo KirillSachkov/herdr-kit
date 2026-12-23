@@ -12,17 +12,14 @@ sidebar.min = 220;
 root.options.sidebar_button.default = "hide";
 delete root.options.space_marks;
 delete root.options.helpers;
-lists.children = [
-  { id: "projects", type: "block", size: { weight: 2 }, min: 120, content: kit("projects") },
-  { id: "threads", type: "block", size: { weight: 3 }, min: 120, content: kit("threads") },
-];
-sidebar.children.splice(sidebar.children.indexOf(lists) + 1, 0, { id: "limits", type: "block", size: { px: 70 }, content: kit("limits") });
+sidebar.children.splice(sidebar.children.indexOf(lists), 1, { id: "list", type: "block", content: kit("list") });
+Object.assign(need("sidebar-footer"), { size: { px: 36 }, content: kit("foot") });
 need("tabs").content = kit("bar");
 delete root.preview;
 
 // A second install keeps the sizes and panels the person set.
 const old = await Bun.file(to).json().catch(() => null);
-for (const id of ["sidebar", "projects", "threads", "panel"]) {
+for (const id of ["sidebar", "panel"]) {
   const was = find(old, id), now = find(root, id);
   if (!was) continue;
   if (was.size) now.size = was.size;
