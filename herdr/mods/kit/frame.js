@@ -3,6 +3,7 @@ import { h_flex } from "gpui-base";
 import { checking, nextCommand, panes, playSound, run, settings, window } from "herdr";
 import { Engine } from "./engine.js";
 import { ago, base, lastAway, limitsOf } from "./model.js";
+import { toggle as measure } from "./perf.js";
 import * as store from "./store.js";
 import { icon, iconButton, programIcon, spinner } from "./ui.js";
 
@@ -16,10 +17,11 @@ export class Bar {
     if (!checking()) cx.spawn(async cx => {
       const commands = {
         search: store.openSearch, new: () => store.openNew(), file: store.findFile,
-        mode: () => { const l = ["both", "threads", "projects"]; store.setLook({ list: l[(l.indexOf(store.look().list) + 1) % 3] }); },
+        mode: () => { const l = ["split", "both", "threads", "projects"]; store.setLook({ list: l[(l.indexOf(store.look().list) + 1) % l.length] }); },
         archive: () => { const r = store.threads(this.sessions, this.projects, this.chats).find(r => r.active && r.kind === "past" && r.key); if (r && r.status !== "working") store.putAway(r, this.engine); },
         // Like a closed tab of a browser: the last one put away comes back, open.
         reopen: () => { const r = lastAway(store.threads(this.sessions, this.projects, this.chats), store.closed()); if (r) store.reopen(r); },
+        perf: measure,
         files: () => this.toggle("files"), changes: () => this.toggle("changes"),
         do: async () => {
           const { what, row: r } = store.pleased() ?? {};
@@ -41,7 +43,8 @@ export class Bar {
       };
       for (;;) {
         const c = await nextCommand();
-        await commands[c]?.();
+        // One that fails must not take the keys of all others with it.
+        try { await commands[c]?.(); } catch (e) { store.say("Не получилось", String(e?.message ?? e)); }
         cx.notify();
       }
     });
@@ -85,7 +88,8 @@ export class Bar {
       .on_click(() => this.toggle(id))
       .child(icon(glyph, 14)).child(label);
     return h_flex().id("kit-bar").size_full().pt(4).pl(12 + lights).pr(8).gap(6).items_center()
-      .on_size_change(s => store.setRoom(Math.round(s.width / (settings().zoom || 1))))
+      // Every part of the window hears of it: told once the edge stands still.
+      .on_size_change((s, cx) => { const w = this.room = Math.round(s.width / (settings().zoom || 1)); cx.timer.after(120, () => { if (this.room === w) store.setRoom(w); }); })
       .when(Boolean(sidebar?.hidden), el => el.child(iconButton(t, "kit-sidebar", "sidebar", "Показать боковую панель", () => {
         run("layout.show", { id: "sidebar" });
         run("layout.hide", { id: "sheet-left-margin" });

@@ -1,7 +1,7 @@
 // What an agent wrote, as a page: Herdr's Markdown, with our tables and a copy button on code.
 import { div } from "gpui-kit";
 import { h_flex, v_flex, TextView } from "gpui-base";
-import { breaks, langOf, paint, untab, wrap } from "./code.js";
+import { langOf, layers } from "./code.js";
 import { blocks, definitions, table } from "./markdown.js";
 import { codeFont, kindColor } from "./panel.js";
 import { blank, coming, copyButton, drawn, shot, shown } from "./ui.js";
@@ -63,16 +63,24 @@ function piece(t, key, p, go, width, look) {
   return md(key, p.source, go);
 }
 
+/** Painted code, by its text and the room for it. */
+const painted = new Map();
+function paintedCode(source, width) {
+  const key = `${width}\0${source}`, have = painted.get(key);
+  if (have) return have;
+  const l = source.split("\n"), lang = langOf(`x.${/^\s*(?:`{3,}|~{3,})\s*([\w+-]*)/.exec(l[0])?.[1] || "txt"}`), body = /^\s*(`{3,}|~{3,})\s*$/.test(l.at(-1)) && l.length > 1 ? l.slice(1, -1) : l.slice(1);
+  if (painted.size > 300) painted.clear();
+  const made = { text: body.join("\n"), layers: layers(body, lang, Math.max(20, Math.floor((width - 28) / 7.55))) };
+  painted.set(key, made);
+  return made;
+}
 /** Herdr's own code stays small when the window is zoomed. */
 function code(t, id, source, width) {
-  const l = source.split("\n"), lang = langOf(`x.${/^\s*(?:`{3,}|~{3,})\s*([\w+-]*)/.exec(l[0])?.[1] || "txt"}`), body = /^\s*(`{3,}|~{3,})\s*$/.test(l.at(-1)) && l.length > 1 ? l.slice(1, -1) : l.slice(1);
-  const cols = Math.max(20, Math.floor((width - 28) / 7.55));
+  const p = paintedCode(source, width);
   return div().id(id).w_full().relative().rounded(10).bg(t.surface).border_1().border_color(t.border).px(13).py(10)
-    .child(v_flex().w_full().font_family(codeFont().family).text_size(12.5).children(body.flatMap(s => {
-      const [line] = untab(s);
-      return wrap(paint(line, lang), breaks(line, cols)).map(parts => h_flex().h(19).children(parts.map(([s, kind]) => div().flex_none().whitespace_nowrap().text_color(kindColor(t, kind) ?? t.foreground).child(s))));
-    })))
-    .child(div().absolute().top(6).right(6).child(copyButton(t, `${id}-copy`, "Скопировать", body.join("\n"))));
+    .child(div().w_full().relative().font_family(codeFont().family).text_size(12.5).line_height("19px").whitespace_nowrap()
+      .children(p.layers.map(({ kind, text }, n) => div().when(n > 0, el => el.absolute().top(0).left(0)).text_color(kindColor(t, kind) ?? t.foreground).child(text || " "))))
+    .child(div().absolute().top(6).right(6).child(copyButton(t, `${id}-copy`, "Скопировать", p.text)));
 }
 
 /** "#rrggbbaa" over another colour: the renderer of diagrams knows no transparency. */
@@ -90,12 +98,15 @@ function diagram(t, id, source, width, look) {
     .child(div().absolute().top(6).right(6).child(copyButton(t, `${id}-copy`, "Скопировать код схемы", body)));
 }
 
+/** What Markdown would read as more than plain words. A cell without it is a plain text: a Markdown view of its own costs ten times more, and a table has a hundred. */
+const RICH = /[*_`~[\]<>\\&]|https?:|www\.|^\s*(?:#|[-+]\s|\d+[.)]\s)/;
 /** Herdr's own tables break words when the window is zoomed. */
 function grid(t, id, source, go) {
   const { rows, align, wide } = table(source);
-  return v_flex().w_full().border_1().border_color(t.border).rounded(9).children(rows.map((r, y) => h_flex().w_full().items_stretch()
+  return v_flex().id(id).w_full().relative().border_1().border_color(t.border).rounded(9).children(rows.map((r, y) => h_flex().w_full().items_stretch()
     .when(y > 0, el => el.border_t(1).border_color(t.border)).when(y === 0, el => el.font_semibold())
     .children(wide.map((n, x) => div().flex_grow(Math.min(60, Math.max(4, n))).flex_basis(0).min_w(0).px(11).py(6)
       .when(align[x] === "right", el => el.text_right()).when(align[x] === "center", el => el.text_center())
-      .children(r[x]?.text ? [md(`${id}-${y}-${x}`, r[x].text, go)] : [])))));
+      .children(r[x]?.text ? [RICH.test(r[x].text) ? md(`${id}-${y}-${x}`, r[x].text, go) : div().w_full().child(r[x].text)] : [])))))
+    .child(div().absolute().top(5).right(5).rounded(6).bg(t.background).child(copyButton(t, `${id}-copy`, "Скопировать таблицу", source.trim())));
 }

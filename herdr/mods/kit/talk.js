@@ -92,6 +92,30 @@ export function parts(items) {
   return out;
 }
 
+/** Parts of one turn drawn at once: an agent makes a thousand steps in one. */
+export const PARTS = 40;
+/** The first of `n` parts to draw. `from`: the one before. It moves by leaps, and only for one who follows the end: nothing slides under a reader. */
+export function since(n, from, { follow, hit = -1 }) {
+  let f = from ?? Math.max(0, n - PARTS);
+  if (follow && n - f > PARTS * 2 || f >= n) f = Math.max(0, n - PARTS);
+  return hit >= 0 ? Math.min(f, hit) : f;
+}
+/** Which of `n` turns are drawn. Both numbers count from the end. */
+export function span(n, { shown, tail = 0 }) { return { from: Math.max(0, n - shown), to: tail < n ? n - tail : n }; }
+/** The same numbers for a place far back: some turns from it on, not everything up to the end. */
+export const around = (n, at, some) => ({ shown: Math.max(some, n - at), tail: Math.max(0, n - at - some) });
+
+/** The stretch of a conversation worth drawing: the screen and one and a half more on both sides. `was` holds until the screen comes near its edge. */
+export function aim(was, { off, vh, total }) {
+  if (was && (was.a <= 0 || off - was.a >= vh * 0.6) && (was.b >= total || was.b - off - vh >= vh * 0.6)) return was;
+  return { a: Math.round(off - vh * 1.6), b: Math.round(off + vh * 2.6) };
+}
+/** What of a turn lies in it: "" all, "-" nothing, else "from to" counted from its top. A turn whose end is in it has no "to": it may have grown since it was measured. */
+export function nearby(r, top, h) {
+  if (!r || h === undefined || top >= r.a && top + h <= r.b) return "";
+  return top + h < r.a || top > r.b ? "-" : `${Math.max(0, r.a - top)} ${top + h <= r.b ? "Infinity" : r.b - top}`;
+}
+
 /** "3 файла, 2 команды, поиск" */
 export function summary(items) {
   const n = {};

@@ -32,7 +32,8 @@ export class Motion {
     if (have) { have.push(run); return; }
     const all = [run];
     this.wakes.at.set(ms, all);
-    this.cx.spawn(async cx => { await cx.sleep(ms); for (const f of all) f(); all.length = 0; cx.notify(); });
+    const mine = this.wakes.at;
+    this.cx.spawn(async cx => { await cx.sleep(ms); mine.delete(ms); for (const f of all) f(); cx.notify(); });
   }
 
   /** The box a thing comes in with, at rest. `place` puts it: the whole width, if nothing else is said. */

@@ -37,6 +37,12 @@ impl Client {
         drop(q);
         self.wake.notify_one();
     }
+    /// All of a topic at once: what waited of it is older, and would undo it if it came after.
+    pub fn renew(&self, topic: &str, v: Value) {
+        let part = format!("{topic}\0");
+        self.q.lock().unwrap().order.retain(|(k, v)| !k.as_ref().is_some_and(|k| k.starts_with(&part)) && v["ev"] != topic);
+        self.push(None, v);
+    }
     pub fn ack(&self) {
         let mut q = self.q.lock().unwrap();
         q.unacked = q.unacked.saturating_sub(1);
@@ -99,6 +105,13 @@ impl Hub {
             c.push(key.map(|k| format!("{topic}\0{k}")), msg.clone());
         }
     }
+    /// The same for everybody who follows it.
+    pub fn renew(&self, topic: &str, data: Value) {
+        let msg = json!({"ev": topic, "data": data});
+        for c in self.clients.lock().unwrap().values().filter(|c| c.wants(topic)) {
+            c.renew(topic, msg.clone());
+        }
+    }
     pub fn watched(&self, topic: &str) -> bool {
         self.clients.lock().unwrap().values().any(|c| c.wants(topic))
     }
@@ -122,5 +135,16 @@ mod tests {
         assert!(tokio::time::timeout(std::time::Duration::from_millis(30), c.next()).await.is_err());
         c.ack();
         assert_eq!(c.next().await.unwrap(), r#"[{"data":99,"ev":"t"}]"#);
+    }
+    #[tokio::test]
+    async fn a_whole_conversation_replaces_the_changes_that_waited() {
+        let hub = Hub::default();
+        let c = hub.add(1);
+        (c.subscribe("t", true), c.subscribe("tt", true));
+        hub.publish("t", Some("a"), json!("old"));
+        hub.publish("tt", Some("a"), json!("other"));
+        hub.renew("t", json!("all"));
+        hub.publish("t", Some("a"), json!("new"));
+        assert_eq!(c.next().await.unwrap(), r#"[{"data":"other","ev":"tt"},{"data":"all","ev":"t"},{"data":"new","ev":"t"}]"#);
     }
 }

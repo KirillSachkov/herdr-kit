@@ -90,12 +90,14 @@ impl Sessions {
                 let due = asked + Duration::from_secs(5);
                 if due <= tokio::time::Instant::now() {
                     asked = tokio::time::Instant::now();
-                    // The Claude half shows without waiting for Codex to start.
-                    self.publish(&chats).await;
-                    match chats.codex.sessions(&chats, 100, None).await {
-                        Ok(l) => *self.codex.lock().unwrap() = l,
-                        Err(e) => eprintln!("codex sessions: {e:#}"),
-                    }
+                    // On its own: Claude's half shows without waiting for Codex, which may take long to start.
+                    let (me, chats) = (self.clone(), chats.clone());
+                    tokio::spawn(async move {
+                        match chats.codex.sessions(&chats, 100, None).await {
+                            Ok(l) => { *me.codex.lock().unwrap() = l; me.wake.notify_one(); }
+                            Err(e) => eprintln!("codex sessions: {e:#}"),
+                        }
+                    });
                 } else {
                     self.dirty.lock().unwrap().codex = true;
                     let me = self.clone();

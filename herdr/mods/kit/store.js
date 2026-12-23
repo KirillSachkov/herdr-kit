@@ -3,7 +3,7 @@ import { closeOverlay, openOverlay, agents, layout, notify, panes, props, run, s
 import { base, buildThreads, LOOK } from "./model.js";
 import { format } from "./code.js";
 
-const PINNED_PROJECTS = "kit.pins.projects", PINNED_THREADS = "kit.pins.threads", ADDED = "kit.projects", CHOSEN = "kit.project", LOOKED = "kit.look", FOCUS = "kit.focus", FOLDS = "kit.folds", AGENT = "kit.agent", CLOSED = "kit.closed", ARCHIVE = "kit.archive";
+const PINNED_PROJECTS = "kit.pins.projects", PINNED_THREADS = "kit.pins.threads", ADDED = "kit.projects", CHOSEN = "kit.project", LOOKED = "kit.look", FOCUS = "kit.focus", SHARE = "kit.share", ONE = "kit.one", FOLDS = "kit.folds", AGENT = "kit.agent", CLOSED = "kit.closed", ARCHIVE = "kit.archive";
 export const pinnedProjects = () => shared(PINNED_PROJECTS) ?? [];
 export const pinnedThreads = () => shared(PINNED_THREADS) ?? [];
 export const addedProjects = () => shared(ADDED) ?? [];
@@ -12,7 +12,12 @@ export const choose = path => { if (path !== chosen()) setShared(CHOSEN, path); 
 /** How the sidebar looks: model.js has what there is to choose from. */
 export const look = () => ({ ...LOOK, ...shared(LOOKED) });
 export const setLook = l => setShared(LOOKED, { ...shared(LOOKED), ...l });
-export const resetLook = () => setShared(LOOKED, {});
+/** The share of the sidebar its upper part takes at most. */
+export const share = () => shared(SHARE) ?? 0.5;
+export const setShare = n => setShared(SHARE, Math.round(n * 1000) / 1000);
+/** The one project that is unfolded, where only one can be; "" for none. */
+export const unfoldedOne = () => shared(ONE) ?? chosen();
+export const setUnfoldedOne = path => setShared(ONE, path);
 /** The one project whose threads are listed, when both lists are shown. */
 export const only = () => shared(FOCUS) ?? null;
 export const setOnly = path => setShared(FOCUS, path);
@@ -145,7 +150,7 @@ function open(spec) {
 }
 export const openSearch = () => open({ kind: "dialog", width: 560, height: 440, props: { view: "search" } });
 export const openRename = row => open({ kind: "dialog", width: 420, height: 60, props: { view: "rename", row } });
-export const openLook = () => open({ kind: "popup", width: 312, props: { view: "look" } });
+export const openLook = () => open({ kind: "popup", width: 336, props: { view: "look" } });
 export const openMenu = (data, width = 230) => open({ kind: "popup", width, props: { view: "menu", ...data } });
 
 // The right panel. A list of names is narrow, code is wide; each keeps the width the person gave it.

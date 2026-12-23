@@ -1,0 +1,201 @@
+// One turn of a conversation: the person's message and everything the agent did and said after it.
+// A view of its own, so a word that comes redraws this turn and not the whole conversation.
+import { div, View } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { settings, theme } from "herdr";
+import { action } from "./comments.js";
+import { chip } from "./composer.js";
+import { base } from "./model.js";
+import { FADE, Motion } from "./motion.js";
+import { codeFont } from "./panel.js";
+import { prose } from "./prose.js";
+import * as store from "./store.js";
+import { isAgent, PARTS, parts, since, summary, took, turns } from "./talk.js";
+import { blank, coming, copyButton, icon, iconButton, shot, shown, spinner } from "./ui.js";
+import { agentRow, status, trouble } from "./work.js";
+
+const GLYPH = { terminal: "terminal", file: "file-text", edit: "square-pen", search: "search", globe: "globe", agent: "agent", tool: "tool", list: "list", image: "image" };
+/** Between the pieces of a turn. */
+const GAP = 12;
+const clock = at => { const d = new Date(at); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+const rule = t => div().mx(8).my(4).h(1).flex_none().bg(t.border);
+
+/** What a command said; of a long one its beginning and end. */
+export function output(t, text, max = 60) {
+  const l = text.split("\n"), f = codeFont();
+  return div().w_full().min_w(0).font_family(f.family).text_size(12).line_height("18px").text_color(t.muted).child(l.length > max ? [...l.slice(0, max / 2), `… ещё ${l.length - max} …`, ...l.slice(-max / 2)].join("\n") : text);
+}
+/** Changed lines, as an agent's edit tells them. */
+export function changes(t, rows, max = 60) {
+  const f = codeFont();
+  return v_flex().w_full().font_family(f.family).text_size(12).line_height("18px").children([
+    ...rows.slice(0, max).map(r => r.k === "h" ? div().w_full().pt(4).text_color(t.dim).child(r.s) : h_flex().w_full().items_start().px(5).when(r.k === "+", el => el.bg(`${t.ansi2}1c`)).when(r.k === "-", el => el.bg(`${t.ansi1}1c`))
+      .child(div().w(14).flex_none().text_color(r.k === "+" ? t.ansi2 : r.k === "-" ? t.ansi1 : t.dim).child(r.k === "-" ? "−" : r.k)).child(div().flex_1().min_w(0).child(r.s || " "))),
+    rows.length > max && div().pt(4).text_color(t.dim).child(`Ещё ${rows.length - max} строк`),
+  ].filter(Boolean));
+}
+
+/** Its place in the feed, kept by the chat: { chat, p, x, last, next, side }. It changes there, then `set_props` draws it anew. */
+export class Turn extends View {
+  init({ seat }) { this.seat = seat; this.chat = seat.chat; this.motion = seat.motion = new Motion(); this.from = new Map(); this.tall = new Map(); }
+  update({ seat }) { this.seat = seat; }
+  render(cx) {
+    const seat = this.seat, { p, x, last, next, side } = seat, meter = this.chat.engine.meter, zoom = settings().zoom || 1, room = `${this.chat.wide} ${zoom}`;
+    if (this.room !== room) { this.room = room; this.tall.clear(); }
+    this.y = 0; this.near = !seat.near || seat.near === "-" ? seat.near : seat.near.split(" ").map(Number);
+    this.motion.begin(cx);
+    const draw = () => div().w_full().child(this.exchange(theme(), p, x, last, next, side) ?? div().h(0)).on_size_change(z => { seat.h = z.height / zoom; });
+    return meter?.watching ? meter.time("turn", draw) : draw();
+  }
+
+  /** What was pressed stays where it is: the view stops following the end. */
+  unfold(p, id) {
+    if (!p.open.delete(id)) p.open.add(id);
+    this.motion.flip(id);
+    this.chat.still(p);
+  }
+  /** What came while the person looks on fades in; what was there before just is. */
+  born(p, id, el) { return Date.now() - (p.fresh.get(id) ?? 0) < 900 ? this.motion.enter(`${p.id}-${id}`, el) : this.motion.box(`${p.id}-${id}`, el); }
+  /** The last of many things, and a button for those before. `draw(thing, whether it's the last)` gives a piece; the button is one too. */
+  some(t, p, key, list, draw) {
+    const hit = p.mark?.hit, from = since(list.length, this.from.get(key), { follow: p.stick, hit: hit ? list.findIndex(y => (y.item ?? y).id === hit || y.group?.some(i => i.id === hit)) : -1 });
+    this.from.set(key, from);
+    const more = () => h_flex().w_full().flex_none().child(action(t, `kit-before-${key}`, `Показать раньше: ${from}`, false, cx => { this.chat.still(p); this.from.set(key, Math.max(0, from - PARTS)); cx.notify(); }).h(26));
+    const rest = list.slice(from).map((y, i) => draw(y, from + i === list.length - 1));
+    return from > 0 ? [{ key: `before-${key}`, make: more }, ...rest] : rest;
+  }
+
+  /** `next`: the message after this turn. `side`: only what's before the place a search found, or from it on. */
+  exchange(t, p, x, last, next, side) {
+    const open = p.open.has(x.id), words = x.answer.filter(i => i.kind === "text").map(i => i.text).join("\n\n");
+    const flip = (_e, cx) => { this.unfold(p, x.id); cx.notify(); }, hit = p.mark?.hit, at = p.agent === "codex" ? next?.turn : next?.id;
+    // A copy ends with this answer; the last one needs no end.
+    const copy = p.state?.session && (last || at && !next.mid) ? () => store.openCopy({ session: p.state.session, before: last ? undefined : at, agent: p.agent, cwd: p.cwd, project: p.state.project, title: p.state.title }) : null;
+    const lit = y => Boolean(hit && this.chat.found) && (y.group ? y.group.some(i => i.id === hit) : y.item.id === hit);
+    const piece = (y, live) => ({ key: y.id, lit: lit(y), make: () => { const el = this.born(p, `p-${(y.group?.[0] ?? y.item).id}`, this.part(t, p, y, live)); return lit(y) ? el.w(this.chat.wide + 16).p(8).m(-8).rounded(12).bg(t.hover) : el; } });
+    let all = this.body(t, p, x, last, { open, words, flip, copy, piece }).filter(Boolean);
+    if (side) {
+      const cut = all.findIndex(r => r.lit);
+      if (side === "before" && cut < 0) return null;
+      all = side === "before" ? all.slice(0, cut) : all.slice(Math.max(0, cut));
+    }
+    return v_flex().w_full().gap(GAP).children(all.map(r => this.unit(r)));
+  }
+  /** The turn piece by piece, from top to bottom. Each is made only if it's near the screen: { key, make }. */
+  body(t, p, x, last, { open, words, flip, copy, piece }) {
+    const row = (key, make) => ({ key, make }), steps = () => this.some(t, p, `${x.id}-steps`, parts(x.steps), y => piece(y));
+    return [
+      x.user && row(`m-${x.user.id}`, () => this.born(p, x.user.id, this.mine(t, p, x.user))),
+      x.steps.length > 0 && row("steps", () => h_flex().id(`kit-steps-${x.id}`).h(26).ml(-6).px(6).gap(6).self_start().items_center().rounded(7).cursor_pointer().text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).on_click(flip)
+        .tooltip(summary(x.steps)).child(x.ms ? `Работал ${took(x.ms)}` : summary(x.steps)).child(icon(open ? "chevron-down" : "chevron-right", 12))),
+      // Cut in two at a place a search found, it stays in pieces.
+      ...(p.mark?.hit ? open && x.steps.length ? [...steps(), row("rule", () => rule(t).mx(0))] : []
+        : x.steps.length && (open || this.motion.folds.has(x.id)) ? [{ whole: this.motion.fold(x.id, open, () => v_flex().w_full().gap(GAP).children(steps().map(r => this.unit(r))).child(rule(t).mx(0)), GAP) }] : []),
+      !open && x.pics.length > 0 && row("pics", () => this.pics(t, p, x.id, x.pics, 420)),
+      ...this.some(t, p, x.id, parts(x.answer), (y, end) => piece(y, x.live && end)),
+      x.live && ["working", "blocked"].includes(p.state?.status) && row("status", () => status(t, p, x, GLYPH, this.motion)),
+      x.files.length > 0 && row("files", () => this.edited(t, p, x)),
+      !x.live && words && row("tools", () => h_flex().ml(-5).mt(-4).gap(1).items_center().when(!last, el => el.opacity(0.55))
+        .child(copyButton(t, `kit-copy-${x.id}`, "Скопировать ответ", words))
+        .children(copy ? [iconButton(t, `kit-fork-${x.id}`, "git-branch", last ? "Продолжить в копии" : "Продолжить отсюда в копии", copy, 13)] : [])
+        .children(x.at ? [div().pl(5).text_size(12).text_color(t.dim).child(clock(x.at))] : [])),
+    ];
+  }
+  /** Far from the screen a piece is an empty box as tall as it was: Herdr lays out everything there is on every frame. */
+  unit({ key, make, whole }) {
+    if (whole) return whole;
+    const h = this.tall.get(key), n = this.near, here = !n || h === undefined || n !== "-" && this.y + h >= n[0] && this.y <= n[1];
+    this.y += (h ?? 0) + GAP;
+    const box = v_flex().id(`u-${key}`).w_full().flex_none();
+    if (!here) return box.h(h);
+    const el = make();
+    return box.children(el ? [el] : []).on_size_change(z => { this.tall.set(key, z.height / (settings().zoom || 1)); });
+  }
+  /** Pictures of one step or message: one is shown whole, several stand side by side and open as a row. */
+  pics(t, p, id, list, max) {
+    const h = list.length > 1 ? Math.min(max, 190) : max;
+    const all = list.flatMap((path, n) => {
+      const pic = shown(this.chat.engine, path), key = `pic-${p.id}-${id}-${n}`;
+      if (!pic) return coming(path) ? [blank(t, `${key}-wait`, Math.min(h * 1.5, 300), Math.min(h, 200))] : [];
+      return [this.motion.enter(key, shot(t, `kit-${key}`, pic, list.length > 1 ? this.chat.wide * 0.6 : this.chat.wide - 21, h, () => this.chat.show({ ...pic, path, list, n })), { rise: 0, place: x => x.flex_none() })];
+    });
+    return all.length ? h_flex().w_full().flex_wrap().gap(8).children(all) : null;
+  }
+  /** The person's words, on the right; a long message shows its beginning. */
+  mine(t, p, u) {
+    const key = `m-${u.id}`, long = u.text.length > 900 || u.text.split("\n").length > 14, open = p.open.has(key);
+    const shown = long && !open ? `${u.text.split("\n").slice(0, 12).join("\n").slice(0, 800).trimEnd()}…` : u.text;
+    // One new line is a new line here, not a space.
+    const text = shown.split(/(```[\s\S]*?(?:```|$))/).map((s, i) => i % 2 ? s : s.replace(/(\S)\n(?=\S)/g, "$1  \n")).join("");
+    const pics = (u.files ?? []).filter(f => f.image && f.path), rest = (u.files ?? []).filter(f => !f.image || !f.path);
+    const over = this.over === u.id, idle = p.state && p.id !== "new" && u.id !== "draft", can = idle && !u.mid && (p.agent !== "codex" || u.turn);
+    const tools = h_flex().flex_none().id(`kit-tools-${u.id}`).gap(1).pb(5).opacity(over ? 1 : 0).transition("opacity", FADE).children([
+      u.text && copyButton(t, `kit-copy-mine-${u.id}`, "Скопировать", u.text),
+      can && iconButton(t, `kit-edit-${u.id}`, "square-pen", "Изменить и начать отсюда", (_e, cx) => this.chat.rewrite(cx, p, u), 13),
+    ].filter(Boolean));
+    return v_flex().id(`kit-user-${u.id}`).w_full().items_end().gap(7).on_hover((on, cx) => { if (on) this.over = u.id; else if (this.over === u.id) this.over = null; else return; cx.notify(); })
+      .children(pics.length ? [this.pics(t, p, u.id, pics.map(f => f.path), pics.length > 1 ? 140 : 220)].filter(Boolean).map(el => el.justify_end()) : [])
+      .when(rest.length > 0, el => el.child(h_flex().flex_wrap().justify_end().gap(8).children(rest.map((f, i) => chip(t, `kit-sent-${u.id}-${i}`, f, { engine: this.chat.engine, open: () => this.chat.open(p, f.path) })))))
+      .when(Boolean(u.text), el => el.child(h_flex().w_full().justify_end().items_end().gap(6).child(tools).child(v_flex().min_w(0).max_w(Math.round(this.chat.wide * 0.82)).when(p.mark?.hit === u.id && Boolean(this.chat.found), el => el.border_1().border_color(t.accent)).px(14).py(9).gap(4).rounded(16).bg(t.raised).child(prose(t, `kit-mine-${u.id}`, text, url => this.chat.go(p, url), Math.round(this.chat.wide * 0.82) - 28))
+        .when(long, el => el.child(div().id(`kit-more-${u.id}`).text_size(12.5).text_color(t.dim).cursor_pointer().hover(s => s.text_color(t.foreground)).on_click((_e, cx) => { this.unfold(p, key); cx.notify(); }).child(open ? "Свернуть" : "Показать полностью"))))));
+  }
+  /** `live`: the last piece of a turn that goes on; `last`: the words being written. */
+  part(t, p, y, live, last = live && y.item?.kind === "text") {
+    if (y.group) return this.group(t, p, y, live);
+    const i = y.item;
+    if (isAgent(i)) return agentRow(t, p, i, { open: p.open.has(i.id), width: this.chat.wide, motion: this.motion, glyphs: GLYPH, go: url => this.chat.go(p, url), flip: id => this.unfold(p, id), stop: (cx, j) => this.chat.acts(p).stop(cx, j) });
+    if (i.kind === "text") return prose(t, `kit-say-${i.id}`, i.text, url => this.chat.go(p, url), this.chat.wide, this.chat.media(p), last ? this.motion : null);
+    if (i.kind === "error") return this.fault(t, p, i);
+    return h_flex().w_full().gap(10).items_center().text_size(12).text_color(t.dim).child(div().flex_1().h(1).bg(t.border)).child(i.text).child(div().flex_1().h(1).bg(t.border));
+  }
+  fault(t, p, i) {
+    const x = p.turns?.at(-1) ?? turns(p.items).at(-1), last = p.items.at(-1) === i, fresh = Boolean(x?.user) && !x.user.mid && x.rest.every(r => r.kind === "error");
+    return trouble(t, p, i, last, { fresh,
+      again: cx => { p.stick = true; cx.spawn(cx => this.chat.guard(cx, () => this.chat.engine.call("chat.send", { chat: p.id, ...(fresh ? { text: x.user.text, files: (x.user.files ?? []).map(f => f.path), instead: x.user.id } : { text: "Продолжай с того места, где остановился", files: [] }) }))); },
+      terminal: () => store.start(p.state.project ?? p.cwd, null, p.cwd, this.chat.projects.of) });
+  }
+  /** Actions in a row: a few are listed, of many only the last ones. */
+  group(t, p, y, live) {
+    const g = y.group, open = p.open.has(y.id), few = g.length <= 4 || open, tail = live ? g.slice(-2) : [];
+    return v_flex().w_full().gap(1).children([
+      g.length > 4 && this.quiet(t, `kit-${y.id}`, open ? "chevron-down" : "chevron-right", summary(g), null, (_e, cx) => { this.unfold(p, y.id); cx.notify(); }),
+      ...(g.length > 4 && !live ? [this.motion.fold(y.id, open, () => v_flex().w_full().gap(1).children(this.some(t, p, y.id, g, i => this.step(t, p, i)).flatMap(r => r.make ? [r.make()] : r)))] : (few ? this.some(t, p, y.id, g, i => this.step(t, p, i)).flatMap(r => r.make ? [r.make()] : r) : tail.flatMap(i => this.step(t, p, i)))),
+    ].filter(Boolean));
+  }
+  quiet(t, id, glyph, label, more, run, busy) {
+    return h_flex().id(id).w_full().h(26).ml(-6).px(6).gap(8).flex_none().items_center().rounded(7).text_color(t.muted).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground)).on_click(run)
+      .child(busy ? spinner(13) : icon(glyph, 13).text_color(t.dim)).child(div().min_w(0).truncate().child(label)).children(more ?? []);
+  }
+  step(t, p, i) {
+    const open = p.open.has(i.id), flip = (_e, cx) => { this.unfold(p, i.id); cx.notify(); };
+    if (i.kind === "think") return [this.quiet(t, `kit-step-${i.id}`, "think", "Размышление", null, flip), this.motion.fold(i.id, open, () => div().pl(21).pb(6).text_color(t.muted).child(prose(t, `kit-think-${i.id}`, i.text, url => this.chat.go(p, url), this.chat.wide - 21).text_size(13).line_height("20px").text_color(t.muted)))].filter(Boolean);
+    const x = i.tool, bad = x.st === "error", add = (x.diff ?? []).filter(r => r.k === "+").length, del = (x.diff ?? []).filter(r => r.k === "-").length;
+    // Reading has nothing to unfold: the file itself is more use.
+    const read = x.icon === "file" && x.path;
+    return [this.born(p, i.id, this.quiet(t, `kit-step-${i.id}`, GLYPH[x.icon] ?? "tool", x.title, [
+      add > 0 && div().flex_none().text_size(12).text_color(t.ansi2).child(`+${add}`), del > 0 && div().flex_none().text_size(12).text_color(t.ansi1).child(`−${del}`),
+      x.now && x.st === "run" && div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(x.now),
+      x.back && div().flex_none().text_size(12).text_color(t.dim).child("в фоне"),
+      bad && div().flex_none().text_size(12).text_color(t.blocked).child("ошибка"), x.st === "stopped" && div().flex_none().text_size(12).text_color(t.dim).child("остановлено"),
+    ].filter(Boolean), read && !x.pics ? () => this.chat.open(p, x.path) : flip, x.st === "run" && !x.back)), x.pics?.length > 0 && div().pl(21).pt(3).pb(7).children([this.pics(t, p, i.id, x.pics, x.icon === "image" || open ? 420 : 96)].filter(Boolean)), !(read && x.pics) && this.motion.fold(i.id, open, () => this.detail(t, p, i))].filter(Boolean);
+  }
+  detail(t, p, i) {
+    const x = i.tool, rows = (x.diff ?? []).filter(r => r.k !== "h" || r.s);
+    return div().w_full().pl(21).pt(2).pb(8).child(v_flex().w_full().p(11).gap(9).rounded(10).border_1().border_color(t.border).children([
+      x.detail && x.detail !== x.title && output(t, x.detail).text_color(t.foreground),
+      rows.length > 0 && changes(t, rows),
+      x.out && output(t, x.out),
+      x.path && h_flex().child(action(t, `kit-open-${i.id}`, "Открыть файл", false, () => this.chat.open(p, x.path))),
+      !x.detail && !rows.length && !x.out && !x.path && div().text_color(t.dim).child(x.st === "run" ? "Ещё выполняется" : "Без вывода"),
+    ].filter(Boolean)));
+  }
+  /** What the turn changed; a press shows the difference on the right. */
+  edited(t, p, x) {
+    const top = this.chat.projects.top?.get(p.cwd) ?? p.cwd, key = `f-${x.id}`, all = p.open.has(key), shown = all ? x.files : x.files.slice(0, 4);
+    return h_flex().w_full().flex_wrap().gap(6).children([...shown.map(f => h_flex().id(`kit-edited-${x.id}-${f.path}`).h(27).max_w(280).px(9).gap(7).items_center().rounded(8).border_1().border_color(t.border).cursor_pointer().text_size(12.5).hover(s => s.bg(t.hover)).tooltip(f.path)
+      .on_click(() => f.path.startsWith(`${top}/`) ? store.openChange(top, f.path.slice(top.length + 1)) : this.chat.open(p, f.path))
+      .child(icon("file-text", 12).text_color(t.dim)).child(div().min_w(0).truncate().child(base(f.path)))
+      .children([f.add > 0 && div().flex_none().text_color(t.ansi2).child(`+${f.add}`), f.del > 0 && div().flex_none().text_color(t.ansi1).child(`−${f.del}`)].filter(Boolean))),
+      x.files.length > shown.length && h_flex().id(`kit-edited-more-${x.id}`).h(27).px(9).items_center().rounded(8).cursor_pointer().text_size(12.5).text_color(t.dim).hover(s => s.bg(t.hover)).on_click((_e, cx) => { p.open.add(key); cx.notify(); }).child(`Ещё ${x.files.length - shown.length}`)].filter(Boolean));
+  }
+}

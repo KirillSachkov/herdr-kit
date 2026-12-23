@@ -306,15 +306,22 @@ pub struct Chats {
     /// An agent started while the first message is being written, and what it was started with.
     spare: Mutex<Option<(String, Arc<Chat>)>>,
     asked: AtomicBool,
+    telling: AtomicBool,
+    saving: Mutex<()>,
     me: std::sync::Weak<Chats>,
 }
 
 impl Chats {
     pub fn new(hub: Arc<Hub>) -> Arc<Self> {
         let read = |f: &str| std::fs::read_to_string(state_dir().join(f)).ok();
-        let metas: Vec<Meta> = read("chats.json").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        let metas: Vec<Meta> = read("chats.json").map(|s| serde_json::from_str(&s).unwrap_or_else(|e| {
+            // Not ours to lose: put aside, the list starts anew.
+            eprintln!("chats.json: {e}");
+            let _ = std::fs::rename(state_dir().join("chats.json"), state_dir().join("chats.broken.json"));
+            vec![]
+        })).unwrap_or_default();
         let catalog = read("catalog.json").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(json!({}));
-        let all = Arc::new_cyclic(|me| Self { hub, map: Mutex::default(), codex: codex::Server::default(), catalog: Mutex::new(catalog), commands: Mutex::default(), spare: Mutex::default(), asked: AtomicBool::new(false), me: me.clone() });
+        let all = Arc::new_cyclic(|me| Self { hub, map: Mutex::default(), codex: codex::Server::default(), catalog: Mutex::new(catalog), commands: Mutex::default(), spare: Mutex::default(), asked: AtomicBool::new(false), telling: AtomicBool::new(false), saving: Mutex::new(()), me: me.clone() });
         for m in metas {
             all.insert(m);
         }
@@ -382,10 +389,20 @@ impl Chats {
         v.sort_by_key(|c| std::cmp::Reverse(c["updated"].as_u64()));
         v.into()
     }
+    /// Soon: with many agents at work it changes many times a second, and it's told to every part of the window.
     pub fn publish_list(&self) {
-        self.hub.publish("chats", Some("list"), self.list());
+        if self.telling.swap(true, Ordering::Relaxed) { return }
+        let me = self.me.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            let Some(all) = me.upgrade() else { return };
+            all.telling.store(false, Ordering::Relaxed);
+            all.hub.publish("chats", Some("list"), all.list());
+        });
     }
     pub fn save(&self) {
+        // The last to write has the newest.
+        let _one = self.saving.lock().unwrap();
         let metas: Vec<Meta> = self.each().iter().map(|c| c.lock().meta.clone()).filter(|m| m.session.is_some()).collect();
         if let Err(e) = serde_json::to_string_pretty(&metas).map_err(Into::into).and_then(|s| crate::write_private(&state_dir().join("chats.json"), &s)) {
             eprintln!("save chats: {e}");
@@ -513,7 +530,8 @@ impl Chats {
         i.seen = true;
         i.used = Instant::now();
         let from = i.items.len().saturating_sub(limit);
-        client.push(None, json!({"ev": format!("chat:{}", c.id), "data": {"snapshot": {"state": c.state(&i), "items": i.items[from..], "older": from}}}));
+        let topic = format!("chat:{}", c.id);
+        client.renew(&topic, json!({"ev": topic, "data": {"snapshot": {"state": c.state(&i), "items": i.items[from..], "older": from}}}));
     }
 
     async fn start(&self, c: &Arc<Chat>) -> Result<()> {
@@ -608,7 +626,7 @@ impl Chats {
             i.dirty.retain(|x| *x < n);
             i.plan.clear();
             let from = n.saturating_sub(i.limit);
-            self.hub.publish(&format!("chat:{}", c.id), None, json!({"snapshot": {"state": c.state(&i), "items": i.items[from..], "older": from}}));
+            self.hub.renew(&format!("chat:{}", c.id), json!({"snapshot": {"state": c.state(&i), "items": i.items[from..], "older": from}}));
         }
         Ok(())
     }
@@ -645,15 +663,31 @@ impl Chats {
         Ok(json!({"text": text}))
     }
     /// Where a text occurs in the whole conversation, loaded in a view or not: [{id, from_end}]
-    pub fn find(&self, c: &Arc<Chat>, q: &str) -> Value {
-        let (q, i) = (q.to_lowercase(), c.lock());
-        if q.trim().is_empty() { return json!([]) }
+    pub async fn find(&self, c: &Arc<Chat>, q: &str) -> Result<Value> {
+        let q = q.to_lowercase();
+        if q.trim().is_empty() { return Ok(json!([])) }
+        // A copy: reading megabytes takes a while, and the agent goes on writing.
+        let items = c.lock().items.clone();
+        Ok(tokio::task::spawn_blocking(move || {
         let has = |v: &Value| v.as_str().is_some_and(|s| s.to_lowercase().contains(&q));
-        i.items.iter().enumerate().filter(|(_, x)| has(&x["text"]) || has(&x["tool"]["title"]) || has(&x["tool"]["detail"]) || has(&x["tool"]["out"])).map(|(n, x)| json!({"id": x["id"], "from_end": i.items.len() - n})).collect()
+        items.iter().enumerate().filter(|(_, x)| has(&x["text"]) || has(&x["tool"]["title"]) || has(&x["tool"]["detail"]) || has(&x["tool"]["out"])).map(|(n, x)| json!({"id": x["id"], "from_end": items.len() - n})).collect()
+        }).await?)
     }
 
     pub async fn stop(&self, c: &Arc<Chat>) -> Result<()> {
-        if c.lock().meta.agent == "codex" { self.codex.interrupt(c).await } else { claude::interrupt(c) }
+        if c.lock().meta.agent == "codex" { return self.codex.interrupt(c).await }
+        claude::interrupt(c)?;
+        // One that doesn't hear is ended. `since` tells the same turn from a new one.
+        let (since, c) = (c.lock().since, Arc::downgrade(c));
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            let Some(c) = c.upgrade() else { return };
+            let old = { let mut i = c.lock(); if i.status == "idle" || i.since != since { return } i.claude.take() };
+            if let Some(p) = old { p.end().await }
+            c.gone();
+            c.turn_done(None);
+        });
+        Ok(())
     }
     pub async fn answer(&self, c: &Arc<Chat>, a: &Value) -> Result<()> {
         let ask = c.unask(a["ask"].as_str().unwrap_or("")).context("На этот вопрос уже ответили")?;
@@ -693,10 +727,9 @@ impl Chats {
     pub async fn shutdown(&self) {
         self.save();
         self.spare.lock().unwrap().take();
-        for c in self.each() {
-            c.lock().claude = None;
-        }
+        let agents: Vec<_> = self.each().iter().filter_map(|c| c.lock().claude.take()).collect();
         self.codex.shutdown();
+        futures_util::future::join_all(agents.into_iter().map(claude::Proc::end)).await;
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 }

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { breaks, format, linesOf, locate, locateInDiff, paint, spanOf, startsFolded, untab, wrap } from "../herdr/mods/kit/code.js";
+import { breaks, format, linesOf, locate, locateInDiff, paint, spanOf, startsFolded, untab, wrap, layers } from "../herdr/mods/kit/code.js";
 
 const text = "one\ntwo\nthree\nfour";
 test("a selection becomes whole lines and back", () => {
@@ -44,4 +44,31 @@ test("tabs become spaces and marks move with them", () => {
 });
 test("lock files start folded", () => {
   expect([startsFolded({ path: "a/Cargo.lock", add: 1, del: 0 }, 0), startsFolded({ path: "a.rs", add: 1, del: 0 }, 0)]).toEqual([true, false]);
+});
+
+test("a painted block is a few texts laid over each other, not a box per word", () => {
+  const src = ['const a = "x"; // да', "", "  return 1", "let 漢 = 1"];
+  const l = layers(src, "js", 80);
+  const of = k => l.find(x => x.kind === k)?.text.split("\n");
+  expect(l.map(x => x.kind)).toEqual([null, "keyword", "string", "comment", "number"]);
+  expect(of("keyword")[0]).toBe("const");
+  expect(of("string")[0]).toBe('          "x"');
+  expect(of("comment")[0]).toBe("               // да");
+  expect(of(null)[2]).toBe("");
+  // Letters wider than a cell would push the colours off: such a line stays plain.
+  expect(of(null)[3]).toBe("let 漢 = 1");
+  // Put together they are the source again, and every layer has all the lines.
+  for (const x of l) expect(x.text.split("\n").length).toBe(4);
+  const back = src.map((_, y) => { const w = Math.max(...l.map(x => x.text.split("\n")[y].length)); return Array.from({ length: w }, (_, i) => l.map(x => x.text.split("\n")[y][i]).find(c => c && c !== " ") ?? " ").join("").trimEnd(); });
+  expect(back).toEqual(src);
+});
+test("layers break long lines and fill tabs", () => {
+  expect(layers(["\ta"], "txt", 80)).toEqual([{ kind: null, text: "    a" }]);
+  expect(layers(["aaaa bbbb cccc"], "txt", 10)[0].text).toBe("aaaa bbbb\ncccc");
+});
+test("a long painted line costs in proportion to its length", () => {
+  const line = 'a("b",1);'.repeat(210).slice(0, 1990), at = performance.now();
+  const p = paint(line, "js");
+  expect(p.map(x => x[0]).join("")).toBe(line);
+  expect(performance.now() - at).toBeLessThan(20);
 });

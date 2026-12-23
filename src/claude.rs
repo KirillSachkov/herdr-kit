@@ -3,7 +3,7 @@ use crate::{attach, chat::{Chat, Chats, problem}, history, tools};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::{collections::HashMap, process::Stdio, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}, time::Duration};
-use tokio::{io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader}, process::Command, sync::mpsc};
+use tokio::{io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader}, process::{Child, Command}, sync::mpsc, time::Instant};
 
 /// Dropping it ends the agent's whole process group.
 pub struct Proc {
@@ -20,11 +20,11 @@ impl Proc {
     }
 }
 impl Proc {
-    /// Ends the agent and waits until it let go of the session.
+    /// Ends the agent and waits until it let go of the session: two of them in one would spoil it.
     pub async fn end(self) {
         let up = self.up.clone();
         drop(self);
-        for _ in 0..100 {
+        for _ in 0..140 {
             if !up.load(Ordering::Relaxed) { break }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
@@ -34,8 +34,35 @@ impl Drop for Proc {
     fn drop(&mut self) {
         if self.alive() {
             unsafe { libc::killpg(self.pid, libc::SIGTERM) };
+            // Some are too stuck to be asked.
+            let (up, pid) = (self.up.clone(), self.pid);
+            if let Ok(rt) = tokio::runtime::Handle::try_current() {
+                rt.spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(4)).await;
+                    if up.load(Ordering::Relaxed) { unsafe { libc::killpg(pid, libc::SIGKILL) }; }
+                });
+            }
         }
     }
+}
+
+/// Gives every message a program prints to `on`, until it ends. Its end counts, not its output's: a command it left behind may hold that open.
+/// What isn't JSON or even text is skipped.
+pub async fn listen(child: &mut Child, mut on: impl FnMut(Value)) {
+    let mut out = BufReader::with_capacity(1 << 16, child.stdout.take().unwrap());
+    let (mut line, mut over) = (vec![], None);
+    loop {
+        // What it said just before the end is still to be read.
+        let last = over.unwrap_or_else(|| Instant::now() + Duration::from_secs(3600));
+        tokio::select! {
+            n = out.read_until(b'\n', &mut line) => if !matches!(n, Ok(1..)) { break },
+            _ = child.wait(), if over.is_none() => { over = Some(Instant::now() + Duration::from_secs(1)); continue }
+            _ = tokio::time::sleep_until(last) => if over.is_some() { break } else { continue },
+        }
+        if let Ok(v) = serde_json::from_slice(&line) { on(v) }
+        line.clear();
+    }
+    let _ = child.wait().await;
 }
 
 /// The agent must not think it runs inside the terminal or app that started the daemon.
@@ -146,20 +173,18 @@ pub async fn start(all: &Arc<Chats>, c: &Arc<Chat>) -> Result<()> {
         i.claude = Some(Proc { tx: tx.clone(), pid, up: up.clone() });
     }
     tx.send(hello())?;
-    let (chat, all, out) = (Arc::downgrade(c), Arc::downgrade(all), child.stdout.take().unwrap());
+    let (chat, all) = (Arc::downgrade(c), Arc::downgrade(all));
     tokio::spawn(async move {
-        let mut lines = BufReader::with_capacity(1 << 16, out).lines();
         let mut m = Mapper::default();
-        while let Ok(Some(l)) = lines.next_line().await {
-            let (Some(c), Ok(v)) = (chat.upgrade(), serde_json::from_str::<Value>(&l)) else { continue };
+        listen(&mut child, |v| {
+            let Some(c) = chat.upgrade() else { return };
             if v["type"] == "control_response" && v["response"]["request_id"] == "init" {
                 let cwd = c.lock().meta.cwd.clone();
                 if let Some(a) = all.upgrade() { a.learn("claude", &cwd, about(&v)); }
-                continue;
+                return;
             }
             m.on(&c, &v);
-        }
-        let _ = child.wait().await;
+        }).await;
         up.store(false, Ordering::Relaxed);
         let Some(c) = chat.upgrade() else { return };
         // Ours to clear only if no newer process took over.

@@ -9,7 +9,7 @@ const ACK = '{"ack":1}';
 const sleep = (cx, ms) => new Promise(done => cx.timer.after(ms, done));
 
 export class Engine {
-  /** `topics`: what to follow. `on(topic, data)`: runs before the redraw. */
+  /** `topics`: what to follow. `on(topic, data)`: runs before the redraw; false means there is nothing new to draw. */
   constructor(cx, topics, on) {
     this.topics = topics;
     this.on = on;
@@ -47,7 +47,7 @@ export class Engine {
     try {
       await ws.write(JSON.stringify({ token }));
       this.ws = ws;
-      this.sub = topic => this.call("sub", { topic }).then(d => { this.on(topic, d); cx.notify(); }, () => {});
+      this.sub = topic => this.call("sub", { topic }).then(d => { if (this.on(topic, d) !== false) cx.notify(); }, () => {});
       for (const topic of this.topics) this.sub(topic);
       // A view that follows nothing yet waits for the link to ask its first question.
       cx.notify();
@@ -55,18 +55,20 @@ export class Engine {
         const m = await ws.read();
         // Before the work: the next message is already on its way.
         ws.write(ACK).catch(() => {});
-        for (const v of JSON.parse(m)) {
-          if (v.ev) this.on(v.ev, v.data);
-          else {
+        let news = this.error !== null;
+        const take = () => { for (const v of JSON.parse(m)) {
+          if (v.ev) { if (this.on(v.ev, v.data) !== false) news = true; } else {
+            news = true;
             const c = this.calls.get(v.id);
             this.calls.delete(v.id);
             if (v.ok) c?.done(v.data);
             else c?.fail(new Error(v.error));
           }
-        }
+        } };
+        if (this.meter?.watching) this.meter.time("hear", take); else take();
         this.error = null;
         ok();
-        cx.notify();
+        if (news) cx.notify();
       }
     } finally {
       links.delete(link);

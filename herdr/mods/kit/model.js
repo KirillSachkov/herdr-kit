@@ -133,15 +133,25 @@ export function hueOf(path) {
   return n;
 }
 
-/** How the sidebar can look. `list`: projects | threads | both; `row`: line | two | card; `icon`: agent | project | none;
- *  `group`: status | time | none; `keep`: days before a quiet thread goes to the archive, 0 for never. */
-export const LOOK = { list: "both", row: "two", icon: "agent", group: "status", branch: true, scale: 1, keep: 1 };
-/** Starting points to compare; size and the archive stay as they are. */
+export function initials(path) {
+  const words = base(path).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  return (words.length > 1 ? words[0][0] + words[1][0] : (words[0] ?? "?").slice(0, 2)).toUpperCase();
+}
+
+/** How the sidebar can look.
+ *  `list`: split (projects with their threads above, live threads below), both (projects pick what is listed), threads, projects.
+ *  Threads – `row`: line | two | card; `icon`: agent | project | none; `group`: status | time | none; `branch`; `lower`, the lower part: live | all.
+ *  Projects – `mark`: folder | letters | none; `nest`, a thread under its project: line | two; `few`: how many of them, 0 for all; `unfold`: one | many; `count`: how many threads it has.
+ *  `high` and `scale`: height of the rows and size of everything; `keep`: days before a quiet thread goes to the archive, 0 for never. */
+export const LOOK = { list: "split", row: "two", icon: "agent", group: "status", branch: true, lower: "live", mark: "folder", nest: "line", few: 5, unfold: "many", count: true, high: 1, scale: 1, keep: 1 };
+const PROJECTS = { mark: "folder", nest: "line", few: 5, unfold: "many", count: true };
+/** Starting points to compare; heights, size and the archive stay as they are. */
 export const LOOKS = [
-  { id: "mid", name: "Среднее", list: "both", row: "two", icon: "agent", group: "status", branch: true },
+  { id: "herdr", name: "Herdr", list: "split", row: "two", icon: "agent", group: "status", branch: true, lower: "live", ...PROJECTS },
+  { id: "mid", name: "Среднее", list: "both", row: "two", icon: "agent", group: "status", branch: true, ...PROJECTS },
   { id: "orca", name: "Orca", list: "threads", row: "two", icon: "agent", group: "none", branch: true },
   { id: "t3", name: "T3 Code", list: "threads", row: "card", icon: "project", group: "status", branch: true },
-  { id: "codex", name: "Codex", list: "projects", row: "line", icon: "none", group: "status", branch: false },
+  { id: "codex", name: "Codex", list: "projects", icon: "none", ...PROJECTS },
   { id: "dense", name: "Плотно", list: "threads", row: "line", icon: "agent", group: "time", branch: false },
 ];
 export const lookId = l => LOOKS.find(x => Object.entries(x).every(([k, v]) => k === "id" || k === "name" || l[k] === v))?.id ?? null;
@@ -167,6 +177,8 @@ export function sections(threads, closed, now, { group = "status", keep = 1, hel
   all.works.sort((a, b) => a.id < b.id ? -1 : 1);
   return Object.entries(all).filter(([, rows]) => rows.length).map(([id, rows]) => ({ id, title: NAMES[id], rows }));
 }
+/** What goes on now: open in a terminal, at work, waiting, just finished, pinned or on screen. `held`: as in `sections`. */
+export const lively = (threads, closed, held) => threads.filter(r => !away(r, closed) && (r.kind !== "past" || r.status !== "idle" || r.pinned || r.active || r.id === held));
 /** The thread that was put away last. */
 export const lastAway = (threads, closed) => threads.filter(r => away(r, closed)).sort((a, b) => closed[b.key] - closed[a.key])[0] ?? null;
 /** What a project shows: everything but what was put away. */

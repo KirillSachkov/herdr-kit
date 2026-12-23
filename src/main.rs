@@ -35,7 +35,9 @@ pub fn write_private(path: &std::path::Path, text: &str) -> Result<()> {
 }
 pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
     std::fs::create_dir_all(path.parent().context("no parent")?)?;
-    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    // Its own name for each: agents that finish together save at the same moment.
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let tmp = path.with_extension(format!("tmp{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
     f.write_all(bytes)?;
     std::fs::rename(tmp, path)?;
@@ -113,7 +115,19 @@ fn main() -> Result<()> {
     }
 }
 
+/// A Mac lets a program open 256 files; every agent, window and git takes some.
+fn room() {
+    let mut l = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    unsafe {
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut l) == 0 && l.rlim_cur < 8192 {
+            l.rlim_cur = l.rlim_max.min(8192);
+            libc::setrlimit(libc::RLIMIT_NOFILE, &l);
+        }
+    }
+}
+
 async fn serve() -> Result<()> {
+    room();
     // One daemon per state folder: the lock goes with the process, even after a crash.
     std::fs::create_dir_all(state_dir())?;
     let lock = std::fs::File::create(state_dir().join("daemon.lock"))?;

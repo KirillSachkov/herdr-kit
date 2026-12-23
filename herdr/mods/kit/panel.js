@@ -39,7 +39,9 @@ export class Place {
 
 /** Changed files of one checkout, followed live. */
 export class Repo {
-  constructor(engine, moved) { this.engine = engine; this.moved = moved; }
+  /** `part`: whose tab of the panel it feeds. While that isn't on screen nothing is read. */
+  constructor(engine, part, moved) { this.engine = engine; this.part = part; this.moved = moved; }
+  get away() { return window()?.visible === false || store.panelShown() !== this.part; }
   get topic() { return `repo:${this.root}`; }
   follow(place) {
     if (place.root === this.root) return false;
@@ -57,7 +59,7 @@ export class Repo {
     return true;
   }
   async load() {
-    if (this.busy || window()?.visible === false) { this.late = true; return; }
+    if (this.busy || this.away) { this.late = true; return; }
     this.busy = true; this.late = false;
     const { root } = this;
     try {

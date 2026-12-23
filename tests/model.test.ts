@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ago, buildProjects, buildThreads, limitsOf, matches, folderRows, near, sessionOf, unfolded, kept, neat, sections, hueOf, lastAway, LOOK, LOOKS, lookId } from "../herdr/mods/kit/model.js";
+import { ago, buildProjects, buildThreads, limitsOf, matches, folderRows, near, sessionOf, unfolded, kept, neat, sections, hueOf, lastAway, lively, LOOK, LOOKS, lookId } from "../herdr/mods/kit/model.js";
 const id = (n: number) => `0000000${n}-0000-4000-8000-000000000000`;
 const now = new Date(2026, 11, 23, 15, 0).getTime(), min = 60_000;
 const claude = { key: "claude", name: "Claude Code", agent: true }, zsh = { key: "shell", name: "zsh", shell: true };
@@ -106,7 +106,12 @@ test("the list is cut by time or not at all, and the archive waits as long as as
 });
 test("every starting look is known by its choices", () => {
   expect(LOOKS.map(({ id, name, ...x }) => lookId({ ...LOOK, scale: 1.2, keep: 7, ...x }))).toEqual(LOOKS.map(x => x.id));
-  expect([lookId(LOOK), lookId({ ...LOOK, icon: "none" })]).toEqual(["mid", null]);
+  expect([lookId(LOOK), lookId({ ...LOOK, icon: "none" })]).toEqual(["herdr", null]);
+});
+test("the lower part has only what goes on", () => {
+  const r = (id: string, more = {}) => ({ id, key: id, kind: "past", status: "idle", at: 1e12, ...more });
+  const all = [r("old"), r("busy", { status: "working" }), r("ask", { status: "blocked" }), r("term", { kind: "agent" }), r("pin", { pinned: true }), r("here", { active: true }), r("seen"), r("gone", { pinned: true })];
+  expect(lively(all, { gone: 1e12 }, "seen").map((x: any) => x.id)).toEqual(["busy", "ask", "term", "pin", "here", "seen"]);
 });
 test("a project has its own colour and a title no noise", () => {
   expect(hueOf("/x/shop")).toBe(hueOf("/y/shop"));

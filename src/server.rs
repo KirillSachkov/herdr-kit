@@ -37,7 +37,11 @@ pub async fn run(app: Arc<App>, l: TcpListener) -> Result<()> {
         }
     });
     loop {
-        let (s, _) = l.accept().await?;
+        let s = match l.accept().await {
+            Ok((s, _)) => s,
+            // Out of files, most likely: agents at work are worth more than this one window.
+            Err(e) => { eprintln!("accept: {e}"); tokio::time::sleep(Duration::from_millis(200)).await; continue }
+        };
         let app = app.clone();
         tokio::spawn(async move {
             let _ = client(app, s).await;
@@ -142,8 +146,10 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
         "picture" => { let (p, d) = (PathBuf::from(s("path")), PathBuf::from(s("dir"))); off(move || files::picture(&p, &d)).await }
         "diagram" => {
             let (t, d, look) = (s("source").to_owned(), PathBuf::from(s("dir")), v["look"].clone());
-            // A renderer of others: whatever it does to one source, the app goes on.
-            tokio::time::timeout(std::time::Duration::from_secs(8), off(move || crate::diagram::draw(&t, &look, &d))).await.context("Схема рисуется слишком долго")?
+            // A renderer of others: whatever it does to one source, the app goes on. It can't be stopped halfway, so no more than two at a time.
+            static TWO: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+            let made = async { let turn = TWO.acquire().await?; off(move || { let _turn = turn; crate::diagram::draw(&t, &look, &d) }).await };
+            tokio::time::timeout(Duration::from_secs(8), made).await.context("Схема рисуется слишком долго")?
         }
         "write" => {
             let (p, t, e) = (PathBuf::from(s("path")), s("text").to_owned(), s("version").to_owned());
@@ -192,7 +198,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
         },
         "chat.job" => chats.job(&chats.get(s("chat"))?, s("of"), s("do") == "stop").await,
         "chat.compact" => chats.compact(&chats.get(s("chat"))?).await.map(|_| Value::Null),
-        "chat.find" => Ok(chats.find(&chats.get(s("chat"))?, s("q"))),
+        "chat.find" => chats.find(&chats.get(s("chat"))?, s("q")).await,
         "chat.stop" => chats.stop(&chats.get(s("chat"))?).await.map(|_| Value::Null),
         "chat.answer" => chats.answer(&chats.get(s("chat"))?, &v).await.map(|_| Value::Null),
         "chat.set" => chats.set(&chats.get(s("chat"))?, &v).map(|_| Value::Null),

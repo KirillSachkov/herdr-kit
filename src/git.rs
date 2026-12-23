@@ -146,6 +146,9 @@ async fn files(root: &Path, scope: &str) -> Result<Vec<Value>> {
     let new = async { if to.is_none() { git(root, &["ls-files", "--others", "--exclude-standard", "-z"]).await } else { Ok(String::new()) } };
     let (names, nums, new) = tokio::join!(git(root, &names), git(root, &nums), new);
     let (names, nums, new) = (names?, numstat(&nums?), new?);
+    let root = root.to_owned();
+    // Thousands of files may be new: not on the threads that serve everybody.
+    Ok(tokio::task::spawn_blocking(move || {
     let mut out = std::collections::BTreeMap::new();
     let mut put = |p: &str, m: &str, add: u64, del: u64| {
         let at = || std::fs::symlink_metadata(root.join(p)).ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok();
@@ -161,15 +164,22 @@ async fn files(root: &Path, scope: &str) -> Result<Vec<Value>> {
         put(p, m, a, d);
     }
     for p in new.split('\0').filter(|p| !p.is_empty() && !p.ends_with('/')).take(3000) {
-        let lines = std::fs::metadata(root.join(p))
-            .ok()
-            .filter(|m| m.is_file() && m.len() < 512 * 1024)
-            .and_then(|_| std::fs::read(root.join(p)).ok())
-            .filter(|b| !b.contains(&0))
-            .map_or(0, |b| b.split_inclusive(|c| *c == b'\n').count());
-        put(p, "?", lines as u64, 0);
+        put(p, "?", count(&root.join(p)), 0);
     }
-    Ok(out.into_values().collect())
+    out.into_values().collect()
+    }).await?)
+}
+/// Lines of a new file, counted once for each time it's written.
+fn count(p: &Path) -> u64 {
+    type Known = std::collections::HashMap<std::path::PathBuf, (std::time::SystemTime, u64, u64)>;
+    static KNOWN: std::sync::LazyLock<std::sync::Mutex<Known>> = std::sync::LazyLock::new(Default::default);
+    let Some((at, len)) = std::fs::metadata(p).ok().filter(|m| m.is_file() && m.len() < 512 * 1024).and_then(|m| Some((m.modified().ok()?, m.len()))) else { return 0 };
+    if let Some((_, _, n)) = KNOWN.lock().unwrap().get(p).filter(|k| (k.0, k.1) == (at, len)) { return *n }
+    let n = std::fs::read(p).ok().filter(|b| !b.contains(&0)).map_or(0, |b| b.split_inclusive(|c| *c == b'\n').count()) as u64;
+    let mut known = KNOWN.lock().unwrap();
+    if known.len() > 20_000 { known.clear() }
+    known.insert(p.to_owned(), (at, len, n));
+    n
 }
 
 /// The state of a checkout: files no commit has, files in the branch's commits, and commits to look at
@@ -203,6 +213,11 @@ pub async fn commit(root: &Path, id: &str) -> Result<Value> {
     Ok(json!(files(root, id).await?))
 }
 
+/// A line nobody reads to its end: a minified file is one of twenty megabytes.
+fn short(s: &str) -> String {
+    match s.char_indices().nth(2000) { Some((n, _)) => format!("{}…", &s[..n]), None => s.into() }
+}
+
 /// Ready rows: {k: "h"|" "|"+"|"-", o, n, s, w?: [[from, to], …]}. `w` marks changed words.
 pub fn rows(patch: &str) -> (Vec<Value>, bool) {
     let mut out: Vec<Value> = vec![];
@@ -229,16 +244,16 @@ pub fn rows(patch: &str) -> (Vec<Value>, bool) {
             if !add.is_empty() {
                 flush(&mut del, &mut add, &mut out);
             }
-            del.push((o, s.into()));
+            del.push((o, short(s)));
             o += 1;
         } else if let Some(s) = l.strip_prefix('+') {
-            add.push((n, s.into()));
+            add.push((n, short(s)));
             n += 1;
         } else if l.starts_with('\\') {
             continue;
         } else {
             flush(&mut del, &mut add, &mut out);
-            out.push(json!({"k": " ", "o": o, "n": n, "s": l.get(1..).unwrap_or("")}));
+            out.push(json!({"k": " ", "o": o, "n": n, "s": short(l.get(1..).unwrap_or(""))}));
             (o, n) = (o + 1, n + 1);
         }
     }

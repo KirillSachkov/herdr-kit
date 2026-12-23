@@ -11,7 +11,8 @@ const MAX: usize = 20_000;
 
 /// Draws into `dir` and tells the picture's name and its size in points. `look`: the colours of the app.
 pub fn draw(source: &str, look: &Value, dir: &Path) -> Result<Value> {
-    if source.len() > MAX { bail!("Схема слишком большая") }
+    // Its time grows much faster than the number of arrows: 800 of them take 20 seconds.
+    if source.len() > MAX || source.lines().filter(|l| !l.trim().is_empty()).count() > 300 { bail!("Схема слишком большая") }
     let mut h = DefaultHasher::new();
     (source, look.to_string(), env!("CARGO_PKG_VERSION")).hash(&mut h);
     let name = format!("{:016x}.png", h.finish());

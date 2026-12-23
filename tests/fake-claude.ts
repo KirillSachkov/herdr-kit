@@ -76,6 +76,18 @@ async function turn({ content, uuid }: any) {
     for (const i of [1, 2, 3]) { if (stop) break; await tell("TaskUpdate", { taskId: String(i), status: "in_progress" }, { taskId: String(i), statusChange: { from: "pending", to: "in_progress" } }); await tool("Bash", { command: `sleep ${i}`, description: l[i - 1] }, "ok", 2500); if (!stop) await tell("TaskUpdate", { taskId: String(i), status: "completed" }, { taskId: String(i), statusChange: { from: "in_progress", to: "completed" } }); }
   }
   if (has("picture")) { await tool("Read", { file_path: `${cwd}/shot.png` }, "", 300); await say(`Вот как выглядит экран:\n\n![Экран](${cwd}/shot.png)\n\nКнопка входа теперь видна.`); }
+  // As much as an agent can say: long words of every kind and quick steps, for about `storm` seconds (30, or a number after it).
+  if (has("storm")) {
+    const until = Date.now() + 1000 * Number(/storm (\d+)/.exec(text)?.[1] ?? 30);
+    for (let i = 1; Date.now() < until && !stop; i++) {
+      await say(`## Часть ${i}\n\nДлинный абзац о том, как устроен вход, что в нём проверяется и почему список обновляется сразу, без задержки и лишних запросов.\n\n- первый **важный** пункт\n- второй пункт со ссылкой [src/app.js](src/app.js:2)\n\n\`\`\`ts\n${Array.from({ length: 14 }, (_, n) => `export const value${n} = compute(${i}, "строка ${n}");`).join("\n")}\n\`\`\`\n\n| Имя | Время |\n|---|---|\n| вход | ${i} мс |\n| выход | ${i * 2} мс |\n\nИ ещё один абзац обычного текста, чтобы было что читать.`, 8);
+      for (let n = 0; n < 4; n++) await tool("Read", { file_path: `${cwd}/src/file${n}.js` }, "…", 60);
+    }
+  }
+  // Ways to go wrong: killed while a child holds its output, a line that is not text, deaf to being asked to stop.
+  if (has("orphan")) { await say("Сейчас упаду."); Bun.spawn(["sleep", "40"], { stdout: "inherit" }); process.kill(process.pid, "SIGKILL"); await sleep(1e6); }
+  if (has("bytes")) { process.stdout.write(new Uint8Array([0x7b, 0xff, 0xfe, 0x22, 0x0a])); await say("После мусора."); }
+  if (has("deaf")) { process.on("SIGTERM", () => {}); await say("Не слышу."); await sleep(1e6); }
   if (has("slow")) { await say("Сейчас посмотрю, что происходит в проекте."); for (let i = 0; i < 8 && !stop; i++) await tool("Bash", { command: `sleep ${i}`, description: `Долгая команда ${i + 1}` }, "ok", 1200); }
   if (has("question")) { const r = await ask("AskUserQuestion", { questions: [{ question: "Какой вариант взять за основу?", header: "Вариант", multiSelect: false, options: [{ label: "Простой", description: "Одна страница без настроек" }, { label: "Полный", description: "Все экраны сразу, дольше делать" }] }, { question: "Что проверить в конце?", header: "Проверка", multiSelect: true, options: [{ label: "Тесты" }, { label: "Скорость" }, { label: "Вид на телефоне" }] }] }); await say(`Ответы: ${JSON.stringify(r.updatedInput?.answers ?? r.message)}`); }
   if (has("plan")) { const r = await ask("ExitPlanMode", { plan: "# План\n\n1. Прочитать код\n2. Поправить вход\n3. Прогнать тесты\n\nВсё займёт **один** заход." }); await say(r.behavior === "allow" ? "Начинаю по плану." : `Доработаю: ${r.message}`); }

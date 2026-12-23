@@ -3,7 +3,7 @@ use crate::{attach, chat::{Chat, Chats, problem}, claude::clean_env, history::no
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 use std::{collections::{HashMap, HashSet}, process::Stdio, sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering}}, time::Duration};
-use tokio::{io::{AsyncBufReadExt, AsyncWriteExt, BufReader}, process::Command, sync::{mpsc, oneshot}};
+use tokio::{io::AsyncWriteExt, process::Command, sync::{mpsc, oneshot}};
 
 struct Link {
     tx: mpsc::UnboundedSender<Value>,
@@ -44,6 +44,7 @@ pub struct Server {
     link: tokio::sync::Mutex<Option<Arc<Link>>>,
     /// For the calls that can't wait: an answer, the shutdown.
     now: Mutex<Option<Arc<Link>>>,
+    failed: Mutex<Option<std::time::Instant>>,
 }
 
 impl Server {
@@ -52,6 +53,8 @@ impl Server {
         if let Some(l) = slot.as_ref().filter(|l| l.up.load(Ordering::Relaxed)) {
             return Ok(l.clone());
         }
+        // Everyone who asks would wait for it anew, one after another.
+        if self.failed.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_secs(20)) { bail!("Codex не отвечает") }
         let mut cmd = Command::new("codex");
         cmd.arg("app-server").current_dir(crate::home()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0);
         clean_env(&mut cmd);
@@ -64,18 +67,16 @@ impl Server {
             }
         });
         let l = Arc::new(Link { tx, pid: child.id().unwrap_or(0) as i32, up: AtomicBool::new(true), next: AtomicU64::new(1), waiting: Mutex::default(), open: Mutex::default() });
-        let (me, all2, out) = (l.clone(), Arc::downgrade(all), child.stdout.take().unwrap());
+        let (me, all2) = (l.clone(), Arc::downgrade(all));
         tokio::spawn(async move {
-            let mut lines = BufReader::with_capacity(1 << 16, out).lines();
-            while let Ok(Some(s)) = lines.next_line().await {
-                let (Some(all), Ok(v)) = (all2.upgrade(), serde_json::from_str::<Value>(&s)) else { continue };
+            crate::claude::listen(&mut child, |v| {
+                let Some(all) = all2.upgrade() else { return };
                 if v.get("method").is_some() {
                     if v.get("id").is_some() { asked(&all, &me, &v) } else { event(&all, v["method"].as_str().unwrap_or(""), &v["params"]) }
                 } else if let Some(w) = v["id"].as_u64().and_then(|id| me.waiting.lock().unwrap().remove(&id)) {
                     let _ = w.send(match v.get("error") { Some(e) => Err(anyhow!("{}", e["message"].as_str().unwrap_or("Codex: ошибка"))), None => Ok(v["result"].clone()) });
                 }
-            }
-            let _ = child.wait().await;
+            }).await;
             me.up.store(false, Ordering::Relaxed);
             me.waiting.lock().unwrap().clear();
             if let Some(all) = all2.upgrade() {
@@ -86,7 +87,12 @@ impl Server {
                 }
             }
         });
-        l.call("initialize", json!({"clientInfo": {"name": "herdr-kit", "title": "Herdr Kit", "version": env!("CARGO_PKG_VERSION")}, "capabilities": {"experimentalApi": true}})).await?;
+        let hello = l.call("initialize", json!({"clientInfo": {"name": "herdr-kit", "title": "Herdr Kit", "version": env!("CARGO_PKG_VERSION")}, "capabilities": {"experimentalApi": true}}));
+        if let Err(e) = tokio::time::timeout(Duration::from_secs(10), hello).await.unwrap_or_else(|_| Err(anyhow!("Codex не отвечает"))) {
+            unsafe { libc::killpg(l.pid, libc::SIGKILL) };
+            *self.failed.lock().unwrap() = Some(std::time::Instant::now());
+            return Err(e);
+        }
         l.tx.send(json!({"method": "initialized"}))?;
         *slot = Some(l.clone());
         *self.now.lock().unwrap() = Some(l.clone());

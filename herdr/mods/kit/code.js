@@ -71,11 +71,39 @@ export function paint(line, lang, marks = []) {
   const cuts = new Set([0, line.length]);
   for (const [a, b] of [...kinds, ...marks]) { cuts.add(Math.min(a, line.length)); cuts.add(Math.min(b, line.length)); }
   const at = [...cuts].sort((a, b) => a - b), out = [];
+  // Both lists go forward only: a minified line has a thousand of them.
+  let k = 0;
   for (let i = 0; i + 1 < at.length; i++) {
-    const inside = ([a, b]) => at[i] >= a && at[i] < b;
-    out.push([line.slice(at[i], at[i + 1]), kinds.find(inside)?.[2] ?? null, marks.some(inside)]);
+    while (k < kinds.length && kinds[k][1] <= at[i]) k++;
+    out.push([line.slice(at[i], at[i + 1]), kinds[k] && at[i] >= kinds[k][0] ? kinds[k][2] : null, marks.some(([a, b]) => at[i] >= a && at[i] < b)]);
   }
   return out;
+}
+
+/** Letters as wide as one cell of the code font. */
+const CELLS = /^[\x20-\x7e\u00a0-\u024f\u0400-\u04ff\u2010-\u2027\u2500-\u257f]*$/;
+/** A block of code as one text per colour, to be laid over each other: every sign is in one of them, the rest have a space there.
+ *  A box per word costs the window two hundred elements for a short block; this costs five for any. */
+export function layers(lines, lang, cols) {
+  const of = new Map([[null, []]]);
+  let n = 0;
+  for (const s of lines) {
+    const [line] = untab(s), ends = breaks(line, cols);
+    for (const row of CELLS.test(line) ? wrap(paint(line, lang), ends) : wrap([[line, null]], ends)) {
+      let at = 0;
+      for (const [s, kind] of row) {
+        if (s.trim()) {
+          let l = of.get(kind);
+          if (!l) of.set(kind, l = []);
+          while (l.length <= n) l.push("");
+          l[n] += " ".repeat(at - l[n].length) + s.trimEnd();
+        }
+        at += s.length;
+      }
+      n++;
+    }
+  }
+  return [...of].map(([kind, l]) => { while (l.length < n) l.push(""); return { kind, text: l.join("\n") }; });
 }
 
 /** Where a line breaks to fit `cols`: after a space when there's one to break at. Offsets of each row's end. */

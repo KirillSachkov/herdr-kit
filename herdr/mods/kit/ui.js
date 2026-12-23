@@ -1,7 +1,7 @@
 import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { appHome } from "herdr";
-import { hueOf } from "./model.js";
+import { hueOf, initials } from "./model.js";
 import { pill } from "./motion.js";
 
 const OURS = new Set(["code", "list", "tree", "comment", "arrow-up", "arrow-down", "open", "shield", "copy", "globe", "tool", "agent", "think", "stop", "image", "worktree", "comet", "undo", "sliders"]);
@@ -29,8 +29,11 @@ export const segments = (t, id, now, items) => h_flex().relative().flex_none().p
 export const plus = (t, id, run) => h_flex().id(id).size(18).flex_none().items_center().justify_center().rounded(5).bg(t.accent).text_color(t.accent_foreground).cursor_pointer()
   .hover(s => s.opacity(0.85)).tooltip("Комментарий к строке").accessibility_label("Комментарий к строке").on_click((_e, cx) => { cx.stop_propagation(); run(cx); cx.notify(); }).child(icon("plus", 12));
 
-/** A project's folder, always in the same colour. */
-export const folder = (t, path, size = 14) => icon("folder", size).text_color(t[["ansi4", "ansi5", "ansi2", "ansi3", "ansi6", "ansi1"][hueOf(path) % 6]]);
+/** A project's folder, or its two letters, always in the same colour. */
+export const folder = (t, path, size = 14, letters = false) => {
+  const c = t[["ansi4", "ansi5", "ansi2", "ansi3", "ansi6", "ansi1"][hueOf(path) % 6]];
+  return letters ? h_flex().size(size + 4).ml(-2).mr(-2).flex_none().items_center().justify_center().rounded(5).bg(`${c.slice(0, 7)}24`).text_color(c).text_size(Math.round(size * 0.6)).font_semibold().child(initials(path)) : icon("folder", size).text_color(c);
+};
 
 /** Working spins, waiting and finished are dots; quiet threads get none. */
 export function mark(t, status) {
@@ -48,13 +51,16 @@ export function programIcon(t, r, size = 14) {
 
 /** Pictures of the engine, by what was asked for: Herdr draws only what lies in its own folder. null: on its way. */
 const made = new Map();
+let arrived = 0;
+/** Grows with every picture that is ready: what waits for one draws again. */
+export const pictures = () => arrived;
 function make(engine, key, op, args, again) {
   const v = made.get(key);
   // A file that wasn't there may have come since.
   if (v !== undefined && !(again && v?.failed && Date.now() - v.at > 5000) || !engine?.ws) return v ?? null;
   if (made.size > 600) made.clear();
   made.set(key, null);
-  engine.call(op, { ...args, dir: `${appHome()}/cache/kit` }).then(v => made.set(key, v), e => made.set(key, { failed: String(e.message ?? e), at: Date.now() }));
+  engine.call(op, { ...args, dir: `${appHome()}/cache/kit` }).then(v => made.set(key, v), e => made.set(key, { failed: String(e.message ?? e), at: Date.now() })).then(() => { arrived++; });
   return null;
 }
 /** { name, w, h } of a picture from anywhere on the disk; null until it's there. */

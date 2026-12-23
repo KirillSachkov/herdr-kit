@@ -16,6 +16,8 @@ import { icon, iconButton, picture, plus, segments } from "./ui.js";
 const ROW = 27;
 /** A page is drawn whole; a huge one in portions. */
 const PORTION = 300;
+/** Checkouts whose open file stays ready. */
+const CHECKOUTS = 4;
 // The font Herdr ships for its own text has no bold.
 const FACE = ".SystemUIFont", PAGE = 14, LINE = 22, LANE = 36;
 const zoom = () => settings().zoom || 1;
@@ -34,7 +36,7 @@ export class Files {
     this.view = new Rows(cx, "kit-tree");
     this.engine = new Engine(cx, [], topic => { if (this.repo.event(topic)) this.reread(); });
     this.place = new Place(this.engine);
-    this.repo = new Repo(this.engine);
+    this.repo = new Repo(this.engine, "files");
     this.search = InputState.new({ placeholder: "Найти файл или текст" });
     this.search.on("change", (_e, cx) => { this.at = 0; cx.spawn(cx => this.look(cx)); cx.notify(); });
     this.search.on("submit", (_e, cx) => { this.pick(this.rows?.[this.at]); cx.notify(); });
@@ -43,6 +45,7 @@ export class Files {
     if (checking()) return;
     // The editor doesn't tell when its selection moves.
     cx.timer.every(200, cx => {
+      if ((this.late || this.repo.late) && !this.repo.away) cx.notify();
       const d = this.doc;
       if (!d?.editor || this.draft || window()?.active === false || store.panelShown() !== "files") return;
       const s = d.editor.selected_range();
@@ -72,7 +75,7 @@ export class Files {
     } catch (e) { this.error = String(e.message ?? e); }
   }
   reread() {
-    if (window()?.visible === false) { this.late = true; return; }
+    if (this.repo.away) { this.late = true; return; }
     this.late = false;
     this.list();
     if (this.doc) this.sync(this.doc);
@@ -135,7 +138,9 @@ export class Files {
     d.from = more.from; d.goto = more.a ? { a: more.a, b: more.b ?? more.a } : null;
     // A line is a place in the source; the drawn page has none.
     d.source = Boolean(more.a);
-    this.shown.set(root, d);
+    this.shown.delete(root); this.shown.set(root, d);
+    // A file with nothing to lose in a checkout left long ago is read anew when it's needed.
+    for (const [at, old] of [...this.shown].slice(0, -CHECKOUTS)) if (!old.dirty && old.kind !== "loading") { this.shown.delete(at); this.docs.delete(old.full); old.editor?.release(); old.scroll.release(); }
     store.setFileOpen(true);
     // The file takes the keyboard, not the text: ⌘W closes it and not the thread, and a stray key changes nothing.
     this.focus.focus();
@@ -255,7 +260,7 @@ export class Files {
     }
     if (!this.listed && !this.listing && this.engine.ws) { this.listing = true; this.list().finally(() => { this.listing = false; }); }
     this.repo.wake();
-    if (this.late && window()?.visible !== false) this.reread();
+    if (this.late && !this.repo.away) this.reread();
     const r = store.request();
     if (r && r.at > this.seen) {
       const fresh = Date.now() - r.at < 5000;

@@ -41,7 +41,7 @@ export class Changes {
     this.names = new Rows(cx, "kit-changed");
     this.engine = new Engine(cx, [], topic => { this.repo.event(topic); });
     this.place = new Place(this.engine);
-    this.repo = new Repo(this.engine, () => this.fetch());
+    this.repo = new Repo(this.engine, "changes", () => this.fetch());
     this.scope = { id: "all" };
     this.focus = cx.focus_handle();
     this.seen = 0;
@@ -49,6 +49,7 @@ export class Changes {
     cx.spawn(async cx => { for (;;) if (await nextCommand() === "close" && !store.inChat()) { if (this.scope.id !== "all") store.setScope(this.repo.root, { id: "all" }); else store.hidePanel(); cx.notify(); } });
     // A file asked for from elsewhere waits here for its diff.
     cx.timer.every(100, cx => {
+      if (this.repo.late && !this.repo.away) cx.notify();
       if (!this.aim || !this.repo.data || this.fetching || !this.geom || window()?.visible === false) return;
       const path = this.aim, s = this.sections().find(s => s.files.some(f => f.path === path));
       this.aim = null;
@@ -230,7 +231,9 @@ export class Changes {
     this.geom = this.width ? [cols, line, room] : null;
     const items = this.geom ? this.items(cols, line, room) : [], list = this.list();
     const said = this.repo.error ?? this.engine.error ?? this.scope.error ?? (!data || !["all", "work"].includes(this.scope.id) && !this.scope.files ? "Загружаю…" : !["all", "work"].includes(this.scope.id) ? "В этом коммите нет изменений файлов" : "Всё в коммитах. Прошлые коммиты – в меню «Все изменения»");
-    const one = !store.all() && this.chosen(), diff = () => this.motion.enter(`diff-${one ? keyOf(one.s.id, one.f) : "all"}`, this.view.render(items.map(x => x.h), i => this.item(t, items[i], i, { line, gutter, font }).flex_none()), { rise: 0, how: FADE, place: x => x.flex().flex_col().flex_1().min_w(0).min_h(0) });
+    const now = this.chosen(), one = !store.all() && now, diff = () => this.motion.enter(`diff-${one ? keyOf(one.s.id, one.f) : "all"}`, this.view.render(items.map(x => x.h), i => this.item(t, items[i], i, { line, gutter, font }).flex_none()), { rise: 0, how: FADE, place: x => x.flex().flex_col().flex_1().min_w(0).min_h(0) });
+    // Once for all rows: looking it up goes through every file.
+    this.on = now && keyOf(now.s.id, now.f);
     const names = () => this.names.render(list.map(x => x.h), i => this.name(t, list[i], i).flex_none());
     const full = list.reduce((n, x) => n + x.h, 0), most = Math.max(NAME * 3, this.height - 200);
     const tall = this.tall = Math.min(full, most, this.pull?.h ?? store.split() ?? Math.max(NAME * 4, this.height * 0.35));
@@ -283,7 +286,7 @@ export class Changes {
     const row = h_flex().id(`changed-${i}`).h(x.h).mx(6).pl(8 + x.depth * 14).pr(8).gap(8).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover));
     if (x.k === "dir") return row.on_click((_e, cx) => { const k = `${x.id}:${x.path}`; if (!this.closed.delete(k)) this.closed.add(k); cx.notify(); })
       .child(icon(x.open ? "chevron-down" : "chevron-right", 12).text_color(t.dim)).child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(x.name));
-    const { f } = x, key = keyOf(x.id, f), color = markColor(t, f.m), c = this.chosen(), on = c && keyOf(c.s.id, c.f) === key;
+    const { f } = x, key = keyOf(x.id, f), color = markColor(t, f.m), on = this.on === key;
     const count = store.notes().filter(n => n.root === this.repo.root && n.path === f.path && !n.sent).length;
     return row.when(Boolean(on), el => el.bg(t.selected)).tooltip(`${MARK[f.m] ?? f.m}: ${f.path}`)
       .drag_paths([`${this.repo.root}/${f.path}`])
