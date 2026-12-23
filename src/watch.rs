@@ -10,12 +10,13 @@ pub struct Watches {
 }
 
 /// Build output and git's own bookkeeping change constantly and mean nothing here.
-fn matters(p: &Path) -> bool {
-    let s = p.to_string_lossy();
+fn matters(root: &Path, p: &Path) -> bool {
+    // From the root down: a checkout may itself live in a folder we skip.
+    let s = format!("/{}", p.strip_prefix(root).unwrap_or(p).to_string_lossy());
     if let Some((_, git)) = s.split_once("/.git/") {
         return git == "index" || git == "HEAD" || git.starts_with("refs/") || git.ends_with("/index") || git.ends_with("/HEAD");
     }
-    !["/node_modules/", "/target/", "/.next/", "/dist/", "/.venv/", "/__pycache__/"].iter().any(|d| s.contains(d))
+    !["/node_modules/", "/target/", "/.next/", "/dist/", "/.venv/", "/__pycache__/", "/.claude/worktrees/"].iter().any(|d| s.contains(d))
 }
 
 impl Watches {
@@ -30,15 +31,23 @@ impl Watches {
             return Ok(());
         }
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+        let top = Path::new(root).canonicalize()?;
+        let seen = top.clone();
         let mut w = notify::recommended_watcher(move |e: notify::Result<notify::Event>| {
             if let Ok(e) = e
                 && !e.kind.is_access()
-                && e.paths.iter().any(|p| matters(p))
+                && e.paths.iter().any(|p| matters(&seen, p))
             {
                 let _ = tx.send(());
             }
         })?;
-        w.watch(Path::new(root), RecursiveMode::Recursive)?;
+        w.watch(&top, RecursiveMode::Recursive)?;
+        // A second checkout keeps its index and HEAD in the main one's .git.
+        if let Ok(link) = std::fs::read_to_string(top.join(".git"))
+            && let Some(dir) = link.trim().strip_prefix("gitdir: ")
+        {
+            let _ = w.watch(&top.join(dir), RecursiveMode::Recursive);
+        }
         live.insert(root.into(), w);
         let (hub, topic) = (self.hub.clone(), format!("repo:{root}"));
         tokio::spawn(async move {
@@ -58,9 +67,9 @@ mod tests {
     use super::*;
     #[test]
     fn ignores_noise_but_sees_the_index() {
-        assert!(matters(Path::new("/r/src/a.rs")));
-        assert!(matters(Path::new("/r/.git/index")));
-        assert!(!matters(Path::new("/r/.git/objects/ab/cd")));
-        assert!(!matters(Path::new("/r/node_modules/x/y.js")));
+        let m = |p: &str| matters(Path::new("/r"), Path::new(p));
+        assert!(m("/r/src/a.rs") && m("/r/.git/index") && m("/main/.git/worktrees/r/HEAD"));
+        assert!(!m("/r/.git/objects/ab/cd") && !m("/r/node_modules/x/y.js"));
+        assert!(matters(Path::new("/m/.claude/worktrees/x"), Path::new("/m/.claude/worktrees/x/a.rs")));
     }
 }

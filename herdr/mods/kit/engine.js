@@ -47,7 +47,10 @@ export class Engine {
     try {
       await ws.write(JSON.stringify({ token }));
       this.ws = ws;
-      for (const topic of this.topics) this.call("sub", { topic }).then(d => { this.on(topic, d); cx.notify(); }, () => {});
+      this.sub = topic => this.call("sub", { topic }).then(d => { this.on(topic, d); cx.notify(); }, () => {});
+      for (const topic of this.topics) this.sub(topic);
+      // A view that follows nothing yet waits for the link to ask its first question.
+      cx.notify();
       for (;;) {
         const m = await ws.read();
         // Before the work: the next message is already on its way.
@@ -78,6 +81,13 @@ export class Engine {
       this.calls.set(id, { done, fail });
       this.ws.write(JSON.stringify({ id, op, ...args })).catch(fail);
     });
+  }
+
+  /** Topics that change while the copy lives, such as the folder on screen. */
+  follow(topic) { this.topics.push(topic); if (this.ws) this.sub(topic); }
+  leave(topic) {
+    this.topics = this.topics.filter(t => t !== topic);
+    if (this.ws) this.call("unsub", { topic }).catch(() => {});
   }
 
   close() { this.ws?.close().catch(() => {}); }

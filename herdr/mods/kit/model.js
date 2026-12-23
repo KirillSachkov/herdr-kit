@@ -150,3 +150,12 @@ export function limitsOf(data) {
 
 /** Whether a project shows its threads: as the person left it, else open when something is going on in it. */
 export const unfolded = (p, folds) => folds[p.path] ?? (p.open || p.marks.length > 0);
+
+/** Which rows [from, to) touch the screen, with `more` px on each side. */
+export function near(heights, top, view, more) {
+  let i = 0, y = 0;
+  while (i < heights.length && y + heights[i] <= top - more) y += heights[i++];
+  let j = i;
+  while (j < heights.length && y < top + view + more) y += heights[j++];
+  return [i, j];
+}

@@ -15,6 +15,8 @@ delete root.options.helpers;
 sidebar.children.splice(sidebar.children.indexOf(lists), 1, { id: "list", type: "block", content: kit("list") });
 Object.assign(need("sidebar-footer"), { size: { px: 36 }, content: kit("foot") });
 need("tabs").content = kit("bar");
+need("files").content = kit("files");
+need("changes").content = kit("changes");
 delete root.preview;
 
 // A second install keeps the sizes and panels the person set.

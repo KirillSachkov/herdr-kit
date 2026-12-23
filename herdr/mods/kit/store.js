@@ -1,6 +1,7 @@
 // Pins, the chosen project and the way from a click to an open thread.
-import { closeOverlay, openOverlay, agents, notify, panes, props, run, setShared, shared, spaces, terminals } from "herdr";
+import { closeOverlay, openOverlay, agents, layout, notify, panes, props, run, setShared, shared, spaces, terminals } from "herdr";
 import { base, buildThreads } from "./model.js";
+import { format } from "./code.js";
 
 const PINNED_PROJECTS = "kit.pins.projects", PINNED_THREADS = "kit.pins.threads", ADDED = "kit.projects", CHOSEN = "kit.project", MODE = "kit.mode", FOLDS = "kit.folds", AGENT = "kit.agent";
 export const pinnedProjects = () => shared(PINNED_PROJECTS) ?? [];
@@ -50,10 +51,10 @@ export const threads = (sessions, projects) =>
   buildThreads({ sessions, agents: agents(), terminals: terminals(), panes: panes(), spaces: spaces(), pins: pinnedThreads(), projectOf: projects.of });
 
 /** A tab in the project's space; the first thread of a project makes the space. */
-export function start(project, argv, folder, projectOf) {
+export function start(project, argv, folder, projectOf, task) {
   const ps = panes();
   const space = spaces().find(s => !s.machine && projectOf(ps.find(p => p.cwd && s.tabs.some(tab => tab.id === p.tab))?.cwd ?? s.folder) === project);
-  const args = { folder: folder ?? project, ...(argv ? { argv } : {}) };
+  const args = { folder: folder ?? project, ...(argv ? { argv } : {}), ...(task ? { task } : {}) };
   if (space) run("tab.new", { space: space.id, ...args });
   else run("space.new", { name: base(project), ...args });
   choose(project);
@@ -73,3 +74,80 @@ export const openCopy = (r, projectOf) => start(r.project, FORK[r.agent](r.sessi
 
 export const dismiss = () => closeOverlay(props().overlay);
 export const say = (title, body) => notify({ title, body, level: "warning" });
+
+/** One dialog or menu of ours at a time: a second click replaces the first. */
+let overlay = null;
+function open(spec) {
+  try { if (overlay) closeOverlay(overlay); } catch {}
+  overlay = openOverlay({ mod: "kit", ...spec });
+}
+export const openSearch = () => open({ kind: "dialog", width: 560, height: 440, props: { view: "search" } });
+export const openNew = () => open({ kind: "dialog", width: 480, height: 400, props: { view: "new" } });
+export const openMenu = data => open({ kind: "popup", width: 230, props: { view: "menu", ...data } });
+
+// The right panel. A list of names is narrow, code is wide; each keeps the width the person gave it.
+const WIDTHS = "kit.widths", FILE = "kit.file", TREES = "kit.trees", SCOPE = "kit.scope", NOTES = "kit.notes", PASTE = "kit.paste", PREVIEW = "kit.preview", READING = "kit.reading";
+export function node(id, n = layout()) {
+  if (n?.id === id) return n;
+  for (const c of n?.children ?? []) { const f = node(id, c); if (f) return f; }
+  return null;
+}
+export const panelShown = () => { const p = node("panel"); return p && !p.hidden ? node("panel-body")?.active : null; };
+/** Whether the files view has a file open, kept by that view. */
+export const fileOpen = () => shared(READING) === true;
+export const setFileOpen = on => { if (on !== fileOpen()) setShared(READING, on); };
+export function fit(next) {
+  const px = node("panel")?.size?.px, w = shared(WIDTHS) ?? { now: "list", list: 300, code: 560 };
+  if (w.now === next) return;
+  setShared(WIDTHS, { ...w, ...(px ? { [w.now]: px } : {}), now: next });
+  run("layout.resize", { id: "panel", px: w[next] });
+}
+export function showPanel(id, wide) {
+  fit(wide ? "code" : "list");
+  run("layout.select", { stack: "panel-body", child: id });
+  run("layout.show", { id: "panel" });
+}
+export const hidePanel = () => run("layout.hide", { id: "panel" });
+
+/** Asks the files view to show a file (`path`), its search (`find`) or the tree. The newest request wins. */
+export const request = () => shared(FILE) ?? null;
+export function openFile(root, path, more = {}) {
+  setShared(FILE, { root, path, ...more, at: Date.now() });
+  showPanel("files", true);
+}
+export function findFile() {
+  setShared(FILE, { find: true, at: Date.now() });
+  showPanel("files", false);
+}
+
+/** Which checkout of a repository to show when it has several. */
+export const treeOf = home => shared(TREES)?.[home] ?? home;
+export const setTree = (home, path) => { const { [home]: _, ...rest } = shared(TREES) ?? {}; setShared(TREES, path === home ? rest : { ...rest, [home]: path }); };
+export const scope = () => shared(SCOPE) === "branch" ? "branch" : "work";
+export const setScope = s => setShared(SCOPE, s);
+export const preview = () => shared(PREVIEW) !== false;
+export const setPreview = on => setShared(PREVIEW, on);
+
+// Comments. One is waiting until it's sent; a sent one stays for a few days as a reminder.
+const KEEP = 3 * 86_400_000;
+export const notes = () => shared(NOTES) ?? [];
+const setNotes = l => setShared(NOTES, l.filter(n => !n.sent || Date.now() - n.sent < KEEP));
+export const waiting = root => notes().filter(n => n.root === root && !n.sent);
+export const addNote = n => setNotes([...notes(), { ...n, id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}` }]);
+export const editNote = (id, text) => setNotes(notes().map(n => n.id === id ? { ...n, text, sent: undefined } : n));
+export const removeNote = id => setNotes(notes().filter(n => n.id !== id));
+const sent = list => { const ids = new Set(list.map(n => n.id)); setNotes(notes().map(n => ids.has(n.id) ? { ...n, sent: Date.now() } : n)); };
+
+/** Comments go into the open thread's message field, not sent: the person may want to add a word. */
+export function sendHere(cx, list, home, pane) {
+  cx.write_to_clipboard(format(list, home));
+  setShared(PASTE, { pane, at: Date.now() });
+  run("kit.paste");
+  sent(list);
+}
+export const pasteTo = () => shared(PASTE);
+export function sendNew(list, home, agent, projects) {
+  start(projects.of(home), NEW[agent], home, projects.of, format(list, home));
+  sent(list);
+}
+export const copyNotes = (cx, list, home) => cx.write_to_clipboard(format(list, home));

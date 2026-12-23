@@ -1,16 +1,10 @@
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { checking, layout, run, settings, window } from "herdr";
+import { checking, nextCommand, run, settings, window } from "herdr";
 import { Engine } from "./engine.js";
 import { ago, base, limitsOf } from "./model.js";
 import * as store from "./store.js";
 import { icon, iconButton, programIcon } from "./ui.js";
-
-function find(node, id) {
-  if (node?.id === id) return node;
-  for (const c of node?.children ?? []) { const f = find(c, id); if (f) return f; }
-  return null;
-}
 
 /** The thread on screen and the two panels beside it, in place of a tab strip. */
 export class Bar {
@@ -18,21 +12,43 @@ export class Bar {
     this.sessions = [];
     this.engine = new Engine(cx, ["sessions"], (_topic, d) => { this.sessions = d; this.projects.learn(d); });
     this.projects = new store.Projects(this.engine);
+    // For keys.json and `herdr-app do`. The bar listens: it's on screen whatever else is hidden.
+    if (!checking()) cx.spawn(async cx => {
+      const commands = {
+        search: store.openSearch, new: store.openNew, file: store.findFile,
+        mode: () => store.setMode(store.mode() === "projects" ? "threads" : "projects"),
+        files: () => this.toggle("files"), changes: () => this.toggle("changes"),
+        paste: async () => {
+          const { pane, at } = store.pasteTo() ?? {};
+          if (!pane || Date.now() - at > 3000) return;
+          // The menu gives the keyboard back first.
+          await cx.sleep(120);
+          run("pane.focus", { pane });
+          await cx.sleep(120);
+          run("terminal.paste");
+        },
+      };
+      for (;;) {
+        const c = await nextCommand();
+        await commands[c]?.();
+        cx.notify();
+      }
+    });
+  }
+  toggle(id) {
+    if (store.panelShown() === id) store.hidePanel();
+    else store.showPanel(id, id === "changes" || store.fileOpen());
   }
   render(t) {
-    const root = layout(), sidebar = find(root, "sidebar"), panel = find(root, "panel"), body = find(root, "panel-body"), w = window();
+    const sidebar = store.node("sidebar"), w = window();
     const all = store.threads(this.sessions, this.projects).filter(r => r.active);
     const r = all.find(r => r.focused) ?? all[0];
-    const open = panel && !panel.hidden ? body?.active : null;
+    const open = store.panelShown();
     const lights = sidebar?.hidden && w?.platform === "macos" && !w.fullscreen ? (12 + 64) / settings().zoom : 0;
     const toggle = (id, glyph, label) => h_flex().id(`kit-${id}`).h(28).px(9).gap(6).flex_none().items_center().rounded(7).text_size(12.5).cursor_pointer()
       .text_color(open === id ? t.foreground : t.muted).when(open === id, el => el.bg(t.selected)).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click(() => {
-        if (open === id) return run("layout.hide", { id: "panel" });
-        run("layout.select", { stack: "panel-body", child: id });
-        run("layout.show", { id: "panel" });
-      })
+      .on_click(() => this.toggle(id))
       .child(icon(glyph, 14)).child(label);
     return h_flex().size_full().pt(4).pl(12 + lights).pr(8).gap(6).items_center()
       .when(Boolean(sidebar?.hidden), el => el.child(iconButton(t, "kit-sidebar", "sidebar", "Показать боковую панель", () => {

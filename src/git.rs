@@ -1,11 +1,11 @@
-//! Git through the user's own `git`: status, diffs as ready-to-draw rows, stage, commit.
+//! Git through the user's own `git`, read only: what changed and diffs as ready-to-draw rows.
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 use similar::{ChangeTag, TextDiff};
 use std::{collections::HashMap, path::Path, process::Stdio};
 use tokio::{io::AsyncWriteExt, process::Command};
 
-const MAX_ROWS: usize = 20_000;
+const MAX_ROWS: usize = 3_000;
 
 async fn raw(root: &Path, args: &[&str], stdin: Option<&str>, ok: &[i32]) -> Result<String> {
     let mut c = Command::new("git");
@@ -52,67 +52,69 @@ async fn base(root: &Path) -> Option<String> {
     None
 }
 
-pub async fn status(root: &Path) -> Result<Value> {
-    let (st, un, idx, base) = tokio::join!(
-        git(root, &["--no-optional-locks", "status", "--porcelain=v2", "--branch", "-z", "--no-renames", "--untracked-files=all"]),
-        git(root, &["--no-optional-locks", "diff", "--numstat", "-z", "--no-renames"]),
-        git(root, &["--no-optional-locks", "diff", "--cached", "--numstat", "-z", "--no-renames"]),
+/// What files on disk are compared with: the last commit, or the point the branch left from.
+async fn against(root: &Path, scope: &str) -> String {
+    const EMPTY: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+    if scope == "branch" && let Some(b) = base(root).await {
+        return b;
+    }
+    git(root, &["rev-parse", "--verify", "-q", "HEAD"]).await.map_or(EMPTY.into(), |s| s.trim().to_owned())
+}
+
+/// Checkouts of the same repository, the main one first.
+fn trees(s: &str) -> Vec<Value> {
+    s.split("\n\n")
+        .filter_map(|t| {
+            let get = |k: &str| t.lines().find_map(|l| l.strip_prefix(k));
+            let path = get("worktree ")?;
+            (get("bare").is_none() && Path::new(path).is_dir())
+                .then(|| json!({"path": path, "branch": get("branch refs/heads/")}))
+        })
+        .collect()
+}
+
+/// Every changed file. `scope`: "work" is what no commit has yet, "branch" adds the branch's own commits.
+/// `v` changes with the file, so a client asks only for the diffs that moved.
+pub async fn changes(root: &Path, scope: &str) -> Result<Value> {
+    let from = against(root, scope).await;
+    let (names, nums, new) = (
+        ["--no-optional-locks", "diff", "--name-status", "-z", "--no-renames", &from, "--"],
+        ["--no-optional-locks", "diff", "--numstat", "-z", "--no-renames", &from, "--"],
+        ["ls-files", "--others", "--exclude-standard", "-z"],
+    );
+    let (names, nums, new, branch, list, base) = tokio::join!(
+        git(root, &names),
+        git(root, &nums),
+        git(root, &new),
+        git(root, &["symbolic-ref", "--short", "-q", "HEAD"]),
+        git(root, &["worktree", "list", "--porcelain"]),
         base(root),
     );
-    let (st, un, idx) = (st?, numstat(&un?), numstat(&idx?));
-    let (mut branch, mut upstream, mut ahead, mut behind) = (String::new(), None, 0, 0);
-    let (mut staged, mut unstaged) = (vec![], vec![]);
-    for l in st.split('\0') {
-        if let Some(h) = l.strip_prefix("# branch.") {
-            match h.split_once(' ') {
-                Some(("head", v)) => branch = v.into(),
-                Some(("upstream", v)) => upstream = Some(v.to_owned()),
-                Some(("ab", v)) => {
-                    let mut n = v.split(' ').map(|x| x[1..].parse::<u64>().unwrap_or(0));
-                    (ahead, behind) = (n.next().unwrap_or(0), n.next().unwrap_or(0));
-                }
-                _ => {}
-            }
-        } else if let Some(p) = l.strip_prefix("? ") {
-            let lines = std::fs::metadata(root.join(p))
-                .ok()
-                .filter(|m| m.is_file() && m.len() < 512 * 1024)
-                .and_then(|_| std::fs::read(root.join(p)).ok())
-                .filter(|b| !b.contains(&0))
-                .map_or(0, |b| b.split_inclusive(|c| *c == b'\n').count());
-            unstaged.push(json!({"path": p, "m": "?", "add": lines, "del": 0}));
-        } else if let Some(r) = l.strip_prefix("1 ") {
-            let f: Vec<&str> = r.splitn(8, ' ').collect();
-            if let (Some(xy), Some(p)) = (f.first(), f.get(7)) {
-                let row = |m: &str, n: &HashMap<String, (u64, u64)>, to: &mut Vec<Value>| {
-                    let (a, d) = n.get(*p).copied().unwrap_or((0, 0));
-                    to.push(json!({"path": p, "m": m, "add": a, "del": d}));
-                };
-                if &xy[..1] != "." {
-                    row(&xy[..1], &idx, &mut staged);
-                }
-                if &xy[1..] != "." {
-                    row(&xy[1..], &un, &mut unstaged);
-                }
-            }
-        } else if let Some(p) = l.strip_prefix("u ").and_then(|r| r.splitn(10, ' ').nth(9)) {
-            unstaged.push(json!({"path": p, "m": "U", "add": 0, "del": 0}));
-        }
+    let (names, nums, new) = (names?, numstat(&nums?), new?);
+    let mut files = std::collections::BTreeMap::new();
+    let mut put = |p: &str, m: &str, add: u64, del: u64| {
+        let at = std::fs::symlink_metadata(root.join(p)).and_then(|m| m.modified()).ok();
+        let at = at.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis());
+        files.insert(p.to_owned(), json!({"path": p, "m": m, "add": add, "del": del, "v": format!("{at}-{add}-{del}-{}", &from[..8])}));
+    };
+    let mut it = names.split('\0');
+    while let (Some(m), Some(p)) = (it.next(), it.next()) {
+        let (a, d) = nums.get(p).copied().unwrap_or((0, 0));
+        put(p, m, a, d);
     }
-    unstaged.sort_by_key(|f| f["path"].as_str().unwrap_or("").to_owned());
-    let mut committed = vec![];
-    if let Some(b) = &base {
-        let range = format!("{b}..HEAD");
-        let (by_name, by_size) = (["diff", "--name-status", "-z", "--no-renames", &range], ["diff", "--numstat", "-z", "--no-renames", &range]);
-        let (names, nums) = tokio::join!(git(root, &by_name), git(root, &by_size));
-        let (names, nums) = (names?, numstat(&nums?));
-        let mut it = names.split('\0');
-        while let (Some(m), Some(p)) = (it.next(), it.next()) {
-            let (a, d) = nums.get(p).copied().unwrap_or((0, 0));
-            committed.push(json!({"path": p, "m": m, "add": a, "del": d}));
-        }
+    for p in new.split('\0').filter(|p| !p.is_empty() && !p.ends_with('/')).take(3000) {
+        let lines = std::fs::metadata(root.join(p))
+            .ok()
+            .filter(|m| m.is_file() && m.len() < 512 * 1024)
+            .and_then(|_| std::fs::read(root.join(p)).ok())
+            .filter(|b| !b.contains(&0))
+            .map_or(0, |b| b.split_inclusive(|c| *c == b'\n').count());
+        put(p, "?", lines as u64, 0);
     }
-    Ok(json!({"branch": branch, "upstream": upstream, "ahead": ahead, "behind": behind, "base": base, "staged": staged, "unstaged": unstaged, "committed": committed}))
+    Ok(json!({
+        "branch": branch.map(|b| b.trim().to_owned()).ok(), "base": base.is_some(),
+        "trees": trees(&list.unwrap_or_default()), "files": files.into_values().collect::<Vec<_>>(),
+    }))
 }
 
 /// Ready rows: {k: "h"|" "|"+"|"-", o, n, s, w?: [[from, to], …]}. `w` marks changed words.
@@ -205,16 +207,25 @@ pub fn text_rows(old: &str, new: &str) -> Vec<Value> {
     r
 }
 
-pub async fn diff(root: &Path, path: &str, scope: &str) -> Result<Value> {
-    let lit = format!(":(literal){path}");
-    let patch = match scope {
-        "staged" => git(root, &["diff", "--cached", "--no-ext-diff", "--no-renames", "--", &lit]).await?,
-        "branch" => {
-            let b = base(root).await.unwrap_or_else(|| "HEAD".into());
-            git(root, &["diff", "--no-ext-diff", "--no-renames", &format!("{b}..HEAD"), "--", &lit]).await?
+/// Rows of several files at once: {path: {rows, cut, binary}}.
+pub async fn diffs(root: &Path, scope: &str, files: &[(String, bool)]) -> Result<Value> {
+    let from = against(root, scope).await;
+    let mut out = serde_json::Map::new();
+    for some in files.chunks(12) {
+        let all = futures_util::future::join_all(some.iter().map(|(path, new)| one(root, &from, path, *new))).await;
+        for ((path, _), d) in some.iter().zip(all) {
+            out.insert(path.clone(), d.unwrap_or_else(|e| json!({"rows": [], "error": format!("{e:#}")})));
         }
-        "untracked" => raw(root, &["diff", "--no-index", "--no-ext-diff", "--", "/dev/null", path], None, &[0, 1]).await?,
-        _ => git(root, &["diff", "--no-ext-diff", "--no-renames", "--", &lit]).await?,
+    }
+    Ok(Value::Object(out))
+}
+
+async fn one(root: &Path, from: &str, path: &str, new: bool) -> Result<Value> {
+    let lit = format!(":(literal){path}");
+    let patch = if new {
+        raw(root, &["diff", "--no-index", "--no-ext-diff", "--", "/dev/null", path], None, &[0, 1]).await?
+    } else {
+        git(root, &["--no-optional-locks", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", from, "--", &lit]).await?
     };
     let (r, cut) = rows(&patch);
     Ok(json!({"rows": r, "cut": cut, "binary": patch.contains("\nBinary files ")}))
@@ -231,38 +242,46 @@ mod tests {
         d
     }
     #[tokio::test]
-    async fn stage_commit_and_diff_with_awkward_names() {
+    async fn work_shows_what_no_commit_has_with_awkward_names() {
         let d = repo().await;
         let (r, f) = (d.path(), "папка/a [1].txt".to_string());
         std::fs::create_dir(r.join("папка")).unwrap();
         std::fs::write(r.join(&f), "one\ntwo\n").unwrap();
-        let s = status(r).await.unwrap();
-        assert_eq!(s["unstaged"][0], json!({"path": f, "m": "?", "add": 2, "del": 0}));
+        let c = changes(r, "work").await.unwrap();
+        assert_eq!((c["files"][0]["path"].as_str(), c["files"][0]["m"].as_str(), c["files"][0]["add"].as_u64()), (Some(&*f), Some("?"), Some(2)));
+        assert_eq!(diffs(r, "work", &[(f.clone(), true)]).await.unwrap()[&f]["rows"][1]["s"], "one");
+        // Staged before the first commit is still "not committed".
         git(r, &["add", "-A"]).await.unwrap();
-        git(r, &["reset", "-q"]).await.unwrap();
-        git(r, &["add", "-A"]).await.unwrap();
-        assert_eq!(status(r).await.unwrap()["staged"][0]["m"], "A");
+        assert_eq!(changes(r, "work").await.unwrap()["files"][0]["m"], "A");
         git(r, &["commit", "-qm", "первый"]).await.unwrap();
+        assert_eq!(changes(r, "work").await.unwrap()["files"], json!([]));
         std::fs::write(r.join(&f), "one\ntwo words\n").unwrap();
-        let x = diff(r, &f, "worktree").await.unwrap();
-        assert_eq!(x["rows"][2], json!({"k": "-", "o": 2, "s": "two", "w": []}));
-        assert_eq!(x["rows"][3], json!({"k": "+", "n": 2, "s": "two words", "w": [[3, 9]]}));
-        git(r, &["restore", "."]).await.unwrap();
-        assert_eq!(std::fs::read_to_string(r.join(&f)).unwrap(), "one\ntwo\n");
+        let x = diffs(r, "work", &[(f.clone(), false)]).await.unwrap()[&f]["rows"].clone();
+        assert_eq!(x[2], json!({"k": "-", "o": 2, "s": "two", "w": []}));
+        assert_eq!(x[3], json!({"k": "+", "n": 2, "s": "two words", "w": [[3, 9]]}));
     }
     #[tokio::test]
-    async fn a_branch_lists_its_own_commits() {
+    async fn a_branch_adds_its_commits_and_other_checkouts_are_listed() {
         let d = repo().await;
-        let r = d.path();
+        let r = &d.path().join("main");
+        std::fs::create_dir(r).unwrap();
+        for a in [&["init", "-q", "-b", "main"][..], &["config", "user.email", "t@t"], &["config", "user.name", "t"], &["config", "commit.gpgsign", "false"], &["config", "core.hooksPath", "/dev/null"]] {
+            git(r, a).await.unwrap();
+        }
         std::fs::write(r.join("a"), "1\n").unwrap();
         git(r, &["add", "-A"]).await.unwrap();
         git(r, &["commit", "-qm", "a"]).await.unwrap();
-        assert!(status(r).await.unwrap()["base"].is_null());
-        git(r, &["switch", "-qc", "feat"]).await.unwrap();
-        std::fs::write(r.join("b"), "1\n").unwrap();
-        git(r, &["add", "-A"]).await.unwrap();
-        git(r, &["commit", "-qm", "b"]).await.unwrap();
-        assert_eq!(status(r).await.unwrap()["committed"], json!([{"path": "b", "m": "A", "add": 1, "del": 0}]));
-        assert_eq!(diff(r, "b", "branch").await.unwrap()["rows"][1]["s"], "1");
+        assert_eq!(changes(r, "branch").await.unwrap()["base"], false);
+        let w = &d.path().join("other");
+        git(r, &["worktree", "add", "-q", "-b", "feat", &w.to_string_lossy()]).await.unwrap();
+        std::fs::write(w.join("b"), "1\n").unwrap();
+        git(w, &["add", "-A"]).await.unwrap();
+        git(w, &["commit", "-qm", "b"]).await.unwrap();
+        std::fs::write(w.join("c"), "1\n").unwrap();
+        let names = |v: Value| v["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        assert_eq!(names(changes(w, "branch").await.unwrap()), ["b", "c"]);
+        let c = changes(w, "work").await.unwrap();
+        assert_eq!((c["trees"].as_array().unwrap().len(), c["trees"][1]["branch"].as_str(), c["branch"].as_str()), (2, Some("feat"), Some("feat")));
+        assert_eq!(names(c), ["c"]);
     }
 }

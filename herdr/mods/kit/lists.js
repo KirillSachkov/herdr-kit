@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { checking, nextCommand, openOverlay, pickFolder, setAgentOrder, window } from "herdr";
+import { checking, pickFolder, setAgentOrder, window } from "herdr";
 import { Engine } from "./engine.js";
 import { ago, appName, base, buildProjects, statusText, unfolded } from "./model.js";
 import * as store from "./store.js";
@@ -9,9 +9,7 @@ import { icon, iconButton, mark, programIcon } from "./ui.js";
 const PAGE = 40;
 // Under a project: enough to find yesterday's thread, not its whole history.
 const FEW = 5;
-const openSearch = () => openOverlay({ mod: "kit", kind: "dialog", width: 560, height: 440, props: { view: "search" } });
-const openNew = () => openOverlay({ mod: "kit", kind: "dialog", width: 480, height: 400, props: { view: "new" } });
-const menu = data => openOverlay({ mod: "kit", kind: "popup", width: 230, props: { view: "menu", ...data } });
+const { openMenu: menu, openNew, openSearch } = store;
 // `herdr-app check` has no engine: draw one of each row so it tests the drawing too.
 const SAMPLE = [{ agent: "claude", session: "a", title: "Пример", project: "/a", cwd: "/a", updated: Date.now() },
   { agent: "codex", session: "b", title: "Второй", project: "/b", cwd: "/b", updated: 1, live: { pid: 1, app: "orca", busy: true } }];
@@ -30,16 +28,6 @@ export class Sidebar {
     this.scrolls = { projects: ScrollHandle.new(), threads: ScrollHandle.new() };
     // "4 мин" ages on its own.
     cx.timer.every(60_000, cx => { if (window()?.visible) cx.notify(); });
-    // For keys.json and `herdr-app do`: kit.search, kit.new, kit.mode.
-    if (!checking()) cx.spawn(async cx => {
-      for (;;) {
-        const c = await nextCommand();
-        if (c === "search") openSearch();
-        else if (c === "new") openNew();
-        else if (c === "mode") store.setMode(store.mode() === "projects" ? "threads" : "projects");
-        cx.notify();
-      }
-    });
   }
 
   hover(el, id) {

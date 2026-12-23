@@ -1,0 +1,126 @@
+// What the files and changes views share: which folder the thread on screen works in, and what changed there.
+import { div } from "gpui-kit";
+import { h_flex, v_flex, ScrollHandle, Scrollbar } from "gpui-base";
+import { checking, panes, settings, spaces, window } from "herdr";
+import { base, near } from "./model.js";
+import * as store from "./store.js";
+import { icon } from "./ui.js";
+
+/** The folder of the thread on screen. */
+export class Place {
+  constructor(engine) { this.engine = engine; this.tops = new Map(); }
+  look() {
+    const space = spaces().find(s => s.active), tab = space?.tabs.find(t => t.active);
+    if (space?.machine) return { away: true };
+    const here = panes().filter(p => p.tab === tab?.id && p.terminal);
+    const p = here.find(p => p.focused) ?? here.find(p => p.pane === this.pane) ?? here[0];
+    this.pane = p?.pane;
+    const cwd = p?.cwd ?? space?.folder;
+    if (cwd && !this.tops.has(cwd)) {
+      if (this.engine.ws && this.asking !== cwd) {
+        this.asking = cwd;
+        this.engine.call("root", { dir: cwd }).then(r => this.tops.set(cwd, r.top), () => {}).finally(() => { this.asking = null; });
+      }
+      return this.now ?? null;
+    }
+    if (!cwd) return null;
+    const top = this.tops.get(cwd), home = top ?? cwd;
+    // Comments go to an agent; pasted into a shell they would be commands.
+    return this.now = { home, root: top ? store.treeOf(home) : home, git: Boolean(top), pane: p?.program?.agent ? p.pane : null };
+  }
+}
+
+/** Changed files of one checkout, followed live. */
+export class Repo {
+  constructor(engine, moved) { this.engine = engine; this.moved = moved; }
+  get topic() { return `repo:${this.root}`; }
+  follow(place, scope) {
+    if (place.root === this.root && scope === this.scope) return false;
+    const elsewhere = place.root !== this.root;
+    if (elsewhere && this.live) this.engine.leave(this.topic);
+    this.root = place.root; this.home = place.home; this.scope = scope;
+    this.data = null; this.error = null;
+    // Outside git there's nothing to compare, and a watch over a home folder would never rest.
+    if (elsewhere && (this.live = place.git)) this.engine.follow(this.topic);
+    else if (place.git) this.load();
+    return elsewhere;
+  }
+  /** Runs for every event of the engine; true when it was about this folder. */
+  event(topic) {
+    if (topic !== this.topic) return false;
+    this.load();
+    return true;
+  }
+  async load() {
+    if (this.busy || window()?.visible === false) { this.late = true; return; }
+    this.busy = true; this.late = false;
+    const { root, scope } = this;
+    try {
+      const data = await this.engine.call("git.changes", { root, scope });
+      if (root === this.root && scope === this.scope) {
+        this.data = data; this.error = null;
+        this.moved?.(data);
+      }
+    } catch (e) {
+      if (root === this.root) {
+        this.error = String(e.message ?? e);
+        // The checkout was removed: back to the thread's own.
+        if (root !== this.home && !this.error.startsWith("Движок")) store.setTree(this.home, this.home);
+      }
+    } finally { this.busy = false; }
+    if (this.late || root !== this.root || scope !== this.scope) this.load();
+  }
+  /** Called while drawing: what changed behind a hidden window is read when it shows. */
+  wake() { if (this.late && !this.busy) this.load(); }
+}
+
+/** A long list with rows that take clicks: Herdr's own virtual list allows no handlers inside.
+ *  Rows near the screen are real, the rest is empty space of the same height. */
+export class Rows {
+  constructor(cx, id) {
+    this.id = id;
+    this.scroll = ScrollHandle.new();
+    this.range = [0, 0];
+    this.top = 0;
+    // The wheel redraws at once; this catches the scrollbar and the first layout.
+    if (!checking()) cx.timer.every(100, cx => this.check(cx));
+  }
+  check(cx) {
+    if (!this.heights || this.whole || window()?.visible === false) return;
+    const top = this.scroll.offset().y, view = this.scroll.viewport_size().height;
+    if (!view || (top === this.top && view === this.view)) return;
+    this.top = top; this.view = view;
+    const [a, b] = near(this.heights, top, view, view * 0.5);
+    if (a < this.range[0] || b > this.range[1]) cx.notify();
+  }
+  reveal(i) { if (this.whole) this.scroll.scroll_to_item(i); }
+  render(heights, row) {
+    this.heights = heights;
+    this.whole = heights.length <= 250;
+    const [a, b] = this.range = this.whole ? [0, heights.length] : near(heights, this.top, this.view ?? 1000, (this.view ?? 1000) * 1.5);
+    const sum = (from, to) => { let h = 0; for (let i = from; i < to; i++) h += heights[i]; return h; };
+    const rows = [];
+    for (let i = a; i < b; i++) rows.push(row(i));
+    return div().flex_1().min_h(0).relative()
+      .child(v_flex().id(this.id).absolute().inset_0().overflow_y_scroll().track_scroll(this.scroll).on_scroll_wheel((_e, cx) => this.check(cx))
+        .children([...(a ? [div().flex_none().h(sum(0, a))] : []), ...rows, ...(b < heights.length ? [div().flex_none().h(sum(b, heights.length))] : [])]))
+      .child(Scrollbar.vertical(this.id).absolute().inset_0());
+  }
+}
+
+/** The checkout on screen; a choice when the repository has several. */
+export function treeName(t, repo, place) {
+  const list = repo.data?.trees ?? [], many = list.length > 1;
+  return h_flex().id("kit-tree-name").h(24).min_w(0).gap(6).px(6).ml(-6).items_center().rounded(6)
+    .when(many, el => el.cursor_pointer().hover(s => s.bg(t.hover)).tooltip("Выбрать рабочую копию")
+      .on_click(() => store.openMenu({ trees: { list, root: place.root, home: place.home } })))
+    .child(div().min_w(0).truncate().font_medium().child(base(many ? list[0].path : place.root)))
+    .when(Boolean(repo.data?.branch), el => el.child(div().min_w(0).truncate().text_color(t.dim).child(repo.data.branch)))
+    .when(many, el => el.child(icon("chevron-down", 12).text_color(t.dim)));
+}
+
+export const MARK = { "?": "Новый", A: "Новый", M: "Изменён", D: "Удалён", U: "Конфликт", T: "Изменён" };
+export const markColor = (t, m) => m === "?" || m === "A" ? t.ansi2 : m === "D" || m === "U" ? t.ansi1 : t.working;
+export const codeFont = () => { const s = settings(); return { family: s.font_family ?? "JetBrains Mono", size: Math.max(11, (s.font_size ?? 14) - 2) }; };
+export const kindColor = (t, kind) => ({ keyword: t.ansi5, string: t.ansi2, comment: t.dim, number: t.ansi3 })[kind];
+export const empty = (t, text) => div().p(14).text_size(12.5).line_height("19px").text_color(t.dim).child(text);

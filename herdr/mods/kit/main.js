@@ -3,9 +3,11 @@ import { View } from "gpui-kit";
 import { props, theme } from "herdr";
 import { Sidebar } from "./lists.js";
 import { Bar, Foot } from "./frame.js";
+import { Changes } from "./changes.js";
+import { Files } from "./files.js";
 import { Create, Elsewhere, Menu, Search } from "./dialogs.js";
 
-const PARTS = { list: Sidebar, foot: Foot, bar: Bar, new: Create, menu: Menu, elsewhere: Elsewhere, search: Search };
+const PARTS = { list: Sidebar, foot: Foot, bar: Bar, new: Create, files: Files, changes: Changes, menu: Menu, elsewhere: Elsewhere, search: Search };
 
 export default class Kit extends View {
   init(_props, cx) {

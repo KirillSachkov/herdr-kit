@@ -1,8 +1,9 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState, ScrollHandle } from "gpui-base";
-import { checking, props, run } from "herdr";
+import { checking, exec, props, run } from "herdr";
 import { Engine } from "./engine.js";
 import { ago, appName, base, buildProjects, matches, statusText } from "./model.js";
+import { locate } from "./code.js";
 import * as store from "./store.js";
 import { icon, mark, programIcon } from "./ui.js";
 
@@ -28,9 +29,21 @@ export class Menu {
     this.focus.focus();
     this.engine = new Engine(cx, [], () => {});
     this.projects = new store.Projects(this.engine);
+    if (props().send) cx.spawn(cx => this.recount(cx, store.waiting(props().send.root)));
+  }
+  /** Code moves while comments wait: the agent gets the line numbers of now. */
+  async recount(cx, list) {
+    this.moved = new Map();
+    for (let i = 0; !this.engine.ws && i < 40; i++) await cx.sleep(25);
+    for (const path of new Set(list.map(n => n.path))) {
+      const r = await this.engine.call("read", { path: `${props().send.root}/${path}` }).catch(() => null);
+      if (r?.kind !== "text") continue;
+      const lines = r.text.split("\n");
+      for (const n of list) if (n.path === path && !n.old) { const { a, b, lost } = locate(lines, n); if (!lost) this.moved.set(n.id, { a, b }); }
+    }
   }
   items(cx) {
-    const { project, thread: r, create } = props();
+    const { project, thread: r, create, send, trees, file } = props();
     const item = (glyph, label, action, separated) => ({ glyph, label, separated, action: () => { store.dismiss(); action(); } });
     const fresh = path => [
       { ...item(null, "Claude", () => store.start(path, store.NEW.claude, null, this.projects.of)), agent: "claude" },
@@ -45,6 +58,19 @@ export class Menu {
       ...(r.kind !== "past" ? [item("x", "Закрыть", () => run("pane.close", { pane: r.pane }), true)] : []),
     ];
     if (create) return fresh(project.path);
+    if (send) {
+      const list = store.waiting(send.root).map(n => ({ ...n, ...this.moved?.get(n.id) }));
+      return [
+        ...(send.pane ? [item("chevron-right", "В открытый тред", () => store.sendHere(cx, list, send.home, send.pane))] : []),
+        ...["claude", "codex"].map(agent => ({ ...item(null, `Новый тред ${agent === "claude" ? "Claude" : "Codex"}`, () => store.sendNew(list, send.root, agent, this.projects)), agent })),
+        { ...item("files", "Скопировать текстом", () => store.copyNotes(cx, list, send.home)), separated: true },
+      ];
+    }
+    if (trees) return trees.list.map(w => item(w.path === trees.root ? "check" : "git-branch", `${w.branch ?? "без ветки"} · ${base(w.path)}`, () => store.setTree(trees.home, w.path)));
+    if (file) return [
+      item("files", "Скопировать путь", () => cx.write_to_clipboard(file.path)),
+      item("folder", "Показать в Finder", () => { exec("open", ["-R", file.path]).catch(() => {}); }),
+    ];
     return [
       ...fresh(project.path),
       { ...item(project.pinned ? "pin-off" : "pin", project.pinned ? "Открепить" : "Закрепить", () => store.togglePinnedProject(project.path)), separated: true },
