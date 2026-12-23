@@ -5,6 +5,7 @@ mod chat;
 mod claude;
 mod codex;
 mod defaults;
+mod diagram;
 mod files;
 mod git;
 mod history;
@@ -30,10 +31,13 @@ pub fn state_dir() -> PathBuf {
 
 /// Writes through a private temp file, so readers never see half a file.
 pub fn write_private(path: &std::path::Path, text: &str) -> Result<()> {
+    write_atomic(path, text.as_bytes())
+}
+pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
     std::fs::create_dir_all(path.parent().context("no parent")?)?;
     let tmp = path.with_extension(format!("tmp{}", std::process::id()));
     let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
-    f.write_all(text.as_bytes())?;
+    f.write_all(bytes)?;
     std::fs::rename(tmp, path)?;
     Ok(())
 }

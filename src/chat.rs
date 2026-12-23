@@ -16,6 +16,9 @@ pub struct Meta {
     /// The session this one began as a copy of.
     #[serde(default)]
     pub fork: Option<String>,
+    /// The copy ends before this message of the other one (Codex: this turn).
+    #[serde(default)]
+    pub before: Option<String>,
     #[serde(default)]
     pub title: String,
     #[serde(default)]
@@ -45,6 +48,16 @@ pub struct Inner {
     pub actual_model: Option<String>,
     pub claude: Option<claude::Proc>,
     pub turn: Option<String>,
+    /// Sub-agents and background commands at work: {id, item, kind: agent|shell, title, now, since, back, file?}
+    pub jobs: Vec<Value>,
+    /// The agent's task list: {id, text, st: todo|now|done}
+    pub plan: Vec<Value>,
+    /// What holds the answer up: {k: retry, n, max, until, why} | {k: compact}
+    pub doing: Value,
+    /// Messages for after this turn: {id, text, files}
+    pub queue: Vec<Value>,
+    /// The person went back: Claude resumes from this record of the session.
+    pub cut: Option<String>,
     /// Model, effort or mode changed: Claude restarts on the same session before the next message.
     pub stale: bool,
     pub seen: bool,
@@ -52,6 +65,8 @@ pub struct Inner {
     /// Size of the session file when it was read: another program may have added to it since.
     size: u64,
     used: Instant,
+    /// How much of it a view asked for last.
+    limit: usize,
 }
 
 pub struct Chat {
@@ -132,7 +147,7 @@ impl Chat {
     pub fn state(&self, i: &Inner) -> Value {
         let m = &i.meta;
         json!({"id": m.id, "agent": m.agent, "cwd": m.cwd, "project": m.project, "session": m.session, "title": m.title, "model": m.model, "actual_model": i.actual_model,
-            "effort": m.effort, "mode": m.mode, "status": i.status, "since": i.since, "updated": m.updated, "seen": i.seen, "named": m.named, "live": i.claude.is_some(), "ctx": i.ctx, "asks": i.asks})
+            "effort": m.effort, "mode": m.mode, "status": i.status, "since": i.since, "updated": m.updated, "seen": i.seen, "named": m.named, "live": i.claude.is_some(), "ctx": i.ctx, "asks": i.asks, "jobs": i.jobs, "plan": i.plan, "doing": i.doing, "queue": i.queue})
     }
     /// The state never overtakes what was said before it: a view that sees "idle" has the whole answer.
     pub fn changed(&self) {
@@ -180,17 +195,55 @@ impl Chat {
         self.changed();
         Some(ask)
     }
-    pub fn turn_done(self: &Arc<Self>, error: Option<String>) {
-        if let Some(e) = error {
-            self.note("error", &e);
+    pub fn job(&self, job: Value) {
+        {
+            let mut i = self.lock();
+            i.jobs.retain(|j| j["id"] != job["id"]);
+            i.jobs.push(job);
+        }
+        self.changed();
+    }
+    pub fn job_edit(&self, id: &str, f: impl FnOnce(&mut Value)) {
+        { let mut i = self.lock(); let Some(j) = i.jobs.iter_mut().find(|j| j["id"] == id) else { return }; f(j); }
+        self.changed();
+    }
+    pub fn job_end(&self, id: &str) -> Option<Value> {
+        let j = { let mut i = self.lock(); let n = i.jobs.iter().position(|j| j["id"] == id)?; i.jobs.remove(n) };
+        self.changed();
+        Some(j)
+    }
+    pub fn doing(&self, v: Value) {
+        { let mut i = self.lock(); if i.doing == v { return } i.doing = v; }
+        self.changed();
+    }
+    /// A step of a sub-agent, shown inside its row.
+    pub fn kid(self: &Arc<Self>, item: &str, kid: Value) {
+        self.edit(item, |i| {
+            let t = &mut i["tool"];
+            if t["kids"].is_null() { t["kids"] = json!([]); }
+            let l = t["kids"].as_array_mut().unwrap();
+            let mut new = true;
+            match l.iter_mut().find(|k| k["id"] == kid["id"]) { Some(k) => { *k = kid.clone(); new = false } None => l.push(kid.clone()) }
+            if l.len() > 100 { l.remove(0); }
+            if new && kid["icon"] != "say" { t["steps"] = (t["steps"].as_u64().unwrap_or(0) + 1).into(); }
+            t["now"] = kid["title"].clone();
+        });
+    }
+    pub fn turn_done(self: &Arc<Self>, error: Option<Value>) {
+        if let Some(mut e) = error {
+            e["id"] = uuid::Uuid::new_v4().to_string().into();
+            e["kind"] = "error".into();
+            self.put(e);
         }
         {
             let mut i = self.lock();
             i.turn = None;
             i.asks.clear();
+            i.doing = Value::Null;
+            i.jobs.retain(|j| j["back"] == true);
             i.meta.updated = history::ms(SystemTime::now());
             // Whatever still spins was cut off with the turn.
-            let open: Vec<usize> = (0..i.items.len()).filter(|n| i.items[*n]["tool"]["st"] == "run").collect();
+            let open: Vec<usize> = (0..i.items.len()).filter(|n| i.items[*n]["tool"]["st"] == "run" && i.items[*n]["tool"]["back"] != true).collect();
             for n in open {
                 i.items[n]["tool"]["st"] = "stopped".into();
                 self.touch(&mut i, n);
@@ -213,6 +266,29 @@ impl Chat {
             a.save();
         }
     }
+    /// The agent has nothing left to do: the next message of the queue goes.
+    pub fn next(self: &Arc<Self>) {
+        let (Some(all), Some(q)) = (self.all(), { let mut i = self.lock(); if i.status != "idle" || i.queue.is_empty() { None } else { Some(i.queue.remove(0)) } }) else { return };
+        let me = self.clone();
+        tokio::spawn(async move { let _ = all.send(&me, q["text"].as_str().unwrap_or(""), &strings(&q["files"]), None).await; });
+    }
+    /// The agent is gone and all it ran with it.
+    pub fn gone(self: &Arc<Self>) {
+        let open: Vec<String> = {
+            let mut i = self.lock();
+            if i.jobs.is_empty() { return }
+            i.jobs.clear();
+            i.items.iter().filter(|x| x["tool"]["back"] == true).filter_map(|x| x["id"].as_str().map(str::to_owned)).collect()
+        };
+        for id in open { self.edit(&id, |i| { i["tool"]["back"] = false.into(); i["tool"]["st"] = "stopped".into(); }); }
+        self.changed();
+    }
+}
+pub fn problem(text: impl Into<String>) -> Value {
+    json!({"text": text.into()})
+}
+fn strings(v: &Value) -> Vec<String> {
+    v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_owned)).collect()
 }
 
 pub struct Chats {
@@ -246,7 +322,7 @@ impl Chats {
                 let Some(all) = me.upgrade() else { return };
                 for c in all.each() {
                     let mut i = c.lock();
-                    if i.status == "idle" && i.claude.is_some() && i.used.elapsed() > Duration::from_secs(20 * 60) {
+                    if i.status == "idle" && i.jobs.is_empty() && i.claude.is_some() && i.used.elapsed() > Duration::from_secs(20 * 60) {
                         i.claude = None;
                     }
                 }
@@ -264,7 +340,7 @@ impl Chats {
             id: meta.id.clone(),
             inner: Mutex::new(Inner {
                 since: meta.updated, meta, status: "idle", items: vec![], at: HashMap::new(), dirty: BTreeSet::new(), scheduled: false, asks: vec![], ctx: None,
-                actual_model: None, claude: None, turn: None, stale: false, seen: true, loaded: false, size: 0, used: Instant::now(),
+                actual_model: None, claude: None, turn: None, jobs: vec![], plan: vec![], doing: Value::Null, queue: vec![], cut: None, stale: false, seen: true, loaded: false, size: 0, used: Instant::now(), limit: 200,
             }),
             op: Default::default(),
             hub: self.hub.clone(),
@@ -339,7 +415,7 @@ impl Chats {
         }
         let meta = Meta {
             id: uuid::Uuid::new_v4().simple().to_string()[..12].into(), project: history::project_of(&cwd), agent, cwd, named: false,
-            title: s("title").unwrap_or_default(), model: s("model"), effort: s("effort"), mode: s("mode"), fork: s("fork"),
+            title: s("title").unwrap_or_default(), model: s("model"), effort: s("effort"), mode: s("mode"), fork: s("fork"), before: s("before"),
             updated: a["updated"].as_u64().unwrap_or_else(|| history::ms(SystemTime::now())), session,
         };
         let spare = { let mut s = self.spare.lock().unwrap(); if s.as_ref().is_some_and(|(k, _)| *k == Self::key(&meta)) { s.take() } else { None } };
@@ -353,7 +429,7 @@ impl Chats {
     }
     /// A started agent fits another chat only if everything it was started with is the same.
     fn key(m: &Meta) -> String {
-        json!([m.agent, m.cwd, m.model, m.effort, m.mode, m.session, m.fork]).to_string()
+        json!([m.agent, m.cwd, m.model, m.effort, m.mode, m.session, m.fork, m.before]).to_string()
     }
     /// The person began to write: Claude Code takes a second or two to start, so it starts now.
     pub async fn prepare(&self, a: &Value) -> Result<()> {
@@ -361,7 +437,7 @@ impl Chats {
         let cwd = s("cwd").context("cwd")?;
         if a["agent"] != "claude" { return Ok(()) }
         let c = self.make(Meta {
-            id: uuid::Uuid::new_v4().simple().to_string()[..12].into(), project: history::project_of(&cwd), agent: "claude".into(), cwd, session: None, fork: None, title: String::new(),
+            id: uuid::Uuid::new_v4().simple().to_string()[..12].into(), project: history::project_of(&cwd), agent: "claude".into(), cwd, session: None, fork: None, before: None, title: String::new(),
             named: false, model: s("model"), effort: s("effort"), mode: s("mode"), updated: history::ms(SystemTime::now()),
         });
         let key = Self::key(&c.lock().meta);
@@ -389,18 +465,21 @@ impl Chats {
         if loaded && (ours || same) {
             return Ok(());
         }
-        let items = match (&meta.session, meta.agent.as_str()) {
+        let before = meta.before.clone().filter(|_| meta.session == meta.fork);
+        let (mut items, plan) = match (&meta.session, meta.agent.as_str()) {
             (Some(s), "claude") => match history::claude_file(s) {
                 Some(p) => tokio::task::spawn_blocking(move || history::claude_items(&p, &meta.cwd)).await?,
-                None => vec![],
+                None => Default::default(),
             },
-            (Some(s), "codex") => self.codex.history(&self.me.upgrade().context("closing")?, s, &meta.cwd).await?,
-            _ => vec![],
+            (Some(s), "codex") => (self.codex.history(&self.me.upgrade().context("closing")?, s, &meta.cwd).await?, vec![]),
+            _ => Default::default(),
         };
+        if let Some(n) = before.and_then(|b| items.iter().position(|i| i["id"] == b.as_str() || i["turn"] == b.as_str())) { items.truncate(n) }
         let mut i = c.lock();
         if i.items.is_empty() || loaded {
             i.at = items.iter().enumerate().filter_map(|(n, v)| Some((v["id"].as_str()?.to_owned(), n))).collect();
             i.items = items;
+            i.plan = plan;
         }
         (i.loaded, i.size) = (true, now);
         Ok(())
@@ -408,6 +487,7 @@ impl Chats {
 
     /// Everything a view needs at once; later changes come as patches on the same topic.
     pub fn snapshot(&self, c: &Arc<Chat>, client: &crate::hub::Client, limit: usize) {
+        c.lock().limit = limit;
         let mut i = c.lock();
         i.seen = true;
         i.used = Instant::now();
@@ -429,15 +509,21 @@ impl Chats {
         self.start(c).await
     }
 
-    pub async fn send(&self, c: &Arc<Chat>, text: &str, files: &[String]) -> Result<()> {
+    /// Boxed: a queued message is sent from the end of the turn before it.
+    pub fn send<'a>(&'a self, c: &'a Arc<Chat>, text: &'a str, files: &'a [String], instead: Option<&'a str>) -> std::pin::Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(self.sending(c, text, files, instead))
+    }
+    async fn sending(&self, c: &Arc<Chat>, text: &str, files: &[String], instead: Option<&str>) -> Result<()> {
         if text.trim().is_empty() && files.is_empty() {
             return Ok(());
         }
         let _one = c.op.lock().await;
         self.free(c)?;
+        if let Some(id) = instead { self.rewind(c, id).await?; }
         self.start(c).await?;
         {
             let mut i = c.lock();
+            if i.status == "idle" && i.plan.iter().all(|p| p["st"] == "done") { i.plan.clear(); }
             i.loaded = true;
             i.used = Instant::now();
             i.meta.updated = history::ms(SystemTime::now());
@@ -447,11 +533,13 @@ impl Chats {
         }
         let shown = attach::split(&attach::join(text, files));
         let id = uuid::Uuid::new_v4().to_string();
-        c.put(json!({"id": id, "kind": "user", "text": shown["text"], "files": shown["files"]}));
+        // Joined to a turn already going: there is no place of its own to go back to.
+        let mid = c.lock().status != "idle";
+        c.put(json!({"id": id, "kind": "user", "text": shown["text"], "files": shown["files"], "mid": mid}));
         c.set_status("working");
-        let sent = if c.lock().meta.agent == "codex" { self.codex.send(c, text, files).await } else { claude::send(c, text, files).await };
+        let sent = if c.lock().meta.agent == "codex" { self.codex.send(c, &id, text, files).await } else { claude::send(c, &id, text, files, mid).await };
         if let Err(e) = sent {
-            c.turn_done(Some(format!("Не отправлено: {e}")));
+            c.turn_done(Some(problem(format!("Не отправлено: {e}"))));
             return Err(e);
         }
         self.save();
@@ -467,6 +555,68 @@ impl Chats {
             bail!("Эта сессия открыта в другом приложении (терминал или Orca). Закрой её там, и чат продолжит разговор.");
         }
         Ok(())
+    }
+
+    /// Forgets a message and all that came after it. The files on disk stay as they are.
+    async fn rewind(&self, c: &Arc<Chat>, id: &str) -> Result<()> {
+        if c.lock().status != "idle" {
+            self.stop(c).await?;
+            for _ in 0..100 { if c.lock().status == "idle" { break } tokio::time::sleep(Duration::from_millis(100)).await; }
+            if c.lock().status != "idle" { bail!("Агент ещё работает. Останови его и отправь снова") }
+        }
+        let (n, turn, session, agent) = { let i = c.lock(); let n = *i.at.get(id).context("Это сообщение уже убрано")?; (n, i.items[n]["turn"].as_str().map(str::to_owned), i.meta.session.clone(), i.meta.agent.clone()) };
+        if agent == "codex" {
+            self.start(c).await?;
+            self.codex.rewind(c, &turn.context("К этому сообщению вернуться нельзя")?).await?;
+        } else {
+            let file = session.as_deref().and_then(history::claude_file);
+            let before = match file { Some(f) => { let id = id.to_owned(); tokio::task::spawn_blocking(move || history::claude_before(&f, &id)).await?.context("К этому сообщению вернуться нельзя: оно ушло посреди работы")? } None => None };
+            let old = { let mut i = c.lock(); (i.meta.fork, i.meta.before) = (None, None); if before.is_none() { i.meta.session = None; } i.cut = before; i.claude.take() };
+            c.gone();
+            if let Some(p) = old { p.end().await }
+        }
+        {
+            let mut i = c.lock();
+            i.items.truncate(n);
+            i.at.retain(|_, x| *x < n);
+            i.dirty.retain(|x| *x < n);
+            i.plan.clear();
+            let from = n.saturating_sub(i.limit);
+            self.hub.publish(&format!("chat:{}", c.id), None, json!({"snapshot": {"state": c.state(&i), "items": i.items[from..], "older": from}}));
+        }
+        Ok(())
+    }
+    /// The message waits for the end of the turn, or goes now if there's none.
+    pub async fn later(&self, c: &Arc<Chat>, text: &str, files: &[String]) -> Result<()> {
+        if c.lock().status == "idle" { return self.send(c, text, files, None).await }
+        c.lock().queue.push(json!({"id": uuid::Uuid::new_v4().to_string(), "text": text, "files": files}));
+        c.changed();
+        Ok(())
+    }
+    /// Takes a waiting message out: to send it now, to edit it or to drop it.
+    pub async fn queued(&self, c: &Arc<Chat>, id: &str, now: bool) -> Result<Value> {
+        let q = { let mut i = c.lock(); let n = i.queue.iter().position(|q| q["id"] == id).context("Уже отправлено")?; i.queue.remove(n) };
+        c.changed();
+        if now { self.send(c, q["text"].as_str().unwrap_or(""), &strings(&q["files"]), None).await?; }
+        Ok(q)
+    }
+    /// A sub-agent or a background command: what it printed, or its end.
+    pub async fn job(&self, c: &Arc<Chat>, id: &str, stop: bool) -> Result<Value> {
+        let (job, agent) = { let i = c.lock(); (i.jobs.iter().find(|j| j["id"] == id).cloned().context("Уже закончилось")?, i.meta.agent.clone()) };
+        if stop {
+            if agent == "codex" { self.codex.stop_job(c, &job).await?; } else { claude::stop_job(c, id)?; }
+            return Ok(Value::Null);
+        }
+        let own = { let i = c.lock(); job["item"].as_str().and_then(|x| i.at.get(x)).and_then(|n| i.items[*n]["tool"]["out"].as_str().map(str::to_owned)) };
+        let text = match job["file"].as_str() { Some(f) => { let f = std::path::PathBuf::from(f); tokio::task::spawn_blocking(move || history::tail(&f, 24_000)).await?.unwrap_or_default() } None => own.unwrap_or_default() };
+        Ok(json!({"text": text}))
+    }
+    /// Where a text occurs in the whole conversation, loaded in a view or not: [{id, from_end}]
+    pub fn find(&self, c: &Arc<Chat>, q: &str) -> Value {
+        let (q, i) = (q.to_lowercase(), c.lock());
+        if q.trim().is_empty() { return json!([]) }
+        let has = |v: &Value| v.as_str().is_some_and(|s| s.to_lowercase().contains(&q));
+        i.items.iter().enumerate().filter(|(_, x)| has(&x["text"]) || has(&x["tool"]["title"]) || has(&x["tool"]["detail"]) || has(&x["tool"]["out"])).map(|(n, x)| json!({"id": x["id"], "from_end": i.items.len() - n})).collect()
     }
 
     pub async fn stop(&self, c: &Arc<Chat>) -> Result<()> {
@@ -503,6 +653,7 @@ impl Chats {
         if let Some(p) = proc { p.end().await }
         if let (Some(s), "codex") = (&session, agent.as_str()) { self.codex.release(s).await }
         if c.lock().status != "idle" { c.turn_done(None); }
+        c.gone();
         let begun = !c.lock().items.is_empty();
         Ok(json!({"session": session.filter(|_| begun)}))
     }

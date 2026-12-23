@@ -139,7 +139,12 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
         "find" => { let q = s("q").to_owned(); off(move || Ok(json!(files::find(&root, &q)))).await }
         "grep" => { let q = s("q").to_owned(); off(move || files::grep(&root, &q)).await }
         "read" => { let p = PathBuf::from(s("path")); off(move || files::read(&p)).await }
-        "picture" => { let (p, d) = (PathBuf::from(s("path")), PathBuf::from(s("dir"))); off(move || files::picture(&p, &d)).await.map(Value::from) }
+        "picture" => { let (p, d) = (PathBuf::from(s("path")), PathBuf::from(s("dir"))); off(move || files::picture(&p, &d)).await }
+        "diagram" => {
+            let (t, d, look) = (s("source").to_owned(), PathBuf::from(s("dir")), v["look"].clone());
+            // A renderer of others: whatever it does to one source, the app goes on.
+            tokio::time::timeout(std::time::Duration::from_secs(8), off(move || crate::diagram::draw(&t, &look, &d))).await.context("Схема рисуется слишком долго")?
+        }
         "write" => {
             let (p, t, e) = (PathBuf::from(s("path")), s("text").to_owned(), s("version").to_owned());
             off(move || files::write(&p, &t, &e)).await
@@ -176,7 +181,16 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
             chats.publish_list();
             loaded.map(|_| Value::Null)
         }
-        "chat.send" => chats.send(&chats.get(s("chat"))?, s("text"), &list("files")).await.map(|_| Value::Null),
+        "chat.send" => {
+            let c = chats.get(s("chat"))?;
+            if v["later"] == true { chats.later(&c, s("text"), &list("files")).await } else { chats.send(&c, s("text"), &list("files"), v["instead"].as_str()).await }.map(|_| Value::Null)
+        }
+        "chat.queue" => match s("do") {
+            "now" => chats.queued(&chats.get(s("chat"))?, s("of"), true).await,
+            _ => chats.queued(&chats.get(s("chat"))?, s("of"), false).await,
+        },
+        "chat.job" => chats.job(&chats.get(s("chat"))?, s("of"), s("do") == "stop").await,
+        "chat.find" => Ok(chats.find(&chats.get(s("chat"))?, s("q"))),
         "chat.stop" => chats.stop(&chats.get(s("chat"))?).await.map(|_| Value::Null),
         "chat.answer" => chats.answer(&chats.get(s("chat"))?, &v).await.map(|_| Value::Null),
         "chat.set" => chats.set(&chats.get(s("chat"))?, &v).map(|_| Value::Null),

@@ -129,7 +129,7 @@ pub fn grep(root: &Path, q: &str) -> Result<Value> {
 
 /// Herdr draws pictures only from its own folder: a link to the file there, by another name when the file changes.
 /// Links nobody asked for in a week go.
-pub fn picture(path: &Path, dir: &Path) -> Result<String> {
+pub fn picture(path: &Path, dir: &Path) -> Result<Value> {
     use std::{hash::{DefaultHasher, Hash, Hasher}, os::unix::fs::MetadataExt};
     let m = std::fs::metadata(path)?;
     let mut h = DefaultHasher::new();
@@ -144,7 +144,8 @@ pub fn picture(path: &Path, dir: &Path) -> Result<String> {
         }
         if std::fs::hard_link(path, &to).is_err() { std::fs::copy(path, &to)?; }
     }
-    Ok(name)
+    let (w, h) = crate::diagram::size(&to).unwrap_or_default();
+    Ok(json!({"name": name, "w": w, "h": h}))
 }
 
 pub fn read(path: &Path) -> Result<Value> {
@@ -206,11 +207,11 @@ mod tests {
         let (p, to) = (d.path().join("A.PNG"), d.path().join("cache"));
         std::fs::write(&p, "1").unwrap();
         let a = picture(&p, &to).unwrap();
-        assert!(a.ends_with(".png") && picture(&p, &to).unwrap() == a);
+        assert!(a["name"].as_str().unwrap().ends_with(".png") && picture(&p, &to).unwrap() == a);
         std::fs::remove_file(&p).unwrap();
         std::fs::write(&p, "22").unwrap();
         let b = picture(&p, &to).unwrap();
-        assert!(a != b && std::fs::read(to.join(b)).unwrap() == b"22" && std::fs::read(to.join(a)).unwrap() == b"1");
+        assert!(a != b && std::fs::read(to.join(b["name"].as_str().unwrap())).unwrap() == b"22" && std::fs::read(to.join(a["name"].as_str().unwrap())).unwrap() == b"1");
     }
     #[test]
     fn a_save_keeps_the_mode_and_the_link() {

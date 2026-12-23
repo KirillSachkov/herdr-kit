@@ -6,6 +6,9 @@ use std::{collections::HashMap, fs::File, io::{Read, Seek, SeekFrom}, path::{Pat
 /// Session files reach hundreds of megabytes; a chat shows its end.
 const TAIL: u64 = 24 * 1024 * 1024;
 
+pub fn now() -> u64 {
+    ms(std::time::SystemTime::now())
+}
 pub fn ms(t: SystemTime) -> u64 {
     t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
@@ -53,6 +56,16 @@ fn chunk(path: &Path, from_end: bool, len: u64) -> Option<String> {
         s = s.split_once('\n').map(|x| x.1.to_owned()).unwrap_or_default();
     }
     Some(s)
+}
+
+/// The end of a command's output.
+pub fn tail(path: &Path, len: u64) -> Option<String> {
+    let mut f = File::open(path).ok()?;
+    let size = f.metadata().ok()?.len();
+    f.seek(SeekFrom::Start(size.saturating_sub(len))).ok()?;
+    let mut b = Vec::new();
+    f.read_to_end(&mut b).ok()?;
+    Some(String::from_utf8_lossy(&b).trim_start_matches('\u{fffd}').to_owned())
 }
 
 /// What the person typed, or None for the records Claude Code writes on its own.
@@ -163,16 +176,31 @@ pub fn claude_live() -> HashMap<String, Live> {
         .collect()
 }
 
-pub fn claude_items(path: &Path, cwd: &str) -> Vec<Value> {
+/// The conversation of a session file, and its task list.
+pub fn claude_items(path: &Path, cwd: &str) -> (Vec<Value>, Vec<Value>) {
     chunk(path, true, TAIL).map(|s| claude_parse(&s, cwd)).unwrap_or_default()
 }
+/// What came right before a message in its session: None, no such message; Some(None), it was the first one.
+pub fn claude_before(path: &Path, id: &str) -> Option<Option<String>> {
+    let s = std::fs::read_to_string(path).ok()?;
+    let mut talked = false;
+    for l in s.lines().filter(|l| l.contains("\"type\":\"user\"") || l.contains("\"type\":\"assistant\"")) {
+        let Ok(o) = serde_json::from_str::<Value>(l) else { continue };
+        if o["uuid"] == id { return Some(o["parentUuid"].as_str().filter(|_| talked).map(str::to_owned)) }
+        talked |= o["type"] == "assistant";
+    }
+    None
+}
 
-fn claude_parse(text: &str, cwd: &str) -> Vec<Value> {
+fn claude_parse(text: &str, cwd: &str) -> (Vec<Value>, Vec<Value>) {
     let mut items: Vec<Value> = vec![];
+    let mut plan: Vec<Value> = vec![];
+    // Where the conversation stood when each message was written, by the record before it.
+    let mut asked: HashMap<String, usize> = HashMap::new();
     let mut at: HashMap<String, usize> = HashMap::new();
     for l in text.lines() {
         // The bulk of a session file is bookkeeping: skip it without parsing.
-        if !l.contains("\"type\":\"user\"") && !l.contains("\"type\":\"assistant\"") && !l.contains("compact_boundary") {
+        if !l.contains("\"type\":\"user\"") && !l.contains("\"type\":\"assistant\"") && !l.contains("compact_boundary") && !l.contains("\"queued_command\"") {
             continue;
         }
         let Ok(o) = serde_json::from_str::<Value>(l) else { continue };
@@ -182,8 +210,22 @@ fn claude_parse(text: &str, cwd: &str) -> Vec<Value> {
         let ts = &o["timestamp"];
         if o["subtype"] == "compact_boundary" {
             items.push(json!({"id": o["uuid"], "kind": "note", "text": "Контекст сжат"}));
+        } else if o["attachment"]["type"] == "queued_command" {
+            // Sent while the agent worked.
+            if o["attachment"]["commandMode"] == "prompt" && let Some(t) = typed(&json!({"type": "user", "message": {"content": o["attachment"]["prompt"]}})) {
+                let m = crate::attach::split(&t);
+                items.push(json!({"id": o["uuid"], "kind": "user", "mid": true, "text": m["text"], "files": m["files"], "ts": ts}));
+            }
         } else if let Some(t) = typed(&o) {
             let m = crate::attach::split(&t);
+            // The same place in the conversation answered twice: the person went back and wrote it anew.
+            if let Some(p) = o["parentUuid"].as_str() {
+                match asked.get(p) {
+                    Some(n) => { items.truncate(*n); at.retain(|_, i| *i < items.len()); }
+                    None => { asked.insert(p.into(), items.len()); }
+                }
+            }
+            if plan.iter().all(|p| p["st"] == "done") { plan.clear() }
             items.push(json!({"id": o["uuid"], "kind": "user", "text": m["text"], "files": m["files"], "ts": ts}));
         } else if let Some(blocks) = o["message"]["content"].as_array() {
             for (n, b) in blocks.iter().enumerate() {
@@ -200,19 +242,16 @@ fn claude_parse(text: &str, cwd: &str) -> Vec<Value> {
                     }
                     Some("tool_result") => {
                         if let Some(i) = b["tool_use_id"].as_str().and_then(|i| at.get(i)) {
-                            let t = &mut items[*i]["tool"];
-                            t["out"] = tools::result_text(&b["content"]).into();
-                            if b["is_error"] == true {
-                                t["st"] = "error".into();
-                            }
+                            tools::answered(&mut items[*i]["tool"], b, &o["toolUseResult"]);
                         }
+                        tools::plan_after(&mut plan, &o["toolUseResult"]);
                     }
                     _ => {}
                 }
             }
         }
     }
-    items
+    (items, plan)
 }
 
 #[cfg(test)]
@@ -229,9 +268,27 @@ mod tests {
             r#"{"broken"#,
         ]
         .join("\n");
-        let i = claude_parse(&s, "/r");
+        let (i, _) = claude_parse(&s, "/r");
         assert_eq!(i.iter().map(|x| x["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["user", "text", "tool"]);
         assert_eq!((i[0]["text"].as_str(), i[2]["tool"]["out"].as_str(), i[2]["tool"]["st"].as_str()), (Some("привет"), Some("нет"), Some("error")));
+    }
+    #[test]
+    fn a_message_written_anew_replaces_what_followed_it() {
+        let s = [
+            r#"{"type":"user","uuid":"u1","parentUuid":null,"message":{"content":"раз"}}"#,
+            r#"{"type":"assistant","uuid":"a1","parentUuid":"u1","message":{"content":[{"type":"text","text":"1"}]}}"#,
+            r#"{"type":"user","uuid":"u2","parentUuid":"a1","message":{"content":"два"}}"#,
+            r#"{"type":"assistant","uuid":"a2","parentUuid":"u2","message":{"content":[{"type":"text","text":"2"}]}}"#,
+            r#"{"type":"attachment","uuid":"q","attachment":{"type":"queued_command","commandMode":"prompt","prompt":"ещё"}}"#,
+            r#"{"type":"user","uuid":"u3","parentUuid":"a1","message":{"content":"три"}}"#,
+        ].join("\n");
+        let text = |s: &str| claude_parse(s, "/r").0.iter().map(|x| x["text"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        assert_eq!(text(&s), ["раз", "1", "три"]);
+        assert_eq!(text(s.rsplit_once('\n').unwrap().0), ["раз", "1", "два", "2", "ещё"]);
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.jsonl");
+        std::fs::write(&p, &s).unwrap();
+        assert_eq!([claude_before(&p, "u1"), claude_before(&p, "u2"), claude_before(&p, "zz")], [Some(None), Some(Some("a1".into())), None]);
     }
     #[test]
     fn a_worktree_belongs_to_its_repository() {

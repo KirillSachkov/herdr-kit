@@ -15,7 +15,7 @@ pub fn claude(name: &str, i: &Value, cwd: &str) -> Value {
     let path = [s("file_path"), s("notebook_path"), s("path")].into_iter().find(|p| !p.is_empty()).unwrap_or("");
     let p = short(path, cwd);
     match name {
-        "Bash" => json!({"icon": "terminal", "title": clip(if s("description").is_empty() { s("command") } else { s("description") }, 120), "detail": clip(s("command"), 4000)}),
+        "Bash" => json!({"icon": "terminal", "title": clip([s("description"), s("command"), "Команда"].into_iter().find(|t| !t.is_empty()).unwrap_or(""), 120), "detail": clip(s("command"), 4000)}),
         "Read" => json!({"icon": "file", "title": format!("Чтение {p}"), "path": path}),
         "Edit" => json!({"icon": "edit", "title": format!("Правка {p}"), "path": path, "diff": text_rows(s("old_string"), s("new_string"))}),
         "MultiEdit" => {
@@ -27,6 +27,12 @@ pub fn claude(name: &str, i: &Value, cwd: &str) -> Value {
         "WebSearch" => json!({"icon": "globe", "title": clip(&format!("Поиск в сети: {}", s("query")), 160)}),
         "WebFetch" => json!({"icon": "globe", "title": clip(s("url"), 160)}),
         "Task" | "Agent" => json!({"icon": "agent", "title": clip(&format!("Субагент: {}", s("description")), 160), "detail": clip(s("prompt"), 4000)}),
+        "TaskCreate" => json!({"icon": "list", "title": clip(&format!("Новая задача: {}", s("subject")), 160)}),
+        "TaskUpdate" => json!({"icon": "list", "title": format!("Задача {}: {}", s("taskId"), match s("status") { "completed" => "готова", "in_progress" => "в работе", "deleted" => "убрана", _ => "изменена" })}),
+        "TaskList" | "TaskGet" => json!({"icon": "list", "title": "Список задач"}),
+        "TaskStop" => json!({"icon": "tool", "title": "Остановить фоновую задачу"}),
+        "SendMessage" => json!({"icon": "agent", "title": clip(&format!("Сообщение субагенту: {}", if s("summary").is_empty() { s("message") } else { s("summary") }), 160), "detail": clip(s("message"), 4000)}),
+        "ToolSearch" => json!({"icon": "search", "title": "Поиск инструментов", "detail": s("query")}),
         "Skill" => json!({"icon": "tool", "title": format!("Скилл {}", s("skill"))}),
         "TodoWrite" => {
             let list: Vec<String> = i["todos"].as_array().into_iter().flatten().map(|t| format!("{} {}", if t["status"] == "completed" { "✓" } else if t["status"] == "in_progress" { "→" } else { "·" }, t["content"].as_str().unwrap_or(""))).collect();
@@ -37,6 +43,58 @@ pub fn claude(name: &str, i: &Value, cwd: &str) -> Value {
             json!({"icon": "tool", "title": title, "detail": if i.as_object().is_some_and(|o| !o.is_empty()) { clip(&serde_json::to_string_pretty(i).unwrap_or_default(), 2000) } else { String::new() }})
         }
     }
+}
+
+fn mark(st: &str) -> &'static str {
+    match st { "completed" => "done", "in_progress" | "inProgress" => "now", _ => "todo" }
+}
+/// A task list after a tool call of Claude, from what the tool answered: whole lists and single changes alike.
+pub fn plan_after(plan: &mut Vec<Value>, r: &Value) -> bool {
+    if let Some(l) = r["newTodos"].as_array() {
+        *plan = l.iter().enumerate().map(|(n, t)| json!({"id": n.to_string(), "text": t["content"], "st": mark(t["status"].as_str().unwrap_or(""))})).collect();
+    } else if let (Some(id), Some(t)) = (r["task"]["id"].as_str(), r["task"]["subject"].as_str()) {
+        if plan.iter().any(|p| p["id"] == id) { return false }
+        plan.push(json!({"id": id, "text": t, "st": "todo"}));
+    } else if let (Some(id), Some(st)) = (r["taskId"].as_str(), r["statusChange"]["to"].as_str()) {
+        if st == "deleted" { plan.retain(|p| p["id"] != id) } else if let Some(p) = plan.iter_mut().find(|p| p["id"] == id) { p["st"] = mark(st).into() }
+    } else { return false }
+    true
+}
+pub fn plan_codex(steps: &Value) -> Vec<Value> {
+    steps.as_array().into_iter().flatten().enumerate().map(|(n, t)| json!({"id": n.to_string(), "text": t["step"], "st": mark(t["status"].as_str().unwrap_or(""))})).collect()
+}
+
+/// A sub-agent's own words, without the frame Claude Code puts around them for the main one.
+pub fn report(s: &str) -> String {
+    let Some((_, t)) = s.split_once("The report follows:\n") else { return s.into() };
+    let t = t.rsplit_once("\nagentId: ").map_or(t, |x| x.0);
+    t.lines().map(|l| l.strip_prefix("  ").unwrap_or(l)).collect::<Vec<_>>().join("\n")
+}
+
+/// Pictures in a tool's result, as files: a view draws only those.
+pub fn pictures(c: &Value) -> Vec<String> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    c.as_array().into_iter().flatten().filter(|b| b["type"] == "image").take(8).filter_map(|b| {
+        let (data, kind) = (b["source"]["data"].as_str().or(b["data"].as_str())?, b["source"]["media_type"].as_str().or(b["mimeType"].as_str()).unwrap_or("image/png"));
+        let mut h = DefaultHasher::new();
+        data.hash(&mut h);
+        let to = crate::state_dir().join("shown").join(format!("{:016x}.{}", h.finish(), match kind { "image/jpeg" => "jpg", "image/gif" => "gif", "image/webp" => "webp", _ => "png" }));
+        if !to.exists() {
+            std::fs::create_dir_all(to.parent()?).ok()?;
+            std::fs::write(&to, data_encoding::BASE64.decode(data.as_bytes()).ok()?).ok()?;
+        }
+        Some(to.to_string_lossy().into_owned())
+    }).collect()
+}
+
+/// What a tool answered, put on its item. `whole`: Claude's own record of the result.
+pub fn answered(t: &mut Value, b: &Value, whole: &Value) {
+    let own = if t["icon"] == "agent" { whole["content"].as_array().map(|_| result_text(&whole["content"])).filter(|s| !s.is_empty()) } else { None };
+    t["out"] = own.unwrap_or_else(|| report(&result_text(&b["content"]))).into();
+    t["st"] = if b["is_error"] == true { "error" } else { "ok" }.into();
+    let read = t["path"].as_str().filter(|p| t["icon"] == "file" && crate::attach::is_image(p)).map(|p| vec![p.to_owned()]);
+    let pics = read.unwrap_or_else(|| pictures(&b["content"]));
+    if !pics.is_empty() { t["pics"] = pics.into(); }
 }
 
 /// The text of a tool result: a string, or blocks.
@@ -59,7 +117,7 @@ pub fn codex(i: &Value, cwd: &str) -> Option<Value> {
             // `/bin/zsh -lc '…'` is Codex's wrapper, not the command.
             let c = s("command");
             let c = c.split_once(" -lc ").map_or(c, |x| x.1).trim_matches(['\'', '"']);
-            json!({"icon": "terminal", "title": clip(c.lines().next().unwrap_or(""), 120), "detail": clip(c, 4000), "out": clip(s("aggregatedOutput").trim_end(), 12_000)})
+            json!({"icon": "terminal", "title": clip(c.lines().next().unwrap_or(""), 120), "detail": clip(c, 4000), "out": clip(s("aggregatedOutput").trim_end(), 12_000), "job": i["processId"]})
         }
         "fileChange" => {
             let ch: Vec<&Value> = i["changes"].as_array().into_iter().flatten().collect();
@@ -76,12 +134,17 @@ pub fn codex(i: &Value, cwd: &str) -> Option<Value> {
             let title = match ch.as_slice() { [one] => format!("Правка {}", name(one)), _ => format!("Правка файлов: {}", ch.len()) };
             json!({"icon": "edit", "title": title, "path": ch.first().map(|c| &c["path"]), "diff": diff})
         }
-        "mcpToolCall" => json!({"icon": "tool", "title": format!("{} · {}", s("server"), s("tool")), "detail": clip(&serde_json::to_string_pretty(&i["arguments"]).unwrap_or_default(), 2000), "out": result_text(&i["result"]["content"])}),
+        "mcpToolCall" => json!({"icon": "tool", "title": format!("{} · {}", s("server"), s("tool")), "detail": clip(&serde_json::to_string_pretty(&i["arguments"]).unwrap_or_default(), 2000), "out": result_text(&i["result"]["content"]), "pics": pictures(&i["result"]["content"])}),
         "webSearch" => json!({"icon": "globe", "title": clip(&format!("Поиск в сети: {}", s("query")), 160)}),
         "plan" => json!({"icon": "list", "title": "План", "detail": s("text")}),
-        "collabAgentToolCall" => json!({"icon": "agent", "title": "Субагент", "detail": clip(s("prompt"), 2000)}),
-        "imageView" => json!({"icon": "file", "title": format!("Просмотр {}", short(s("path"), cwd))}),
-        "contextCompaction" => json!({"icon": "tool", "title": "Контекст сжат"}),
+        "collabAgentToolCall" => match s("tool") {
+            "spawnAgent" => json!({"icon": "agent", "title": clip(&format!("Субагент: {}", s("prompt").lines().next().unwrap_or("")), 160), "detail": clip(s("prompt"), 4000)}),
+            "sendInput" | "sendMessage" | "followupTask" => json!({"icon": "agent", "title": "Сообщение субагенту", "detail": clip(s("prompt"), 4000)}),
+            _ => return None,
+        },
+        "subAgentActivity" if s("kind") == "started" => json!({"icon": "agent", "title": format!("Субагент: {}", s("agentPath").rsplit('/').next().unwrap_or("").replace('_', " "))}),
+        "imageView" => json!({"icon": "file", "title": format!("Просмотр {}", short(s("path"), cwd)), "path": s("path"), "pics": [s("path")]}),
+        "imageGeneration" => json!({"icon": "image", "title": "Картинка", "detail": clip(s("revisedPrompt"), 2000), "pics": i["savedPath"].as_str().into_iter().collect::<Vec<_>>()}),
         _ => return None,
     };
     v["st"] = st.into();
@@ -91,6 +154,22 @@ pub fn codex(i: &Value, cwd: &str) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_task_list_follows_what_the_tools_answer() {
+        let mut p = vec![];
+        assert!(plan_after(&mut p, &json!({"task": {"id": "1", "subject": "a"}})) && plan_after(&mut p, &json!({"task": {"id": "2", "subject": "b"}})));
+        assert!(plan_after(&mut p, &json!({"taskId": "1", "statusChange": {"from": "pending", "to": "in_progress"}})));
+        assert_eq!(p, [json!({"id": "1", "text": "a", "st": "now"}), json!({"id": "2", "text": "b", "st": "todo"})]);
+        plan_after(&mut p, &json!({"taskId": "1", "statusChange": {"to": "deleted"}}));
+        assert!(p.len() == 1 && !plan_after(&mut p, &json!({"stdout": ""})));
+        plan_after(&mut p, &json!({"newTodos": [{"content": "x", "status": "completed"}]}));
+        assert_eq!(p, [json!({"id": "0", "text": "x", "st": "done"})]);
+    }
+    #[test]
+    fn a_report_loses_its_frame() {
+        assert_eq!(report("  <x>\n[Subagent hand-back] … The report follows:\n  a\n    b\nagentId: 1 (use)\n<usage>"), "a\n  b");
+        assert_eq!(report("plain"), "plain");
+    }
     #[test]
     fn codex_wrapper_is_not_the_command() {
         let v = codex(&json!({"type": "commandExecution", "command": "/bin/zsh -lc 'ls -la'", "status": "completed", "aggregatedOutput": "a\n"}), "/r").unwrap();

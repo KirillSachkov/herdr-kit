@@ -1,0 +1,119 @@
+// What agents do besides talking: sub-agents, work in the background, a task list, a queue, going back to a message.
+// Real agents, a throwaway repo: bun tests/live-agents.ts [pattern of scenarios' names]
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync as x } from "node:child_process";
+const bin = join(import.meta.dir, "../target/release/herdr-kitd");
+const state = mkdtempSync(join(tmpdir(), "kit-state-")), repo = mkdtempSync(join(tmpdir(), "kit-repo-"));
+const env = { ...process.env, HERDR_KIT_STATE: state };
+x("git", ["init", "-q", "-b", "main"], { cwd: repo });
+for (const n of ["a", "b", "c"]) writeFileSync(join(repo, `${n}.txt`), `${n}\n`);
+const a = JSON.parse(x(bin, ["ensure"], { env }).toString());
+let bad = 0;
+const check = (name: string, ok: boolean, more: any = "") => { if (!ok) bad++; console.log(ok ? "ok  " : "FAIL", name, ok ? "" : JSON.stringify(more)?.slice(0, 1500)); };
+class Chat {
+  n = 0; wait = new Map<number, any>(); items: any[] = []; st: any = {}; ws!: WebSocket; subs = new Set<() => void>(); id = ""; log: any[] = [];
+  static async open(agent: string, chat?: string, more = {}) {
+    const l = new Chat(); l.ws = new WebSocket(`ws://127.0.0.1:${a.port}`);
+    await new Promise((r, j) => { l.ws.onopen = r; l.ws.onerror = j; });
+    l.ws.send(JSON.stringify({ token: a.token }));
+    l.ws.onmessage = m => { l.ws.send('{"ack":1}'); for (const v of JSON.parse(m.data as string)) {
+      if (!v.ev) { l.wait.get(v.id)?.(v); l.wait.delete(v.id); continue; }
+      const d = v.data;
+      if (d?.snapshot) { l.items = d.snapshot.items; l.st = d.snapshot.state; }
+      if (d?.item) { const n = l.items.findIndex(i => i.id === d.item.id); n < 0 ? l.items.push(d.item) : (l.items[n] = d.item); l.log.push(d.item); }
+      if (d?.state) l.st = d.state;
+      l.subs.forEach(f => f());
+    } };
+    l.id = chat ?? (await l.call("chat.new", { agent, cwd: repo, mode: "full", title: "", ...(agent === "claude" ? { model: "haiku" } : { effort: "low" }), ...more })).chat;
+    await l.call("chat.open", { chat: l.id });
+    return l;
+  }
+  async call(op: string, args = {}) { const id = ++this.n; const v: any = await new Promise((r, j) => { setTimeout(() => j(new Error(`no answer: ${op}`)), 30000); this.wait.set(id, r); this.ws.send(JSON.stringify({ id, op, ...args })); }); if (!v.ok) throw new Error(`${op}: ${v.error}`); return v.data; }
+  until(what: string, f: () => any, s = 75) { return new Promise<void>((r, j) => { if (f()) return r(); const t = setTimeout(() => { this.subs.delete(g); j(new Error(`timeout: ${what}: ${JSON.stringify(this.st).slice(0, 900)} ${JSON.stringify(this.items.slice(-5)).slice(0, 2500)}`)); }, s * 1000); const g = () => { if (f()) { clearTimeout(t); this.subs.delete(g); r(); } }; this.subs.add(g); }); }
+  send(text: string, more = {}) { return this.call("chat.send", { chat: this.id, text, files: [], ...more }); }
+  idle(what: string) { return this.until(what, () => this.st.status === "idle"); }
+  get users() { return this.items.filter(i => i.kind === "user"); }
+  get said() { return this.items.filter(i => i.kind === "text").at(-1)?.text ?? ""; }
+  async turn(text: string, more = {}) { const n = this.users.length; await this.send(text, more); await this.until(text, () => this.users.at(-1)?.text === text && this.st.status === "idle" && this.items.at(-1).kind !== "user"); return this.said; }
+}
+const all: Record<string, () => Promise<void>> = {};
+for (const agent of ["claude", "codex"]) {
+  all[`${agent} sub-agent`] = async () => {
+    const l = await Chat.open(agent);
+    const jobs: any[] = []; l.subs.add(() => { for (const j of l.st.jobs ?? []) jobs.push(j); });
+    await l.turn("Spawn exactly one sub-agent and wait for it, not in the background. Its task: run `ls` in the current folder, then say how many .txt files there are. Then tell me the number.");
+    const t = l.items.filter(i => i.tool?.icon === "agent" && i.tool.kids);
+    check(`${agent} sub-agent shows its steps`, t.length === 1 && t[0].tool.steps >= 1 && t[0].tool.kids.some((k: any) => k.icon === "terminal" && k.st === "ok"), l.items);
+    check(`${agent} sub-agent reports`, /3|three|три/i.test(t[0]?.tool.out ?? "") && !t[0].tool.out.includes("agentId") && t[0].tool.st === "ok", t[0]?.tool);
+    check(`${agent} sub-agent was listed while at work`, jobs.some(j => j.kind === "agent" && j.item === t[0]?.id) && !l.st.jobs.length, [jobs.slice(0, 2), l.st.jobs]);
+  };
+  all[`${agent} background`] = async () => {
+    const l = await Chat.open(agent);
+    await l.turn(agent === "claude" ? "Run `echo begun; sleep 300` with the Bash tool with run_in_background true, then end your turn at once." : "Start `echo begun; sleep 300` in a terminal with a short yield, do not wait for it and leave it running, then end your turn at once.");
+    const j = l.st.jobs[0];
+    check(`${agent} command outlives its turn`, j?.kind === "shell" && j.back && l.items.find(i => i.id === j.item)?.tool.st === "run", [l.st, l.items]);
+    await Bun.sleep(500);
+    const out = await l.call("chat.job", { chat: l.id, of: j.id, do: "read" });
+    check(`${agent} tells what it printed`, out.text.includes("begun") || agent === "codex", out);
+    await l.call("chat.job", { chat: l.id, of: j.id, do: "stop" });
+    await l.until("stopped", () => !l.st.jobs.length && l.items.find(i => i.id === j.item)?.tool.st !== "run", 15);
+    check(`${agent} command stops`, l.items.find(i => i.id === j.item).tool.st === "stopped", l.items);
+  };
+  all[`${agent} tasks`] = async () => {
+    const l = await Chat.open(agent, undefined, agent === "claude" ? { model: "sonnet" } : {}); const seen: string[] = []; l.subs.add(() => { const s = (l.st.plan ?? []).map((p: any) => p.st).join(); if (seen.at(-1) !== s) seen.push(s); });
+    await l.turn("Make a task list of exactly two tasks with your task or plan tool: 'read a.txt' and 'read b.txt'. Do them one after another, marking each in progress and then done as you go. Then answer: done.");
+    check(`${agent} task list moves`, l.st.plan.length === 2 && l.st.plan.every((p: any) => p.st === "done") && seen.some(s => s.includes("now")), [seen, l.st.plan]);
+  };
+  all[`${agent} back and queue`] = async () => {
+    const l = await Chat.open(agent);
+    await l.turn("Remember the word mango. Answer: ok.");
+    await l.turn("Remember the word kiwi too. Answer: ok.");
+    const session = l.st.session, second = l.users[1];
+    const r = await l.turn("Which fruits did I name? List only them.", { instead: second.id });
+    check(`${agent} goes back to a message`, /mango|манго/i.test(r) && !/kiwi|киви/i.test(r) && l.users.length === 2, [r, l.users]);
+    const l2 = await Chat.open(agent, l.id);
+    check(`${agent} the same after a reopen`, l2.users.length === 2 && l2.items.length === l.items.length, l2.items);
+    // A copy that ends before the last message.
+    const at = agent === "codex" ? l.users[1].turn : l.users[1].id;
+    const c = await Chat.open(agent, undefined, { fork: l.st.session, before: at, title: "copy" });
+    check(`${agent} copy up to a message`, c.users.length === 1 && c.users[0].text.includes("mango"), c.items);
+    const cr = await c.turn("How many questions about fruits have I asked before this one, and which word did I tell you to remember? Short.");
+    check(`${agent} copy knows only its part`, /mango|манго/i.test(cr) && c.users.length === 2 && c.st.session !== l.st.session, cr);
+    // Two messages for after the turn, one of them taken back.
+    await l.send("Run `sleep 6` in the terminal and wait for it, then answer: first.");
+    await l.send("Reply with exactly one word: papaya", { later: true }); await l.send("Reply with exactly one word: third", { later: true });
+    await l.until("queue", () => l.st.queue.length === 2, 5);
+    await l.call("chat.queue", { chat: l.id, of: l.st.queue[1].id, do: "drop" });
+    await l.until("queue goes", () => l.st.status === "idle" && !l.st.queue.length && l.users.at(-1).text === "Reply with exactly one word: papaya" && l.items.at(-1).kind !== "user");
+    check(`${agent} queue waits for the turn`, /papaya/i.test(l.said) && !l.users.some(u => u.text.includes("third")), l.items.slice(-6));
+    // Into the turn that is going.
+    await l.send("Run `sleep 5` in the terminal, then `echo x`, then answer with one word.");
+    await l.until("works", () => l.items.at(-1).tool?.st === "run", 40);
+    await l.send("The word must be: banana.");
+    await l.idle("steered");
+    check(`${agent} takes a message on the way`, /banana/i.test(l.said) && l.users.at(-1).mid === true && l.st.status === "idle", l.items.slice(-6));
+    // Back to the first message: nothing before it.
+    const f = await l.turn("Which fruit did I name before? If none, answer: none.", { instead: l.users[0].id });
+    check(`${agent} goes back to the very beginning`, /none|нет/i.test(f) && l.users.length === 1, [f, l.users]);
+  };
+}
+all["limits of a stop"] = async () => {
+  const l = await Chat.open("claude");
+  await l.send("Run `sleep 30` in the terminal and wait for it.");
+  await l.until("works", () => l.items.at(-1).tool?.st === "run", 40);
+  await l.send("Forget the command. Reply with exactly one word: papaya", { later: true });
+  await l.call("chat.stop", { chat: l.id });
+  await l.idle("stop"); await Bun.sleep(1500);
+  check("a stop holds the queue", l.st.queue.length === 1 && l.st.status === "idle" && !l.st.jobs.length, [l.st, l.items]);
+  await l.call("chat.queue", { chat: l.id, of: l.st.queue[0].id, do: "now" });
+  await l.until("sent by hand", () => /papaya/i.test(l.said) && l.st.status === "idle", 40);
+  check("and it goes by hand", !l.st.queue.length);
+};
+const want = process.argv[2] ?? "";
+const t0 = performance.now();
+await Promise.all(Object.entries(all).filter(([n]) => new RegExp(want).test(n)).map(([n, f]) => f().catch(e => { bad++; console.log("FAIL", n, e.message); })));
+x(bin, ["stop"], { env });
+console.log(bad ? `${bad} failed` : "all good", `${Math.round((performance.now() - t0) / 1000)} s`);
+process.exit(bad ? 1 : 0);
