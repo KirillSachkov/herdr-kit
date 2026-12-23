@@ -85,6 +85,48 @@ fn trees(s: &str) -> Vec<Value> {
         .collect()
 }
 
+/// Checkouts of a repository and the branch of this one.
+pub async fn checkouts(root: &Path) -> Result<Value> {
+    let (list, branch) = tokio::join!(git(root, &["worktree", "list", "--porcelain"]), git(root, &["branch", "--show-current"]));
+    Ok(json!({"trees": trees(&list?), "branch": branch.ok().map(|b| b.trim().to_owned()).filter(|b| !b.is_empty())}))
+}
+
+/// A short Latin name out of a message, for a branch and a folder.
+fn slug(text: &str) -> String {
+    const RU: &str = "абвгдеёжзийклмнопрстуфхцчшщъыьэюя";
+    const EN: [&str; 33] = ["a", "b", "v", "g", "d", "e", "e", "zh", "z", "i", "y", "k", "l", "m", "n", "o", "p", "r", "s", "t", "u", "f", "h", "ts", "ch", "sh", "sch", "", "y", "", "e", "yu", "ya"];
+    let latin: String = text.to_lowercase().chars().map(|c| match RU.chars().position(|r| r == c) {
+        Some(n) => EN[n].to_owned(),
+        None if c.is_ascii_alphanumeric() => c.to_string(),
+        None => " ".into(),
+    }).collect();
+    let mut out = String::new();
+    for w in latin.split_whitespace() {
+        if !out.is_empty() && out.len() + w.len() > 32 { break }
+        if !out.is_empty() { out.push('-') }
+        out.extend(w.chars().take(32));
+    }
+    if out.is_empty() { "chat".into() } else { out }
+}
+
+/// A new checkout on its own branch, from what `root` is on now. Next to the ones other tools make.
+pub async fn new_tree(root: &Path, dir: &Path, name: &str) -> Result<String> {
+    let list = git(root, &["worktree", "list", "--porcelain"]).await?;
+    let main = list.lines().find_map(|l| l.strip_prefix("worktree ")).unwrap_or_default();
+    let home = dir.join(Path::new(main).file_name().unwrap_or_default());
+    let base = slug(name);
+    for n in 1..100 {
+        let s = if n == 1 { base.clone() } else { format!("{base}-{n}") };
+        let (branch, path) = (format!("chat/{s}"), home.join(&s));
+        if path.exists() || git(root, &["rev-parse", "--verify", "-q", &format!("refs/heads/{branch}")]).await.is_ok() { continue }
+        std::fs::create_dir_all(&home)?;
+        let path = path.to_string_lossy().into_owned();
+        git(root, &["worktree", "add", "-b", &branch, &path, "HEAD"]).await?;
+        return Ok(path);
+    }
+    bail!("Не нашёл свободного имени для рабочей копии")
+}
+
 /// Changed files of a scope. `v` changes with the file, so a client asks only for the diffs that moved.
 async fn files(root: &Path, scope: &str) -> Result<Vec<Value>> {
     let (from, to) = sides(root, scope).await?;
@@ -300,6 +342,19 @@ mod tests {
         let x = diffs(r, "work", &[(f.clone(), false)]).await.unwrap()[&f]["rows"].clone();
         assert_eq!(x[2], json!({"k": "-", "o": 2, "s": "two", "w": []}));
         assert_eq!(x[3], json!({"k": "+", "n": 2, "s": "two words", "w": [[3, 9]]}));
+    }
+    #[tokio::test]
+    async fn a_new_checkout_gets_a_readable_name_and_never_takes_a_used_one() {
+        let (d, home) = (repo().await, tempfile::tempdir().unwrap());
+        git(d.path(), &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]).await.unwrap();
+        let name = "Почини вход: ёжик не заходит через SSO в понедельник";
+        let a = new_tree(d.path(), home.path(), name).await.unwrap();
+        let b = new_tree(d.path(), home.path(), name).await.unwrap();
+        assert!(a.ends_with("/pochini-vhod-ezhik-ne-zahodit"), "{a}");
+        assert_eq!(b, format!("{a}-2"));
+        let v = checkouts(Path::new(&b)).await.unwrap();
+        assert_eq!((v["branch"].as_str(), v["trees"].as_array().unwrap().len()), (Some("chat/pochini-vhod-ezhik-ne-zahodit-2"), 3));
+        assert_eq!(slug("!!!"), "chat");
     }
     #[tokio::test]
     async fn a_branch_adds_its_commits_and_other_checkouts_are_listed() {

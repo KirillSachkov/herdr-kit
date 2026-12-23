@@ -1,5 +1,5 @@
 //! The WebSocket door: a token first, then `{id, op, …}` requests and topic events.
-use crate::{chat::Chats, files, git, history, hub::{Client, Hub}, sessions::Sessions, usage::Usage, watch::Watches};
+use crate::{attach, chat::Chats, files, git, history, hub::{Client, Hub}, sessions::Sessions, usage::Usage, watch::Watches};
 use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -99,6 +99,12 @@ async fn client(app: Arc<App>, s: TcpStream) -> Result<()> {
     Ok(())
 }
 
+/// Where new checkouts go: the folder this Mac shares between its tools, else Herdr's own.
+fn trees_dir() -> PathBuf {
+    let shared = crate::home().join("Worktrees");
+    std::env::var_os("HERDR_KIT_WORKTREES").map(PathBuf::from).unwrap_or_else(|| if shared.is_dir() { shared } else { crate::home().join(".herdr/worktrees") })
+}
+
 async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value> {
     let s = |k: &str| v[k].as_str().unwrap_or("");
     let list = |k: &str| -> Vec<String> { v[k].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_owned)).collect() };
@@ -117,7 +123,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
             Ok(match s("topic") {
                 "sessions" => app.sessions.open(),
                 "chats" => chats.list(),
-                "catalog" => chats.catalog.lock().unwrap().clone(),
+                "catalog" => chats.catalog(),
                 "usage" => {
                     let a = app.clone();
                     tokio::spawn(async move { a.usage.read(&a.chats, 4 * 60_000).await });
@@ -137,6 +143,9 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
             let (p, t, e) = (PathBuf::from(s("path")), s("text").to_owned(), s("version").to_owned());
             off(move || files::write(&p, &t, &e)).await
         }
+        "git.trees" => git::checkouts(&root).await,
+        "clipboard" => attach::clipboard(s("board")).await,
+        "commands" => chats.commands(s("agent"), s("cwd")).await,
         "git.changes" => git::changes(&root).await,
         "git.commit" => git::commit(&root, s("commit")).await,
         "git.diffs" => {
@@ -144,14 +153,19 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
             git::diffs(&root, s("scope"), &files).await
         }
         "chat.new" => {
+            let mut v = v;
+            if v["tree"] == "new" {
+                v["cwd"] = git::new_tree(Path::new(v["cwd"].as_str().context("cwd")?), &trees_dir(), v["title"].as_str().unwrap_or("")).await?.into();
+            }
             let c = chats.create(&v)?;
-            if v["session"].is_null() {
+            if v["session"].is_null() && v["fork"].is_null() {
                 let (chats, c) = (chats.clone(), c.clone());
                 tokio::spawn(async move {
                     if let Err(e) = chats.warm(&c).await { c.note("error", &format!("{e:#}")); }
                 });
             }
-            Ok(json!({"chat": c.id, "title": c.lock().meta.title}))
+            let m = c.lock().meta.clone();
+            Ok(json!({"chat": m.id, "title": m.title, "cwd": m.cwd, "project": m.project, "agent": m.agent}))
         }
         "chat.open" => {
             let c = chats.get(s("chat"))?;
@@ -161,11 +175,12 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
             chats.publish_list();
             loaded.map(|_| Value::Null)
         }
-        "chat.send" => chats.send(&chats.get(s("chat"))?, s("text"), &list("images")).await.map(|_| Value::Null),
+        "chat.send" => chats.send(&chats.get(s("chat"))?, s("text"), &list("files")).await.map(|_| Value::Null),
         "chat.stop" => chats.stop(&chats.get(s("chat"))?).await.map(|_| Value::Null),
         "chat.answer" => chats.answer(&chats.get(s("chat"))?, &v).await.map(|_| Value::Null),
         "chat.set" => chats.set(&chats.get(s("chat"))?, &v).map(|_| Value::Null),
-        "chat.close" => chats.close(&chats.get(s("chat"))?).await.map(|_| Value::Null),
+        "chat.release" => chats.release(&chats.get(s("chat"))?).await,
+        "chat.prepare" => chats.prepare(&v).await.map(|_| Value::Null),
         op => bail!("unknown op {op}"),
     }
 }

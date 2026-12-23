@@ -1,5 +1,5 @@
 //! Claude Code over its own stream-json protocol: the user's CLI, login and settings.
-use crate::{chat::{Chat, Chats}, history, tools};
+use crate::{attach, chat::{Chat, Chats}, history, tools};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::{collections::HashMap, process::Stdio, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}, time::Duration};
@@ -17,6 +17,17 @@ impl Proc {
     }
     fn write(&self, v: Value) -> Result<()> {
         self.tx.send(v).ok().context("Claude Code завершился")
+    }
+}
+impl Proc {
+    /// Ends the agent and waits until it let go of the session.
+    pub async fn end(self) {
+        let up = self.up.clone();
+        drop(self);
+        for _ in 0..100 {
+            if !up.load(Ordering::Relaxed) { break }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 }
 impl Drop for Proc {
@@ -43,19 +54,45 @@ fn mode(m: &str) -> &str {
     match m { "ask" => "default", "edits" => "acceptEdits", "full" => "bypassPermissions", m => m }
 }
 
+fn command(cwd: &str) -> Command {
+    let mut cmd = Command::new("claude");
+    cmd.args(["-p", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose"]);
+    clean_env(&mut cmd);
+    cmd.current_dir(cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
+    cmd
+}
+fn hello() -> Value {
+    json!({"type": "control_request", "request_id": "init", "request": {"subtype": "initialize"}})
+}
+/// Models and commands out of the answer to `hello`.
+fn about(v: &Value) -> Value {
+    let r = &v["response"]["response"];
+    json!({
+        "models": r["models"].as_array().into_iter().flatten().map(|m| json!({"id": m["value"], "name": m["displayName"], "about": m["description"], "efforts": m["supportedEffortLevels"]})).collect::<Vec<_>>(),
+        "commands": r["commands"].as_array().into_iter().flatten().map(|m| json!({"name": m["name"], "about": m["description"]})).collect::<Vec<_>>(),
+    })
+}
+/// Asks the CLI what it offers in a folder, without a conversation.
+pub async fn ask_about(cwd: &str) -> Result<Value> {
+    let mut child = command(cwd).kill_on_drop(true).spawn().context("Не удалось запустить claude")?;
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(format!("{}\n", hello()).as_bytes()).await?;
+    let mut lines = BufReader::with_capacity(1 << 16, child.stdout.take().unwrap()).lines();
+    let read = async {
+        while let Some(l) = lines.next_line().await? {
+            let v: Value = serde_json::from_str(&l).unwrap_or(Value::Null);
+            if v["type"] == "control_response" { return Ok(about(&v)) }
+        }
+        bail!("Claude Code не ответил")
+    };
+    tokio::time::timeout(Duration::from_secs(20), read).await?
+}
+
 pub async fn start(all: &Arc<Chats>, c: &Arc<Chat>) -> Result<()> {
     let (meta, old) = { let mut i = c.lock(); i.stale = false; (i.meta.clone(), i.claude.take()) };
-    if let Some(old) = old {
-        // The new process opens the same session: wait until the old one let go of it.
-        let up = old.up.clone();
-        drop(old);
-        for _ in 0..100 {
-            if !up.load(Ordering::Relaxed) { break }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    }
-    let mut cmd = Command::new("claude");
-    cmd.args(["-p", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-prompt-tool", "stdio", "--thinking-display", "summarized"]);
+    if let Some(old) = old { old.end().await }
+    let mut cmd = command(&meta.cwd);
+    cmd.args(["--include-partial-messages", "--permission-prompt-tool", "stdio", "--thinking-display", "summarized"]);
     if let Some(m) = &meta.model { cmd.args(["--model", m]); }
     if let Some(e) = &meta.effort { cmd.args(["--effort", e]); }
     if let Some(m) = &meta.mode {
@@ -63,9 +100,11 @@ pub async fn start(all: &Arc<Chats>, c: &Arc<Chat>) -> Result<()> {
         if m == "full" { cmd.arg("--allow-dangerously-skip-permissions"); }
     }
     let session = meta.session.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    cmd.args([if history::claude_file(&session).is_some() { "--resume" } else { "--session-id" }, &session]);
-    clean_env(&mut cmd);
-    cmd.current_dir(&meta.cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
+    match &meta.fork {
+        _ if history::claude_file(&session).is_some() => { cmd.args(["--resume", &session]); }
+        Some(from) => { cmd.args(["--resume", from, "--fork-session", "--session-id", &session]); }
+        None => { cmd.args(["--session-id", &session]); }
+    }
     let mut child = cmd.spawn().context("Не удалось запустить claude")?;
     let (tx, mut rx) = mpsc::unbounded_channel::<Value>();
     let up = Arc::new(AtomicBool::new(true));
@@ -94,7 +133,7 @@ pub async fn start(all: &Arc<Chats>, c: &Arc<Chat>) -> Result<()> {
         i.meta.session = Some(session);
         i.claude = Some(Proc { tx: tx.clone(), pid, up: up.clone() });
     }
-    tx.send(json!({"type": "control_request", "request_id": "init", "request": {"subtype": "initialize"}}))?;
+    tx.send(hello())?;
     let (chat, all, out) = (Arc::downgrade(c), Arc::downgrade(all), child.stdout.take().unwrap());
     tokio::spawn(async move {
         let mut lines = BufReader::with_capacity(1 << 16, out).lines();
@@ -102,13 +141,8 @@ pub async fn start(all: &Arc<Chats>, c: &Arc<Chat>) -> Result<()> {
         while let Ok(Some(l)) = lines.next_line().await {
             let (Some(c), Ok(v)) = (chat.upgrade(), serde_json::from_str::<Value>(&l)) else { continue };
             if v["type"] == "control_response" && v["response"]["request_id"] == "init" {
-                let r = &v["response"]["response"];
-                if let Some(a) = all.upgrade() {
-                    a.learn("claude", json!({
-                        "models": r["models"].as_array().into_iter().flatten().map(|m| json!({"id": m["value"], "name": m["displayName"], "about": m["description"], "efforts": m["supportedEffortLevels"]})).collect::<Vec<_>>(),
-                        "commands": r["commands"].as_array().into_iter().flatten().map(|m| json!({"name": m["name"], "about": m["description"]})).collect::<Vec<_>>(),
-                    }));
-                }
+                let cwd = c.lock().meta.cwd.clone();
+                if let Some(a) = all.upgrade() { a.learn("claude", &cwd, about(&v)); }
                 continue;
             }
             m.on(&c, &v);
@@ -126,14 +160,10 @@ pub async fn start(all: &Arc<Chats>, c: &Arc<Chat>) -> Result<()> {
     Ok(())
 }
 
-pub fn send(c: &Arc<Chat>, text: &str, images: &[String]) -> Result<()> {
-    let mut content = vec![];
-    for p in images {
-        // The CLI reads the file itself: no size or format rules to repeat here.
-        content.push(json!({"type": "text", "text": format!("[Изображение: {p}]")}));
-    }
-    if !text.is_empty() {
-        content.push(json!({"type": "text", "text": text}));
+pub async fn send(c: &Arc<Chat>, text: &str, files: &[String]) -> Result<()> {
+    let mut content = vec![json!({"type": "text", "text": attach::join(text, files)})];
+    for p in files.iter().filter(|p| attach::is_image(p)) {
+        content.extend(attach::block(p).await);
     }
     let i = c.lock();
     i.claude.as_ref().context("Claude Code не запущен")?.write(json!({"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": null, "session_id": i.meta.session}))

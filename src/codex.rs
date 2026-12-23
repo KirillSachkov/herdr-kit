@@ -1,5 +1,5 @@
 //! Codex over `codex app-server`: one process serves every Codex chat and the plan limits.
-use crate::{chat::{Chat, Chats}, claude::clean_env, tools};
+use crate::{attach, chat::{Chat, Chats}, claude::clean_env, tools};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 use std::{collections::{HashMap, HashSet}, process::Stdio, sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering}}, time::Duration};
@@ -83,7 +83,7 @@ impl Server {
             if let (Ok(r), Some(all)) = (l2.call("model/list", json!({})).await, all.upgrade()) {
                 let models: Vec<Value> = r["data"].as_array().into_iter().flatten().filter(|m| m["hidden"] != true).map(|m| json!({"id": m["model"], "name": m["displayName"], "about": m["description"],
                     "efforts": m["supportedReasoningEfforts"].as_array().into_iter().flatten().map(|e| e["reasoningEffort"].clone()).collect::<Vec<_>>()})).collect();
-                all.learn("codex", json!({"models": models, "commands": []}));
+                all.learn("codex", "", json!({"models": models, "commands": []}));
             }
         });
         Ok(l)
@@ -99,7 +99,10 @@ impl Server {
             }
             return Ok(());
         }
-        let r = l.call("thread/start", json!({"cwd": m.cwd, "model": m.model})).await?;
+        let r = match &m.fork {
+            Some(from) => l.call("thread/fork", json!({"threadId": from, "cwd": m.cwd, "excludeTurns": true})).await?,
+            None => l.call("thread/start", json!({"cwd": m.cwd, "model": m.model})).await?,
+        };
         let id = r["thread"]["id"].as_str().context("thread/start: нет id")?.to_owned();
         l.open.lock().unwrap().insert(id.clone());
         let mut i = c.lock();
@@ -108,13 +111,30 @@ impl Server {
         Ok(())
     }
 
-    pub async fn send(&self, c: &Arc<Chat>, text: &str, images: &[String]) -> Result<()> {
+    /// Whether this server drives a thread: then nobody else adds to it behind our back.
+    pub fn drives(&self, session: &str) -> bool {
+        self.now.lock().unwrap().as_ref().is_some_and(|l| l.up.load(Ordering::Relaxed) && l.open.lock().unwrap().contains(session))
+    }
+    /// Lets another program take the thread.
+    pub async fn release(&self, session: &str) {
+        let Some(l) = self.now.lock().unwrap().clone() else { return };
+        if l.open.lock().unwrap().remove(session) {
+            let _ = l.call("thread/unsubscribe", json!({"threadId": session})).await;
+        }
+    }
+
+    /// Skills Codex sees in a folder; a message calls one as `$name`.
+    pub async fn skills(&self, all: &Arc<Chats>, cwd: &str) -> Result<Value> {
+        let r = self.link(all).await?.call("skills/list", json!({"cwds": [cwd]})).await?;
+        Ok(r["data"].as_array().into_iter().flatten().flat_map(|d| d["skills"].as_array().into_iter().flatten()).filter(|s| s["enabled"] != false)
+            .map(|s| json!({"name": s["name"], "about": s["interface"]["shortDescription"].as_str().or(s["description"].as_str())})).collect())
+    }
+
+    pub async fn send(&self, c: &Arc<Chat>, text: &str, files: &[String]) -> Result<()> {
         let l = self.now.lock().unwrap().clone().context("Codex не запущен")?;
         let (m, turn) = { let i = c.lock(); (i.meta.clone(), i.turn.clone()) };
-        let mut input: Vec<Value> = images.iter().map(|p| json!({"type": "localImage", "path": p})).collect();
-        if !text.is_empty() {
-            input.push(json!({"type": "text", "text": text, "text_elements": []}));
-        }
+        let mut input = vec![json!({"type": "text", "text": attach::join(text, files), "text_elements": []})];
+        input.extend(files.iter().filter(|p| attach::is_image(p)).map(|p| json!({"type": "localImage", "path": p})));
         if let Some(t) = turn
             && l.call("turn/steer", json!({"threadId": m.session, "input": input, "expectedTurnId": t})).await.is_ok()
         {
@@ -190,11 +210,20 @@ impl Server {
 }
 
 fn item(i: &Value, cwd: &str) -> Option<Value> {
+    let mut v = shape(i, cwd)?;
+    if let Some(t) = i["completedAtMs"].as_u64().or(i["startedAtMs"].as_u64()) { v["ts"] = t.into(); }
+    Some(v)
+}
+fn shape(i: &Value, cwd: &str) -> Option<Value> {
     let id = &i["id"];
     match i["type"].as_str()? {
         "userMessage" => {
-            let t = i["content"].as_array()?.iter().map(|c| match c["type"].as_str() { Some("text") => c["text"].as_str().unwrap_or("").to_owned(), Some("skill" | "mention") => format!("${}", c["name"].as_str().unwrap_or("")), _ => "[изображение]".into() }).collect::<Vec<_>>().join("\n");
-            Some(json!({"id": id, "kind": "user", "text": t}))
+            let all = i["content"].as_array()?;
+            // A picture of ours has its path in the text.
+            let ours = all.iter().any(|c| c["text"].as_str().is_some_and(|t| t.contains("[Изображение: /")));
+            let t = all.iter().filter(|c| !ours || c["type"] == "text").map(|c| match c["type"].as_str() { Some("text") => c["text"].as_str().unwrap_or("").to_owned(), Some("skill" | "mention") => format!("${}", c["name"].as_str().unwrap_or("")), _ => "[изображение]".into() }).collect::<Vec<_>>().join("\n");
+            let m = attach::split(&t);
+            Some(json!({"id": id, "kind": "user", "text": m["text"], "files": m["files"]}))
         }
         "agentMessage" => Some(json!({"id": id, "kind": "text", "text": i["text"]})),
         "reasoning" => {

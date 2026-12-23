@@ -67,8 +67,10 @@ fn typed(o: &Value) -> Option<String> {
             if a.iter().any(|b| b["type"] == "tool_result") {
                 return None;
             }
+            // A picture of ours has its path next to it.
+            let pictures = a.iter().any(|b| b["text"].as_str().is_some_and(|t| t.contains("[Изображение: /")));
             let own = |s: &&str| !s.trim_start().starts_with("<system-reminder>");
-            a.iter().filter_map(|b| if b["type"] == "image" { Some("[изображение]") } else { b["text"].as_str() }).filter(own).collect::<Vec<_>>().join("\n")
+            a.iter().filter_map(|b| if b["type"] == "image" { if pictures { None } else { Some("[изображение]") } } else { b["text"].as_str() }).filter(own).collect::<Vec<_>>().join("\n")
         }
         _ => return None,
     };
@@ -101,6 +103,7 @@ fn claude_entry(path: &Path, at: u64) -> Option<Value> {
         }
     }
     let cwd = cwd?;
+    let first = first.map(|f| crate::attach::split(&f)["text"].as_str().unwrap_or("").to_owned()).map(|f| if f.is_empty() { "Файлы".into() } else { f });
     let title = claude_title(path).or_else(|| first.map(|f| tools::clip(f.lines().next().unwrap_or(""), 80)))?;
     Some(json!({"agent": "claude", "session": path.file_stem()?.to_str()?, "title": title, "project": project_of(&cwd), "cwd": cwd, "updated": at, "entry": entry}))
 }
@@ -180,19 +183,20 @@ fn claude_parse(text: &str, cwd: &str) -> Vec<Value> {
         if o["subtype"] == "compact_boundary" {
             items.push(json!({"id": o["uuid"], "kind": "note", "text": "Контекст сжат"}));
         } else if let Some(t) = typed(&o) {
-            items.push(json!({"id": o["uuid"], "kind": "user", "text": t, "ts": ts}));
+            let m = crate::attach::split(&t);
+            items.push(json!({"id": o["uuid"], "kind": "user", "text": m["text"], "files": m["files"], "ts": ts}));
         } else if let Some(blocks) = o["message"]["content"].as_array() {
             for (n, b) in blocks.iter().enumerate() {
                 let id = format!("{}:{n}", o["uuid"].as_str().unwrap_or(""));
                 match b["type"].as_str() {
                     Some("text") if o["type"] == "assistant" => items.push(json!({"id": id, "kind": "text", "text": b["text"], "ts": ts})),
-                    Some("thinking") if b["thinking"].as_str().is_some_and(|t| !t.is_empty()) => items.push(json!({"id": id, "kind": "think", "text": b["thinking"]})),
+                    Some("thinking") if b["thinking"].as_str().is_some_and(|t| !t.is_empty()) => items.push(json!({"id": id, "kind": "think", "text": b["thinking"], "ts": ts})),
                     Some("tool_use") => {
                         let mut t = tools::claude(b["name"].as_str().unwrap_or(""), &b["input"], cwd);
                         t["st"] = "ok".into();
                         let id = b["id"].as_str().unwrap_or("").to_owned();
                         at.insert(id.clone(), items.len());
-                        items.push(json!({"id": id, "kind": "tool", "tool": t}));
+                        items.push(json!({"id": id, "kind": "tool", "tool": t, "ts": ts}));
                     }
                     Some("tool_result") => {
                         if let Some(i) = b["tool_use_id"].as_str().and_then(|i| at.get(i)) {

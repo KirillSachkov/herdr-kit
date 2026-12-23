@@ -10,6 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"
+data-encoding = "2"
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 ignore = "0.4"
 libc = "0.2"

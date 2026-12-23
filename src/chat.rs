@@ -1,9 +1,9 @@
 //! One conversation model for every agent: items, status, questions, and who drives it.
-use crate::{claude, codex, history, hub::Hub, state_dir, tools};
+use crate::{attach, claude, codex, defaults, history, hub::Hub, state_dir, tools};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::{BTreeSet, HashMap}, path::Path, sync::{Arc, Mutex, MutexGuard}, time::{Duration, Instant, SystemTime}};
+use std::{collections::{BTreeSet, HashMap}, sync::{Arc, Mutex, MutexGuard, atomic::{AtomicBool, Ordering}}, time::{Duration, Instant, SystemTime}};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Meta {
@@ -13,6 +13,9 @@ pub struct Meta {
     pub project: String,
     #[serde(default)]
     pub session: Option<String>,
+    /// The session this one began as a copy of.
+    #[serde(default)]
+    pub fork: Option<String>,
     #[serde(default)]
     pub title: String,
     #[serde(default)]
@@ -46,6 +49,8 @@ pub struct Inner {
     pub stale: bool,
     pub seen: bool,
     loaded: bool,
+    /// Size of the session file when it was read: another program may have added to it since.
+    size: u64,
     used: Instant,
 }
 
@@ -67,9 +72,11 @@ impl Chat {
     }
 
     /// Adds or replaces an item; clients hear about it within a frame or two.
-    pub fn put(self: &Arc<Self>, item: Value) {
+    pub fn put(self: &Arc<Self>, mut item: Value) {
         let id = item["id"].as_str().unwrap_or("").to_owned();
         let mut i = self.lock();
+        let was = i.at.get(&id).map(|n| i.items[*n]["ts"].clone()).filter(|t| !t.is_null());
+        if let Some(t) = was { item["ts"] = t } else if item["ts"].is_null() { item["ts"] = history::ms(SystemTime::now()).into() }
         let n = match i.at.get(&id) {
             Some(n) => {
                 let n = *n;
@@ -188,6 +195,11 @@ impl Chat {
                 i.items[n]["tool"]["st"] = "stopped".into();
                 self.touch(&mut i, n);
             }
+            // How long it took is told by its last item.
+            if let Some(n) = i.items.len().checked_sub(1) {
+                i.items[n]["end"] = i.meta.updated.into();
+                self.touch(&mut i, n);
+            }
             if i.meta.agent == "claude"
                 && !i.meta.named
                 && let Some(t) = i.meta.session.as_deref().and_then(history::claude_file).and_then(|p| history::claude_title(&p))
@@ -208,7 +220,12 @@ pub struct Chats {
     map: Mutex<HashMap<String, Arc<Chat>>>,
     pub codex: codex::Server,
     /// Models and commands by agent, as the CLI last reported them.
-    pub catalog: Mutex<Value>,
+    catalog: Mutex<Value>,
+    /// Claude's commands by folder: projects have their own.
+    commands: Mutex<HashMap<String, Value>>,
+    /// An agent started while the first message is being written, and what it was started with.
+    spare: Mutex<Option<(String, Arc<Chat>)>>,
+    asked: AtomicBool,
     me: std::sync::Weak<Chats>,
 }
 
@@ -217,7 +234,7 @@ impl Chats {
         let read = |f: &str| std::fs::read_to_string(state_dir().join(f)).ok();
         let metas: Vec<Meta> = read("chats.json").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         let catalog = read("catalog.json").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(json!({}));
-        let all = Arc::new_cyclic(|me| Self { hub, map: Mutex::default(), codex: codex::Server::default(), catalog: Mutex::new(catalog), me: me.clone() });
+        let all = Arc::new_cyclic(|me| Self { hub, map: Mutex::default(), codex: codex::Server::default(), catalog: Mutex::new(catalog), commands: Mutex::default(), spare: Mutex::default(), asked: AtomicBool::new(false), me: me.clone() });
         for m in metas {
             all.insert(m);
         }
@@ -238,18 +255,21 @@ impl Chats {
         all
     }
     fn insert(&self, meta: Meta) -> Arc<Chat> {
-        let c = Arc::new(Chat {
+        let c = self.make(meta);
+        self.map.lock().unwrap().insert(c.id.clone(), c.clone());
+        c
+    }
+    fn make(&self, meta: Meta) -> Arc<Chat> {
+        Arc::new(Chat {
             id: meta.id.clone(),
             inner: Mutex::new(Inner {
                 since: meta.updated, meta, status: "idle", items: vec![], at: HashMap::new(), dirty: BTreeSet::new(), scheduled: false, asks: vec![], ctx: None,
-                actual_model: None, claude: None, turn: None, stale: false, seen: true, loaded: false, used: Instant::now(),
+                actual_model: None, claude: None, turn: None, stale: false, seen: true, loaded: false, size: 0, used: Instant::now(),
             }),
             op: Default::default(),
             hub: self.hub.clone(),
             all: self.me.clone(),
-        });
-        self.map.lock().unwrap().insert(c.id.clone(), c.clone());
-        c
+        })
     }
     pub fn each(&self) -> Vec<Arc<Chat>> {
         self.map.lock().unwrap().values().cloned().collect()
@@ -274,13 +294,35 @@ impl Chats {
             eprintln!("save chats: {e}");
         }
     }
-    pub fn learn(&self, agent: &str, v: Value) {
+    /// What the agents offer, and what the person set them to use.
+    pub fn catalog(&self) -> Value {
+        let mut c = self.catalog.lock().unwrap().clone();
+        for a in ["claude", "codex"] { c[a]["now"] = defaults::read(a); }
+        // The list of models changes with the CLI: asked once in a run of the daemon.
+        if !self.asked.swap(true, Ordering::Relaxed) && let Some(me) = self.me.upgrade() {
+            tokio::spawn(async move {
+                let home = crate::home().to_string_lossy().into_owned();
+                match claude::ask_about(&home).await { Ok(v) => me.learn("claude", &home, v), Err(e) => eprintln!("claude: {e:#}") }
+            });
+        }
+        c
+    }
+    /// Slash commands of Claude or skills of Codex in a folder.
+    pub async fn commands(&self, agent: &str, cwd: &str) -> Result<Value> {
+        if agent == "codex" { return self.codex.skills(&self.me.upgrade().context("closing")?, cwd).await }
+        if let Some(v) = self.commands.lock().unwrap().get(cwd) { return Ok(v.clone()) }
+        let v = claude::ask_about(cwd).await?;
+        self.learn("claude", cwd, v.clone());
+        Ok(v["commands"].clone())
+    }
+    pub fn learn(&self, agent: &str, cwd: &str, v: Value) {
+        if !cwd.is_empty() { self.commands.lock().unwrap().insert(cwd.into(), v["commands"].clone()); }
         let text = {
             let mut c = self.catalog.lock().unwrap();
-            c[agent] = v;
-            self.hub.publish("catalog", Some("all"), c.clone());
+            c[agent] = json!({"models": v["models"]});
             c.to_string()
         };
+        self.hub.publish("catalog", Some("all"), self.catalog());
         let _ = crate::write_private(&state_dir().join("catalog.json"), &text);
     }
 
@@ -295,21 +337,56 @@ impl Chats {
         if !["claude", "codex"].contains(&agent.as_str()) {
             bail!("Агент {agent} пока не поддержан");
         }
-        let c = self.insert(Meta {
+        let meta = Meta {
             id: uuid::Uuid::new_v4().simple().to_string()[..12].into(), project: history::project_of(&cwd), agent, cwd, named: false,
-            title: s("title").unwrap_or_default(), model: s("model"), effort: s("effort"), mode: s("mode"),
+            title: s("title").unwrap_or_default(), model: s("model"), effort: s("effort"), mode: s("mode"), fork: s("fork"),
             updated: a["updated"].as_u64().unwrap_or_else(|| history::ms(SystemTime::now())), session,
-        });
+        };
+        let spare = { let mut s = self.spare.lock().unwrap(); if s.as_ref().is_some_and(|(k, _)| *k == Self::key(&meta)) { s.take() } else { None } };
+        let c = match spare {
+            Some((_, c)) => { c.lock().meta.title = meta.title; self.map.lock().unwrap().insert(c.id.clone(), c.clone()); c }
+            None => self.insert(meta),
+        };
         self.save();
         self.publish_list();
         Ok(c)
     }
+    /// A started agent fits another chat only if everything it was started with is the same.
+    fn key(m: &Meta) -> String {
+        json!([m.agent, m.cwd, m.model, m.effort, m.mode, m.session, m.fork]).to_string()
+    }
+    /// The person began to write: Claude Code takes a second or two to start, so it starts now.
+    pub async fn prepare(&self, a: &Value) -> Result<()> {
+        let s = |k: &str| a[k].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
+        let cwd = s("cwd").context("cwd")?;
+        if a["agent"] != "claude" { return Ok(()) }
+        let c = self.make(Meta {
+            id: uuid::Uuid::new_v4().simple().to_string()[..12].into(), project: history::project_of(&cwd), agent: "claude".into(), cwd, session: None, fork: None, title: String::new(),
+            named: false, model: s("model"), effort: s("effort"), mode: s("mode"), updated: history::ms(SystemTime::now()),
+        });
+        let key = Self::key(&c.lock().meta);
+        if self.spare.lock().unwrap().as_ref().is_some_and(|(k, c)| *k == key && c.lock().claude.as_ref().is_some_and(|p| p.alive())) { return Ok(()) }
+        let me = self.me.upgrade().context("closing")?;
+        claude::start(&me, &c).await?;
+        *self.spare.lock().unwrap() = Some((key, c.clone()));
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(300)).await;
+            let mut s = me.spare.lock().unwrap();
+            if s.as_ref().is_some_and(|(_, x)| Arc::ptr_eq(x, &c)) { *s = None; }
+        });
+        Ok(())
+    }
 
-    /// Reads the past from disk the first time a chat is opened.
+    /// Reads the past from disk the first time a chat is opened, and again when another program added to it.
     pub async fn load(&self, c: &Arc<Chat>) -> Result<()> {
         let _one = c.op.lock().await;
-        let (meta, loaded) = { let i = c.lock(); (i.meta.clone(), i.loaded) };
-        if loaded {
+        let (mut meta, loaded, ours, size) = { let i = c.lock(); (i.meta.clone(), i.loaded, i.claude.is_some() || i.status != "idle", i.size) };
+        let file = |s: &Option<String>| s.as_deref().and_then(history::claude_file);
+        // A copy has no file of its own until its first turn.
+        if meta.fork.is_some() && (meta.session.is_none() || meta.agent == "claude" && file(&meta.session).is_none()) { meta.session = meta.fork.clone(); }
+        let now = file(&meta.session).and_then(|p| p.metadata().ok()).map_or(0, |m| m.len());
+        let same = if meta.agent == "claude" { now == size } else { meta.session.as_deref().is_none_or(|s| self.codex.drives(s)) };
+        if loaded && (ours || same) {
             return Ok(());
         }
         let items = match (&meta.session, meta.agent.as_str()) {
@@ -321,11 +398,11 @@ impl Chats {
             _ => vec![],
         };
         let mut i = c.lock();
-        if i.items.is_empty() {
+        if i.items.is_empty() || loaded {
             i.at = items.iter().enumerate().filter_map(|(n, v)| Some((v["id"].as_str()?.to_owned(), n))).collect();
             i.items = items;
         }
-        i.loaded = true;
+        (i.loaded, i.size) = (true, now);
         Ok(())
     }
 
@@ -352,8 +429,8 @@ impl Chats {
         self.start(c).await
     }
 
-    pub async fn send(&self, c: &Arc<Chat>, text: &str, images: &[String]) -> Result<()> {
-        if text.trim().is_empty() && images.is_empty() {
+    pub async fn send(&self, c: &Arc<Chat>, text: &str, files: &[String]) -> Result<()> {
+        if text.trim().is_empty() && files.is_empty() {
             return Ok(());
         }
         let _one = c.op.lock().await;
@@ -365,14 +442,14 @@ impl Chats {
             i.used = Instant::now();
             i.meta.updated = history::ms(SystemTime::now());
             if i.meta.title.is_empty() {
-                i.meta.title = tools::clip(text.trim().lines().next().unwrap_or("Изображение"), 60);
+                i.meta.title = tools::clip(text.trim().lines().next().filter(|l| !l.is_empty()).unwrap_or("Файлы"), 60);
             }
         }
-        let shown = images.iter().fold(text.to_owned(), |t, p| format!("{t}\n[{}]", Path::new(p).file_name().unwrap_or_default().to_string_lossy()));
+        let shown = attach::split(&attach::join(text, files));
         let id = uuid::Uuid::new_v4().to_string();
-        c.put(json!({"id": id, "kind": "user", "text": shown.trim(), "ts": history::ms(SystemTime::now())}));
+        c.put(json!({"id": id, "kind": "user", "text": shown["text"], "files": shown["files"]}));
         c.set_status("working");
-        let sent = if c.lock().meta.agent == "codex" { self.codex.send(c, text, images).await } else { claude::send(c, text, images) };
+        let sent = if c.lock().meta.agent == "codex" { self.codex.send(c, text, files).await } else { claude::send(c, text, files).await };
         if let Err(e) = sent {
             c.turn_done(Some(format!("Не отправлено: {e}")));
             return Err(e);
@@ -416,19 +493,22 @@ impl Chats {
         c.changed();
         Ok(())
     }
-    /// Takes the chat off the list and ends its agent. The session file stays.
-    pub async fn close(&self, c: &Arc<Chat>) -> Result<()> {
+    /// Lets go of the conversation, so that a terminal can go on with it. The chat stays known.
+    pub async fn release(&self, c: &Arc<Chat>) -> Result<Value> {
+        let _one = c.op.lock().await;
         if c.lock().status != "idle" {
             let _ = self.stop(c).await;
         }
-        self.map.lock().unwrap().remove(&c.id);
-        c.lock().claude = None;
-        self.save();
-        self.publish_list();
-        Ok(())
+        let (agent, session, proc) = { let mut i = c.lock(); (i.meta.agent.clone(), i.meta.session.clone(), i.claude.take()) };
+        if let Some(p) = proc { p.end().await }
+        if let (Some(s), "codex") = (&session, agent.as_str()) { self.codex.release(s).await }
+        if c.lock().status != "idle" { c.turn_done(None); }
+        let begun = !c.lock().items.is_empty();
+        Ok(json!({"session": session.filter(|_| begun)}))
     }
     pub async fn shutdown(&self) {
         self.save();
+        self.spare.lock().unwrap().take();
         for c in self.each() {
             c.lock().claude = None;
         }

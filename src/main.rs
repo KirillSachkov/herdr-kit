@@ -1,8 +1,10 @@
 //! herdr-kitd: one small daemon behind the `kit` mod of the Herdr app.
 //! Files, git, agent chats and plan limits over a token-guarded local WebSocket.
+mod attach;
 mod chat;
 mod claude;
 mod codex;
+mod defaults;
 mod files;
 mod git;
 mod history;
