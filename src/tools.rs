@@ -9,7 +9,7 @@ fn short(path: &str, cwd: &str) -> String {
     path.strip_prefix(cwd).map(|p| p.trim_start_matches('/')).filter(|p| !p.is_empty()).unwrap_or(path).into()
 }
 
-/// {icon, title, detail?, path?, diff?} for a Claude Code tool.
+/// {icon, title, detail?, path?, diff?, quiet?} for a Claude Code tool. Quiet: the task list over the field shows it.
 pub fn claude(name: &str, i: &Value, cwd: &str) -> Value {
     let s = |k: &str| i[k].as_str().unwrap_or("");
     let path = [s("file_path"), s("notebook_path"), s("path")].into_iter().find(|p| !p.is_empty()).unwrap_or("");
@@ -27,16 +27,16 @@ pub fn claude(name: &str, i: &Value, cwd: &str) -> Value {
         "WebSearch" => json!({"icon": "globe", "title": clip(&format!("Поиск в сети: {}", s("query")), 160)}),
         "WebFetch" => json!({"icon": "globe", "title": clip(s("url"), 160)}),
         "Task" | "Agent" => json!({"icon": "agent", "title": clip(&format!("Субагент: {}", s("description")), 160), "detail": clip(s("prompt"), 4000)}),
-        "TaskCreate" => json!({"icon": "list", "title": clip(&format!("Новая задача: {}", s("subject")), 160)}),
-        "TaskUpdate" => json!({"icon": "list", "title": format!("Задача {}: {}", s("taskId"), match s("status") { "completed" => "готова", "in_progress" => "в работе", "deleted" => "убрана", _ => "изменена" })}),
-        "TaskList" | "TaskGet" => json!({"icon": "list", "title": "Список задач"}),
+        "TaskCreate" => json!({"icon": "list", "quiet": true, "title": clip(&format!("Новая задача: {}", s("subject")), 160)}),
+        "TaskUpdate" => json!({"icon": "list", "quiet": true, "title": format!("Задача {}: {}", s("taskId"), match s("status") { "completed" => "готова", "in_progress" => "в работе", "deleted" => "убрана", _ => "изменена" })}),
+        "TaskList" | "TaskGet" => json!({"icon": "list", "quiet": true, "title": "Список задач"}),
         "TaskStop" => json!({"icon": "tool", "title": "Остановить фоновую задачу"}),
         "SendMessage" => json!({"icon": "agent", "title": clip(&format!("Сообщение субагенту: {}", if s("summary").is_empty() { s("message") } else { s("summary") }), 160), "detail": clip(s("message"), 4000)}),
         "ToolSearch" => json!({"icon": "search", "title": "Поиск инструментов", "detail": s("query")}),
         "Skill" => json!({"icon": "tool", "title": format!("Скилл {}", s("skill"))}),
         "TodoWrite" => {
             let list: Vec<String> = i["todos"].as_array().into_iter().flatten().map(|t| format!("{} {}", if t["status"] == "completed" { "✓" } else if t["status"] == "in_progress" { "→" } else { "·" }, t["content"].as_str().unwrap_or(""))).collect();
-            json!({"icon": "list", "title": "План", "detail": list.join("\n")})
+            json!({"icon": "list", "quiet": true, "title": "План", "detail": list.join("\n")})
         }
         _ => {
             let title = name.strip_prefix("mcp__").map(|n| n.replace("__", " · ")).unwrap_or_else(|| name.into());

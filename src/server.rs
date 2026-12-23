@@ -150,6 +150,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
             off(move || files::write(&p, &t, &e)).await
         }
         "git.trees" => git::checkouts(&root).await,
+        "text" => attach::text(s("text")),
         "clipboard" => attach::clipboard(s("board")).await,
         "commands" => chats.commands(s("agent"), s("cwd")).await,
         "git.changes" => git::changes(&root).await,
@@ -190,6 +191,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
             _ => chats.queued(&chats.get(s("chat"))?, s("of"), false).await,
         },
         "chat.job" => chats.job(&chats.get(s("chat"))?, s("of"), s("do") == "stop").await,
+        "chat.compact" => chats.compact(&chats.get(s("chat"))?).await.map(|_| Value::Null),
         "chat.find" => Ok(chats.find(&chats.get(s("chat"))?, s("q"))),
         "chat.stop" => chats.stop(&chats.get(s("chat"))?).await.map(|_| Value::Null),
         "chat.answer" => chats.answer(&chats.get(s("chat"))?, &v).await.map(|_| Value::Null),

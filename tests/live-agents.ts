@@ -81,6 +81,9 @@ for (const agent of ["claude", "codex"]) {
     check(`${agent} copy up to a message`, c.users.length === 1 && c.users[0].text.includes("mango"), c.items);
     const cr = await c.turn("How many questions about fruits have I asked before this one, and which word did I tell you to remember? Short.");
     check(`${agent} copy knows only its part`, /mango|манго/i.test(cr) && c.users.length === 2 && c.st.session !== l.st.session, cr);
+    const c2 = await Chat.open(agent, undefined, { fork: l.st.session, title: "copy" }), n = l.items.length;
+    const r2 = await c2.turn("Reply with exactly one word: papaya", { instead: c2.users[1].id });
+    check(`${agent} goes back in a copy not begun yet`, /papaya/i.test(r2) && c2.users.length === 2 && l.items.length === n && c2.st.session !== l.st.session, [r2, c2.items]);
     // Two messages for after the turn, one of them taken back.
     await l.send("Run `sleep 6` in the terminal and wait for it, then answer: first.");
     await l.send("Reply with exactly one word: papaya", { later: true }); await l.send("Reply with exactly one word: third", { later: true });

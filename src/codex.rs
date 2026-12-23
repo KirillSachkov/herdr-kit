@@ -156,6 +156,11 @@ impl Server {
         c.lock().meta.session = Some(id);
         Ok(())
     }
+    pub async fn compact(&self, c: &Arc<Chat>) -> Result<()> {
+        let l = self.now.lock().unwrap().clone().context("Codex не запущен")?;
+        let s = c.lock().meta.session.clone();
+        l.call("thread/compact/start", json!({"threadId": s})).await.map(|_| ())
+    }
     pub async fn stop_job(&self, c: &Arc<Chat>, job: &Value) -> Result<()> {
         let l = self.now.lock().unwrap().clone().context("Codex не запущен")?;
         if job["kind"] == "agent" {

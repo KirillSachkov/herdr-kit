@@ -56,6 +56,13 @@ pub async fn block(path: &str) -> Option<Value> {
     Some(json!({"type": "image", "source": {"type": "base64", "media_type": kind, "data": data_encoding::BASE64.encode(&bytes?)}}))
 }
 
+/// A long paste goes as a file: the message stays readable and the agent reads what it needs.
+pub fn text(s: &str) -> Result<Value> {
+    let p = state_dir().join("pasted").join(format!("text-{}.txt", &uuid::Uuid::new_v4().simple().to_string()[..8]));
+    crate::write_private(&p, s)?;
+    Ok(json!([p]))
+}
+
 const PASTEBOARD: &str = r#"
 ObjC.import('AppKit');
 function run(argv) {

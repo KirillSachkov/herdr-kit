@@ -245,7 +245,7 @@ impl Mapper {
             "user" if sub.is_none() => {
                 for b in v["message"]["content"].as_array().into_iter().flatten().filter(|b| b["type"] == "tool_result") {
                     // What went to the background answers at once and works on.
-                    c.edit(b["tool_use_id"].as_str().unwrap_or(""), |i| if i["tool"]["back"] != true { tools::answered(&mut i["tool"], b, &v["tool_use_result"]) });
+                    c.edit(b["tool_use_id"].as_str().unwrap_or(""), |i| if i["tool"]["back"] != true { tools::answered(&mut i["tool"], b, &v["tool_use_result"]); i["end"] = history::now().into(); });
                 }
                 if let (Some(id), Some(f)) = (v["tool_use_result"]["backgroundTaskId"].as_str(), v["tool_use_result"]["backgroundOutputPath"].as_str()) { c.job_edit(id, |j| j["file"] = f.into()); }
                 let new = { let mut i = c.lock(); tools::plan_after(&mut i.plan, &v["tool_use_result"]) };

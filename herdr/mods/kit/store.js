@@ -74,6 +74,15 @@ export const setDraft = d => setShared(DRAFT, { ...draft(), ...d });
 /** Model, effort and access last chosen for each agent. Nothing chosen: the agent's own settings. */
 export const taste = agent => shared(TASTE)?.[agent] ?? {};
 export const setTaste = (agent, t) => setShared(TASTE, { ...shared(TASTE), [agent]: { ...taste(agent), ...t } });
+/** Messages begun and not sent, by chat: { text, files }. */
+const DRAFTS = "kit.drafts";
+export const draftOf = id => shared(DRAFTS)?.[id] ?? null;
+export function keepDraft(id, d) {
+  const { [id]: was, ...rest } = shared(DRAFTS) ?? {}, full = d?.text || d?.files?.length;
+  if (!full && !was || full && was?.text === d.text && was.files.length === d.files.length) return;
+  const l = Object.entries(rest).sort((a, b) => b[1].at - a[1].at).slice(0, 29);
+  setShared(DRAFTS, Object.fromEntries(full ? [[id, { ...d, at: Date.now() }], ...l] : l));
+}
 /** Which part has the keyboard, for ⌘W: every copy of the mod hears a command. */
 export const keyboard = { chat: false, feed: null };
 export const inChat = () => keyboard.chat || Boolean(keyboard.feed?.is_focused());
@@ -104,7 +113,8 @@ export function openThread(r) {
   showTerminals();
   run("pane.focus", { pane: r.pane });
 }
-export const openCopy = r => openChat({ fork: r.session, agent: r.agent, cwd: r.cwd, project: r.project, title: r.title });
+/** `before`: the copy ends before this message. */
+export const openCopy = r => openChat({ fork: r.session, before: r.before, agent: r.agent, cwd: r.cwd, project: r.project, title: r.title });
 
 export const dismiss = () => closeOverlay(props().overlay);
 export const say = (title, body) => notify({ title, body, level: "warning" });

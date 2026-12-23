@@ -12,6 +12,15 @@ export function took(t) {
   return m < 60 ? `${m} мин${s % 60 ? ` ${s % 60} с` : ""}` : `${Math.floor(m / 60)} ч${m % 60 ? ` ${m % 60} мин` : ""}`;
 }
 
+/** The same for a clock that runs: "13 с", "2 мин", "1 ч 4 мин" */
+export function ago(t) {
+  const s = Math.max(0, Math.floor(t / 1000)), m = Math.floor(s / 60);
+  return s < 60 ? `${s} с` : m < 60 ? `${m} мин${m < 10 && s % 60 ? ` ${s % 60} с` : ""}` : `${Math.floor(m / 60)} ч${m % 60 ? ` ${m % 60} мин` : ""}`;
+}
+/** Until something happens; null once it has. */
+export const left = t => t > 0 ? ago(t + 999) : null;
+export const stage = n => plural(n, "", "а", "ов");
+
 /**
  * A message and all that came after it up to the next one.
  * `steps`: what the agent did on the way; `answer`: what it said once it was done with that.
@@ -22,6 +31,7 @@ export function turns(items, working = false) {
   let t = null;
   const open = user => { out.push(t = { id: user?.id ?? "start", user, rest: [] }); };
   for (const i of items) {
+    if (i.tool?.quiet) continue;
     if (i.kind === "user") open(i);
     else { if (!t) open(null); t.rest.push(i); }
   }
@@ -36,6 +46,8 @@ export function turns(items, working = false) {
     t.ms = t.user && last ? Math.max(0, ms(last.end ?? last.ts) - ms(t.user.ts)) : 0;
     t.at = ms(last?.end ?? last?.ts);
     t.files = t.live ? [] : changed(t.rest);
+    // A picture the agent made is a result, not a step on the way.
+    t.pics = t.steps.flatMap(i => i.tool?.icon === "image" ? i.tool.pics ?? [] : []);
   });
   return out;
 }
@@ -51,11 +63,13 @@ export function changed(items) {
   return [...m.values()];
 }
 
-/** Neighbouring actions become one group; words, notes and errors stand on their own. */
+/** Who works on its own, with steps and a report. */
+export const isAgent = i => i.kind === "tool" && i.tool.icon === "agent" && i.tool.title.startsWith("Субагент");
+/** Neighbouring actions become one group; words, notes, errors and sub-agents stand on their own. */
 export function parts(items) {
   const out = [];
   for (const i of items) {
-    if (i.kind !== "tool" && i.kind !== "think") out.push({ id: i.id, item: i });
+    if (i.kind !== "tool" && i.kind !== "think" || isAgent(i)) out.push({ id: i.id, item: i });
     else if (out.at(-1)?.group) out.at(-1).group.push(i);
     else out.push({ id: `g-${i.id}`, group: [i] });
   }
@@ -65,12 +79,22 @@ export function parts(items) {
 /** "3 файла, 2 команды, поиск" */
 export function summary(items) {
   const n = {};
-  for (const i of items) { const k = i.kind === "think" ? "think" : i.tool.icon; n[k] = (n[k] ?? 0) + 1; }
+  for (const i of items) { const k = i.kind === "think" ? "think" : i.tool?.icon ?? i.kind; n[k] = (n[k] ?? 0) + 1; }
+  n.tool = (n.tool ?? 0) + (n.image ?? 0) + (n.list ?? 0); n.list = 0;
   const say = (k, one, few, many) => n[k] ? `${n[k]} ${plural(n[k], one, few, many)}` : null;
   const s = [say("edit", "правка", "правки", "правок"), say("terminal", "команда", "команды", "команд"), say("file", "файл прочитан", "файла прочитано", "файлов прочитано"),
     n.search || n.globe ? `${(n.search ?? 0) + (n.globe ?? 0)} ${plural((n.search ?? 0) + (n.globe ?? 0), "поиск", "поиска", "поисков")}` : null,
     say("agent", "субагент", "субагента", "субагентов"), (n.tool ?? 0) + (n.list ?? 0) ? `${(n.tool ?? 0) + (n.list ?? 0)} ${plural((n.tool ?? 0) + (n.list ?? 0), "действие", "действия", "действий")}` : null].filter(Boolean);
   return s.length ? s.join(", ") : "Размышление";
+}
+
+/** The part of `now` that a long paste put into `was`: [start, end], or null. */
+export function pasted(was, now, min = 20_000) {
+  if (now.length - was.length < min) return null;
+  let a = 0, z = 0;
+  while (a < was.length && was[a] === now[a]) a++;
+  while (z < was.length - a && was[was.length - 1 - z] === now[now.length - 1 - z]) z++;
+  return [a, now.length - z];
 }
 
 /** What the text before the cursor asks for: `/name` at a word's start, or `@file`. */

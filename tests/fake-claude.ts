@@ -1,14 +1,18 @@
 #!/usr/bin/env bun
 // Claude Code's protocol without a model, to try the chat in a window: put it on PATH as `claude`.
-// Words in a message choose what it does: ask, question, plan, edit, long, slow, fail, table.
+// Words in a message choose what it does: ask, question, plan, edit, long, slow, fail, table, agent, back, tasks, picture, mermaid, retry, limit, squeeze.
 import { appendFileSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 const arg = (n: string) => { const i = process.argv.indexOf(n); return i < 0 ? null : process.argv[i + 1]; };
 const session = arg("--session-id") ?? arg("--resume") ?? crypto.randomUUID(), cwd = process.cwd();
 const dir = `${homedir()}/.claude/projects/${cwd.replace(/[^a-zA-Z0-9]/g, "-")}`, file = `${dir}/${session}.jsonl`;
 const out = (v: any) => process.stdout.write(JSON.stringify(v) + "\n");
-const keep = (v: any) => { mkdirSync(dir, { recursive: true }); appendFileSync(file, JSON.stringify({ sessionId: session, cwd, entrypoint: "sdk-cli", uuid: crypto.randomUUID(), timestamp: new Date().toISOString(), ...v }) + "\n"); };
+let parent: string | null = arg("--resume-session-at");
+const keep = (v: any) => { mkdirSync(dir, { recursive: true }); const uuid = v.uuid ?? crypto.randomUUID(); appendFileSync(file, JSON.stringify({ sessionId: session, cwd, entrypoint: "sdk-cli", timestamp: new Date().toISOString(), parentUuid: parent, ...v, uuid }) + "\n"); parent = uuid; };
+const state = (s: string) => out({ type: "system", subtype: "session_state_changed", state: s });
 if (arg("--fork-session") !== null && process.argv.includes("--fork-session")) { const from = `${dir}/${arg("--resume")}.jsonl`; if (existsSync(from) && !existsSync(file)) { mkdirSync(dir, { recursive: true }); writeFileSync(file, readFileSync(from)); } }
+if (!parent && existsSync(file)) parent = JSON.parse(readFileSync(file, "utf8").trim().split("\n").at(-1)!).uuid;
+const tasks = new Map<string, () => void>();
 const waiting = new Map<string, (v: any) => void>();
 let stop = false, busy = false, n = 0;
 const queue: any[] = [], sleep = (ms: number) => Bun.sleep(ms);
@@ -19,6 +23,35 @@ const say = async (text: string, ms = 12) => {
   for (const w of text.match(/\S+\s*|\s+/g) ?? []) { if (stop) break; out({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { text: w } } }); await sleep(ms); }
   const m = { type: "assistant", message: { id, role: "assistant", content: [{ type: "text", text }] } }; out(m); keep(m);
 };
+const child = (parent_tool_use_id: string, role: string, content: any[]) => out({ type: role, parent_tool_use_id, message: { id: `c${++n}`, role, content } });
+/** A sub-agent of a few steps; `back`: it goes on after the turn. */
+const helper = async (description: string, steps: number) => {
+  const id = `tool${process.pid}-${++n}`, task = `t${n}`, input = { description, prompt: `${description}. Прочитай файлы и коротко расскажи, что нашёл.`, subagent_type: "Explore" };
+  const m = { type: "assistant", message: { id: `m${id}`, role: "assistant", content: [{ type: "tool_use", id, name: "Agent", input }] } }; out(m); keep(m);
+  out({ type: "system", subtype: "task_started", task_id: task, tool_use_id: id, description, task_type: "local_agent", is_backgrounded: false });
+  let over = false; tasks.set(task, () => { over = true; });
+  child(id, "assistant", [{ type: "text", text: "Начну со структуры проекта." }]);
+  for (let i = 0; i < steps && !stop && !over; i++) {
+    const k = `k${++n}`, what = [["Bash", { command: `ls src/${i}`, description: `Посмотреть папку ${i + 1}` }], ["Read", { file_path: `${cwd}/src/app.js` }], ["Grep", { pattern: "login" }]][i % 3] as [string, any];
+    child(id, "assistant", [{ type: "tool_use", id: k, name: what[0], input: what[1] }]); out({ type: "system", subtype: "task_progress", task_id: task, tool_use_id: id, description: what[1].description ?? `${what[0]} src/app.js`, usage: { total_tokens: 9000 + i * 800 } });
+    await sleep(700); child(id, "user", [{ type: "tool_result", tool_use_id: k, content: "ok", is_error: i === 4 }]);
+  }
+  const text = over ? "Остановлен" : `Нашёл **${steps} мест**, где проверяется вход:\n\n- \`src/app.js\` – основная проверка\n- \`src/login.js\` – форма`;
+  out({ type: "system", subtype: "task_notification", task_id: task, tool_use_id: id, status: over ? "stopped" : "completed", summary: text });
+  const r = { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: [{ type: "text", text }], is_error: over }] }, toolUseResult: { status: "completed", content: [{ type: "text", text }] } }; out({ ...r, tool_use_result: r.toolUseResult }); keep(r);
+};
+/** A command that goes on in the background. */
+const dev = async () => {
+  const id = `tool${process.pid}-${++n}`, task = `b${n}`, f = `/tmp/${task}-${process.pid}.txt`, input = { command: "npm run dev", description: "Запустить сервер", run_in_background: true };
+  writeFileSync(f, "> vite dev\n\n  Local: http://localhost:5173/\n");
+  const m = { type: "assistant", message: { id: `m${id}`, role: "assistant", content: [{ type: "tool_use", id, name: "Bash", input }] } }; out(m); keep(m);
+  out({ type: "system", subtype: "task_started", task_id: task, tool_use_id: id, description: input.description, task_type: "local_bash", is_backgrounded: true });
+  const more = setInterval(() => appendFileSync(f, `${new Date().toISOString().slice(11, 19)} [vite] hmr update /src/app.js\n`), 1000);
+  const end = (status: string) => { clearInterval(more); tasks.delete(task); out({ type: "system", subtype: "task_notification", task_id: task, tool_use_id: id, status, summary: status, output_file: f }); };
+  tasks.set(task, () => end("stopped"));
+  const r = { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: `Command running in background with ID: ${task}` }] }, toolUseResult: { backgroundTaskId: task, backgroundOutputPath: f } }; out({ ...r, tool_use_result: r.toolUseResult }); keep(r);
+};
+const tell = async (name: string, input: any, toolUseResult: any) => { const id = `tool${process.pid}-${++n}`, m = { type: "assistant", message: { id: `m${id}`, role: "assistant", content: [{ type: "tool_use", id, name, input }] } }; out(m); keep(m); await sleep(200); const r = { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] }, toolUseResult }; out({ ...r, tool_use_result: toolUseResult }); keep(r); };
 const tool = async (name: string, input: any, result: string, ms = 350, bad = false) => {
   if (stop) return;
   const id = `tool${process.pid}-${++n}`, m = { type: "assistant", message: { id: `m${id}`, role: "assistant", content: [{ type: "tool_use", id, name, input }] } };
@@ -26,13 +59,23 @@ const tool = async (name: string, input: any, result: string, ms = 350, bad = fa
   const r = { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: result, is_error: bad }] } }; out(r); keep(r);
 };
 const ask = (tool_name: string, input: any, more = {}) => new Promise<any>(done => { const id = `ask${++n}`; waiting.set(id, done); out({ type: "control_request", request_id: id, request: { subtype: "can_use_tool", tool_name, input, ...more } }); });
-async function turn(content: any[]) {
-  busy = true; stop = false;
+async function turn({ content, uuid }: any) {
+  busy = true; stop = false; state("running");
   const text = content.filter(b => b.type === "text").map(b => b.text).join("\n"), has = (w: string) => text.includes(w);
-  keep({ type: "user", message: { role: "user", content } });
+  keep({ type: "user", uuid, message: { role: "user", content } });
   out({ type: "system", subtype: "init", model: "claude-opus-5-6[1m]" });
   let bad = false;
   await sleep(200);
+  if (has("retry")) for (let i = 1; i < 4 && !stop; i++) { out({ type: "system", subtype: "api_retry", attempt: i, max_retries: 10, retry_delay_ms: 3000, error_status: 529 }); await sleep(3000); }
+  if (has("squeeze")) { out({ type: "system", subtype: "status", status: "compacting" }); await sleep(3000); out({ type: "system", subtype: "compact_boundary", compact_metadata: { pre_tokens: 182_000, post_tokens: 21_000 } }); }
+  if (has("agent")) { await say("Раздам проверку двум помощникам."); await Promise.all([helper("Проверка входа", 9), helper("Поиск устаревших страниц в документации проекта", 5)]); }
+  if (has("back")) await dev();
+  if (has("tasks")) {
+    const l = ["Прочитать код входа", "Исправить проверку пароля", "Прогнать тесты и посмотреть, что осталось"];
+    for (const [i, subject] of l.entries()) await tell("TaskCreate", { subject }, { task: { id: String(i + 1), subject } });
+    for (const i of [1, 2, 3]) { if (stop) break; await tell("TaskUpdate", { taskId: String(i), status: "in_progress" }, { taskId: String(i), statusChange: { from: "pending", to: "in_progress" } }); await tool("Bash", { command: `sleep ${i}`, description: l[i - 1] }, "ok", 2500); if (!stop) await tell("TaskUpdate", { taskId: String(i), status: "completed" }, { taskId: String(i), statusChange: { from: "in_progress", to: "completed" } }); }
+  }
+  if (has("picture")) { await tool("Read", { file_path: `${cwd}/shot.png` }, "", 300); await say(`Вот как выглядит экран:\n\n![Экран](${cwd}/shot.png)\n\nКнопка входа теперь видна.`); }
   if (has("slow")) { await say("Сейчас посмотрю, что происходит в проекте."); for (let i = 0; i < 8 && !stop; i++) await tool("Bash", { command: `sleep ${i}`, description: `Долгая команда ${i + 1}` }, "ok", 1200); }
   if (has("question")) { const r = await ask("AskUserQuestion", { questions: [{ question: "Какой вариант взять за основу?", header: "Вариант", multiSelect: false, options: [{ label: "Простой", description: "Одна страница без настроек" }, { label: "Полный", description: "Все экраны сразу, дольше делать" }] }, { question: "Что проверить в конце?", header: "Проверка", multiSelect: true, options: [{ label: "Тесты" }, { label: "Скорость" }, { label: "Вид на телефоне" }] }] }); await say(`Ответы: ${JSON.stringify(r.updatedInput?.answers ?? r.message)}`); }
   if (has("plan")) { const r = await ask("ExitPlanMode", { plan: "# План\n\n1. Прочитать код\n2. Поправить вход\n3. Прогнать тесты\n\nВсё займёт **один** заход." }); await say(r.behavior === "allow" ? "Начинаю по плану." : `Доработаю: ${r.message}`); }
@@ -43,13 +86,16 @@ async function turn(content: any[]) {
     writeFileSync(`${cwd}/src/app.js`, "export const a = 2;\nexport const b = 3;\n");
     await tool("Edit", { file_path: `${cwd}/src/app.js`, old_string: "export const a = 1;\n", new_string: "export const a = 2;\nexport const b = 3;\n" }, "ok");
   }
-  if (has("fail")) bad = true;
+  if (has("limit")) { bad = true; out({ type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType: "five_hour", resetsAt: Math.floor(Date.now() / 1000) + 5400 } }); out({ type: "assistant", error: "rate_limit", message: { id: "x", role: "assistant", content: [{ type: "text", text: "You've hit your session limit" }] } }); }
+  else if (has("fail")) bad = true;
+  else if (has("mermaid")) await say("Так устроен вход:\n\n```mermaid\nflowchart LR\n  A[Форма входа] --> B{Пароль верный?}\n  B -->|да| C[Главная]\n  B -->|нет| D[Ошибка]\n  D --> A\n```\n\nИ порядок запросов:\n\n```mermaid\nsequenceDiagram\n  participant Б as Браузер\n  participant С as Сервер\n  Б->>С: Логин и пароль\n  С-->>Б: Токен\n  Note over Б,С: Токен живёт час\n```\n\nСломанная:\n\n```mermaid\nэто не схема\n```");
+  else if (has("picture")) {}
   else if (has("table")) await say("## Сравнение\n\n| Вариант | Скорость | Цена |\n|---|---|---|\n| Простой | быстро, несколько секунд | 0 |\n| Полный | медленно | 10 |\n\nКоманда для запуска:\n\n```sh\nnpm run dev -- --port 3000\n```\n\nФайл [src/app.js](src/app.js:2), сайт [example](https://example.com).\n\n- первый пункт\n- второй **важный** пункт\n\n> Цитата в конце.");
   else if (has("long")) await say(Array.from({ length: 40 }, (_, i) => `Абзац ${i + 1}. Это длинный ответ, чтобы проверить прокрутку и то, как лента держится у конца, пока текст растёт.`).join("\n\n"), 6);
   else if (!stop) await say(`Готово. Получил: «${text.split("\n")[0].slice(0, 80)}», вложений-картинок: ${content.filter(b => b.type === "image").length}.`);
   out({ type: "result", is_error: bad, result: bad ? "API Error: 529 перегружен" : "", terminal_reason: stop ? "aborted" : "completed", modelUsage: { x: { contextWindow: 200000 } } });
   busy = false;
-  if (queue.length) turn(queue.shift());
+  if (queue.length) turn(queue.shift()); else state("idle");
 }
 const effort = ["low", "medium", "high", "xhigh", "max"], model = (value: string, displayName: string) => ({ value, displayName, description: "", supportedEffortLevels: effort });
 for await (const l of console) {
@@ -57,7 +103,8 @@ for await (const l of console) {
   if (v.type === "control_request" && v.request.subtype === "initialize") out({ type: "control_response", response: { subtype: "success", request_id: v.request_id, response: {
     models: [model("default", "Default (recommended)"), model("opus", "Opus 5.6"), model("fable", "Fable 5.2"), model("sonnet", "Sonnet 5.6"), model("haiku", "Haiku 5.5"), model("claude-opus-5-5", "Opus 5.5"), model("claude-sonnet-5-5", "Sonnet 5.5"), model("claude-opus-5", "Opus 5")],
     commands: [["review", "Посмотреть изменения"], ["code-review", "Проверка кода по двум осям"], ["compact", "Сжать контекст"], ["init", "Создать CLAUDE.md"], ["research", "Исследовать вопрос"]].map(([name, description]) => ({ name, description })) } } });
+  else if (v.type === "control_request" && v.request.subtype === "stop_task") { tasks.get(v.request.task_id)?.(); out({ type: "control_response", response: { subtype: "success", request_id: v.request_id } }); }
   else if (v.type === "control_request") { stop = true; for (const f of waiting.values()) f({ behavior: "deny", message: "stop" }); waiting.clear(); out({ type: "control_response", response: { subtype: "success", request_id: v.request_id } }); }
   else if (v.type === "control_response") { const id = v.response.request_id; waiting.get(id)?.(v.response.response); waiting.delete(id); }
-  else if (v.type === "user") { if (busy) queue.push(v.message.content); else turn(v.message.content); }
+  else if (v.type === "user") { const m = { content: v.message.content, uuid: v.uuid }; if (busy) queue.push(m); else turn(m); }
 }

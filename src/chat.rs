@@ -565,7 +565,12 @@ impl Chats {
             if c.lock().status != "idle" { bail!("Агент ещё работает. Останови его и отправь снова") }
         }
         let (n, turn, session, agent) = { let i = c.lock(); let n = *i.at.get(id).context("Это сообщение уже убрано")?; (n, i.items[n]["turn"].as_str().map(str::to_owned), i.meta.session.clone(), i.meta.agent.clone()) };
-        if agent == "codex" {
+        let own = session.as_deref().is_some_and(|s| agent == "codex" || history::claude_file(s).is_some());
+        if !own && c.lock().meta.fork.is_some() {
+            // A copy that hasn't begun: it will just end earlier.
+            let old = { let mut i = c.lock(); i.meta.before = Some(if agent == "codex" { turn.context("К этому сообщению вернуться нельзя")? } else { id.to_owned() }); i.claude.take() };
+            if let Some(p) = old { p.end().await }
+        } else if agent == "codex" {
             self.start(c).await?;
             self.codex.rewind(c, &turn.context("К этому сообщению вернуться нельзя")?).await?;
         } else {
@@ -585,6 +590,13 @@ impl Chats {
             self.hub.publish(&format!("chat:{}", c.id), None, json!({"snapshot": {"state": c.state(&i), "items": i.items[from..], "older": from}}));
         }
         Ok(())
+    }
+    pub async fn compact(&self, c: &Arc<Chat>) -> Result<()> {
+        if c.lock().meta.agent != "codex" { return self.send(c, "/compact", &[], None).await }
+        let _one = c.op.lock().await;
+        self.free(c)?;
+        self.start(c).await?;
+        self.codex.compact(c).await
     }
     /// The message waits for the end of the turn, or goes now if there's none.
     pub async fn later(&self, c: &Arc<Chat>, text: &str, files: &[String]) -> Result<()> {

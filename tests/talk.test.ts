@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { changed, modelName, parts, pick, place, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
+import { ago, changed, modelName, parts, pasted, pick, place, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
 const user = (id: string, ts = 1000) => ({ id, kind: "user", text: id, ts }), text = (id: string, more = {}) => ({ id, kind: "text", text: id, ts: 5000, ...more });
 const tool = (id: string, icon = "terminal", more = {}) => ({ id, kind: "tool", tool: { icon, title: id, st: "ok", ...more }, ts: 3000 });
 
@@ -20,7 +20,21 @@ test("neighbouring actions are one group", () => {
   expect(p.map((x: any) => x.group?.length ?? x.item.id)).toEqual([2, "t", 1]);
   expect(summary([tool("a"), tool("b"), tool("c", "file"), tool("d", "search")])).toBe("2 команды, 1 файл прочитан, 1 поиск");
   expect(summary([{ id: "x", kind: "think", text: "" }])).toBe("Размышление");
+  expect(summary([text("t"), tool("a", "image")])).toBe("1 действие");
 });
+test("sub-agents stand apart, the task list stays out, made pictures are kept", () => {
+  const items = [user("u"), tool("a"), tool("x", "agent", { title: "Субагент: проверка" }), tool("t", "list", { quiet: true }), tool("b"), tool("i", "image", { pics: ["/a.png"] }), text("готово")];
+  const [t] = turns(items);
+  expect(parts(t.steps).map((x: any) => x.group?.map((i: any) => i.id).join() ?? x.item.id)).toEqual(["a", "x", "b,i"]);
+  expect(t.pics).toEqual(["/a.png"]);
+});
+test("a long paste is told from typing", () => {
+  expect(pasted("ab", "axxxb", 3)).toEqual([1, 4]);
+  expect(pasted("", "xxx", 3)).toEqual([0, 3]);
+  expect(pasted("aa", "aaaaa", 3)).toEqual([2, 5]);
+  expect(pasted("a", "ab", 3)).toBeNull();
+});
+test("clocks", () => { expect([ago(-5), ago(9_900), ago(65_000), ago(900_000), ago(3_700_000)]).toEqual(["0 с", "9 с", "1 мин 5 с", "15 мин", "1 ч 1 мин"]); });
 test("edits add up by file, refused ones don't count", () => {
   const diff = [{ k: "+" }, { k: "+" }, { k: "-" }, { k: " " }];
   expect(changed([tool("a", "edit", { path: "/r/a", diff }), tool("b", "edit", { path: "/r/a", diff }), tool("c", "edit", { path: "/r/b", diff, st: "error" })])).toEqual([{ path: "/r/a", add: 4, del: 2 }]);
