@@ -1,0 +1,7 @@
+{
+  "place": "none",
+  "overlay": { "width": 560, "height": 440 },
+  "palette": [
+    { "title": "Найти тред или проект", "command": "mod.open", "args": { "name": "kit" }, "group": "Треды", "words": "search thread project" }
+  ]
+}

@@ -1,0 +1,84 @@
+// The link to herdr-kitd. Each view copy has its own socket: when the copy goes, so does the link.
+import { WebSocket } from "websocket";
+import { exec, home, checking } from "herdr";
+
+const BIN = `${home()}/.local/bin/herdr-kitd`;
+const LINKS = Symbol.for("herdr-kit.links");
+const BUILD = Symbol("build");
+const ACK = '{"ack":1}';
+const sleep = (cx, ms) => new Promise(done => cx.timer.after(ms, done));
+
+export class Engine {
+  /** `topics`: what to follow. `on(topic, data)`: runs before the redraw. */
+  constructor(cx, topics, on) {
+    this.topics = topics;
+    this.on = on;
+    this.error = null;
+    this.calls = new Map();
+    this.n = 0;
+    if (!checking()) cx.spawn(cx => this.stay(cx));
+  }
+
+  async stay(cx) {
+    for (let wait = 300; ; wait = Math.min(wait * 2, 10_000)) {
+      try {
+        await this.serve(cx, () => { wait = 300; });
+      } catch (e) {
+        this.error = String(e?.message ?? e);
+      }
+      for (const { fail } of this.calls.values()) fail(new Error("Движок перезапускается"));
+      this.calls.clear();
+      this.ws = null;
+      cx.notify();
+      await sleep(cx, wait);
+    }
+  }
+
+  async serve(cx, ok) {
+    const r = await exec(BIN, ["ensure"], { timeout: 10_000 });
+    if (r.code !== 0) throw new Error(r.stderr.trim() || "herdr-kitd не запустился");
+    const { port, token } = JSON.parse(r.stdout);
+    // Copies of an older build of this mod may linger until collected: end their sockets now.
+    const links = (globalThis[LINKS] ??= new Set());
+    for (const l of links) if (l.build !== BUILD) { links.delete(l); l.ws.close().catch(() => {}); }
+    const ws = await WebSocket.connect(`ws://127.0.0.1:${port}/`);
+    const link = { build: BUILD, ws };
+    links.add(link);
+    try {
+      await ws.write(JSON.stringify({ token }));
+      this.ws = ws;
+      for (const topic of this.topics) this.call("sub", { topic }).then(d => { this.on(topic, d); cx.notify(); }, () => {});
+      for (;;) {
+        const m = await ws.read();
+        // Before the work: the next message is already on its way.
+        ws.write(ACK).catch(() => {});
+        for (const v of JSON.parse(m)) {
+          if (v.ev) this.on(v.ev, v.data);
+          else {
+            const c = this.calls.get(v.id);
+            this.calls.delete(v.id);
+            if (v.ok) c?.done(v.data);
+            else c?.fail(new Error(v.error));
+          }
+        }
+        this.error = null;
+        ok();
+        cx.notify();
+      }
+    } finally {
+      links.delete(link);
+      ws.close().catch(() => {});
+    }
+  }
+
+  call(op, args = {}) {
+    if (!this.ws) return Promise.reject(new Error("Движок ещё не готов"));
+    const id = ++this.n;
+    return new Promise((done, fail) => {
+      this.calls.set(id, { done, fail });
+      this.ws.write(JSON.stringify({ id, op, ...args })).catch(fail);
+    });
+  }
+
+  close() { this.ws?.close().catch(() => {}); }
+}

@@ -1,0 +1,167 @@
+//! The WebSocket door: a token first, then `{id, op, …}` requests and topic events.
+use crate::{chat::Chats, files, git, history, hub::{Client, Hub}, sessions::Sessions, usage::Usage, watch::Watches};
+use anyhow::{Context, Result, bail};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use std::{path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicU64, Ordering}}, time::Duration};
+use tokio::net::{TcpListener, TcpStream};
+use tokio_tungstenite::tungstenite::{Message, handshake::server::{ErrorResponse, Request, Response}, http::StatusCode};
+
+pub struct App {
+    token: String,
+    hub: Arc<Hub>,
+    pub chats: Arc<Chats>,
+    watches: Watches,
+    usage: Usage,
+    sessions: Arc<Sessions>,
+    ids: AtomicU64,
+}
+
+impl App {
+    pub fn new(token: String) -> Arc<Self> {
+        let hub = Arc::new(Hub::default());
+        Arc::new(Self { token, chats: Chats::new(hub.clone()), watches: Watches::new(hub.clone()), usage: Usage::new(), sessions: Arc::new(Sessions::new(hub.clone())), hub, ids: AtomicU64::new(1) })
+    }
+}
+
+pub async fn run(app: Arc<App>, l: TcpListener) -> Result<()> {
+    tokio::spawn(app.sessions.clone().run(app.chats.clone()));
+    let a = app.clone();
+    tokio::spawn(async move {
+        loop {
+            // Only while a window shows the limits.
+            if a.hub.watched("usage") {
+                a.usage.read(&a.chats, 4 * 60_000).await;
+            }
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        }
+    });
+    loop {
+        let (s, _) = l.accept().await?;
+        let app = app.clone();
+        tokio::spawn(async move {
+            let _ = client(app, s).await;
+        });
+    }
+}
+
+fn same(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |x, (a, b)| x | (a ^ b)) == 0
+}
+
+async fn client(app: Arc<App>, s: TcpStream) -> Result<()> {
+    s.set_nodelay(true)?;
+    // Browsers send Origin: a web page has no business here.
+    #[allow(clippy::result_large_err)]
+    let no_pages = |r: &Request, ok: Response| -> std::result::Result<Response, ErrorResponse> {
+        if r.headers().contains_key("origin") {
+            let mut e = ErrorResponse::new(None);
+            *e.status_mut() = StatusCode::FORBIDDEN;
+            return Err(e);
+        }
+        Ok(ok)
+    };
+    let ws = tokio::time::timeout(Duration::from_secs(5), tokio_tungstenite::accept_hdr_async(s, no_pages)).await??;
+    let (mut tx, mut rx) = ws.split();
+    let hello = tokio::time::timeout(Duration::from_secs(5), rx.next()).await?.context("closed")??;
+    let hello: Value = serde_json::from_str(hello.to_text()?)?;
+    if !same(hello["token"].as_str().unwrap_or(""), &app.token) {
+        return Ok(());
+    }
+    let id = app.ids.fetch_add(1, Ordering::Relaxed);
+    let c = app.hub.add(id);
+    let out = c.clone();
+    let writer = tokio::spawn(async move {
+        while let Some(m) = out.next().await {
+            if tx.send(Message::text(m)).await.is_err() { break }
+        }
+        let _ = tx.close().await;
+    });
+    while let Some(Ok(m)) = rx.next().await {
+        let Ok(text) = m.to_text() else { continue };
+        let Ok(v) = serde_json::from_str::<Value>(text) else { continue };
+        if v["ack"] == 1 {
+            c.ack();
+            continue;
+        }
+        let (app, c) = (app.clone(), c.clone());
+        tokio::spawn(async move {
+            let id = v["id"].clone();
+            let r = match handle(&app, &c, v).await {
+                Ok(d) => json!({"id": id, "ok": true, "data": d}),
+                Err(e) => json!({"id": id, "ok": false, "error": format!("{e:#}")}),
+            };
+            c.push(None, r);
+        });
+    }
+    app.hub.remove(id);
+    writer.abort();
+    Ok(())
+}
+
+async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value> {
+    let s = |k: &str| v[k].as_str().unwrap_or("");
+    let list = |k: &str| -> Vec<String> { v[k].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_owned)).collect() };
+    let root = PathBuf::from(s("root"));
+    /// File work leaves the async threads free.
+    async fn off<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+        tokio::task::spawn_blocking(f).await?
+    }
+    let chats = &app.chats;
+    match s("op") {
+        "sub" => {
+            client.subscribe(s("topic"), true);
+            if let Some(r) = s("topic").strip_prefix("repo:") {
+                app.watches.start(r)?;
+            }
+            Ok(match s("topic") {
+                "sessions" => app.sessions.open(),
+                "chats" => chats.list(),
+                "catalog" => chats.catalog.lock().unwrap().clone(),
+                "usage" => {
+                    let a = app.clone();
+                    tokio::spawn(async move { a.usage.read(&a.chats, 4 * 60_000).await });
+                    app.usage.last()
+                }
+                _ => Value::Null,
+            })
+        }
+        "unsub" => { client.subscribe(s("topic"), false); Ok(Value::Null) }
+        "usage" => Ok(app.usage.read(chats, 15_000).await),
+        "root" => { let d = s("dir").to_owned(); Ok(json!({"top": git::top(Path::new(&d)).await, "project": history::project_of(&d)})) }
+        "tree" => { let d = list("dirs"); off(move || files::tree(&root, &d)).await }
+        "find" => { let q = s("q").to_owned(); off(move || Ok(json!(files::find(&root, &q)))).await }
+        "grep" => { let q = s("q").to_owned(); off(move || files::grep(&root, &q)).await }
+        "read" => { let p = PathBuf::from(s("path")); off(move || files::read(&p)).await }
+        "write" => {
+            let (p, t, e) = (PathBuf::from(s("path")), s("text").to_owned(), s("version").to_owned());
+            off(move || files::write(&p, &t, &e)).await
+        }
+        "git.status" => git::status(&root).await,
+        "git.diff" => git::diff(&root, s("path"), s("scope")).await,
+        "chat.new" => {
+            let c = chats.create(&v)?;
+            if v["session"].is_null() {
+                let (chats, c) = (chats.clone(), c.clone());
+                tokio::spawn(async move {
+                    if let Err(e) = chats.warm(&c).await { c.note("error", &format!("{e:#}")); }
+                });
+            }
+            Ok(json!({"chat": c.id, "title": c.lock().meta.title}))
+        }
+        "chat.open" => {
+            let c = chats.get(s("chat"))?;
+            client.subscribe(&format!("chat:{}", c.id), true);
+            let loaded = chats.load(&c).await;
+            chats.snapshot(&c, client, v["limit"].as_u64().unwrap_or(120) as usize);
+            chats.publish_list();
+            loaded.map(|_| Value::Null)
+        }
+        "chat.send" => chats.send(&chats.get(s("chat"))?, s("text"), &list("images")).await.map(|_| Value::Null),
+        "chat.stop" => chats.stop(&chats.get(s("chat"))?).await.map(|_| Value::Null),
+        "chat.answer" => chats.answer(&chats.get(s("chat"))?, &v).await.map(|_| Value::Null),
+        "chat.set" => chats.set(&chats.get(s("chat"))?, &v).map(|_| Value::Null),
+        "chat.close" => chats.close(&chats.get(s("chat"))?).await.map(|_| Value::Null),
+        op => bail!("unknown op {op}"),
+    }
+}
