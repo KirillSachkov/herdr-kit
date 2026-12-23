@@ -83,10 +83,10 @@ function open(spec) {
 }
 export const openSearch = () => open({ kind: "dialog", width: 560, height: 440, props: { view: "search" } });
 export const openNew = () => open({ kind: "dialog", width: 480, height: 400, props: { view: "new" } });
-export const openMenu = data => open({ kind: "popup", width: 230, props: { view: "menu", ...data } });
+export const openMenu = (data, width = 230) => open({ kind: "popup", width, props: { view: "menu", ...data } });
 
 // The right panel. A list of names is narrow, code is wide; each keeps the width the person gave it.
-const WIDTHS = "kit.widths", FILE = "kit.file", TREES = "kit.trees", CHANGE = "kit.change", FLAT = "kit.flat", SPLIT = "kit.split", ROOM = "kit.room", NOTES = "kit.notes", PASTE = "kit.paste", PREVIEW = "kit.preview", READING = "kit.reading";
+const WIDTHS = "kit.widths", FILE = "kit.file", TREES = "kit.trees", CHANGE = "kit.change", SCOPE = "kit.view", TREE = "kit.tree", ALL = "kit.all", SPLIT = "kit.split", ROOM = "kit.room", NOTES = "kit.notes", PASTE = "kit.paste", PREVIEW = "kit.preview", READING = "kit.reading";
 export function node(id, n = layout()) {
   if (n?.id === id) return n;
   for (const c of n?.children ?? []) { const f = node(id, c); if (f) return f; }
@@ -125,9 +125,14 @@ export function findFile() {
 /** Which checkout of a repository to show when it has several. */
 export const treeOf = home => shared(TREES)?.[home] ?? home;
 export const setTree = (home, path) => { const { [home]: _, ...rest } = shared(TREES) ?? {}; setShared(TREES, path === home ? rest : { ...rest, [home]: path }); };
-/** Changed files as a plain list instead of a tree, and the height of that list. */
-export const flat = () => shared(FLAT) === true;
-export const setFlat = on => setShared(FLAT, on);
+/** What the changes view shows of a checkout: "all", "work" or one commit { id, title, at }. */
+export const scopeOf = root => { const s = shared(SCOPE); return s?.root === root ? s : { id: "all" }; };
+export const setScope = (root, s) => setShared(SCOPE, { root, ...s });
+/** Changed files as a tree, diffs of all files in a row, and the height of the file list. */
+export const tree = () => shared(TREE) === true;
+export const setTreeView = on => setShared(TREE, on);
+export const all = () => shared(ALL) === true;
+export const setAll = on => setShared(ALL, on);
 export const split = () => shared(SPLIT) ?? null;
 export const setSplit = h => setShared(SPLIT, Math.round(h));
 /** Asks the changes view to show one file's diff. */

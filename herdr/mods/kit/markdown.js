@@ -1,4 +1,4 @@
-// A Markdown source as blocks that can be drawn and edited one at a time. Pure: tests/markdown.test.ts runs it.
+// A Markdown source as blocks that are drawn and commented on one at a time. Pure: tests/markdown.test.ts runs it.
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/, LIST = /^ {0,3}([-*+]|\d+[.)])(\s|$)/, HEAD = /^ {0,3}(#{1,6})(\s|$)/, RULE = /^ {0,3}([-*_])(\s*\1){2,}\s*$/, TABLE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 const blank = l => !l.trim();
@@ -41,7 +41,17 @@ export function blocks(text) {
       else if (l.includes("|") && TABLE.test(lines[j] ?? "") && lines[j].includes("-")) kind = "table";
       while (j < lines.length && !blank(lines[j]) && !HEAD.test(lines[j]) && !FENCE.test(lines[j]) && (kind === "table" || !/^ {0,3}([-*+]|1[.)])\s/.test(lines[j]))) j++;
     }
-    put(kind, i, j);
+    if (kind === "list") {
+      // Every top item is a block; what's nested stays with it.
+      const deep = l => /^ */.exec(l)[0].length, base = deep(l);
+      let from = i;
+      for (let k = i + 1; k <= j; k++) if (k === j || LIST.test(lines[k]) && deep(lines[k]) <= base) {
+        let to = k;
+        while (blank(lines[to - 1])) to--;
+        put("item", from, to);
+        from = k;
+      }
+    } else put(kind, i, j);
     i = j;
   }
   return out;
@@ -49,19 +59,6 @@ export function blocks(text) {
 
 /** Link targets defined elsewhere in the file: a block drawn alone still needs them. */
 export const definitions = text => (text.match(/^ {0,3}\[[^\]]+\]:\s+\S.*$/gm) ?? []).join("\n");
-
-/** About where in the source a press landed, so typing starts there and not at the end. */
-export function caret(source, kind, { x, y, width, size, line }) {
-  if (kind !== "text" && kind !== "quote" && !/^h\d$/.test(kind)) {
-    const rows = source.split("\n"), i = Math.min(rows.length - 1, Math.max(0, Math.floor(y / line)));
-    return rows.slice(0, i + 1).join("\n").length;
-  }
-  const char = size * 0.53, row = Math.max(0, Math.floor(y / line));
-  const at = Math.min(source.length, Math.round(row * width / char + x / char));
-  // Never in the middle of a word.
-  const next = source.slice(at).search(/[\s,.;:!?)]|$/);
-  return at + Math.max(0, next);
-}
 
 /** A table's rows of cells, { text, start } with offsets in its source, and its columns' alignment. */
 export function table(source) {

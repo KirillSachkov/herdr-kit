@@ -1,7 +1,7 @@
 import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 
-const OURS = new Set(["code", "list", "tree", "undo"]);
+const OURS = new Set(["code", "list", "tree", "comment", "arrow-up", "open"]);
 export const icon = (name, size = 14) => svg(`mods/${OURS.has(name) ? "kit" : "workspace-chrome"}/${name}.svg`).size(size).flex_none();
 
 export const iconButton = (t, id, glyph, label, action, size = 14) => h_flex().id(id).size(24).flex_none().items_center().justify_center().rounded(6)
@@ -13,6 +13,10 @@ export const iconButton = (t, id, glyph, label, action, size = 14) => h_flex().i
 export const segments = (t, id, now, items) => h_flex().flex_none().p(2).gap(1).rounded(7).bg(t.hover).children(items.map(x => h_flex().id(`${id}-${x.id}`).w(26).h(20).items_center().justify_center().rounded(5).cursor_pointer()
   .text_color(x.id === now ? t.foreground : t.dim).when(x.id === now, el => el.bg(t.selected)).hover(s => s.text_color(t.foreground)).tooltip(x.label).accessibility_label(x.label)
   .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { cx.stop_propagation(); x.run(cx); cx.notify(); }).child(icon(x.glyph, 13))));
+
+/** The "+" at the start of a line. Its place is up to whoever draws it. */
+export const plus = (t, id, run) => h_flex().id(id).size(18).flex_none().items_center().justify_center().rounded(5).bg(t.accent).text_color(t.accent_foreground).cursor_pointer()
+  .hover(s => s.opacity(0.85)).tooltip("Комментарий к строке").accessibility_label("Комментарий к строке").on_click((_e, cx) => { cx.stop_propagation(); run(cx); cx.notify(); }).child(icon("plus", 12));
 
 /** Working spins, waiting and finished are dots; quiet threads get none. */
 export function mark(t, status) {

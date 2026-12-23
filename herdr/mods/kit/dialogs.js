@@ -43,7 +43,7 @@ export class Menu {
     }
   }
   items(cx) {
-    const { project, thread: r, create, send, trees, file } = props();
+    const { project, thread: r, create, send, trees, file, scope: view } = props();
     const item = (glyph, label, action, separated) => ({ glyph, label, separated, action: () => { store.dismiss(); action(); } });
     const fresh = path => [
       { ...item(null, "Claude", () => store.start(path, store.NEW.claude, null, this.projects.of)), agent: "claude" },
@@ -66,6 +66,11 @@ export class Menu {
         { ...item("files", "Скопировать текстом", () => store.copyNotes(cx, list, send.home)), separated: true },
       ];
     }
+    if (view) {
+      const pick = (s, label, glyph, more) => ({ ...item(view.now === s.id ? "check" : glyph, label, () => store.setScope(view.root, s)), ...more });
+      return [pick({ id: "all" }, "Все изменения", "layers"), pick({ id: "work" }, "Не в коммите", "square-pen"),
+        ...view.commits.map((c, i) => pick(c, c.title, "git-branch", { separated: i === 0, about: ago(c.at, Date.now()) }))];
+    }
     if (trees) return trees.list.map(w => item(w.path === trees.root ? "check" : "git-branch", `${w.branch ?? "без ветки"} · ${base(w.path)}`, () => store.setTree(trees.home, w.path)));
     if (file) return [
       item("files", "Скопировать путь", () => cx.write_to_clipboard(file.path)),
@@ -84,7 +89,7 @@ export class Menu {
       .children(items.map((x, i) => {
         const row = h_flex().id(`kit-item-${i}`).h(31).px(8).gap(9).rounded(7).items_center().flex_none().text_color(t.foreground)
           .when(i === this.at, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer().on_click(() => x.action())
-          .child(x.agent ? programIcon(t, x) : icon(x.glyph, 14).text_color(t.muted)).child(div().flex_1().truncate().child(x.label));
+          .child(x.agent ? programIcon(t, x) : icon(x.glyph, 14).text_color(t.muted)).child(div().flex_1().min_w(0).truncate().child(x.label)).when(Boolean(x.about), el => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(x.about)));
         return x.separated ? v_flex().flex_none().child(div().mx(7).my(4).h(1).bg(t.border)).child(row) : row;
       }));
   }
