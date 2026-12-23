@@ -16,7 +16,7 @@ import { agentRow, status, tray, trouble } from "./work.js";
 
 const WIDTH = 736;
 /** Turns drawn at once; earlier ones come by a button. */
-const TURNS = 20, ITEMS = 200;
+const TURNS = 10, ITEMS = 200;
 // The parts of the feed: earlier turns, a mark, the rest, its end. HEAD: the room «Показать раньше» takes.
 const MARK = 1, END = 3, HEAD = 84;
 const NAMES = { claude: "Claude", codex: "Codex" };
