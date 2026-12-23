@@ -127,8 +127,12 @@ impl Chat {
         json!({"id": m.id, "agent": m.agent, "cwd": m.cwd, "project": m.project, "session": m.session, "title": m.title, "model": m.model, "actual_model": i.actual_model,
             "effort": m.effort, "mode": m.mode, "status": i.status, "since": i.since, "updated": m.updated, "seen": i.seen, "ctx": i.ctx, "asks": i.asks})
     }
+    /// The state never overtakes what was said before it: a view that sees "idle" has the whole answer.
     pub fn changed(&self) {
-        let v = self.state(&self.lock());
+        let mut i = self.lock();
+        self.flush(&mut i);
+        let v = self.state(&i);
+        drop(i);
         self.hub.publish(&format!("chat:{}", self.id), Some("\0state"), json!({"state": v}));
         if let Some(a) = self.all() {
             a.publish_list();

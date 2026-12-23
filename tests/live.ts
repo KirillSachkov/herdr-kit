@@ -75,9 +75,9 @@ const speed = async () => {
     await time("  find (warm)", () => m.call("find", { root: r, q: "agents" }));
     const g = await time("  grep", () => m.call("grep", { root: r, q: "worktree" })); console.log("   hits", g.length);
   }
-  const s = await time("sessions (cold)", () => m.call("sessions", {}));
+  const s = await time("sessions (cold)", () => m.call("sub", { topic: "sessions" }));
   console.log("  ", s.length, "claude", s.filter((x: any) => x.agent === "claude").length, "live", s.filter((x: any) => x.live).length);
-  await time("sessions (warm)", () => m.call("sessions", {}));
+  await time("sessions (warm)", () => m.call("sub", { topic: "sessions" }));
   const u = await time("usage", () => m.call("usage"));
   console.log("  ", JSON.stringify({ c: u.claude, x: u.codex }).slice(0, 700));
 };
