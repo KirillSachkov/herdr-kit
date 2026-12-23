@@ -34,16 +34,14 @@ export class Place {
 export class Repo {
   constructor(engine, moved) { this.engine = engine; this.moved = moved; }
   get topic() { return `repo:${this.root}`; }
-  follow(place, scope) {
-    if (place.root === this.root && scope === this.scope) return false;
-    const elsewhere = place.root !== this.root;
-    if (elsewhere && this.live) this.engine.leave(this.topic);
-    this.root = place.root; this.home = place.home; this.scope = scope;
+  follow(place) {
+    if (place.root === this.root) return false;
+    if (this.live) this.engine.leave(this.topic);
+    this.root = place.root; this.home = place.home;
     this.data = null; this.error = null;
     // Outside git there's nothing to compare, and a watch over a home folder would never rest.
-    if (elsewhere && (this.live = place.git)) this.engine.follow(this.topic);
-    else if (place.git) this.load();
-    return elsewhere;
+    if (this.live = place.git) this.engine.follow(this.topic);
+    return true;
   }
   /** Runs for every event of the engine; true when it was about this folder. */
   event(topic) {
@@ -54,10 +52,10 @@ export class Repo {
   async load() {
     if (this.busy || window()?.visible === false) { this.late = true; return; }
     this.busy = true; this.late = false;
-    const { root, scope } = this;
+    const { root } = this;
     try {
-      const data = await this.engine.call("git.changes", { root, scope });
-      if (root === this.root && scope === this.scope) {
+      const data = await this.engine.call("git.changes", { root });
+      if (root === this.root) {
         this.data = data; this.error = null;
         this.moved?.(data);
       }
@@ -68,7 +66,7 @@ export class Repo {
         if (root !== this.home && !this.error.startsWith("Движок")) store.setTree(this.home, this.home);
       }
     } finally { this.busy = false; }
-    if (this.late || root !== this.root || scope !== this.scope) this.load();
+    if (this.late || root !== this.root) this.load();
   }
   /** Called while drawing: what changed behind a hidden window is read when it shows. */
   wake() { if (this.late && !this.busy) this.load(); }
@@ -93,7 +91,17 @@ export class Rows {
     const [a, b] = near(this.heights, top, view, view * 0.5);
     if (a < this.range[0] || b > this.range[1]) cx.notify();
   }
-  reveal(i) { if (this.whole) this.scroll.scroll_to_item(i); }
+  reveal(i) { if (this.whole) this.scroll.scroll_to_item(i + 1); }
+  /** Puts a row at the top. Herdr scrolls only as far as needed to show a child, so it's shown
+   *  an empty one that starts there and is as tall as the view. */
+  jump(cx, i) {
+    let y = 0;
+    for (let k = 0; k < i; k++) y += this.heights[k];
+    this.mark = y; this.top = y;
+    this.scroll.scroll_to_item(0);
+    cx.timer.after(120, cx => { this.mark = null; cx.notify(); });
+    cx.notify();
+  }
   render(heights, row) {
     this.heights = heights;
     this.whole = heights.length <= 250;
@@ -103,7 +111,7 @@ export class Rows {
     for (let i = a; i < b; i++) rows.push(row(i));
     return div().flex_1().min_h(0).relative()
       .child(v_flex().id(this.id).absolute().inset_0().overflow_y_scroll().track_scroll(this.scroll).on_scroll_wheel((_e, cx) => this.check(cx))
-        .children([...(a ? [div().flex_none().h(sum(0, a))] : []), ...rows, ...(b < heights.length ? [div().flex_none().h(sum(b, heights.length))] : [])]))
+        .children([this.mark == null ? div().absolute().size(0) : div().absolute().top(this.mark).left(0).w(1).h(Math.max(1, this.scroll.viewport_size().height)), ...(a ? [div().flex_none().h(sum(0, a))] : []), ...rows, ...(b < heights.length ? [div().flex_none().h(sum(b, heights.length))] : [])]))
       .child(Scrollbar.vertical(this.id).absolute().inset_0());
   }
 }

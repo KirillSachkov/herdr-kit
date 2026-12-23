@@ -1,12 +1,18 @@
 import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 
-export const icon = (name, size = 14) => svg(`mods/workspace-chrome/${name}.svg`).size(size).flex_none();
+const OURS = new Set(["code", "list", "tree", "undo"]);
+export const icon = (name, size = 14) => svg(`mods/${OURS.has(name) ? "kit" : "workspace-chrome"}/${name}.svg`).size(size).flex_none();
 
 export const iconButton = (t, id, glyph, label, action, size = 14) => h_flex().id(id).size(24).flex_none().items_center().justify_center().rounded(6)
   .text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().tooltip(label).accessibility_label(label)
   .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
   .on_click((e, cx) => { cx.stop_propagation(); action(e, cx); }).child(icon(glyph, size));
+
+/** A few views of one thing, one of them on: [{ id, glyph, label, run }]. */
+export const segments = (t, id, now, items) => h_flex().flex_none().p(2).gap(1).rounded(7).bg(t.hover).children(items.map(x => h_flex().id(`${id}-${x.id}`).w(26).h(20).items_center().justify_center().rounded(5).cursor_pointer()
+  .text_color(x.id === now ? t.foreground : t.dim).when(x.id === now, el => el.bg(t.selected)).hover(s => s.text_color(t.foreground)).tooltip(x.label).accessibility_label(x.label)
+  .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { cx.stop_propagation(); x.run(cx); cx.notify(); }).child(icon(x.glyph, 13))));
 
 /** Working spins, waiting and finished are dots; quiet threads get none. */
 export function mark(t, status) {

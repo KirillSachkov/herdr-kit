@@ -41,24 +41,36 @@ fn numstat(s: &str) -> HashMap<String, (u64, u64)> {
         .collect()
 }
 
-/// Where this branch left the default one, or None on the default branch itself.
-async fn base(root: &Path) -> Option<String> {
+const EMPTY: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+/// Where the commits not in the default branch yet start, and that branch's name. On the default
+/// branch itself those are the unpushed ones; None when there are none.
+async fn base(root: &Path) -> Option<(String, String)> {
     let head = git(root, &["rev-parse", "HEAD"]).await.ok()?;
     for r in ["origin/HEAD", "origin/main", "origin/master", "main", "master"] {
         if let Ok(b) = git(root, &["merge-base", "HEAD", r]).await {
-            return (b != head).then(|| b.trim().to_owned());
+            let name = git(root, &["rev-parse", "--abbrev-ref", r]).await.unwrap_or_else(|_| r.into());
+            return (b != head).then(|| (b.trim().to_owned(), name.trim().to_owned()));
         }
     }
     None
 }
 
-/// What files on disk are compared with: the last commit, or the point the branch left from.
-async fn against(root: &Path, scope: &str) -> String {
-    const EMPTY: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-    if scope == "branch" && let Some(b) = base(root).await {
-        return b;
-    }
+async fn head(root: &Path) -> String {
     git(root, &["rev-parse", "--verify", "-q", "HEAD"]).await.map_or(EMPTY.into(), |s| s.trim().to_owned())
+}
+
+/// The two sides of a scope; no second side means the files on disk.
+/// "work": what no commit has. "branch": the branch's commits. Anything else is one commit's id.
+async fn sides(root: &Path, scope: &str) -> Result<(String, Option<String>)> {
+    Ok(match scope {
+        "work" => (head(root).await, None),
+        "branch" => (base(root).await.map_or(head(root).await, |b| b.0), Some("HEAD".into())),
+        id if !id.is_empty() && id.bytes().all(|c| c.is_ascii_hexdigit()) => {
+            (git(root, &["rev-parse", "--verify", "-q", &format!("{id}^1")]).await.map_or(EMPTY.into(), |s| s.trim().to_owned()), Some(id.into()))
+        }
+        _ => bail!("unknown scope {scope}"),
+    })
 }
 
 /// Checkouts of the same repository, the main one first.
@@ -73,29 +85,27 @@ fn trees(s: &str) -> Vec<Value> {
         .collect()
 }
 
-/// Every changed file. `scope`: "work" is what no commit has yet, "branch" adds the branch's own commits.
-/// `v` changes with the file, so a client asks only for the diffs that moved.
-pub async fn changes(root: &Path, scope: &str) -> Result<Value> {
-    let from = against(root, scope).await;
-    let (names, nums, new) = (
-        ["--no-optional-locks", "diff", "--name-status", "-z", "--no-renames", &from, "--"],
-        ["--no-optional-locks", "diff", "--numstat", "-z", "--no-renames", &from, "--"],
-        ["ls-files", "--others", "--exclude-standard", "-z"],
-    );
-    let (names, nums, new, branch, list, base) = tokio::join!(
-        git(root, &names),
-        git(root, &nums),
-        git(root, &new),
-        git(root, &["symbolic-ref", "--short", "-q", "HEAD"]),
-        git(root, &["worktree", "list", "--porcelain"]),
-        base(root),
-    );
+/// Changed files of a scope. `v` changes with the file, so a client asks only for the diffs that moved.
+async fn files(root: &Path, scope: &str) -> Result<Vec<Value>> {
+    let (from, to) = sides(root, scope).await?;
+    let args = |kind: &'static str| {
+        let mut a = vec!["--no-optional-locks", "diff", kind, "-z", "--no-renames", &from];
+        a.extend(to.as_deref());
+        a.push("--");
+        a
+    };
+    let (names, nums) = (args("--name-status"), args("--numstat"));
+    let new = async { if to.is_none() { git(root, &["ls-files", "--others", "--exclude-standard", "-z"]).await } else { Ok(String::new()) } };
+    let (names, nums, new) = tokio::join!(git(root, &names), git(root, &nums), new);
     let (names, nums, new) = (names?, numstat(&nums?), new?);
-    let mut files = std::collections::BTreeMap::new();
+    let mut out = std::collections::BTreeMap::new();
     let mut put = |p: &str, m: &str, add: u64, del: u64| {
-        let at = std::fs::symlink_metadata(root.join(p)).and_then(|m| m.modified()).ok();
-        let at = at.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis());
-        files.insert(p.to_owned(), json!({"path": p, "m": m, "add": add, "del": del, "v": format!("{at}-{add}-{del}-{}", &from[..8])}));
+        let at = || std::fs::symlink_metadata(root.join(p)).ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok();
+        let v = match &to {
+            Some(t) => format!("{from}-{t}-{add}-{del}"),
+            None => format!("{from}-{}-{add}-{del}", at().map_or(0, |d| d.as_millis())),
+        };
+        out.insert(p.to_owned(), json!({"path": p, "m": m, "add": add, "del": del, "v": v}));
     };
     let mut it = names.split('\0');
     while let (Some(m), Some(p)) = (it.next(), it.next()) {
@@ -111,10 +121,38 @@ pub async fn changes(root: &Path, scope: &str) -> Result<Value> {
             .map_or(0, |b| b.split_inclusive(|c| *c == b'\n').count());
         put(p, "?", lines as u64, 0);
     }
+    Ok(out.into_values().collect())
+}
+
+/// The state of a checkout: files no commit has, files in the branch's commits, and commits to look at
+/// one by one: the branch's own, else the latest.
+pub async fn changes(root: &Path) -> Result<Value> {
+    let base = base(root).await;
+    let range = base.as_ref().map_or("HEAD".to_owned(), |b| format!("{}..HEAD", b.0));
+    let log = ["log", "-n", "40", "-z", "--format=%H%x1f%ct%x1f%s", &range, "--"];
+    let branch_files = async { if base.is_some() { files(root, "branch").await } else { Ok(vec![]) } };
+    let (work, done, branch, list, log, head) = tokio::join!(
+        files(root, "work"),
+        branch_files,
+        git(root, &["symbolic-ref", "--short", "-q", "HEAD"]),
+        git(root, &["worktree", "list", "--porcelain"]),
+        git(root, &log),
+        head(root),
+    );
+    let commits: Vec<Value> = log.unwrap_or_default().split('\0')
+        .filter_map(|l| {
+            let mut p = l.splitn(3, '\x1f');
+            Some(json!({"id": p.next().filter(|s| !s.is_empty())?, "at": p.next()?.parse::<u64>().ok()? * 1000, "title": p.next()?}))
+        })
+        .collect();
     Ok(json!({
-        "branch": branch.map(|b| b.trim().to_owned()).ok(), "base": base.is_some(),
-        "trees": trees(&list.unwrap_or_default()), "files": files.into_values().collect::<Vec<_>>(),
+        "branch": branch.map(|b| b.trim().to_owned()).ok(), "base": base.map(|b| b.1), "head": head,
+        "trees": trees(&list.unwrap_or_default()), "work": work?, "done": done?, "commits": commits,
     }))
+}
+
+pub async fn commit(root: &Path, id: &str) -> Result<Value> {
+    Ok(json!(files(root, id).await?))
 }
 
 /// Ready rows: {k: "h"|" "|"+"|"-", o, n, s, w?: [[from, to], …]}. `w` marks changed words.
@@ -209,10 +247,10 @@ pub fn text_rows(old: &str, new: &str) -> Vec<Value> {
 
 /// Rows of several files at once: {path: {rows, cut, binary}}.
 pub async fn diffs(root: &Path, scope: &str, files: &[(String, bool)]) -> Result<Value> {
-    let from = against(root, scope).await;
+    let (from, to) = sides(root, scope).await?;
     let mut out = serde_json::Map::new();
     for some in files.chunks(12) {
-        let all = futures_util::future::join_all(some.iter().map(|(path, new)| one(root, &from, path, *new))).await;
+        let all = futures_util::future::join_all(some.iter().map(|(path, new)| one(root, &from, to.as_deref(), path, *new))).await;
         for ((path, _), d) in some.iter().zip(all) {
             out.insert(path.clone(), d.unwrap_or_else(|e| json!({"rows": [], "error": format!("{e:#}")})));
         }
@@ -220,12 +258,15 @@ pub async fn diffs(root: &Path, scope: &str, files: &[(String, bool)]) -> Result
     Ok(Value::Object(out))
 }
 
-async fn one(root: &Path, from: &str, path: &str, new: bool) -> Result<Value> {
+async fn one(root: &Path, from: &str, to: Option<&str>, path: &str, new: bool) -> Result<Value> {
     let lit = format!(":(literal){path}");
     let patch = if new {
         raw(root, &["diff", "--no-index", "--no-ext-diff", "--", "/dev/null", path], None, &[0, 1]).await?
     } else {
-        git(root, &["--no-optional-locks", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", from, "--", &lit]).await?
+        let mut a = vec!["--no-optional-locks", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", from];
+        a.extend(to);
+        a.extend(["--", &lit]);
+        git(root, &a).await?
     };
     let (r, cut) = rows(&patch);
     Ok(json!({"rows": r, "cut": cut, "binary": patch.contains("\nBinary files ")}))
@@ -247,14 +288,14 @@ mod tests {
         let (r, f) = (d.path(), "папка/a [1].txt".to_string());
         std::fs::create_dir(r.join("папка")).unwrap();
         std::fs::write(r.join(&f), "one\ntwo\n").unwrap();
-        let c = changes(r, "work").await.unwrap();
-        assert_eq!((c["files"][0]["path"].as_str(), c["files"][0]["m"].as_str(), c["files"][0]["add"].as_u64()), (Some(&*f), Some("?"), Some(2)));
+        let c = changes(r).await.unwrap();
+        assert_eq!((c["work"][0]["path"].as_str(), c["work"][0]["m"].as_str(), c["work"][0]["add"].as_u64()), (Some(&*f), Some("?"), Some(2)));
         assert_eq!(diffs(r, "work", &[(f.clone(), true)]).await.unwrap()[&f]["rows"][1]["s"], "one");
         // Staged before the first commit is still "not committed".
         git(r, &["add", "-A"]).await.unwrap();
-        assert_eq!(changes(r, "work").await.unwrap()["files"][0]["m"], "A");
+        assert_eq!(changes(r).await.unwrap()["work"][0]["m"], "A");
         git(r, &["commit", "-qm", "первый"]).await.unwrap();
-        assert_eq!(changes(r, "work").await.unwrap()["files"], json!([]));
+        assert_eq!(changes(r).await.unwrap()["work"], json!([]));
         std::fs::write(r.join(&f), "one\ntwo words\n").unwrap();
         let x = diffs(r, "work", &[(f.clone(), false)]).await.unwrap()[&f]["rows"].clone();
         assert_eq!(x[2], json!({"k": "-", "o": 2, "s": "two", "w": []}));
@@ -271,17 +312,23 @@ mod tests {
         std::fs::write(r.join("a"), "1\n").unwrap();
         git(r, &["add", "-A"]).await.unwrap();
         git(r, &["commit", "-qm", "a"]).await.unwrap();
-        assert_eq!(changes(r, "branch").await.unwrap()["base"], false);
+        let c = changes(r).await.unwrap();
+        assert_eq!((c["base"].is_null(), c["commits"][0]["title"].as_str()), (true, Some("a")));
+        let first = c["commits"][0]["id"].as_str().unwrap().to_owned();
+        assert_eq!(commit(r, &first).await.unwrap()[0]["path"], "a");
         let w = &d.path().join("other");
         git(r, &["worktree", "add", "-q", "-b", "feat", &w.to_string_lossy()]).await.unwrap();
         std::fs::write(w.join("b"), "1\n").unwrap();
         git(w, &["add", "-A"]).await.unwrap();
         git(w, &["commit", "-qm", "b"]).await.unwrap();
         std::fs::write(w.join("c"), "1\n").unwrap();
-        let names = |v: Value| v["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
-        assert_eq!(names(changes(w, "branch").await.unwrap()), ["b", "c"]);
-        let c = changes(w, "work").await.unwrap();
-        assert_eq!((c["trees"].as_array().unwrap().len(), c["trees"][1]["branch"].as_str(), c["branch"].as_str()), (2, Some("feat"), Some("feat")));
-        assert_eq!(names(c), ["c"]);
+        let names = |v: &Value| v.as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        let c = changes(w).await.unwrap();
+        assert_eq!((names(&c["work"]), names(&c["done"]), c["base"].as_str(), c["branch"].as_str()), (vec!["c".into()], vec!["b".into()], Some("main"), Some("feat")));
+        assert_eq!((c["trees"].as_array().unwrap().len(), c["trees"][1]["branch"].as_str(), c["commits"].as_array().unwrap().len()), (2, Some("feat"), 1));
+        // The branch's side is its last commit, not the file on disk.
+        std::fs::write(w.join("b"), "2\n").unwrap();
+        assert_eq!(diffs(w, "branch", &[("b".into(), false)]).await.unwrap()["b"]["rows"][1]["s"], "1");
+        assert!(diffs(w, "--output=x", &[]).await.is_err());
     }
 }

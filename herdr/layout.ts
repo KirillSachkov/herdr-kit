@@ -10,6 +10,8 @@ const sidebar = need("sidebar"), lists = need("sidebar-lists");
 sidebar.min = 220;
 // No rail: a list of names has nothing to show in 44 px.
 root.options.sidebar_button.default = "hide";
+// Rounded islands with air between them; Settings > Look still has the other choices.
+root.options.pane_gaps.default = "4";
 delete root.options.space_marks;
 delete root.options.helpers;
 sidebar.children.splice(sidebar.children.indexOf(lists), 1, { id: "list", type: "block", content: kit("list") });

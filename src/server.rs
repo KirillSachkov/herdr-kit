@@ -137,7 +137,8 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
             let (p, t, e) = (PathBuf::from(s("path")), s("text").to_owned(), s("version").to_owned());
             off(move || files::write(&p, &t, &e)).await
         }
-        "git.changes" => git::changes(&root, s("scope")).await,
+        "git.changes" => git::changes(&root).await,
+        "git.commit" => git::commit(&root, s("commit")).await,
         "git.diffs" => {
             let files: Vec<_> = v["files"].as_array().into_iter().flatten().filter_map(|f| Some((f["path"].as_str()?.to_owned(), f["m"] == "?"))).collect();
             git::diffs(&root, s("scope"), &files).await

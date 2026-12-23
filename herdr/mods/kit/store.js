@@ -86,7 +86,7 @@ export const openNew = () => open({ kind: "dialog", width: 480, height: 400, pro
 export const openMenu = data => open({ kind: "popup", width: 230, props: { view: "menu", ...data } });
 
 // The right panel. A list of names is narrow, code is wide; each keeps the width the person gave it.
-const WIDTHS = "kit.widths", FILE = "kit.file", TREES = "kit.trees", SCOPE = "kit.scope", NOTES = "kit.notes", PASTE = "kit.paste", PREVIEW = "kit.preview", READING = "kit.reading";
+const WIDTHS = "kit.widths", FILE = "kit.file", TREES = "kit.trees", CHANGE = "kit.change", FLAT = "kit.flat", SPLIT = "kit.split", ROOM = "kit.room", NOTES = "kit.notes", PASTE = "kit.paste", PREVIEW = "kit.preview", READING = "kit.reading";
 export function node(id, n = layout()) {
   if (n?.id === id) return n;
   for (const c of n?.children ?? []) { const f = node(id, c); if (f) return f; }
@@ -96,11 +96,13 @@ export const panelShown = () => { const p = node("panel"); return p && !p.hidden
 /** Whether the files view has a file open, kept by that view. */
 export const fileOpen = () => shared(READING) === true;
 export const setFileOpen = on => { if (on !== fileOpen()) setShared(READING, on); };
+/** Width of the thread and the panel together, measured by the bar above them. */
+export const setRoom = w => { if (w !== shared(ROOM)) setShared(ROOM, w); };
 export function fit(next) {
   const px = node("panel")?.size?.px, w = shared(WIDTHS) ?? { now: "list", list: 300, code: 560 };
   if (w.now === next) return;
   setShared(WIDTHS, { ...w, ...(px ? { [w.now]: px } : {}), now: next });
-  run("layout.resize", { id: "panel", px: w[next] });
+  run("layout.resize", { id: "panel", px: Math.round(Math.min(w[next], Math.max(300, (shared(ROOM) ?? 1200) * 0.55))) });
 }
 export function showPanel(id, wide) {
   fit(wide ? "code" : "list");
@@ -123,8 +125,17 @@ export function findFile() {
 /** Which checkout of a repository to show when it has several. */
 export const treeOf = home => shared(TREES)?.[home] ?? home;
 export const setTree = (home, path) => { const { [home]: _, ...rest } = shared(TREES) ?? {}; setShared(TREES, path === home ? rest : { ...rest, [home]: path }); };
-export const scope = () => shared(SCOPE) === "branch" ? "branch" : "work";
-export const setScope = s => setShared(SCOPE, s);
+/** Changed files as a plain list instead of a tree, and the height of that list. */
+export const flat = () => shared(FLAT) === true;
+export const setFlat = on => setShared(FLAT, on);
+export const split = () => shared(SPLIT) ?? null;
+export const setSplit = h => setShared(SPLIT, Math.round(h));
+/** Asks the changes view to show one file's diff. */
+export const changeRequest = () => shared(CHANGE) ?? null;
+export function openChange(root, path) {
+  setShared(CHANGE, { root, path, at: Date.now() });
+  showPanel("changes", true);
+}
 export const preview = () => shared(PREVIEW) !== false;
 export const setPreview = on => setShared(PREVIEW, on);
 

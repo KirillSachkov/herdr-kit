@@ -159,3 +159,26 @@ export function near(heights, top, view, more) {
   while (j < heights.length && y < top + view + more) y += heights[j++];
   return [i, j];
 }
+
+/** Changed files as a tree: folders that hold only one folder share a row, folders go first.
+ *  Rows: { dir, path, name, depth, open } or { f, name, depth }. */
+export function folderRows(files, closed = new Set()) {
+  const top = { dirs: new Map(), files: [] }, out = [];
+  for (const f of files) {
+    const parts = f.path.split("/"), name = parts.pop();
+    let at = top;
+    for (const p of parts) { if (!at.dirs.has(p)) at.dirs.set(p, { dirs: new Map(), files: [] }); at = at.dirs.get(p); }
+    at.files.push({ f, name });
+  }
+  const walk = (node, prefix, depth) => {
+    for (let [name, d] of [...node.dirs].sort((x, y) => x[0].localeCompare(y[0]))) {
+      while (!d.files.length && d.dirs.size === 1) { const [n, next] = [...d.dirs][0]; name += `/${n}`; d = next; }
+      const path = prefix + name, open = !closed.has(path);
+      out.push({ dir: true, path, name, depth, open });
+      if (open) walk(d, `${path}/`, depth + 1);
+    }
+    for (const x of node.files) out.push({ ...x, depth });
+  };
+  walk(top, "", 0);
+  return out;
+}

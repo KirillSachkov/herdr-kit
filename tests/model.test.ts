@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ago, buildProjects, buildThreads, limitsOf, matches, near, sessionOf, unfolded } from "../herdr/mods/kit/model.js";
+import { ago, buildProjects, buildThreads, limitsOf, matches, folderRows, near, sessionOf, unfolded } from "../herdr/mods/kit/model.js";
 const id = (n: number) => `0000000${n}-0000-4000-8000-000000000000`;
 const now = new Date(2026, 11, 23, 15, 0).getTime(), min = 60_000;
 const claude = { key: "claude", name: "Claude Code", agent: true }, zsh = { key: "shell", name: "zsh", shell: true };
@@ -72,4 +72,11 @@ test("a busy project unfolds itself until the person folds it", () => {
 test("a long list draws what is on screen and a bit around", () => {
   const h = [10, 10, 30, 10, 10, 10];
   expect([near(h, 0, 20, 0), near(h, 25, 10, 0), near(h, 50, 10, 10), near([], 0, 10, 10)]).toEqual([[0, 2], [2, 3], [2, 5], [0, 0]]);
+});
+
+test("changed files make a tree with folders first and single folders joined", () => {
+  const files = ["README.md", "src/a/b/x.ts", "src/a/b/y.ts", "docs/z.md", "src/m.ts"].map(path => ({ path }));
+  const show = (rows: any[]) => rows.map(r => `${" ".repeat(r.depth)}${r.name}${r.dir ? "/" : ""}`);
+  expect(show(folderRows(files))).toEqual(["docs/", " z.md", "src/", " a/b/", "  x.ts", "  y.ts", " m.ts", "README.md"]);
+  expect(show(folderRows(files, new Set(["src"])))).toEqual(["docs/", " z.md", "src/", "README.md"]);
 });

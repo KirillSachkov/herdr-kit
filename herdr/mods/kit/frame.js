@@ -50,7 +50,8 @@ export class Bar {
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click(() => this.toggle(id))
       .child(icon(glyph, 14)).child(label);
-    return h_flex().size_full().pt(4).pl(12 + lights).pr(8).gap(6).items_center()
+    return h_flex().id("kit-bar").size_full().pt(4).pl(12 + lights).pr(8).gap(6).items_center()
+      .on_size_change(s => store.setRoom(Math.round(s.width / (settings().zoom || 1))))
       .when(Boolean(sidebar?.hidden), el => el.child(iconButton(t, "kit-sidebar", "sidebar", "Показать боковую панель", () => {
         run("layout.show", { id: "sidebar" });
         run("layout.hide", { id: "sheet-left-margin" });

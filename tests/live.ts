@@ -69,7 +69,7 @@ const m = await Link.open();
 const home = "/w/home", big = "/w/big";
 const speed = async () => {
   for (const r of [home, big]) {
-    await time(`status ${r.split("/").pop()}`, () => m.call("git.changes", { root: r, scope: "work" }));
+    await time(`status ${r.split("/").pop()}`, () => m.call("git.changes", { root: r }));
     await time("  tree", () => m.call("tree", { root: r, dirs: ["", "docs"] }));
     await time("  find (cold)", () => m.call("find", { root: r, q: "readme" }));
     await time("  find (warm)", () => m.call("find", { root: r, q: "agents" }));
