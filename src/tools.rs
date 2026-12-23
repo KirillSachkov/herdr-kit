@@ -87,6 +87,34 @@ pub fn pictures(c: &Value) -> Vec<String> {
     }).collect()
 }
 
+/// Text and files of a message a person sent, from this app or another: pictures another app kept inside the session become files.
+pub fn message(text: &str, content: &Value) -> Value {
+    let mut m = crate::attach::split(text);
+    if m["files"].as_array().is_some_and(|f| f.iter().any(|f| f["image"] == true)) { return m }
+    let mut found: Vec<String> = content.as_array().into_iter().flatten().filter_map(|b| if b["type"] == "localImage" { b["path"].as_str() } else { None }).filter(|p| crate::attach::is_image(p)).map(str::to_owned).collect();
+    let inline: Vec<Value> = content.as_array().into_iter().flatten().filter_map(|b| {
+        let (head, data) = b["url"].as_str().or(b["image_url"].as_str())?.strip_prefix("data:")?.split_once(";base64,")?;
+        Some(json!({"type": "image", "data": data, "mimeType": head}))
+    }).collect();
+    found.extend(pictures(content));
+    found.extend(pictures(&inline.into()));
+    if found.is_empty() { return m }
+    // Marks that stood for the pictures: "[Image #2]" and our own word for one.
+    let own: Vec<&str> = m["text"].as_str().unwrap_or("").lines().filter(|l| l.trim() != "[изображение]").collect();
+    let mut t = own.join("\n");
+    for n in 1..=found.len().max(20) { t = t.replace(&format!("[Image #{n}] "), "").replace(&format!("[Image #{n}]"), ""); }
+    m["text"] = t.trim().into();
+    if let Some(f) = m["files"].as_array_mut() { f.splice(0..0, found.iter().map(|p| json!({"path": p, "name": "Картинка", "image": true}))); }
+    m
+}
+/// Files made from pictures inside sessions come back when they're needed: old ones needn't stay.
+pub fn tidy() {
+    let old = std::time::Duration::from_secs(14 * 86_400);
+    for f in std::fs::read_dir(crate::state_dir().join("shown")).into_iter().flatten().flatten() {
+        if f.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e > old)) { let _ = std::fs::remove_file(f.path()); }
+    }
+}
+
 /// What a tool answered, put on its item. `whole`: Claude's own record of the result.
 pub fn answered(t: &mut Value, b: &Value, whole: &Value) {
     let own = if t["icon"] == "agent" { whole["content"].as_array().map(|_| result_text(&whole["content"])).filter(|s| !s.is_empty()) } else { None };

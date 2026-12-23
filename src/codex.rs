@@ -280,7 +280,7 @@ fn shape(i: &Value, cwd: &str) -> Option<Value> {
             // A picture of ours has its path in the text.
             let ours = all.iter().any(|c| c["text"].as_str().is_some_and(|t| t.contains("[Изображение: /")));
             let t = all.iter().filter(|c| !ours || c["type"] == "text").map(|c| match c["type"].as_str() { Some("text") => c["text"].as_str().unwrap_or("").to_owned(), Some("skill" | "mention") => format!("${}", c["name"].as_str().unwrap_or("")), _ => "[изображение]".into() }).collect::<Vec<_>>().join("\n");
-            let m = attach::split(&t);
+            let m = tools::message(&t, &i["content"]);
             Some(json!({"id": i["clientId"].as_str().or(id.as_str()), "kind": "user", "text": m["text"], "files": m["files"]}))
         }
         "agentMessage" => Some(json!({"id": id, "kind": "text", "text": i["text"]})),

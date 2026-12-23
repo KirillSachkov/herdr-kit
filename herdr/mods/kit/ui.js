@@ -68,7 +68,9 @@ export const drawn = (engine, source, look) => make(engine, `mermaid\0${look.tex
 /** A picture no larger than the room for it; a press shows it large. */
 export function shot(t, id, p, maxW, maxH, open) {
   const k = Math.min(1, maxW / (p.w || maxW), maxH / (p.h || maxH)), w = Math.round((p.w || maxW) * k), h = Math.round((p.h || maxH) * k);
-  return div().id(id).w(w).h(h).flex_none().when(Boolean(open), el => el.cursor_pointer().tooltip("Показать крупно").on_click((_e, cx) => { cx.stop_propagation(); open(cx); cx.notify(); })).child(image(`cache/kit/${p.name}`).w(w).h(h).rounded(10));
+  return div().id(id).relative().w(w).h(h).flex_none().when(Boolean(open), el => el.cursor_pointer().tooltip("Показать крупно").on_click((_e, cx) => { cx.stop_propagation(); open(cx); cx.notify(); })).child(image(`cache/kit/${p.name}`).w(w).h(h).rounded(10))
+    // Dark pictures would have no edge on a dark page.
+    .child(div().absolute().inset_0().rounded(10).border_1().border_color(t.border));
 }
 /** Its place while it's made ready. */
 export const blank = (t, id, w, h) => div().id(id).w(w).h(h).flex_none().rounded(10).bg(t.hover).loop("opacity", { from: 1, to: 0.45, period: 900 });

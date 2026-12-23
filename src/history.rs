@@ -216,11 +216,11 @@ fn claude_parse(text: &str, cwd: &str) -> (Vec<Value>, Vec<Value>) {
         } else if o["attachment"]["type"] == "queued_command" {
             // Sent while the agent worked.
             if o["attachment"]["commandMode"] == "prompt" && let Some(t) = typed(&json!({"type": "user", "message": {"content": o["attachment"]["prompt"]}})) {
-                let m = crate::attach::split(&t);
+                let m = tools::message(&t, &o["attachment"]["prompt"]);
                 items.push(json!({"id": o["uuid"], "kind": "user", "mid": true, "text": m["text"], "files": m["files"], "ts": ts}));
             }
         } else if let Some(t) = typed(&o) {
-            let m = crate::attach::split(&t);
+            let m = tools::message(&t, &o["message"]["content"]);
             // The same place in the conversation answered twice: the person went back and wrote it anew.
             if let Some(p) = o["parentUuid"].as_str() {
                 match asked.get(p) {
@@ -274,6 +274,17 @@ mod tests {
         let (i, _) = claude_parse(&s, "/r");
         assert_eq!(i.iter().map(|x| x["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["user", "text", "tool"]);
         assert_eq!((i[0]["text"].as_str(), i[2]["tool"]["out"].as_str(), i[2]["tool"]["st"].as_str()), (Some("привет"), Some("нет"), Some("error")));
+    }
+    #[test]
+    fn a_picture_from_another_app_is_shown() {
+        let s = r#"{"type":"user","uuid":"u","message":{"content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw=="}},{"type":"text","text":"[Image #1] смотри"}]}}"#;
+        let (i, _) = claude_parse(s, "/r");
+        let f = i[0]["files"][0]["path"].as_str().unwrap();
+        assert_eq!((i[0]["text"].as_str(), i[0]["files"][0]["image"].as_bool()), (Some("смотри"), Some(true)));
+        assert_eq!(std::fs::read(f).unwrap(), [0x89, b'P', b'N', b'G']);
+        std::fs::remove_file(f).unwrap();
+        let m = tools::message("[изображение]\nвот", &json!([{"type": "localImage", "path": "/a/b.png"}, {"type": "text", "text": "вот"}]));
+        assert_eq!((m["text"].as_str(), m["files"][0]["path"].as_str()), (Some("вот"), Some("/a/b.png")));
     }
     #[test]
     fn a_message_written_anew_replaces_what_followed_it() {

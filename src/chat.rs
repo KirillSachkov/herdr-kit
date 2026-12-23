@@ -320,6 +320,7 @@ impl Chats {
         }
         let me = Arc::downgrade(&all);
         tokio::spawn(async move {
+            let _ = tokio::task::spawn_blocking(crate::tools::tidy).await;
             loop {
                 tokio::time::sleep(Duration::from_secs(60)).await;
                 let Some(all) = me.upgrade() else { return };

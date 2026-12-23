@@ -162,7 +162,9 @@ export function sections(threads, closed, now, { group = "status", keep = 1, hel
     all[away(r, closed) ? "archive" : r.pinned ? "pinned" : old ? "archive" : group === "time" ? time(r) : group === "none" ? "all" : status(r)].push(r);
   }
   // Only the parts by status keep what is urgent on top: that's what they are.
-  for (const id of ["all", "today", "yesterday", "week", "older", "archive"]) all[id].sort((a, b) => b.at - a.at);
+  for (const id of ["recent", "all", "today", "yesterday", "week", "older", "archive"]) all[id].sort((a, b) => b.at - a.at);
+  // They all write at once: by time they would keep changing places.
+  all.works.sort((a, b) => a.id < b.id ? -1 : 1);
   return Object.entries(all).filter(([, rows]) => rows.length).map(([id, rows]) => ({ id, title: NAMES[id], rows }));
 }
 /** The thread that was put away last. */
