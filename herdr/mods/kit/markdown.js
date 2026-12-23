@@ -81,3 +81,6 @@ export function table(source) {
   const wide = rows[0].map((_, i) => Math.max(...rows.map(r => r[i]?.text.length ?? 0)));
   return { rows, align, wide };
 }
+
+/** Codex names its sources with a mark of its own app: here it's a link to the file. */
+export const cited = text => text.includes(":codex-file-citation{") ? text.replace(/:codex-file-citation\{([^{}\n]*)\}/g, (all, a) => { const path = /path="([^"]+)"/.exec(a)?.[1]; return path ? `[${path.split("/").at(-1)}](<${path}>)` : ""; }) : text;

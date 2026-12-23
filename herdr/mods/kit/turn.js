@@ -12,6 +12,7 @@ import { prose } from "./prose.js";
 import * as store from "./store.js";
 import { isAgent, PARTS, parts, since, summary, took, turns } from "./talk.js";
 import { blank, coming, copyButton, icon, iconButton, shot, shown, spinner } from "./ui.js";
+import { Visual } from "./visual.js";
 import { agentRow, status, trouble } from "./work.js";
 
 const GLYPH = { terminal: "terminal", file: "file-text", edit: "square-pen", search: "search", globe: "globe", agent: "agent", tool: "tool", list: "list", image: "image" };
@@ -35,9 +36,16 @@ export function changes(t, rows, max = 60) {
   ].filter(Boolean));
 }
 
+/** Lets go of a turn and of what it drew. */
+export function drop(seat) {
+  seat.over = true;
+  for (const v of seat.visuals?.values() ?? []) { v.hold.free?.(); v.view.release(); }
+  seat.view.release();
+}
+
 /** Its place in the feed, kept by the chat: { chat, p, x, last, next, side }. It changes there, then `set_props` draws it anew. */
 export class Turn extends View {
-  init({ seat }) { this.seat = seat; this.chat = seat.chat; this.motion = seat.motion = new Motion(); this.from = new Map(); this.tall = new Map(); }
+  init({ seat }) { this.seat = seat; this.chat = seat.chat; seat.visuals = new Map(); this.drawing = new Set(); this.motion = seat.motion = new Motion(); this.from = new Map(); this.tall = new Map(); }
   update({ seat }) { this.seat = seat; }
   render(cx) {
     const seat = this.seat, { p, x, last, next, side } = seat, meter = this.chat.engine.meter, zoom = settings().zoom || 1, room = `${this.chat.wide} ${zoom}`;
@@ -46,6 +54,25 @@ export class Turn extends View {
     this.motion.begin(cx);
     const draw = () => div().w_full().child(this.exchange(theme(), p, x, last, next, side) ?? div().h(0)).on_size_change(z => { seat.h = z.height / zoom; });
     return meter?.watching ? meter.time("turn", draw) : draw();
+  }
+
+  /** The view of one visual; null while it's being made. What the person set there stays with the page. */
+  visual(p, key, source, width) {
+    const seat = this.seat, all = seat.visuals, have = all.get(key), kept = p.set.get(key) ?? p.set.set(key, {}).get(key), props = { key, source, width, kept, host: seat.host ??= { engine: this.chat.engine, go: url => this.chat.go(p, url), say: text => this.chat.say(p, text), still: () => this.chat.still(p) } };
+    if (have?.source === source && have.width === width) return have.view;
+    if (!this.drawing.has(key)) {
+      this.drawing.add(key);
+      this.motion.cx.spawn(async cx => {
+        // Until the first wait it's still the drawing.
+        await cx.sleep(1);
+        this.drawing.delete(key);
+        if (seat.over) return;
+        if (have) { Object.assign(have, { source, width }); have.view.set_props({ ...props, hold: have.hold }); }
+        else { const hold = {}; all.set(key, { source, width, hold, view: cx.new(Visual, { ...props, hold }) }); }
+        cx.notify();
+      });
+    }
+    return have?.view ?? null;
   }
 
   /** What was pressed stays where it is: the view stops following the end. */
@@ -144,7 +171,7 @@ export class Turn extends View {
     if (y.group) return this.group(t, p, y, live);
     const i = y.item;
     if (isAgent(i)) return agentRow(t, p, i, { open: p.open.has(i.id), width: this.chat.wide, motion: this.motion, glyphs: GLYPH, go: url => this.chat.go(p, url), flip: id => this.unfold(p, id), stop: (cx, j) => this.chat.acts(p).stop(cx, j) });
-    if (i.kind === "text") return prose(t, `kit-say-${i.id}`, i.text, url => this.chat.go(p, url), this.chat.wide, this.chat.media(p), last ? this.motion : null);
+    if (i.kind === "text") return prose(t, `kit-say-${i.id}`, i.text, url => this.chat.go(p, url), this.chat.wide, this.media ??= { ...this.chat.media(p), visual: (...a) => this.visual(p, ...a), say: text => this.chat.say(p, text) }, last ? this.motion : null);
     if (i.kind === "error") return this.fault(t, p, i);
     return h_flex().w_full().gap(10).items_center().text_size(12).text_color(t.dim).child(div().flex_1().h(1).bg(t.border)).child(i.text).child(div().flex_1().h(1).bg(t.border));
   }

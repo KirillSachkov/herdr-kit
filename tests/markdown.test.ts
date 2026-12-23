@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { blocks, definitions, table } from "../herdr/mods/kit/markdown.js";
+import { cited, blocks, definitions, table } from "../herdr/mods/kit/markdown.js";
 
 const text = `---
 title: x
@@ -56,4 +56,8 @@ test("table cells know where they stand in the source", () => {
   expect(t.align).toEqual(["left", "right"]);
   for (const c of t.rows.flat()) expect(s.slice(c.start, c.start + c.text.length)).toBe(c.text);
   expect(table("a | b\n--- | ---\n1 | 2").rows.map(r => r.map(c => c.text))).toEqual([["a", "b"], ["1", "2"]]);
+});
+test("a source Codex names is a link", () => {
+  expect(cited('Готово :codex-file-citation{path="/a b/speed.csv" purpose="source"}.')).toBe("Готово [speed.csv](</a b/speed.csv>).");
+  expect(cited("просто текст")).toBe("просто текст");
 });

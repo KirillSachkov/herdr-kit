@@ -94,6 +94,8 @@ impl Server {
             return Err(e);
         }
         l.tx.send(json!({"method": "initialized"}))?;
+        // An older Codex knows no such request: then it only can't draw.
+        let _ = tokio::time::timeout(Duration::from_secs(3), l.call("skills/extraRoots/set", json!({"extraRoots": [crate::agent_dir().join("skills")]}))).await;
         *slot = Some(l.clone());
         *self.now.lock().unwrap() = Some(l.clone());
         let (l2, all) = (l.clone(), Arc::downgrade(all));

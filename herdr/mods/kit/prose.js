@@ -1,9 +1,11 @@
 // What an agent wrote, as a page: Herdr's Markdown, with our tables and a copy button on code.
 import { div } from "gpui-kit";
 import { h_flex, v_flex, TextView } from "gpui-base";
+import { action } from "./comments.js";
 import { langOf, layers } from "./code.js";
-import { blocks, definitions, table } from "./markdown.js";
+import { blocks, cited, definitions, table } from "./markdown.js";
 import { codeFont, kindColor } from "./panel.js";
+import { VISUAL, read } from "./spec.js";
 import { blank, coming, copyButton, drawn, shot, shown } from "./ui.js";
 
 // The font Herdr ships for its own text has no bold.
@@ -41,9 +43,10 @@ function growing(id, text) {
   return [...list.slice(0, -1), { ...last, source: last.source.slice(0, cut.start).trimEnd() }, { ...last, source: last.source.slice(cut.start), fresh: last.start + cut.start }];
 }
 
-/** `width`: the room it has, for breaking lines of code. `look`: { engine, cwd, show(picture) }, for pictures and diagrams.
+/** `width`: the room it has, for breaking lines of code. `look`: { engine, cwd, show(picture), visual(key, source, width), say(text) }, for pictures, diagrams and visuals.
  *  `motion`: it's being written, new paragraphs come in softly. */
 export function prose(t, id, text, go, width, look, motion) {
+  text = cited(text);
   if (motion) return page(t, growing(id, text).map((p, i) => {
     const el = piece(t, p.fresh === undefined ? `${id}-${i}` : `${id}-at-${p.fresh}`, p, go, width, look);
     return p.fresh === undefined ? el : motion.enter(`${id}-${p.fresh}`, el, { rise: 0, how: SLOW });
@@ -59,8 +62,18 @@ function piece(t, key, p, go, width, look) {
     return pic ? shot(t, key, pic, width, 420, () => look.show({ ...pic, path: full })) : coming(full) ? blank(t, key, Math.min(width, 320), 200) : md(key, `[${path}](${path})`, go);
   }
   if (p.kind === "code" && look && /^\s*(`{3,}|~{3,})\s*mermaid\b/.test(p.source)) return diagram(t, key, p.source, width, look);
+  if (p.kind === "code" && look?.visual && VISUAL.test(p.source)) return visual(t, key, p.source, width, look);
   if (p.kind === "code") return code(t, key, p.source, width);
   return md(key, p.source, go);
+}
+
+/** What an agent drew with our own blocks. The view comes a moment later: none can be made during a drawing. */
+function visual(t, key, source, width, look) {
+  const r = read(source);
+  if (r.error) return v_flex().w_full().gap(6).child(code(t, key, source, width)).child(h_flex().gap(8).items_center().text_size(12.5).text_color(t.dim).child(`Не нарисовалось: ${r.error}`).child(action(t, `${key}-fix`, "Попросить исправить", false, () => look.say(`Блок visual не нарисовался: ${r.error}. Исправь его.`)).h(24)));
+  const view = r.spec && look.visual(key, source, width);
+  if (view) return div().id(`${key}-visual`).w_full().child(view);
+  return div().id(`${key}-wait`).w_full().h(120).relative().child(blank(t, `${key}-blank`, width, 120)).child(h_flex().absolute().inset_0().items_center().justify_center().text_size(13).text_color(t.muted).child(r.growing ? `Рисую: ${r.growing}` : "Рисую…"));
 }
 
 /** Painted code, by its text and the room for it. */
@@ -100,6 +113,8 @@ function diagram(t, id, source, width, look) {
 
 /** What Markdown would read as more than plain words. A cell without it is a plain text: a Markdown view of its own costs ten times more, and a table has a hundred. */
 const RICH = /[*_`~[\]<>\\&]|https?:|www\.|^\s*(?:#|[-+]\s|\d+[.)]\s)/;
+/** Words in a cell. */
+export const cell = (id, text, go) => RICH.test(text) ? md(id, text, go) : div().w_full().child(text);
 /** Herdr's own tables break words when the window is zoomed. */
 function grid(t, id, source, go) {
   const { rows, align, wide } = table(source);
@@ -107,6 +122,6 @@ function grid(t, id, source, go) {
     .when(y > 0, el => el.border_t(1).border_color(t.border)).when(y === 0, el => el.font_semibold())
     .children(wide.map((n, x) => div().flex_grow(Math.min(60, Math.max(4, n))).flex_basis(0).min_w(0).px(11).py(6)
       .when(align[x] === "right", el => el.text_right()).when(align[x] === "center", el => el.text_center())
-      .children(r[x]?.text ? [RICH.test(r[x].text) ? md(`${id}-${y}-${x}`, r[x].text, go) : div().w_full().child(r[x].text)] : [])))))
+      .children(r[x]?.text ? [cell(`${id}-${y}-${x}`, r[x].text, go)] : [])))))
     .child(div().absolute().top(5).right(5).rounded(6).bg(t.background).child(copyButton(t, `${id}-copy`, "Скопировать таблицу", source.trim())));
 }

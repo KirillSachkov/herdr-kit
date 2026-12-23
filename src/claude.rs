@@ -83,7 +83,7 @@ fn mode(m: &str) -> &str {
 
 fn command(cwd: &str) -> Command {
     let mut cmd = Command::new("claude");
-    cmd.args(["-p", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose"]);
+    cmd.args(["-p", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose"]).arg("--plugin-dir").arg(crate::agent_dir());
     clean_env(&mut cmd);
     // A task list, and a word when the agent has nothing left to do.
     cmd.env("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1").env("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1");

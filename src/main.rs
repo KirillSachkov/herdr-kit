@@ -44,6 +44,21 @@ pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// What agents of this chat learn on top of their own skills: how to draw in it. Laid out as a Claude Code plugin; Codex reads its `skills`.
+/// Only agents started here get it: elsewhere nobody would see the drawings.
+pub fn agent_dir() -> PathBuf {
+    let dir = state_dir().join("agent");
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        for (name, text) in [(".claude-plugin/plugin.json", include_str!("../herdr/agent/.claude-plugin/plugin.json")), ("skills/visual/SKILL.md", include_str!("../herdr/agent/skills/visual/SKILL.md"))] {
+            let path = dir.join(name);
+            if std::fs::read_to_string(&path).is_ok_and(|t| t == text) { continue }
+            if let Err(e) = write_private(&path, text) { eprintln!("agent dir: {e:#}"); }
+        }
+    });
+    dir
+}
+
 fn build_id() -> String {
     std::env::current_exe()
         .and_then(|p| p.metadata())

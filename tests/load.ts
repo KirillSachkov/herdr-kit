@@ -8,7 +8,7 @@ const bin = join(import.meta.dir, "../target/release/herdr-kitd"), root = mkdtem
   // Not in a scratch folder: threads of those aren't listed.
   cwd = join(import.meta.dir, `../target/load-${process.pid}`);
 for (const d of [home, path, cwd, join(home, ".codex/sessions"), join(home, ".claude/projects")]) mkdirSync(d, { recursive: true });
-copyFileSync(join(import.meta.dir, "fake-claude.ts"), join(path, "claude")); chmodSync(join(path, "claude"), 0o755);
+copyFileSync(join(import.meta.dir, "visuals.ts"), join(path, "visuals.ts")); copyFileSync(join(import.meta.dir, "fake-claude.ts"), join(path, "claude")); chmodSync(join(path, "claude"), 0o755);
 writeFileSync(join(path, "codex"), `#!/bin/sh\necho $$ >> ${root}/codex.pids\nexec sleep 300\n`); chmodSync(join(path, "codex"), 0o755);
 const env = { ...process.env, HOME: home, HERDR_KIT_STATE: join(root, "state"), PATH: `${path}:${dirname(process.execPath)}:/usr/bin:/bin` };
 const sleep = (ms: number) => Bun.sleep(ms), up = (pid: number) => { try { process.kill(pid, 0); return !x("ps", ["-o", "stat=", "-p", String(pid)]).toString().trim().startsWith("Z"); } catch { return false; } };

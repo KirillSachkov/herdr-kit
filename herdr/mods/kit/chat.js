@@ -12,7 +12,7 @@ import { FACE, prose } from "./prose.js";
 import * as store from "./store.js";
 import { aim, around, EFFORTS, modelName, MODES, nearby, parts, place, span, turns } from "./talk.js";
 import { FADE, GLIDE, Motion, pill } from "./motion.js";
-import { changes, output, Turn } from "./turn.js";
+import { changes, drop, output, Turn } from "./turn.js";
 import { icon, iconButton, pictures, programIcon, shot, shown, spinner } from "./ui.js";
 import { tray } from "./work.js";
 
@@ -64,7 +64,7 @@ export class Chat {
   page(cx, id, agent, cwd) {
     let p = this.pages.get(id);
     if (p) return p;
-    p = { id, agent, cwd, items: [], index: new Map(), state: null, limit: ITEMS, shown: TURNS, tail: 0, seats: new Map(), gone: [], ticks: 0, open: new Set(), fresh: new Map(), stick: true, scroll: ScrollHandle.new(), picked: {} };
+    p = { id, agent, cwd, items: [], index: new Map(), state: null, limit: ITEMS, shown: TURNS, tail: 0, seats: new Map(), gone: [], ticks: 0, open: new Set(), set: new Map(), fresh: new Map(), stick: true, scroll: ScrollHandle.new(), picked: {} };
     p.composer = new Composer(cx, {
       rows: id === "new" ? 2 : 1, placeholder: id === "new" ? "Напиши задачу. @ – файлы, / – команды" : "Сообщение",
       engine: this.engine, agent: () => p.agent, focused: on => { store.keyboard.chat = on; },
@@ -124,7 +124,7 @@ export class Chat {
       if (this.pages.size <= PAGES) return;
       if (id === "new" || old === p || old.busy || old.edit) continue;
       old.composer.release(); old.scroll.release(); this.pages.delete(id);
-      for (const s of [...old.gone, ...old.seats.values()]) s.view.release();
+      for (const s of [...old.gone, ...old.seats.values()]) drop(s);
     }
   }
   /** A chat off screen isn't followed: the list tells when it finishes or asks. */
@@ -199,7 +199,7 @@ export class Chat {
   }
   /** Brings the views in line with it; true when some came or went. Makes views, so never during a drawing. */
   settle(p) {
-    for (const s of p.gone.splice(0)) s.view.release();
+    for (const s of p.gone.splice(0)) drop(s);
     this.watched(p);
     const { older, body } = this.plan(p), on = new Set();
     let moved = false;
@@ -213,13 +213,15 @@ export class Chat {
     for (const [key, s] of p.seats) if (!on.has(key)) { p.seats.delete(key); p.gone.push(s); moved = true; }
     return moved;
   }
-  again() { this.cx.notify(); }
+  /** Draws the chat itself. What is asked for during a press in a view inside a view may redraw only that view: then the chat's own clock does it. */
+  again() { this.cx.notify(); this.stale = true; }
   show(pic) { this.big = pic; this.again(); }
   still(p) { p.stick = false; p.wheel = Date.now() + 450; this.again(); }
   /** Back to the end, and to a few turns. */
   home(p) { p.stick = true; p.shown = TURNS; p.tail = 0; p.mark = null; p.scroll.scroll_to_item(END); }
   /** Stays at the end while new text comes, until the person scrolls up. */
   watch(cx) {
+    if (this.stale) { this.stale = false; cx.notify(); }
     const p = this.now;
     if (!p || window()?.visible === false || !store.chatShown()) return;
     // The clocks of what is going on, once a second.
@@ -490,6 +492,10 @@ export class Chat {
       .on_click((_e, cx) => { cx.stop_propagation(); this.leaf(d); cx.notify(); }).child(icon(`chevron-${side}`, 16));
     return (d < 0 ? h_flex().left(16) : h_flex().right(16)).absolute().top(0).bottom(48).items_center().child(b);
   }
+  /** Puts words into the field, after what is there: the person sends them. */
+  say(p, text) {
+    p.composer.set([p.composer.text, text].filter(Boolean).join("\n\n")); p.composer.focus(); this.again();
+  }
   /** What pictures and diagrams in a text need. */
   media(p) { return p.media ??= { engine: this.engine, cwd: p.cwd, show: b => this.show(b) }; }
   finder(t) {
@@ -685,7 +691,7 @@ export class Chat {
         .child(row(older)).child(div().h(0).flex_none().relative().top(p.mark?.y ?? 0)).child(row(body)).child(div().h(1).flex_none()))
       .child(Scrollbar.vertical(`kit-feed-${p.id}`).absolute().inset_0())
       .children(this.found ? [this.motion.enter("finder", this.finder(t), { rise: -6, top: 8, how: FADE, place: x => x.absolute().right(16) })] : [])
-      .children(this.motion.presence("end", !p.stick, () => h_flex().w_full().justify_center().child(h_flex().id("kit-end").size(30).items_center().justify_center().rounded(15).border_1().border_color(t.border).bg(t.popover).shadow_lg().text_color(t.muted).cursor_pointer().hover(s => s.text_color(t.foreground))
+      .children(this.motion.presence("end", !p.stick && p.scroll.content_size().height - p.scroll.offset().y - p.scroll.viewport_size().height > 40, () => h_flex().w_full().justify_center().child(h_flex().id("kit-end").size(30).items_center().justify_center().rounded(15).border_1().border_color(t.border).bg(t.popover).shadow_lg().text_color(t.muted).cursor_pointer().hover(s => s.text_color(t.foreground))
         .tooltip("К последнему сообщению").accessibility_label("К последнему сообщению").on_click((_e, cx) => { this.home(p); this.settle(p); cx.notify(); }).child(icon("arrow-down", 15))), { rise: 0, how: FADE, place: x => x.absolute().left(0).right(0).bottom(8) }));
     const place = x => x.flex_1().min_h(0).w_full();
     return p.ready && !p.from ? this.motion.enter(`feed-${p.id}`, view, { rise: 0, how: FADE, place }) : this.motion.box(`feed-${p.id}`, view, place);

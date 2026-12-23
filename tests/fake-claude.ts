@@ -1,8 +1,9 @@
 #!/usr/bin/env bun
 // Claude Code's protocol without a model, to try the chat in a window: put it on PATH as `claude`.
-// Words in a message choose what it does: ask, question, plan, edit, long, slow, fail, table, agent, back, tasks, picture, mermaid, retry, limit, squeeze.
+// Words in a message choose what it does: ask, question, plan, edit, long, slow, fail, table, agent, back, tasks, picture, mermaid, visual (calc, charts, more, map, heavy, bad), tell <file>, retry, limit, squeeze.
 import { appendFileSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
+import { pages } from "./visuals.ts";
 const arg = (n: string) => { const i = process.argv.indexOf(n); return i < 0 ? null : process.argv[i + 1]; };
 const session = arg("--session-id") ?? arg("--resume") ?? crypto.randomUUID(), cwd = process.cwd();
 const dir = `${homedir()}/.claude/projects/${cwd.replace(/[^a-zA-Z0-9]/g, "-")}`, file = `${dir}/${session}.jsonl`;
@@ -100,6 +101,8 @@ async function turn({ content, uuid }: any) {
   }
   if (has("limit")) { bad = true; out({ type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType: "five_hour", resetsAt: Math.floor(Date.now() / 1000) + 5400 } }); out({ type: "assistant", error: "rate_limit", message: { id: "x", role: "assistant", content: [{ type: "text", text: "You've hit your session limit" }] } }); }
   else if (has("fail")) bad = true;
+  else if (has("tell ")) await say(readFileSync(/tell (\S+)/.exec(text)![1], "utf8"), 2);
+  else if (has("visual")) { for (const [k, v] of Object.entries(pages)) if (has(k)) await say(v, 4); }
   else if (has("mermaid")) await say("Так устроен вход:\n\n```mermaid\nflowchart LR\n  A[Форма входа] --> B{Пароль верный?}\n  B -->|да| C[Главная]\n  B -->|нет| D[Ошибка]\n  D --> A\n```\n\nИ порядок запросов:\n\n```mermaid\nsequenceDiagram\n  participant Б as Браузер\n  participant С as Сервер\n  Б->>С: Логин и пароль\n  С-->>Б: Токен\n  Note over Б,С: Токен живёт час\n```\n\nСломанная:\n\n```mermaid\nэто не схема\n```");
   else if (has("picture")) {}
   else if (has("table")) await say("## Сравнение\n\n| Вариант | Скорость | Цена |\n|---|---|---|\n| Простой | быстро, несколько секунд | 0 |\n| Полный | медленно | 10 |\n\nКоманда для запуска:\n\n```sh\nnpm run dev -- --port 3000\n```\n\nФайл [src/app.js](src/app.js:2), сайт [example](https://example.com).\n\n- первый пункт\n- второй **важный** пункт\n\n> Цитата в конце.");
