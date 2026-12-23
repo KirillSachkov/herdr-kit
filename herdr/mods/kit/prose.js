@@ -4,7 +4,7 @@ import { h_flex, v_flex, TextView } from "gpui-base";
 import { breaks, langOf, paint, untab, wrap } from "./code.js";
 import { blocks, definitions, table } from "./markdown.js";
 import { codeFont, kindColor } from "./panel.js";
-import { drawn, iconButton, shot, shown } from "./ui.js";
+import { blank, coming, copyButton, drawn, shot, shown } from "./ui.js";
 
 // The font Herdr ships for its own text has no bold.
 export const FACE = ".SystemUIFont";
@@ -32,19 +32,35 @@ function pieces(id, text) {
 
 const md = (id, source, go) => TextView.markdown(id, source).raw_html(false).selectable(true).on_link_click(go).w_full();
 
-/** `width`: the room it has, for breaking lines of code. `look`: { engine, cwd, show(picture) }, for pictures and diagrams. */
-export function prose(t, id, text, go, width, look) {
-  return v_flex().w_full().gap(10).font_family(FACE).text_size(14).line_height("22px").text_color(t.foreground).children(pieces(id, text).map((p, i) => {
-    const key = `${id}-${i}`;
-    if (p.kind === "table") return grid(t, key, p.source, go);
-    if (p.kind === "image" && look) {
-      const [, , path] = IMAGE.exec(p.source), full = path.startsWith("/") ? path : `${look.cwd}/${path.replace(/^\.\//, "")}`, pic = shown(look.engine, full);
-      return pic ? shot(t, key, pic, width, 420, () => look.show({ ...pic, path: full })) : md(key, `[${path}](${path})`, go);
-    }
-    if (p.kind === "code" && look && /^\s*(`{3,}|~{3,})\s*mermaid\b/.test(p.source)) return diagram(t, key, p.source, width, look);
-    if (p.kind === "code") return code(t, key, p.source, width);
-    return md(key, p.source, go);
+/** While it's written: what is there already in one piece, and the last paragraph, which fades in. Only that one is read anew with every word. */
+function growing(id, text) {
+  const list = pieces(id, text), last = list.at(-1);
+  if (last?.kind !== "text") return list;
+  const b = blocks(last.source).filter(b => b.kind !== "table" && b.kind !== "code"), cut = b.at(-1);
+  if (!cut || b.length < 2) return [...list.slice(0, -1), { ...last, fresh: last.start }];
+  return [...list.slice(0, -1), { ...last, source: last.source.slice(0, cut.start).trimEnd() }, { ...last, source: last.source.slice(cut.start), fresh: last.start + cut.start }];
+}
+
+/** `width`: the room it has, for breaking lines of code. `look`: { engine, cwd, show(picture) }, for pictures and diagrams.
+ *  `motion`: it's being written, new paragraphs come in softly. */
+export function prose(t, id, text, go, width, look, motion) {
+  if (motion) return page(t, growing(id, text).map((p, i) => {
+    const el = piece(t, p.fresh === undefined ? `${id}-${i}` : `${id}-at-${p.fresh}`, p, go, width, look);
+    return p.fresh === undefined ? el : motion.enter(`${id}-${p.fresh}`, el, { rise: 0, how: SLOW });
   }));
+  return page(t, pieces(id, text).map((p, i) => piece(t, `${id}-${i}`, p, go, width, look)));
+}
+const SLOW = { duration: 420, easing: "ease-out" };
+const page = (t, kids) => v_flex().w_full().gap(10).font_family(FACE).text_size(14).line_height("22px").text_color(t.foreground).children(kids);
+function piece(t, key, p, go, width, look) {
+  if (p.kind === "table") return grid(t, key, p.source, go);
+  if (p.kind === "image" && look) {
+    const [, , path] = IMAGE.exec(p.source), full = path.startsWith("/") ? path : `${look.cwd}/${path.replace(/^\.\//, "")}`, pic = shown(look.engine, full);
+    return pic ? shot(t, key, pic, width, 420, () => look.show({ ...pic, path: full })) : coming(full) ? blank(t, key, Math.min(width, 320), 200) : md(key, `[${path}](${path})`, go);
+  }
+  if (p.kind === "code" && look && /^\s*(`{3,}|~{3,})\s*mermaid\b/.test(p.source)) return diagram(t, key, p.source, width, look);
+  if (p.kind === "code") return code(t, key, p.source, width);
+  return md(key, p.source, go);
 }
 
 /** Herdr's own code stays small when the window is zoomed. */
@@ -56,7 +72,7 @@ function code(t, id, source, width) {
       const [line] = untab(s);
       return wrap(paint(line, lang), breaks(line, cols)).map(parts => h_flex().h(19).children(parts.map(([s, kind]) => div().flex_none().whitespace_nowrap().text_color(kindColor(t, kind) ?? t.foreground).child(s))));
     })))
-    .child(div().absolute().top(6).right(6).child(iconButton(t, `${id}-copy`, "copy", "Скопировать", (_e, cx) => cx.write_to_clipboard(body.join("\n")), 13)));
+    .child(div().absolute().top(6).right(6).child(copyButton(t, `${id}-copy`, "Скопировать", body.join("\n"))));
 }
 
 /** "#rrggbbaa" over another colour: the renderer of diagrams knows no transparency. */
@@ -71,7 +87,7 @@ function diagram(t, id, source, width, look) {
   if (!whole || d?.failed) return code(t, id, source, width);
   return h_flex().id(`${id}-box`).w_full().min_h(90).relative().justify_center().items_center().p(16).rounded(10).bg(t.surface).border_1().border_color(t.border)
     .child(d ? shot(t, `${id}-pic`, d, width - 34, 460, () => look.show({ ...d, grow: true })) : div().text_color(t.dim).child("Рисую схему…"))
-    .child(div().absolute().top(6).right(6).child(iconButton(t, `${id}-copy`, "copy", "Скопировать код схемы", (_e, cx) => cx.write_to_clipboard(body), 13)));
+    .child(div().absolute().top(6).right(6).child(copyButton(t, `${id}-copy`, "Скопировать код схемы", body)));
 }
 
 /** Herdr's own tables break words when the window is zoomed. */

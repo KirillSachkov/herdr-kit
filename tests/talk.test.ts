@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ago, changed, modelName, parts, pasted, pick, place, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
+import { ago, changed, doing, modelName, parts, pasted, pick, place, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
 const user = (id: string, ts = 1000) => ({ id, kind: "user", text: id, ts }), text = (id: string, more = {}) => ({ id, kind: "text", text: id, ts: 5000, ...more });
 const tool = (id: string, icon = "terminal", more = {}) => ({ id, kind: "tool", tool: { icon, title: id, st: "ok", ...more }, ts: 3000 });
 
@@ -57,4 +57,16 @@ test("names and places", () => {
   expect(place("/a/b.js:12")).toEqual({ path: "/a/b.js", line: 12 });
   expect(place("b%20c.js#L3-L9")).toEqual({ path: "b c.js", line: 3 });
   expect(took(125_000)).toBe("2 мин 5 с");
+});
+test("a turn says what the agent is at", () => {
+  const at = (rest: any[], state: any = {}) => { const d = doing({ status: "working", ...state }, { rest }, 1000); return [d.text, Boolean(d.still)]; };
+  expect(at([])).toEqual(["Думает", false]);
+  expect(at([text("т")])).toEqual(["Пишет", false]);
+  expect(at([text("т", { end: 9 })])).toEqual(["Думает", false]);
+  expect(at([tool("a", "edit", { st: "run" })])).toEqual(["Правит", false]);
+  expect(at([tool("a", "terminal", { st: "run", back: true })])).toEqual(["Думает", false]);
+  expect(at([1, 2].map(n => tool(`${n}`, "agent", { st: "run", title: "Субагент: x" })))).toEqual(["Работают 2 субагента", false]);
+  expect(at([tool("a", "edit", { st: "run" })], { status: "blocked" })).toEqual(["Ждёт твоего ответа", true]);
+  expect(at([], { doing: { k: "compact" } })).toEqual(["Сжимает контекст", false]);
+  expect(at([], { doing: { k: "retry", n: 2, max: 10, until: 4000, why: "Сервер перегружен" } })).toEqual(["Сервер перегружен. Попытка 2 из 10 через 3 с", true]);
 });

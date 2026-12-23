@@ -127,7 +127,7 @@ export class Rows {
 export function treeName(t, repo, place, short) {
   const list = repo.data?.trees ?? [], many = list.length > 1;
   return h_flex().id("kit-tree-name").h(24).min_w(0).gap(6).px(6).ml(-6).items_center().rounded(6)
-    .when(many, el => el.cursor_pointer().hover(s => s.bg(t.hover)).tooltip("Выбрать рабочую копию")
+    .when(many, el => el.cursor_pointer().hover(s => s.bg(t.hover)).tooltip("Выбрать worktree")
       .on_click(() => store.openMenu({ trees: { list, root: place.root, home: place.home } })))
     .children(short ? [icon("git-branch", 12).text_color(t.dim)] : [div().min_w(0).truncate().font_medium().child(base(many ? list[0].path : place.root))])
     .when(Boolean(short || repo.data?.branch), el => el.child(div().min_w(0).truncate().text_color(t.dim).child(repo.data?.branch ?? base(place.root))))

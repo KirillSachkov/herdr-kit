@@ -33,6 +33,10 @@ pub struct Meta {
     pub updated: u64,
 }
 
+/// How long an unused agent stays ready, and how many of them at once.
+const REST: Duration = Duration::from_secs(20 * 60);
+const READY: usize = 4;
+
 pub struct Inner {
     pub meta: Meta,
     /// idle | working | blocked
@@ -316,19 +320,35 @@ impl Chats {
         }
         let me = Arc::downgrade(&all);
         tokio::spawn(async move {
-            // An agent nobody has used for a while gives its memory back; its session stays on disk.
             loop {
                 tokio::time::sleep(Duration::from_secs(60)).await;
                 let Some(all) = me.upgrade() else { return };
-                for c in all.each() {
-                    let mut i = c.lock();
-                    if i.status == "idle" && i.jobs.is_empty() && i.claude.is_some() && i.used.elapsed() > Duration::from_secs(20 * 60) {
-                        i.claude = None;
-                    }
-                }
+                all.rest();
             }
         });
         all
+    }
+    /// An agent nobody has used for a while gives its memory back, and so does the conversation: both are on disk.
+    /// However many chats were opened, only the last few keep an agent ready.
+    fn rest(&self) {
+        let mut idle: Vec<_> = self.each().into_iter().filter(|c| {
+            let i = c.lock();
+            i.status == "idle" && i.jobs.is_empty() && i.queue.is_empty() && i.asks.is_empty()
+        }).map(|c| { let used = c.lock().used; (used, c) }).collect();
+        idle.sort_by_key(|(used, _)| std::cmp::Reverse(*used));
+        let mut ready = 0;
+        for (used, c) in idle {
+            let old = used.elapsed() > REST;
+            let mut i = c.lock();
+            if i.claude.is_some() {
+                ready += 1;
+                if old || ready > READY { i.claude = None }
+            }
+            if old && i.loaded && i.claude.is_none() && i.meta.session.is_some() && !self.hub.watched(&format!("chat:{}", c.id)) {
+                (i.items, i.at, i.loaded, i.size) = (vec![], HashMap::new(), false, 0);
+                i.dirty.clear();
+            }
+        }
     }
     fn insert(&self, meta: Meta) -> Arc<Chat> {
         let c = self.make(meta);

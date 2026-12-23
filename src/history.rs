@@ -95,8 +95,8 @@ fn typed(o: &Value) -> Option<String> {
 type Listed = (u64, Option<Value>);
 static SEEN: Mutex<Option<HashMap<PathBuf, Listed>>> = Mutex::new(None);
 
-pub fn claude_title(path: &Path) -> Option<String> {
-    let tail = chunk(path, true, 512 * 1024)?;
+pub fn claude_title(path: &Path) -> Option<String> { title_in(&chunk(path, true, 512 * 1024)?) }
+fn title_in(tail: &str) -> Option<String> {
     let last = |kind: &str, field: &str| {
         tail.lines().rev().find(|l| l.contains(kind)).and_then(|l| serde_json::from_str::<Value>(l).ok()).filter(|o| o["type"] == kind).and_then(|o| o[field].as_str().map(str::to_owned))
     };
@@ -117,8 +117,11 @@ fn claude_entry(path: &Path, at: u64) -> Option<Value> {
     }
     let cwd = cwd?;
     let first = first.map(|f| crate::attach::split(&f)["text"].as_str().unwrap_or("").to_owned()).map(|f| if f.is_empty() { "Файлы".into() } else { f });
-    let title = claude_title(path).or_else(|| first.map(|f| tools::clip(f.lines().next().unwrap_or(""), 80)))?;
-    Some(json!({"agent": "claude", "session": path.file_stem()?.to_str()?, "title": title, "project": project_of(&cwd), "cwd": cwd, "updated": at, "entry": entry}))
+    let tail = chunk(path, true, 512 * 1024).unwrap_or_default();
+    // The branch it was on last; HEAD says there was none.
+    let branch = tail.lines().rev().find_map(|l| l.split_once("\"gitBranch\":\"")?.1.split_once('"')).map(|x| x.0).filter(|b| !b.is_empty() && *b != "HEAD");
+    let title = title_in(&tail).or_else(|| first.map(|f| tools::clip(f.lines().next().unwrap_or(""), 80)))?;
+    Some(json!({"agent": "claude", "session": path.file_stem()?.to_str()?, "title": title, "project": project_of(&cwd), "cwd": cwd, "updated": at, "entry": entry, "branch": branch}))
 }
 
 /// Newest Claude Code sessions. Unchanged files answer from memory.

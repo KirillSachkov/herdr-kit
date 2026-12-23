@@ -12,6 +12,8 @@ const asks = term => Object.values(term?.records ?? {}).some(r => r.state === "b
 
 /** A title without the agent's own status glyph in front. */
 export const clean = s => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}~/]+/u, "").trim();
+/** Marks of pictures and the start of an address say nothing in a list. */
+export const neat = s => (s ?? "").replace(/\[Image #\d+\]\s*/g, "").replace(/^https?:\/\/(www\.)?/, "").trim() || "Картинка";
 const telling = (title, program) => {
   const s = clean(title);
   return s && !/^[~/]/.test(s) && !s.includes("@") && s.toLowerCase() !== program?.key && s !== program?.name ? s : null;
@@ -61,8 +63,8 @@ export function buildThreads({ sessions, agents, terminals, panes, spaces, pins,
       const name = tab.named && tab.name !== p.program?.name && !AUTO.has(tab.name) ? tab.name : null;
       rows.push({
         ...common, kind: "agent", key: s ? `${s.agent}:${s.session}` : null, id: p.pane, project: s?.project ?? project,
-        title: name ?? s?.title ?? telling(a?.title ?? p.title, p.program) ?? "Новый тред",
-        program: p.program, agent: s?.agent ?? p.program?.key, session: s?.session ?? null, cwd: s?.cwd ?? p.cwd,
+        title: name ?? (s?.title ? neat(s.title) : null) ?? telling(a?.title ?? p.title, p.program) ?? "Новый тред",
+        program: p.program, agent: s?.agent ?? p.program?.key, session: s?.session ?? null, cwd: s?.cwd ?? p.cwd, branch: s?.branch ?? null,
         status: a?.status ?? (asks(t) ? "blocked" : "idle"), at: a?.since ?? s?.updated ?? t?.created_ms ?? 0,
       });
     } else if (!withAgent.has(p.tab) && !shells.has(p.tab)) {
@@ -78,8 +80,8 @@ export function buildThreads({ sessions, agents, terminals, panes, spaces, pins,
   const past = s => {
     const c = chatOf.get(s.session), ours = c && (c.live || c.status !== "idle");
     const r = {
-      kind: "past", key: `${s.agent}:${s.session}`, id: `${s.agent}:${s.session}`, project: s.project, title: c?.named && c.title || s.title, agent: s.agent, session: s.session, chat: c?.id,
-      cwd: s.cwd, status: c && c.status !== "idle" ? c.status : c && !c.seen ? "done" : s.live?.busy && !ours ? "working" : "idle", elsewhere: ours ? null : s.live?.app ?? null, at: Math.max(s.updated, c?.updated ?? 0),
+      kind: "past", key: `${s.agent}:${s.session}`, id: `${s.agent}:${s.session}`, project: s.project, title: c?.named && c.title || neat(s.title), agent: s.agent, session: s.session, chat: c?.id,
+      cwd: s.cwd, status: c && c.status !== "idle" ? c.status : c && !c.seen ? "done" : s.live?.busy && !ours ? "working" : "idle", elsewhere: ours ? null : s.live?.app ?? null, branch: s.branch ?? null, at: Math.max(s.updated, c?.updated ?? 0),
     };
     return { ...r, active: here(r) };
   };
@@ -123,6 +125,50 @@ export function buildProjects({ threads, pins, extra = [], now }) {
   for (const p of list) p.hint = list.some(o => o !== p && o.name === p.name) ? base(p.path.split("/").slice(0, -1).join("/")) : null;
   return list;
 }
+
+/** A number for a project's colour, the same every time. */
+export function hueOf(path) {
+  let n = 0;
+  for (const c of base(path)) n = (n * 31 + c.charCodeAt(0)) >>> 0;
+  return n;
+}
+
+/** How the sidebar can look. `list`: projects | threads | both; `row`: line | two | card; `icon`: agent | project | none;
+ *  `group`: status | time | none; `keep`: days before a quiet thread goes to the archive, 0 for never. */
+export const LOOK = { list: "both", row: "two", icon: "agent", group: "status", branch: true, scale: 1, keep: 1 };
+/** Starting points to compare; size and the archive stay as they are. */
+export const LOOKS = [
+  { id: "mid", name: "Среднее", list: "both", row: "two", icon: "agent", group: "status", branch: true },
+  { id: "orca", name: "Orca", list: "threads", row: "two", icon: "agent", group: "none", branch: true },
+  { id: "t3", name: "T3 Code", list: "threads", row: "card", icon: "project", group: "status", branch: true },
+  { id: "codex", name: "Codex", list: "projects", row: "line", icon: "none", group: "status", branch: false },
+  { id: "dense", name: "Плотно", list: "threads", row: "line", icon: "agent", group: "time", branch: false },
+];
+export const lookId = l => LOOKS.find(x => Object.entries(x).every(([k, v]) => k === "id" || k === "name" || l[k] === v))?.id ?? null;
+
+/** A thread put away stays away until something new happens in it. The last seconds of a closing agent are nothing new. */
+const away = (r, closed) => r.key && closed[r.key] && r.status !== "working" && r.at <= closed[r.key] + 15_000;
+const NAMES = { pinned: "Закреплённые", waits: "Ждут тебя", works: "Работают", recent: "Недавние", all: "Треды", today: "Сегодня", yesterday: "Вчера", week: "За неделю", older: "Раньше", archive: "Архив" };
+/**
+ * The list in parts: [{ id, title, rows }], empty ones left out. By what it wants from the person, by time, or in one piece.
+ * `held`: a finished thread that was just opened: it stays where it was pressed. What was put away, and what lay quiet for `keep` days, is in `archive`, always the last.
+ */
+export function sections(threads, closed, now, { group = "status", keep = 1, held } = {}) {
+  const all = Object.fromEntries(Object.keys(NAMES).map(k => [k, []])), today = new Date(now).setHours(0, 0, 0, 0);
+  const time = r => r.at >= today ? "today" : r.at >= today - DAY ? "yesterday" : r.at >= today - 6 * DAY ? "week" : "older";
+  const status = r => r.status === "blocked" || r.status === "done" || r.id === held && r.status === "idle" ? "waits" : r.status === "working" ? "works" : "recent";
+  for (const r of threads) {
+    const old = keep > 0 && r.kind === "past" && r.status === "idle" && now - r.at > keep * DAY && !r.active;
+    all[away(r, closed) ? "archive" : r.pinned ? "pinned" : old ? "archive" : group === "time" ? time(r) : group === "none" ? "all" : status(r)].push(r);
+  }
+  // Only the parts by status keep what is urgent on top: that's what they are.
+  for (const id of ["all", "today", "yesterday", "week", "older", "archive"]) all[id].sort((a, b) => b.at - a.at);
+  return Object.entries(all).filter(([, rows]) => rows.length).map(([id, rows]) => ({ id, title: NAMES[id], rows }));
+}
+/** The thread that was put away last. */
+export const lastAway = (threads, closed) => threads.filter(r => away(r, closed)).sort((a, b) => closed[b.key] - closed[a.key])[0] ?? null;
+/** What a project shows: everything but what was put away. */
+export const kept = (threads, closed) => threads.filter(r => !away(r, closed));
 
 /** "сейчас", "4 мин", "2 ч", "вчера", "3 дн", "12 ноя" */
 export function ago(at, now) {

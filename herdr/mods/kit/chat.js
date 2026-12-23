@@ -11,7 +11,8 @@ import { codeFont } from "./panel.js";
 import { FACE, prose } from "./prose.js";
 import * as store from "./store.js";
 import { EFFORTS, isAgent, modelName, MODES, parts, place, summary, took, turns } from "./talk.js";
-import { icon, iconButton, programIcon, shot, shown } from "./ui.js";
+import { FADE, GLIDE, Motion, pill } from "./motion.js";
+import { blank, coming, copyButton, icon, iconButton, programIcon, shot, shown, spinner } from "./ui.js";
 import { agentRow, status, tray, trouble } from "./work.js";
 
 const WIDTH = 736;
@@ -19,8 +20,12 @@ const WIDTH = 736;
 const TURNS = 10, ITEMS = 200;
 // The parts of the feed: earlier turns, a mark, the rest, its end. HEAD: the room «Показать раньше» takes.
 const MARK = 1, END = 3, HEAD = 84;
+// Heights around the field of a new chat: how far it has to go when the first message is sent.
+const FRESH = { title: 58, row: 34, said: 20, under: 70 }, FOOT = 34;
 const NAMES = { claude: "Claude", codex: "Codex" };
 const GLYPH = { terminal: "terminal", file: "file-text", edit: "square-pen", search: "search", globe: "globe", agent: "agent", tool: "tool", list: "list", image: "image" };
+/** Conversations kept ready to be shown at once; the engine has the others. */
+const PAGES = 8;
 const zoom = () => settings().zoom || 1;
 const clock = at => { const d = new Date(at); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 
@@ -30,6 +35,7 @@ export class Chat {
     /** Everything known about a chat on this screen, by the engine's id; "new" is the one being written. */
     this.pages = new Map();
     this.skills = new Map();
+    this.motion = new Motion();
     this.checkouts = new Map();
     this.engine = new Engine(cx, ["chats", "catalog", "sessions"], (topic, d) => this.hear(topic, d));
     this.projects = new store.Projects(this.engine);
@@ -39,6 +45,8 @@ export class Chat {
     bindKeys(cx);
     this.filter = InputState.new({ placeholder: "Найти проект" });
     this.filter.on("change", (_e, cx) => cx.notify());
+    this.branch = InputState.new({ placeholder: "Найти ветку" });
+    this.branch.on("change", (_e, cx) => cx.notify());
     this.query = InputState.new({ placeholder: "Найти в чате" });
     this.query.on("change", (_e, cx) => this.search(cx));
     cx.timer.every(150, cx => this.watch(cx));
@@ -52,9 +60,9 @@ export class Chat {
   page(cx, id, agent, cwd) {
     let p = this.pages.get(id);
     if (p) return p;
-    p = { id, agent, cwd, items: [], index: new Map(), state: null, limit: ITEMS, shown: TURNS, open: new Set(), stick: true, scroll: ScrollHandle.new(), picked: {} };
+    p = { id, agent, cwd, items: [], index: new Map(), state: null, limit: ITEMS, shown: TURNS, open: new Set(), fresh: new Map(), stick: true, scroll: ScrollHandle.new(), picked: {} };
     p.composer = new Composer(cx, {
-      placeholder: id === "new" ? "Напиши задачу. @ – файлы, / – команды" : "Сообщение",
+      rows: id === "new" ? 2 : 1, placeholder: id === "new" ? "Напиши задачу. @ – файлы, / – команды" : "Сообщение",
       engine: this.engine, agent: () => p.agent, focused: on => { store.keyboard.chat = on; },
       send: (cx, later) => this.send(cx, p, later), long: (cx, text) => this.long(cx, p, text), changed: cx => this.keep(cx, p),
       past: () => p.items.filter(i => i.kind === "user" && i.text).map(i => i.text).reverse(),
@@ -95,7 +103,8 @@ export class Chat {
       if (this.at !== id) this.leave();
       this.at = id;
       const p = this.page(cx, id, o.agent, o.cwd);
-      p.stick = true;
+      p.stick = true; p.from = null;
+      this.forget(p);
       await this.engine.call("chat.open", { chat: id, limit: p.limit });
       this.engine.call("git.trees", { root: p.cwd }).then(r => { p.branch = r.branch; }, () => {});
     }
@@ -103,6 +112,14 @@ export class Chat {
     await cx.sleep(40);
     if (this.want === o.at && store.chatShown()) this.now?.composer.focus();
     cx.notify();
+  }
+  forget(p) {
+    this.pages.delete(p.id); this.pages.set(p.id, p);
+    for (const [id, old] of this.pages) {
+      if (this.pages.size <= PAGES) return;
+      if (id === "new" || old === p || old.busy || old.edit) continue;
+      old.composer.release(); old.scroll.release(); this.pages.delete(id);
+    }
   }
   /** A chat off screen isn't followed: the list tells when it finishes or asks. */
   leave() {
@@ -125,8 +142,13 @@ export class Chat {
         p.index = new Map(p.items.map((x, i) => [x.id, i]));
       } else if (d.item) {
         const i = p.index.get(d.item.id);
-        if (i === undefined) { p.index.set(d.item.id, p.items.length); p.items.push(d.item); } else p.items[i] = d.item;
-      } else if (d.state) p.state = d.state;
+        if (i === undefined) { if (!p.draft || p.items.length) p.fresh.set(d.item.id, Date.now()); p.index.set(d.item.id, p.items.length); p.items.push(d.item); } else p.items[i] = d.item;
+      } else if (d.state) {
+        // The way there folds itself when the answer is ready.
+        const last = p.state?.status === "working" && d.state.status === "idle" && turns(p.items, true).at(-1);
+        if (last && !p.open.has(last.id)) this.motion.flip(last.id);
+        p.state = d.state;
+      }
       p.turns = null;
       if (p.stick) p.scroll.scroll_to_item(END);
       else if (d.snapshot && p.mark?.wait) { p.mark.wait = false; p.scroll.scroll_to_item(MARK); }
@@ -150,8 +172,11 @@ export class Chat {
   /** What was pressed stays where it is: the view stops following the end. */
   unfold(p, id) {
     if (!p.open.delete(id)) p.open.add(id);
-    p.stick = false; p.wheel = Date.now() + 200;
+    this.motion.flip(id);
+    p.stick = false; p.wheel = Date.now() + 450;
   }
+  /** What came while the person looks on fades in; what was there before just is. */
+  born(p, id, el) { return Date.now() - (p.fresh.get(id) ?? 0) < 900 ? this.motion.enter(`${p.id}-${id}`, el) : this.motion.box(`${p.id}-${id}`, el); }
 
   // Doing things
 
@@ -281,16 +306,18 @@ export class Chat {
           const d = store.draft(), agent = store.lastAgent(), project = d.project;
           if (!project) throw new Error("Выбери проект");
           const title = (p.composer.text || (list.length ? "Комментарии к коду" : "Файлы")).split("\n")[0].slice(0, 60);
-          const r = await this.engine.call("chat.new", { agent, cwd: d.tree && d.tree !== "new" ? d.tree : project, tree: d.tree === "new" ? "new" : undefined, title, ...this.chosen(p) });
+          const r = await this.engine.call("chat.new", { agent, cwd: d.tree && d.tree !== "new" ? d.tree : project, tree: d.tree === "new" ? "new" : undefined, from: d.tree === "new" ? d.from ?? undefined : undefined, title, ...this.chosen(p) });
           id = r.chat;
           const q = this.page(cx, id, agent, r.cwd);
-          q.ready = true; q.draft = text;
+          q.ready = true; q.draft = text; q.fresh.set("draft", Date.now());
+          // The field goes down from the middle to its place under the conversation.
+          q.from = { at: Date.now(), rise: this.rise() };
           store.setFold(r.project, true);
           store.openChat({ chat: id, agent, cwd: r.cwd, project: r.project, title });
           this.want = store.opened().at; this.at = id;
           await this.engine.call("chat.open", { chat: id, limit: ITEMS });
           this.engine.call("git.trees", { root: r.cwd }).then(b => { q.branch = b.branch; }, () => {});
-          if (d.tree === "new") store.setDraft({ tree: null });
+          if (d.tree === "new") { store.setDraft({ tree: null, from: null }); this.checkouts.delete(project); }
         }
         const q = this.pages.get(id);
         q.stick = true;
@@ -359,6 +386,7 @@ export class Chat {
   // Drawing
 
   render(t, cx) {
+    this.motion.begin(cx);
     const o = store.opened();
     if (o.at !== this.want && this.engine.ws && !checking()) {
       this.want = o.at;
@@ -378,6 +406,7 @@ export class Chat {
       .on_key_down((e, cx) => {
         if (!p || !this.focus.is_focused() || e.modifiers.platform || e.modifiers.control) return;
         if (e.key === "escape") this.escape(cx, p);
+        else if (this.big && ["left", "right"].includes(e.key)) this.leaf(e.key === "left" ? -1 : 1);
         else if (e.key_char) { p.composer.focus(); p.composer.ta.replace(e.key_char); }
         else return;
         cx.stop_propagation(); cx.notify();
@@ -385,14 +414,21 @@ export class Chat {
       .on_size_change((s, cx) => { const w = Math.floor(s.width / zoom()), h = Math.floor(s.height / zoom()); if (w !== this.width || h !== this.height) { this.width = w; this.height = h; cx.notify(); } })
       .on_drop((e, cx) => { if (p) { p.composer.attach(e.paths); p.composer.focus(); cx.notify(); } });
     if (!p) return root.child(h_flex().size_full().items_center().justify_center().text_color(t.dim).child(this.failed ?? this.engine.error ?? (this.engine.ws ? "" : "Подключаюсь…")));
-    return p.id === "new" ? root.child(this.fresh(t, p)) : root.child(this.feed(t, p)).child(this.dock(t, p)).children(this.big ? [this.large(t)] : []);
+    return p.id === "new" ? root.child(this.fresh(t, p)) : root.child(this.feed(t, p)).child(this.dock(t, p)).children(this.motion.presence("large", Boolean(this.big), () => this.large(t), { rise: 0, how: FADE, place: x => x.absolute().inset_0() }));
   }
   /** One picture over the whole chat. */
   large(t) {
-    const b = this.big, k = Math.min(((this.width ?? 800) - 64) / b.w, ((this.height ?? 600) - 110) / b.h, b.grow ? 1.8 : 1), size = { ...b, w: b.w * k, h: b.h * k };
-    return v_flex().id("kit-large").absolute().inset_0().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_scroll_wheel((_e, cx) => cx.stop_propagation()).bg(`${t.background}f2`).on_click((_e, cx) => { this.big = null; cx.notify(); })
-      .child(h_flex().h(48).px(14).gap(6).flex_none().items_center().justify_end().children(b.path ? [action(t, "kit-large-open", "Открыть файл", false, () => { exec("open", [b.path]).catch(() => {}); })] : []).child(iconButton(t, "kit-large-close", "x", "Закрыть Esc", (_e, cx) => { this.big = null; cx.notify(); }, 16)))
-      .child(h_flex().flex_1().min_h(0).items_center().justify_center().pb(48).child(shot(t, "kit-large-pic", size, size.w, size.h)));
+    const b = this.wasBig = this.big ?? this.wasBig, k = Math.min(((this.width ?? 800) - 64) / b.w, ((this.height ?? 600) - 110) / b.h, b.grow ? 1.8 : 1), size = { ...b, w: b.w * k, h: b.h * k };
+    return v_flex().id("kit-large").size_full().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_scroll_wheel((_e, cx) => cx.stop_propagation()).bg(`${t.background}f2`).on_click((_e, cx) => { this.big = null; cx.notify(); })
+      .child(h_flex().h(48).px(14).gap(6).flex_none().items_center().justify_end().children(b.list?.length > 1 ? [div().px(6).text_color(t.dim).child(`${b.n + 1} из ${b.list.length}`)] : []).children(b.path ? [action(t, "kit-large-open", "Открыть файл", false, () => { exec("open", [b.path]).catch(() => {}); })] : []).child(iconButton(t, "kit-large-close", "x", "Закрыть Esc", (_e, cx) => { this.big = null; cx.notify(); }, 16)))
+      .child(h_flex().flex_1().min_h(0).relative().items_center().justify_center().pb(48).child(this.motion.enter(`large-${b.path ?? b.name}`, shot(t, "kit-large-pic", size, size.w, size.h), { rise: 0, how: FADE, place: x => x.flex_none() }))
+        .children(b.list?.length > 1 ? [this.turner(t, "left", b.n > 0, -1), this.turner(t, "right", b.n < b.list.length - 1, 1)].filter(Boolean) : []));
+  }
+  turner(t, side, can, d) {
+    if (!can) return null;
+    const b = h_flex().id(`kit-large-${side}`).size(36).items_center().justify_center().rounded(18).border_1().border_color(t.border).bg(t.popover).text_color(t.muted).cursor_pointer().hover(s => s.text_color(t.foreground)).accessibility_label(d < 0 ? "Предыдущая" : "Следующая")
+      .on_click((_e, cx) => { cx.stop_propagation(); this.leaf(d); cx.notify(); }).child(icon(`chevron-${side}`, 16));
+    return (d < 0 ? h_flex().left(16) : h_flex().right(16)).absolute().top(0).bottom(48).items_center().child(b);
   }
   /** What pictures and diagrams in a text need. */
   media(p) { return p.media ??= { engine: this.engine, cwd: p.cwd, show: b => { this.big = b; } }; }
@@ -400,7 +436,7 @@ export class Chat {
     const f = this.found, key = (el, name, run) => el.on_action(name, (_e, cx) => { run(cx); cx.notify(); });
     let field = div().flex_1().min_w(0).key_context("KitFind").child(Input.new(this.query).w_full().h(28).text_size(13).text_color(t.foreground));
     field = key(field, "kit_find_next", cx => this.step_find(cx, -1)); field = key(field, "kit_find_back", cx => this.step_find(cx, 1)); field = key(field, "kit_find_close", () => this.unfind(this.now));
-    return h_flex().id("kit-finder").absolute().top(8).right(16).w(Math.min(330, this.wide)).h(38).pl(11).pr(6).gap(3).items_center().rounded(12).border_1().border_color(t.border).bg(t.popover).shadow_lg()
+    return h_flex().id("kit-finder").w(Math.min(330, this.wide)).h(38).pl(11).pr(6).gap(3).items_center().rounded(12).border_1().border_color(t.border).bg(t.popover).shadow_lg()
       .child(icon("search", 13).text_color(t.dim)).child(field).child(div().flex_none().px(4).text_size(12).text_color(t.dim).child(f.q ? f.hits.length ? `${f.hits.length - f.n} из ${f.hits.length}` : "Нет" : ""))
       .child(iconButton(t, "kit-find-up", "arrow-up", "Раньше ↵", (_e, cx) => { this.step_find(cx, -1); cx.notify(); }, 14)).child(iconButton(t, "kit-find-down", "arrow-down", "Позже ⇧↵", (_e, cx) => { this.step_find(cx, 1); cx.notify(); }, 14))
       .child(iconButton(t, "kit-find-close", "x", "Закрыть Esc", (_e, cx) => { this.unfind(this.now); cx.notify(); }, 13));
@@ -420,15 +456,14 @@ export class Chat {
 
   fresh(t, p) {
     const d = store.draft();
-    return v_flex().flex_1().min_h(0).justify_center().items_center().pb(70)
-      .child(h_flex().w(this.wide).justify_center().pb(22).font_family(FACE).text_size(23).gap(7)
-        .child(div().text_color(t.muted).child(d.project ? "Что делаем в" : "Что делаем?")).when(Boolean(d.project), el => el.child(div().min_w(0).truncate().font_semibold().child(base(d.project)))).when(Boolean(d.project), el => el.child(div().ml(-6).text_color(t.muted).child("?"))))
-      .child(div().w(this.wide).child(this.write(t, p)))
-      .child(h_flex().w(this.wide).h(34).pt(6).px(6).gap(4).items_center().text_size(12.5)
-        .child(this.pickProject(t, d)).children(d.project ? [this.pickTree(t, d)] : [])
-        .child(div().flex_1())
-        .children(d.project ? [iconButton(t, "kit-in-terminal", "terminal", `${NAMES[p.agent]} в терминале`, () => store.start(d.project, store.NEW[p.agent], this.draftCwd(), this.projects.of))] : []))
-      .child(h_flex().w(this.wide).h(20).px(8).children(this.failed ? [this.trouble(t)] : []));
+    return this.motion.box("fresh", v_flex().size_full().justify_center().items_center().pb(FRESH.under)
+      .child(h_flex().w(this.wide).h(FRESH.title).pb(22).justify_center().items_end().font_family(FACE).text_size(27).line_height("36px").gap(8)
+        .child(div().flex_none().child(d.project ? "Что делаем в" : "Что делаем?")).children(d.project ? [h_flex().min_w(0).child(div().min_w(0).truncate().font_semibold().child(base(d.project))).child(div().flex_none().child("?"))] : []))
+      .child(div().id("kit-fresh-write").w(this.wide).on_size_change(s => { this.tall = s.height / zoom(); }).child(this.write(t, p)))
+      .child(h_flex().w(this.wide).h(FRESH.row).pt(6).px(6).gap(2).items_center().text_size(12.5)
+        .child(this.pickProject(t, d)).children(d.project ? this.pickTree(t, d) : [])
+        .child(div().flex_1()).child(this.pickMode(t, p)))
+      .child(h_flex().w(this.wide).h(FRESH.said).px(8).children(this.failed ? [this.trouble(t)] : [])), x => x.flex_1().min_h(0).w_full());
   }
   trouble(t) { return div().id("kit-trouble").min_w(0).truncate().text_size(12.5).text_color(t.blocked).tooltip(this.failed).child(this.failed); }
 
@@ -439,13 +474,15 @@ export class Chat {
       .on_open_change((open, cx) => { this.pop = open ? id : this.pop === id ? null : this.pop; if (!open) this.now?.composer.focus(); cx.notify(); })
       .trigger(h_flex().id(`kit-${id}`).h(28).max_w(260).px(8).gap(6).flex_none().items_center().rounded(8).cursor_pointer().text_size(12.5).text_color(on ? t.foreground : t.muted).when(on, el => el.bg(t.hover))
         .hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip(about).accessibility_label(about).children(label))
-      .content(v_flex().id(`kit-menu-${id}`).w(width).max_h(420).p(5).my(6).rounded(12).border_1().border_color(t.border).bg(t.popover).shadow_lg().text_size(13).text_color(t.foreground).overflow_y_scroll().children(on ? items() : []));
+      .content(!on ? div() : this.motion.enter(`menu-${id}`, v_flex().id(`kit-menu-${id}`).w(width).max_h(420).p(5).my(6).rounded(12).border_1().border_color(t.border).bg(t.popover).shadow_lg().text_size(13).text_color(t.foreground).overflow_y_scroll().children(items()), { rise: anchor.startsWith("top") ? -5 : 5, how: FADE, place: x => x }));
   }
-  item(t, id, on, label, about, run, lead) {
+  /** `lead` stands before the words, `tail` is a quiet word after them. */
+  item(t, id, on, label, about, run, lead, tail) {
     return h_flex().id(id).w_full().px(9).py(about ? 6 : 0).when(!about, el => el.h(31)).gap(9).flex_none().items_center().rounded(8).cursor_pointer().hover(s => s.bg(t.hover))
       .on_click((_e, cx) => { this.pop = null; run(cx); this.now?.composer.focus(); cx.notify(); })
       .children(lead ? [lead] : [])
       .child(v_flex().flex_1().min_w(0).child(div().truncate().child(label)).when(Boolean(about), el => el.child(div().text_size(12).line_height("16px").text_color(t.dim).child(about))))
+      .children(tail ? [div().flex_none().text_size(12).text_color(t.dim).child(tail)] : [])
       .child(div().w(14).flex_none().children(on ? [icon("check", 13).text_color(t.accent)] : []));
   }
   line(t) { return div().mx(8).my(4).h(1).flex_none().bg(t.border); }
@@ -453,11 +490,11 @@ export class Chat {
 
   pickProject(t, d) {
     const label = [icon("folder", 13), div().min_w(0).truncate().child(d.project ? base(d.project) : "Выбрать проект"), this.down(t)];
-    return this.menu(t, "project", label, { about: "Проект", width: 270, items: () => {
+    return this.menu(t, "project", label, { about: "Проект", width: 270, anchor: "top_left", items: () => {
       const threads = store.threads(this.sessions, this.projects, this.chats), q = this.filter?.value().trim().toLowerCase() ?? "";
       const list = buildProjects({ threads, pins: store.pinnedProjects(), extra: store.addedProjects(), now: Date.now() }).filter(x => x.path.startsWith("/"));
       return [
-        ...(list.length > 8 ? [h_flex().h(32).px(9).gap(8).flex_none().items_center().child(icon("search", 13).text_color(t.dim)).child(Input.new(this.filter).flex_1().h(26).text_size(13).text_color(t.foreground)), this.line(t)] : []),
+        ...(list.length > 8 ? [this.sift(t, this.filter), this.line(t)] : []),
         ...list.filter(x => x.name.toLowerCase().includes(q)).slice(0, 40).map(x => this.item(t, `kit-project-${x.path}`, x.path === d.project, x.hint ? `${x.name} · ${x.hint}` : x.name, null, () => this.setProject(x.path))),
         this.line(t),
         this.item(t, "kit-project-add", false, "Добавить папку…", null, cx => cx.spawn(cx => this.guard(cx, async () => {
@@ -472,42 +509,64 @@ export class Chat {
   }
   setProject(project) { this.filter?.set_value(""); store.setDraft({ project, tree: null }); store.choose(project); }
 
-  /** The project's own folder, one of its other checkouts, or a new one on its own branch. */
+  /** Two choices: the branch, and whether to work where it is or in a new worktree from it. */
   pickTree(t, d) {
     let c = this.checkouts.get(d.project);
     if (this.engine.ws && (!c || Date.now() - c.at > 15_000)) {
       this.checkouts.set(d.project, c = { ...c, at: Date.now() });
       this.engine.call("git.trees", { root: d.project }).then(r => Object.assign(c, r), () => { c.none = true; });
     }
-    if (c?.none) return div();
-    const trees = c?.trees ?? [], now = trees.find(x => x.path === (d.tree ?? d.project)) ?? trees[0];
-    const label = [icon("git-branch", 13), div().min_w(0).truncate().child(d.tree === "new" ? "Новая рабочая копия" : now?.branch ?? "без ветки"), this.down(t)];
-    return this.menu(t, "tree", label, { about: "Где работать", width: 310, items: () => [
-      ...trees.map((x, i) => this.item(t, `kit-tree-${x.path}`, d.tree !== "new" && x === now, x.branch ?? "без ветки", i ? base(x.path) : "Основная папка проекта", () => store.setDraft({ tree: i ? x.path : null }))),
-      this.line(t),
-      this.item(t, "kit-tree-new", d.tree === "new", "Новая рабочая копия", "Отдельная папка и ветка от текущей, чтобы не мешать остальным", () => store.setDraft({ tree: "new" }), icon("plus", 13).text_color(t.muted)),
-    ] });
+    if (!c || c.none) return [];
+    const { trees = [], branches = [] } = c, fresh = d.tree === "new", home = trees[0], at = b => trees.find(x => x.branch === b);
+    const here = fresh ? at(d.from) ?? home : trees.find(x => x.path === d.tree) ?? home, branch = fresh ? d.from ?? home?.branch : here?.branch;
+    const go = x => store.setDraft({ tree: x && x !== home ? x.path : null, from: null }), linked = here && here !== home;
+    const names = [...new Set([branch, ...trees.map(x => x.branch), ...branches].filter(Boolean))];
+    return [
+      this.menu(t, "branch", [icon("git-branch", 13), div().min_w(0).truncate().child(fresh ? `от ${branch ?? "текущей"}` : branch ?? "без ветки"), this.down(t)], { about: fresh ? "Ветка, от которой начать" : "Ветка", width: 290, anchor: "top_left", items: () => {
+        const q = this.branch?.value().trim().toLowerCase() ?? "";
+        const found = names.filter(b => b.toLowerCase().includes(q)).slice(0, 60);
+        return [
+          ...(names.length > 8 ? [this.sift(t, this.branch), this.line(t)] : []),
+          ...found.map(b => this.item(t, `kit-branch-${b}`, b === branch, b, null, () => {
+            this.branch?.set_value("");
+            // A branch without a folder of its own can only be worked on in a new one: switching this folder would pull it from under others.
+            if (fresh || !at(b)) store.setDraft({ tree: "new", from: b }); else go(at(b));
+          }, null, at(b) && at(b) !== home ? "worktree" : null)),
+          ...(found.length ? [] : [div().p(9).text_color(t.dim).child("Такой ветки нет")]),
+        ];
+      } }),
+      this.menu(t, "place", [icon(fresh || linked ? "worktree" : "folder", 13), div().min_w(0).truncate().child(fresh ? "New worktree" : linked ? "Current worktree" : "Current checkout"), this.down(t)], { about: "Где работать", width: 230, anchor: "top_left", items: () => [
+        this.item(t, "kit-place-here", !fresh, linked ? "Current worktree" : "Current checkout", null, () => go(here), icon(linked ? "worktree" : "folder", 14).text_color(t.muted)).tooltip(here?.path ?? d.project),
+        this.item(t, "kit-place-new", fresh, "New worktree", null, () => { if (!fresh) store.setDraft({ tree: "new", from: branch ?? null }); }, icon("worktree", 14).text_color(t.muted)).tooltip(`Отдельная папка и своя ветка от ${branch ?? "текущей"}.\nНезакоммиченное останется здесь`),
+      ] }),
+    ];
+  }
+  /** A field over a long list. */
+  sift(t, state) { return h_flex().h(32).px(9).gap(8).flex_none().items_center().child(icon("search", 13).text_color(t.dim)).child(Input.new(state).flex_1().h(26).text_size(13).text_color(t.foreground)); }
+  /** What the agent may do without asking. */
+  pickMode(t, p) {
+    const now = this.catalog[p.agent]?.now ?? {}, mode = MODES.find(m => m.id === (this.chosen(p).mode ?? now.mode));
+    return this.menu(t, "mode", [icon("shield", 13), ...(this.wide < 400 ? [] : [mode?.name ?? "Как настроено"])], { about: `Доступ: ${mode?.name ?? "как настроено"}`, width: 300, anchor: p.id === "new" ? "top_right" : "bottom_right", items: () => MODES.map(m => this.item(t, `kit-mode-${m.id}`, m === mode, m.name, m.about, cx => this.choose(cx, p, { mode: m.id }))) });
   }
 
   // The field, with everything the message goes with
 
   write(t, p) {
     const c = p.composer, s = p.state, working = s && s.status !== "idle", now = this.catalog[p.agent]?.now ?? {}, set = this.chosen(p), stop = working && !c.full;
-    const mode = MODES.find(m => m.id === (set.mode ?? now.mode)), list = this.notes(p), ready = c.full || list.length > 0;
+    const list = this.notes(p), ready = c.full || list.length > 0;
     const button = h_flex().id("kit-go").size(30).ml(5).flex_none().items_center().justify_center().rounded(15).cursor_pointer()
-      .bg(stop || ready ? t.solid : t.hover).text_color(stop || ready ? t.solid_foreground : t.dim).hover(s => s.opacity(0.85))
+      .bg(stop || ready ? t.solid : t.hover).text_color(stop || ready ? t.solid_foreground : t.dim).hover(s => s.opacity(0.85)).active(s => s.opacity(0.65))
       .tooltip(stop ? "Остановить Esc" : working ? "Отправить сейчас ↵" : "Отправить ↵").accessibility_label(stop ? "Остановить" : "Отправить")
       .on_click((_e, cx) => { cx.stop_propagation(); if (stop) this.stop(cx, p); else this.send(cx, p); cx.notify(); })
-      .child(p.busy ? icon("spinner", 14).spin(900) : icon(stop ? "stop" : "arrow-up", stop ? 13 : 16));
+      .child(p.busy ? spinner(14) : icon(stop ? "stop" : "arrow-up", stop ? 13 : 16));
     const later = working && c.full && !p.edit ? [iconButton(t, "kit-later", "clock", "Отправить, когда закончит ⌘↵", (_e, cx) => { this.send(cx, p, true); cx.notify(); }, 15).size(28).rounded(8)] : [];
     return c.render(t, {
       note: p.edit && h_flex().w_full().h(34).pl(15).pr(9).gap(8).items_center().border_b(1).border_color(t.border).text_size(12.5).text_color(t.muted).child(icon("square-pen", 13)).child(div().flex_1().min_w(0).truncate().child("Правишь сообщение. Разговор после него начнётся заново, файлы останутся как есть"))
         .child(iconButton(t, "kit-edit-off", "x", "Не править Esc", (_e, cx) => { this.unedit(cx, p); cx.notify(); }, 12)),
-      width: this.wide, focused: store.keyboard.chat, button,
+      width: this.wide, focused: store.keyboard.chat, button, motion: this.motion,
       chips: list.length ? [chip(t, "kit-notes-chip", { name: `Комментарии к коду: ${list.length}`, glyph: "comment" }, { drop: () => { p.quiet = true; } })] : [],
       left: [
         iconButton(t, "kit-attach", "plus", "Прикрепить файлы", (_e, cx) => this.attach(cx, p), 16).size(28).rounded(8),
-        this.menu(t, "mode", [icon("shield", 13), ...(this.wide < 400 ? [] : [mode?.name ?? "Как настроено"])], { about: `Доступ: ${mode?.name ?? "как настроено"}`, width: 300, items: () => MODES.map(m => this.item(t, `kit-mode-${m.id}`, m === mode, m.name, m.about, cx => this.choose(cx, p, { mode: m.id }))) }),
       ],
       right: [...(p.id === "new" ? [] : [this.ring(t, p, s)]), this.pickModel(t, p, set, now), ...later],
     });
@@ -517,7 +576,7 @@ export class Chat {
     const [used, room] = s?.ctx ?? [];
     if (!used || !room) return div();
     const share = Math.min(1, used / room), k = n => n >= 1e6 ? `${Math.round(n / 1e5) / 10} млн` : `${Math.round(n / 1000)} тыс.`;
-    const bar = div().w(26).h(4).rounded(2).bg(t.selected).child(div().h(4).rounded(2).w(Math.max(3, Math.round(26 * share))).bg(share > 0.85 ? t.blocked : t.muted)), say = `Контекст: ${k(used)} из ${k(room)}, ${Math.round(share * 100)}%`;
+    const bar = div().w(26).h(4).rounded(2).bg(t.selected).child(div().id("kit-ctx-fill").h(4).rounded(2).w(Math.max(3, Math.round(26 * share))).transition("width", GLIDE).bg(share > 0.85 ? t.blocked : t.muted)), say = `Контекст: ${k(used)} из ${k(room)}, ${Math.round(share * 100)}%`;
     return this.menu(t, "ctx", [bar], { about: say, width: 270, anchor: "bottom_right", items: () => [div().px(9).pt(6).pb(8).flex_none().text_size(12.5).text_color(t.dim).child(say),
       this.item(t, "kit-compact", false, "Сжать контекст", "Агент оставит себе краткий пересказ разговора", cx => cx.spawn(cx => this.guard(cx, () => this.engine.call("chat.compact", { chat: p.id }))))] });
   }
@@ -528,8 +587,8 @@ export class Chat {
     return this.menu(t, "model", label, { about: "Модель", width: 290, anchor: "bottom_right", items: () => {
       const few = this.every ? models : models.filter((m, i) => i < 5 || m === known), efforts = known?.efforts ?? [];
       return [
-        ...(p.id === "new" ? [h_flex().flex_none().p(2).mb(5).rounded(9).bg(t.hover).children(["claude", "codex"].map(a => h_flex().id(`kit-agent-${a}`).flex_1().h(28).gap(7).items_center().justify_center().rounded(7).cursor_pointer()
-          .text_color(a === p.agent ? t.foreground : t.dim).when(a === p.agent, el => el.bg(t.selected)).on_click((_e, cx) => { store.setAgent(a); this.every = false; cx.notify(); }).child(programIcon(t, { agent: a }, 13)).child(NAMES[a])))] : []),
+        ...(p.id === "new" ? [h_flex().relative().flex_none().p(2).mb(5).rounded(9).bg(t.hover).child(pill(t, "kit-agent", p.agent === "claude" ? 2 : 139, 137, 28, 2, 7)).children(["claude", "codex"].map(a => h_flex().id(`kit-agent-${a}`).flex_1().h(28).gap(7).items_center().justify_center().rounded(7).cursor_pointer()
+          .text_color(a === p.agent ? t.foreground : t.dim).on_click((_e, cx) => { store.setAgent(a); this.every = false; cx.notify(); }).child(programIcon(t, { agent: a }, 13)).child(NAMES[a])))] : []),
         ...few.map(m => this.item(t, `kit-model-${m.id}`, m === known, modelName(m.id, models), null, cx => this.choose(cx, p, { model: m.id, ...(set.effort && m.efforts && !m.efforts.includes(set.effort) ? { effort: null } : {}) }))),
         ...(few.length < models.length ? [h_flex().id("kit-models-all").h(29).px(9).flex_none().items_center().rounded(8).cursor_pointer().text_size(12.5).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { this.every = true; cx.notify(); }).child(`Ещё ${models.length - few.length}`)] : []),
         ...(!models.length ? [div().p(9).text_color(t.dim).child("Узнаю список моделей…")] : []),
@@ -562,14 +621,21 @@ export class Chat {
     ]).pt(26).when(more || cut > 0 || half, el => el.pb(half ? 12 : 30));
     const body = column([...part(seen.slice(cut), true, half ? "after" : null), !list.length && p.ready && div().py(40).text_center().text_color(t.dim).child("Напиши первое сообщение")]).pb(18);
     const row = el => h_flex().w_full().flex_none().items_start().justify_center().child(el);
-    return div().flex_1().min_h(0).w_full().relative()
+    const view = div().size_full().relative()
       .child(v_flex().id(`kit-feed-${p.id}`).absolute().inset_0().overflow_y_scroll().track_scroll(p.scroll)
         .on_scroll_wheel((e, cx) => { p.wheel = Date.now(); if (e.delta.y > 0 && p.stick && p.scroll.content_size().height > p.scroll.viewport_size().height + 1) { p.stick = false; cx.notify(); } })
         .child(row(older)).child(div().h(0).flex_none().relative().top(p.mark?.y ?? 0)).child(row(body)).child(div().h(1).flex_none()))
       .child(Scrollbar.vertical(`kit-feed-${p.id}`).absolute().inset_0())
-      .children(this.found ? [this.finder(t)] : [])
-      .children(p.stick ? [] : [h_flex().absolute().left(0).right(0).bottom(8).justify_center().child(h_flex().id("kit-end").size(30).items_center().justify_center().rounded(15).border_1().border_color(t.border).bg(t.popover).shadow_lg().text_color(t.muted).cursor_pointer().hover(s => s.text_color(t.foreground))
-        .tooltip("К последнему сообщению").accessibility_label("К последнему сообщению").on_click((_e, cx) => { p.stick = true; p.scroll.scroll_to_item(END); cx.notify(); }).child(icon("arrow-down", 15)))]);
+      .children(this.found ? [this.motion.enter("finder", this.finder(t), { rise: -6, top: 8, how: FADE, place: x => x.absolute().right(16) })] : [])
+      .children(this.motion.presence("end", !p.stick, () => h_flex().w_full().justify_center().child(h_flex().id("kit-end").size(30).items_center().justify_center().rounded(15).border_1().border_color(t.border).bg(t.popover).shadow_lg().text_color(t.muted).cursor_pointer().hover(s => s.text_color(t.foreground))
+        .tooltip("К последнему сообщению").accessibility_label("К последнему сообщению").on_click((_e, cx) => { p.stick = true; p.scroll.scroll_to_item(END); cx.notify(); }).child(icon("arrow-down", 15))), { rise: 0, how: FADE, place: x => x.absolute().left(0).right(0).bottom(8) }));
+    const place = x => x.flex_1().min_h(0).w_full();
+    return p.ready && !p.from ? this.motion.enter(`feed-${p.id}`, view, { rise: 0, how: FADE, place }) : this.motion.box(`feed-${p.id}`, view, place);
+  }
+  /** How far over its place in a conversation the field of a new chat stands. */
+  rise() {
+    const h = this.height ?? 0, tall = this.tall ?? 110, block = FRESH.title + tall + FRESH.row + FRESH.said;
+    return Math.min(0, (h - FRESH.under - block) / 2 + FRESH.title + tall - (h - FOOT));
   }
 
   /** `next`: the message after this turn. `side`: only what's before the place a search found, or from it on. */
@@ -578,11 +644,11 @@ export class Chat {
     const flip = (_e, cx) => { this.unfold(p, x.id); cx.notify(); }, hit = p.mark?.hit, at = p.agent === "codex" ? next?.turn : next?.id;
     // A copy ends with this answer; the last one needs no end.
     const copy = p.state?.session && (last || at && !next.mid) ? () => store.openCopy({ session: p.state.session, before: last ? undefined : at, agent: p.agent, cwd: p.cwd, project: p.state.project, title: p.state.title }) : null;
-    const lit = y => hit && this.found && (y.group ? y.group.some(i => i.id === hit) : (y.agent ?? y.item)?.id === hit), draw = (y, live) => { const el = div().w_full().child(this.part(t, p, y, live)); if (!lit(y)) return el; found = true; return el.w(this.wide + 16).p(8).m(-8).rounded(12).bg(t.hover); };
+    const lit = y => hit && this.found && (y.group ? y.group.some(i => i.id === hit) : (y.agent ?? y.item)?.id === hit), draw = (y, live) => { const el = this.born(p, `p-${(y.group?.[0] ?? y.item).id}`, this.part(t, p, y, live)); if (!lit(y)) return el; found = true; return el.w(this.wide + 16).p(8).m(-8).rounded(12).bg(t.hover); };
     let found = false, cut = 0;
     const all = [];
     const add = el => { if (!el) return; if (found && !cut) cut = all.length; all.push(el); };
-    if (x.user) { if (x.user.id === hit) found = true; add(this.mine(t, p, x.user)); if (found) cut = 0; }
+    if (x.user) { if (x.user.id === hit) found = true; add(this.born(p, x.user.id, this.mine(t, p, x.user))); if (found) cut = 0; }
     for (const el of this.body(t, p, x, last, { open, words, flip, copy, draw })) add(typeof el === "function" ? el() : el);
     if (side === "before") return cut ? v_flex().w_full().gap(12).children(all.slice(0, cut)) : null;
     return v_flex().w_full().gap(12).children(side === "after" ? all.slice(cut) : all);
@@ -593,21 +659,33 @@ export class Chat {
 
       x.steps.length > 0 && h_flex().id(`kit-steps-${x.id}`).h(26).ml(-6).px(6).gap(6).self_start().items_center().rounded(7).cursor_pointer().text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).on_click(flip)
         .tooltip(summary(x.steps)).child(x.ms ? `Работал ${took(x.ms)}` : summary(x.steps)).child(icon(open ? "chevron-down" : "chevron-right", 12)),
-      ...(open ? parts(x.steps).map(y => () => draw(y)) : []),
-      open && x.steps.length > 0 && this.line(t).mx(0),
+      // Cut in two at a place a search found, it stays in pieces.
+      ...(p.mark?.hit ? open ? [...parts(x.steps).map(y => () => draw(y)), x.steps.length > 0 && this.line(t).mx(0)] : []
+        : x.steps.length ? [this.motion.fold(x.id, open, () => v_flex().w_full().gap(12).children(parts(x.steps).map(y => draw(y))).child(this.line(t).mx(0)), 12)] : []),
       !open && x.pics.length > 0 && this.pics(t, p, x.id, x.pics, 420),
       ...parts(x.answer).map((y, i, l) => () => draw(y, x.live && i === l.length - 1, last && i === l.length - 1)),
-      x.live && p.state?.status === "working" && status(t, p, x),
+      x.live && ["working", "blocked"].includes(p.state?.status) && status(t, p, x, GLYPH, this.motion),
       x.files.length > 0 && this.edited(t, p, x),
       !x.live && words && h_flex().ml(-5).mt(-4).gap(1).items_center().when(!last, el => el.opacity(0.55))
-        .child(iconButton(t, `kit-copy-${x.id}`, "copy", "Скопировать ответ", (_e, cx) => cx.write_to_clipboard(words), 13))
+        .child(copyButton(t, `kit-copy-${x.id}`, "Скопировать ответ", words))
         .children(copy ? [iconButton(t, `kit-fork-${x.id}`, "git-branch", last ? "Продолжить в копии" : "Продолжить отсюда в копии", copy, 13)] : [])
         .children(x.at ? [div().pl(5).text_size(12).text_color(t.dim).child(clock(x.at))] : []),
     ];
   }
+  /** Pictures of one step or message: one is shown whole, several stand side by side and open as a row. */
   pics(t, p, id, list, max) {
-    const all = list.map(path => ({ path, pic: shown(this.engine, path) })).filter(x => x.pic);
-    return all.length ? h_flex().w_full().flex_wrap().gap(8).children(all.map(({ path, pic }, n) => shot(t, `kit-pic-${id}-${n}`, pic, this.wide - 21, max, () => { this.big = { ...pic, path }; }))) : null;
+    const h = list.length > 1 ? Math.min(max, 190) : max;
+    const all = list.flatMap((path, n) => {
+      const pic = shown(this.engine, path), key = `pic-${p.id}-${id}-${n}`;
+      if (!pic) return coming(path) ? [blank(t, `${key}-wait`, Math.min(h * 1.5, 300), Math.min(h, 200))] : [];
+      return [this.motion.enter(key, shot(t, `kit-${key}`, pic, list.length > 1 ? this.wide * 0.6 : this.wide - 21, h, () => { this.big = { ...pic, path, list, n }; }), { rise: 0, place: x => x.flex_none() })];
+    });
+    return all.length ? h_flex().w_full().flex_wrap().gap(8).children(all) : null;
+  }
+  /** The next or the previous picture of the same row. */
+  leaf(d) {
+    const b = this.big, n = (b?.n ?? 0) + d, path = b?.list?.[n], pic = path && shown(this.engine, path);
+    if (pic) this.big = { ...pic, path, list: b.list, n };
   }
 
   /** The person's words, on the right; a long message shows its beginning. */
@@ -616,13 +694,15 @@ export class Chat {
     const shown = long && !open ? `${u.text.split("\n").slice(0, 12).join("\n").slice(0, 800).trimEnd()}…` : u.text;
     // One new line is a new line here, not a space.
     const text = shown.split(/(```[\s\S]*?(?:```|$))/).map((s, i) => i % 2 ? s : s.replace(/(\S)\n(?=\S)/g, "$1  \n")).join("");
+    const pics = (u.files ?? []).filter(f => f.image && f.path), rest = (u.files ?? []).filter(f => !f.image || !f.path);
     const over = this.over === u.id, idle = p.state && p.id !== "new" && u.id !== "draft", can = idle && !u.mid && (p.agent !== "codex" || u.turn);
-    const tools = h_flex().flex_none().gap(1).pb(5).opacity(over ? 1 : 0).children([
-      u.text && iconButton(t, `kit-copy-mine-${u.id}`, "copy", "Скопировать", (_e, cx) => cx.write_to_clipboard(u.text), 13),
+    const tools = h_flex().flex_none().id(`kit-tools-${u.id}`).gap(1).pb(5).opacity(over ? 1 : 0).transition("opacity", FADE).children([
+      u.text && copyButton(t, `kit-copy-mine-${u.id}`, "Скопировать", u.text),
       can && iconButton(t, `kit-edit-${u.id}`, "square-pen", "Изменить и начать отсюда", (_e, cx) => this.rewrite(cx, p, u), 13),
     ].filter(Boolean));
     return v_flex().id(`kit-user-${u.id}`).w_full().items_end().gap(7).on_hover((on, cx) => { if (on) this.over = u.id; else if (this.over === u.id) this.over = null; else return; cx.notify(); })
-      .when(Boolean(u.files?.length), el => el.child(h_flex().flex_wrap().justify_end().gap(8).children(u.files.map((f, i) => chip(t, `kit-sent-${u.id}-${i}`, f, { engine: this.engine, open: () => this.open(p, f.path) })))))
+      .children(pics.length ? [this.pics(t, p, u.id, pics.map(f => f.path), pics.length > 1 ? 140 : 220)].filter(Boolean).map(el => el.justify_end()) : [])
+      .when(rest.length > 0, el => el.child(h_flex().flex_wrap().justify_end().gap(8).children(rest.map((f, i) => chip(t, `kit-sent-${u.id}-${i}`, f, { engine: this.engine, open: () => this.open(p, f.path) })))))
       .when(Boolean(u.text), el => el.child(h_flex().w_full().justify_end().items_end().gap(6).child(tools).child(v_flex().min_w(0).max_w(Math.round(this.wide * 0.82)).when(p.mark?.hit === u.id && Boolean(this.found), el => el.border_1().border_color(t.accent)).px(14).py(9).gap(4).rounded(16).bg(t.raised).child(prose(t, `kit-mine-${u.id}`, text, url => this.go(p, url), Math.round(this.wide * 0.82) - 28))
         .when(long, el => el.child(div().id(`kit-more-${u.id}`).text_size(12.5).text_color(t.dim).cursor_pointer().hover(s => s.text_color(t.foreground)).on_click((_e, cx) => { this.unfold(p, key); cx.notify(); }).child(open ? "Свернуть" : "Показать полностью"))))));
   }
@@ -635,11 +715,12 @@ export class Chat {
     p.composer.focus(); cx.notify();
   }
 
-  part(t, p, y, live) {
+  /** `live`: the last piece of a turn that goes on; `last`: the words being written. */
+  part(t, p, y, live, last = live && y.item?.kind === "text") {
     if (y.group) return this.group(t, p, y, live);
     const i = y.item;
-    if (isAgent(i)) return agentRow(t, p, i, { open: p.open.has(i.id), width: this.wide, glyphs: GLYPH, go: url => this.go(p, url), flip: id => this.unfold(p, id), stop: (cx, j) => this.acts(p).stop(cx, j) });
-    if (i.kind === "text") return prose(t, `kit-say-${i.id}`, i.text, url => this.go(p, url), this.wide, this.media(p));
+    if (isAgent(i)) return agentRow(t, p, i, { open: p.open.has(i.id), width: this.wide, motion: this.motion, glyphs: GLYPH, go: url => this.go(p, url), flip: id => this.unfold(p, id), stop: (cx, j) => this.acts(p).stop(cx, j) });
+    if (i.kind === "text") return prose(t, `kit-say-${i.id}`, i.text, url => this.go(p, url), this.wide, this.media(p), last ? this.motion : null);
     if (i.kind === "error") return this.fault(t, p, i);
     return h_flex().w_full().gap(10).items_center().text_size(12).text_color(t.dim).child(div().flex_1().h(1).bg(t.border)).child(i.text).child(div().flex_1().h(1).bg(t.border));
   }
@@ -654,25 +735,25 @@ export class Chat {
     const g = y.group, open = p.open.has(y.id), few = g.length <= 4 || open, tail = live ? g.slice(-2) : [];
     return v_flex().w_full().gap(1).children([
       g.length > 4 && this.quiet(t, `kit-${y.id}`, open ? "chevron-down" : "chevron-right", summary(g), null, (_e, cx) => { this.unfold(p, y.id); cx.notify(); }),
-      ...(few ? g : tail).flatMap(i => this.step(t, p, i)),
+      ...(g.length > 4 && !live ? [this.motion.fold(y.id, open, () => v_flex().w_full().gap(1).children(g.flatMap(i => this.step(t, p, i))))] : (few ? g : tail).flatMap(i => this.step(t, p, i))),
     ].filter(Boolean));
   }
   quiet(t, id, glyph, label, more, run, busy) {
     return h_flex().id(id).w_full().h(26).ml(-6).px(6).gap(8).flex_none().items_center().rounded(7).text_color(t.muted).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground)).on_click(run)
-      .child(busy ? icon("spinner", 13).spin(900) : icon(glyph, 13).text_color(t.dim)).child(div().min_w(0).truncate().child(label)).children(more ?? []);
+      .child(busy ? spinner(13) : icon(glyph, 13).text_color(t.dim)).child(div().min_w(0).truncate().child(label)).children(more ?? []);
   }
   step(t, p, i) {
     const open = p.open.has(i.id), flip = (_e, cx) => { this.unfold(p, i.id); cx.notify(); };
-    if (i.kind === "think") return [this.quiet(t, `kit-step-${i.id}`, "think", "Размышление", null, flip), open && div().pl(21).pb(6).text_color(t.muted).child(prose(t, `kit-think-${i.id}`, i.text, url => this.go(p, url), this.wide - 21).text_size(13).line_height("20px").text_color(t.muted))].filter(Boolean);
+    if (i.kind === "think") return [this.quiet(t, `kit-step-${i.id}`, "think", "Размышление", null, flip), this.motion.fold(i.id, open, () => div().pl(21).pb(6).text_color(t.muted).child(prose(t, `kit-think-${i.id}`, i.text, url => this.go(p, url), this.wide - 21).text_size(13).line_height("20px").text_color(t.muted)))].filter(Boolean);
     const x = i.tool, bad = x.st === "error", add = (x.diff ?? []).filter(r => r.k === "+").length, del = (x.diff ?? []).filter(r => r.k === "-").length;
     // Reading has nothing to unfold: the file itself is more use.
     const read = x.icon === "file" && x.path;
-    return [this.quiet(t, `kit-step-${i.id}`, GLYPH[x.icon] ?? "tool", x.title, [
+    return [this.born(p, i.id, this.quiet(t, `kit-step-${i.id}`, GLYPH[x.icon] ?? "tool", x.title, [
       add > 0 && div().flex_none().text_size(12).text_color(t.ansi2).child(`+${add}`), del > 0 && div().flex_none().text_size(12).text_color(t.ansi1).child(`−${del}`),
       x.now && x.st === "run" && div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(x.now),
       x.back && div().flex_none().text_size(12).text_color(t.dim).child("в фоне"),
       bad && div().flex_none().text_size(12).text_color(t.blocked).child("ошибка"), x.st === "stopped" && div().flex_none().text_size(12).text_color(t.dim).child("остановлено"),
-    ].filter(Boolean), read && !x.pics ? () => this.open(p, x.path) : flip, x.st === "run" && !x.back), x.pics?.length > 0 && div().pl(21).pt(3).pb(7).children([this.pics(t, p, i.id, x.pics, x.icon === "image" || open ? 420 : 96)].filter(Boolean)), open && !(read && x.pics) && this.detail(t, p, i)].filter(Boolean);
+    ].filter(Boolean), read && !x.pics ? () => this.open(p, x.path) : flip, x.st === "run" && !x.back)), x.pics?.length > 0 && div().pl(21).pt(3).pb(7).children([this.pics(t, p, i.id, x.pics, x.icon === "image" || open ? 420 : 96)].filter(Boolean)), !(read && x.pics) && this.motion.fold(i.id, open, () => this.detail(t, p, i))].filter(Boolean);
   }
   code(t, text, max = 60) {
     const l = text.split("\n"), f = codeFont();
@@ -680,13 +761,13 @@ export class Chat {
   }
   detail(t, p, i) {
     const x = i.tool, rows = (x.diff ?? []).filter(r => r.k !== "h" || r.s);
-    return v_flex().ml(21).mt(2).mb(8).p(11).gap(9).rounded(10).border_1().border_color(t.border).children([
+    return div().w_full().pl(21).pt(2).pb(8).child(v_flex().w_full().p(11).gap(9).rounded(10).border_1().border_color(t.border).children([
       x.detail && x.detail !== x.title && this.code(t, x.detail).text_color(t.foreground),
       rows.length > 0 && this.diff(t, rows),
       x.out && this.code(t, x.out),
       x.path && h_flex().child(action(t, `kit-open-${i.id}`, "Открыть файл", false, () => this.open(p, x.path))),
       !x.detail && !rows.length && !x.out && !x.path && div().text_color(t.dim).child(x.st === "run" ? "Ещё выполняется" : "Без вывода"),
-    ].filter(Boolean));
+    ].filter(Boolean)));
   }
   diff(t, rows, max = 60) {
     const f = codeFont();
@@ -710,16 +791,17 @@ export class Chat {
 
   dock(t, p) {
     const ask = p.state?.asks?.[0], row = this.sessions.find(s => s.session && s.session === p.state?.session), away = row?.live && !p.state?.live && p.state?.status === "idle" ? row.live.app : null;
-    return this.column(v_flex().flex_none().pb(6).gap(8).children([
-      ask && (ask.kind === "question" ? this.question(t, p, ask) : this.permission(t, p, ask)),
+    return this.column(v_flex().flex_none().pb(4).gap(8).children([
+      ask && this.motion.enter(`ask-${ask.id}-${p.picked.n ?? 0}`, ask.kind === "question" ? this.question(t, p, ask) : this.permission(t, p, ask), { rise: 10 }),
       this.failed && h_flex().px(8).child(this.trouble(t)),
       away && h_flex().w_full().px(14).py(9).gap(10).items_center().rounded(12).border_1().border_color(t.border).child(div().flex_1().min_w(0).text_color(t.muted).child(`Разговор открыт в ${appName(away)}. Закрой его там, чтобы продолжить здесь`))
         .child(action(t, "kit-away", "Продолжить в копии", false, () => store.openCopy({ session: p.state.session, agent: p.agent, cwd: p.cwd, project: p.state.project, title: p.state.title }))),
-      tray(t, p, this.acts(p)),
-      this.write(t, p),
-      h_flex().h(20).px(9).gap(12).items_center().text_size(12).text_color(t.dim)
+      tray(t, p, this.acts(p), this.motion),
+      p.from && Date.now() - p.from.at < 1000 ? this.motion.enter("write", this.write(t, p), { rise: p.from.rise, fade: false, how: GLIDE }) : this.motion.box("write", this.write(t, p)),
+      h_flex().h(28).mt(-4).pl(9).gap(12).items_center().text_size(12).text_color(t.dim)
         .child(h_flex().min_w(0).gap(6).items_center().child(icon("folder", 12)).child(div().min_w(0).truncate().child(base(p.cwd))))
-        .children(p.branch ? [h_flex().min_w(0).gap(6).items_center().child(icon("git-branch", 12)).child(div().min_w(0).truncate().child(p.branch))] : []),
+        .children(p.branch ? [h_flex().min_w(0).gap(6).items_center().child(icon("git-branch", 12)).child(div().min_w(0).truncate().child(p.branch))] : [])
+        .child(div().flex_1()).child(this.pickMode(t, p)),
     ].filter(Boolean)));
   }
   card(t, id, children) { return v_flex().id(id).w_full().px(14).py(12).gap(10).rounded(16).border_1().border_color(t.input).bg(t.raised).children(children.filter(Boolean)); }

@@ -8,6 +8,7 @@ import { isMarkdown, langOf, linesLabel, linesOf, locate, spanOf } from "./code.
 import { action, bubble, Draft, noteCard, sendButton } from "./comments.js";
 import { SIDE, WIDE } from "./changes.js";
 import { blocks, definitions, table } from "./markdown.js";
+import { FADE, Motion } from "./motion.js";
 import { codeFont, empty, MARK, markColor, Place, Repo, Rows, treeName } from "./panel.js";
 import * as store from "./store.js";
 import { icon, iconButton, picture, plus, segments } from "./ui.js";
@@ -22,6 +23,7 @@ const parent = path => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 
 export class Files {
   constructor(cx) {
+    this.motion = new Motion();
     /** Open folders of each root, and what is in them. */
     this.open = new Map();
     this.entries = new Map();
@@ -241,6 +243,7 @@ export class Files {
   // Drawing
 
   render(t, cx) {
+    this.motion.begin(cx);
     const place = this.place.look();
     if (!place || place.away) return empty(t, place ? "Файлы с другой машины здесь не показываю" : this.engine.error ?? "Открой тред, и здесь будут его файлы");
     this.now = place;
@@ -352,7 +355,7 @@ export class Files {
       ...(d.newer ? [bar("Файл изменился на диске, пока ты его правил", action(t, "kit-theirs", "Взять с диска", false, () => this.take(d, false)), action(t, "kit-mine", "Оставить мой", true, () => this.take(d, true)))] : []),
       ...(d.gone && text ? [bar("Файла больше нет на диске")] : []),
       ...(d.failed ? [bar(`Не сохранилось: ${d.failed}`)] : []),
-      text ? (reading ? this.page(t, d, placed, card) : this.source(t, d, cards && this.cards ? placed.map(p => card(p, true)) : []))
+      text ? this.motion.enter(`${reading ? "page" : "text"}-${d.full}`, reading ? this.page(t, d, placed, card) : this.source(t, d, cards && this.cards ? placed.map(p => card(p, true)) : []), { rise: 0, how: FADE, place: x => x.flex_1().min_h(0).w_full().flex().flex_col() })
         : d.kind === "image" ? h_flex().flex_1().min_h(0).p(14).items_center().justify_center().children([picture(this.engine, d.full, d.version)?.max_w_full().max_h_full()].filter(Boolean))
           : v_flex().flex_1().child(empty(t, { loading: "Загружаю…", gone: "Такого файла нет", large: "Файл больше 2 МБ, здесь его не открыть", binary: "Это не текст" }[d.kind]))
             .when(d.kind === "large" || d.kind === "binary", el => el.child(h_flex().px(14).child(action(t, "kit-open", "Открыть в программе", false, () => { exec("open", [d.full]).catch(() => {}); })))),
@@ -391,7 +394,7 @@ export class Files {
         d.formY = y; this.hover = null;
         cx.timer.after(40, cx => { d.at = d.editor.selected_range(); this.comment(cx, d); cx.notify(); });
       })),
-      form && div().absolute().left(44).right(14).top(Math.max(6, Math.min((d.formY ?? 0) + 14, h - 180))).rounded(9).shadow_lg().child(form.render(t)),
+      form && div().absolute().left(44).right(14).top(Math.max(6, Math.min((d.formY ?? 0) + 14, h - 180))).child(this.motion.enter("draft", div().w_full().rounded(9).shadow_lg().child(form.render(t)))),
       cards.length > 0 && v_flex().id("kit-notes").absolute().top(0).right(10).left(44).max_h(Math.max(120, h * 0.6)).p(6).gap(6).rounded(11).bg(t.popover).border_1().border_color(t.border).shadow_lg().overflow_y_scroll()
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).children(cards),
     ].filter(Boolean))
@@ -413,7 +416,7 @@ export class Files {
     const under = new Map(), home = line => { const i = shown.findIndex(b => b.b >= line); return i < 0 ? shown.length - 1 : i; };
     const put = (i, el) => under.set(i, [...(under.get(i) ?? []), el]);
     for (const p of placed) put(home(p.at.b), card(p));
-    if (draft) { put(home(draft.target.b), draft.render(t)); placed = [...placed, { n: draft.target, at: draft.target }]; }
+    if (draft) { put(home(draft.target.b), this.motion.enter("draft", draft.render(t))); placed = [...placed, { n: draft.target, at: draft.target }]; }
     return this.body(t, d, "kit-page", [
       v_flex().id(`kit-page-${d.full}`).absolute().inset_0().overflow_y_scroll().track_scroll(d.scroll).pt(2).pb(40).children([
         ...shown.map((b, i) => v_flex().id(`kit-block-${i}`).w_full().flex_none().children([this.block(t, d, b, i, placed), ...(under.get(i) ?? []).map(el => div().pl(LANE).pr(16).py(5).w_full().child(el))])),

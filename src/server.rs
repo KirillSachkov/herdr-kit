@@ -162,7 +162,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
         "chat.new" => {
             let mut v = v;
             if v["tree"] == "new" {
-                v["cwd"] = git::new_tree(Path::new(v["cwd"].as_str().context("cwd")?), &trees_dir(), v["title"].as_str().unwrap_or("")).await?.into();
+                v["cwd"] = git::new_tree(Path::new(v["cwd"].as_str().context("cwd")?), &trees_dir(), v["title"].as_str().unwrap_or(""), v["from"].as_str()).await?.into();
             }
             let c = chats.create(&v)?;
             if v["session"].is_null() && v["fork"].is_null() {
@@ -196,6 +196,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
         "chat.stop" => chats.stop(&chats.get(s("chat"))?).await.map(|_| Value::Null),
         "chat.answer" => chats.answer(&chats.get(s("chat"))?, &v).await.map(|_| Value::Null),
         "chat.set" => chats.set(&chats.get(s("chat"))?, &v).map(|_| Value::Null),
+        "sessions.find" => app.sessions.find(chats, s("q")).await,
         "chat.release" => chats.release(&chats.get(s("chat"))?).await,
         "chat.prepare" => chats.prepare(&v).await.map(|_| Value::Null),
         op => bail!("unknown op {op}"),

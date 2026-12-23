@@ -6,6 +6,7 @@ import { Engine } from "./engine.js";
 import { ago, base, folderRows } from "./model.js";
 import { breaks, langOf, locateInDiff, paint, startsFolded, untab, wrap } from "./code.js";
 import { Draft, noteCard, noteHeight, sendButton } from "./comments.js";
+import { FADE, Motion } from "./motion.js";
 import { codeFont, empty, kindColor, MARK, markColor, Place, Repo, Rows, treeName } from "./panel.js";
 import * as store from "./store.js";
 import { icon, iconButton } from "./ui.js";
@@ -27,6 +28,7 @@ function inOrder(files) {
 
 export class Changes {
   constructor(cx) {
+    this.motion = new Motion();
     /** By section and path: diffs, each with the version it belongs to, and files the person folded or unfolded. */
     this.diffs = new Map();
     this.folds = new Map();
@@ -208,7 +210,8 @@ export class Changes {
     this.draft = new Draft(cx, { root: this.repo.root, path: g.path, a: no(take[0]), b: no(take[take.length - 1]), quote: take.map(r => r.s).join("\n"), ...(old ? { old } : {}) }, () => { this.draft = null; this.focus.focus(); });
   }
 
-  render(t) {
+  render(t, cx) {
+    this.motion.begin(cx);
     const place = this.place.look();
     if (!place || place.away) return empty(t, place ? "Изменения с другой машины здесь не показываю" : this.engine.error ?? "Открой тред, и здесь будут его изменения");
     if (!place.git) return empty(t, `${base(place.root)} – не git-репозиторий, изменения сравнить не с чем`);
@@ -227,7 +230,7 @@ export class Changes {
     this.geom = this.width ? [cols, line, room] : null;
     const items = this.geom ? this.items(cols, line, room) : [], list = this.list();
     const said = this.repo.error ?? this.engine.error ?? this.scope.error ?? (!data || !["all", "work"].includes(this.scope.id) && !this.scope.files ? "Загружаю…" : !["all", "work"].includes(this.scope.id) ? "В этом коммите нет изменений файлов" : "Всё в коммитах. Прошлые коммиты – в меню «Все изменения»");
-    const diff = () => div().flex().flex_col().flex_1().min_w(0).min_h(0).child(this.view.render(items.map(x => x.h), i => this.item(t, items[i], i, { line, gutter, font }).flex_none()));
+    const one = !store.all() && this.chosen(), diff = () => this.motion.enter(`diff-${one ? keyOf(one.s.id, one.f) : "all"}`, this.view.render(items.map(x => x.h), i => this.item(t, items[i], i, { line, gutter, font }).flex_none()), { rise: 0, how: FADE, place: x => x.flex().flex_col().flex_1().min_w(0).min_h(0) });
     const names = () => this.names.render(list.map(x => x.h), i => this.name(t, list[i], i).flex_none());
     const full = list.reduce((n, x) => n + x.h, 0), most = Math.max(NAME * 3, this.height - 200);
     const tall = this.tall = Math.min(full, most, this.pull?.h ?? store.split() ?? Math.max(NAME * 4, this.height * 0.35));
@@ -310,7 +313,7 @@ export class Changes {
     if (x.k === "pad") return div().h(x.h);
     if (x.k === "say") return div().h(x.h).px(14).pt(10).text_size(12.5).text_color(t.dim).child(x.text);
     if (x.k === "gap") return h_flex().h(x.h).w_full().pl(at.gutter).items_center().text_size(11.5).text_color(t.dim).child(div().min_w(0).truncate().child(x.text ? `⋯ ${x.text}` : "⋯"));
-    if (x.k === "draft") return div().h(x.h).w_full().px(14).py(5).child(this.draft?.render(t) ?? "");
+    if (x.k === "draft") return div().h(x.h).w_full().px(14).py(5).child(this.draft ? this.motion.enter("draft", this.draft.render(t)) : "");
     if (x.k === "note") return div().h(x.h).w_full().px(14).py(4).child(noteCard(t, x.n, x.at, { label: x.label,
       edit: (n, cx) => { this.draft?.close(); this.draftAt = x.key; this.draft = new Draft(cx, n, () => { this.draft = null; this.focus.focus(); }); },
     }));

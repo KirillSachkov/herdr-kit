@@ -246,12 +246,13 @@ impl Server {
         }).collect())
     }
 
-    pub async fn sessions(&self, all: &Arc<Chats>, limit: usize) -> Result<Vec<Value>> {
-        let r = self.link(all).await?.call("thread/list", json!({"limit": limit, "sortKey": "updated_at"})).await?;
+    /// Newest threads, or those with `find` in their name.
+    pub async fn sessions(&self, all: &Arc<Chats>, limit: usize, find: Option<&str>) -> Result<Vec<Value>> {
+        let r = self.link(all).await?.call("thread/list", json!({"limit": limit, "sortKey": "updated_at", "searchTerm": find})).await?;
         Ok(r["data"].as_array().into_iter().flatten().filter_map(|t| {
             let cwd = t["cwd"].as_str()?;
             let title = t["name"].as_str().or(t["preview"].as_str()).filter(|s| !s.trim().is_empty())?;
-            Some(json!({"agent": "codex", "session": t["id"], "title": tools::clip(title.trim().lines().next().unwrap_or(""), 80), "cwd": cwd, "project": crate::history::project_of(cwd), "created": t["createdAt"].as_u64().unwrap_or(0) * 1000, "updated": t["updatedAt"].as_u64()? * 1000}))
+            Some(json!({"agent": "codex", "session": t["id"], "title": tools::clip(title.trim().lines().next().unwrap_or(""), 80), "cwd": cwd, "project": crate::history::project_of(cwd), "branch": t["gitInfo"]["branch"], "created": t["createdAt"].as_u64().unwrap_or(0) * 1000, "updated": t["updatedAt"].as_u64()? * 1000}))
         }).collect())
     }
 

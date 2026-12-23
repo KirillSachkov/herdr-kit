@@ -2,9 +2,9 @@ import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { checking, nextCommand, panes, playSound, run, settings, window } from "herdr";
 import { Engine } from "./engine.js";
-import { ago, base, limitsOf } from "./model.js";
+import { ago, base, lastAway, limitsOf } from "./model.js";
 import * as store from "./store.js";
-import { icon, iconButton, programIcon } from "./ui.js";
+import { icon, iconButton, programIcon, spinner } from "./ui.js";
 
 /** The thread on screen and the two panels beside it, in place of a tab strip. */
 export class Bar {
@@ -16,7 +16,10 @@ export class Bar {
     if (!checking()) cx.spawn(async cx => {
       const commands = {
         search: store.openSearch, new: () => store.openNew(), file: store.findFile,
-        mode: () => store.setMode(store.mode() === "projects" ? "threads" : "projects"),
+        mode: () => { const l = ["both", "threads", "projects"]; store.setLook({ list: l[(l.indexOf(store.look().list) + 1) % 3] }); },
+        archive: () => { const r = store.threads(this.sessions, this.projects, this.chats).find(r => r.active && r.kind === "past" && r.key); if (r && r.status !== "working") store.putAway(r, this.engine); },
+        // Like a closed tab of a browser: the last one put away comes back, open.
+        reopen: () => { const r = lastAway(store.threads(this.sessions, this.projects, this.chats), store.closed()); if (r) store.reopen(r); },
         files: () => this.toggle("files"), changes: () => this.toggle("changes"),
         do: async () => {
           const { what, row: r } = store.pleased() ?? {};
@@ -89,9 +92,10 @@ export class Bar {
       }, 15)))
       .child(h_flex().flex_1().min_w(0).gap(8).items_center().text_size(13)
         .when(Boolean(r), el => el
+          .children(r.project ? [div().flex_none().max_w(200).truncate().text_color(t.muted).child(base(r.project)), div().flex_none().text_color(t.dim).child("/")] : [])
           .child(div().min_w(0).truncate().text_color(t.foreground).child(r.title))
-          .child(div().flex_none().max_w(180).truncate().text_color(t.dim).child(r.project ? base(r.project) : ""))
           .children([
+            o?.new && r.project && iconButton(t, "kit-in-terminal", "terminal", `${NAMES[store.lastAgent()]} в терминале`, () => { const d = store.draft(); store.start(d.project, store.NEW[store.lastAgent()], d.tree && d.tree !== "new" ? d.tree : d.project, this.projects.of); }),
             r.kind === "past" && r.session && !r.elsewhere && iconButton(t, "kit-to-terminal", "terminal", "Продолжить в терминале", () => store.please("terminal", r)),
             r.kind === "agent" && r.session && r.status !== "working" && iconButton(t, "kit-to-chat", "comment", "Открыть в чате", () => store.please("chat", r)),
           ].filter(Boolean))))
@@ -142,7 +146,7 @@ export class Foot {
       .child(h_flex().id("kit-limits").h(26).px(8).gap(11).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => this.refresh(cx))
         .child("Осталось").child(item("claude")).child(item("codex"))
-        .when(Boolean(this.busy), el => el.child(icon("spinner", 12).spin(900))))
+        .when(Boolean(this.busy), el => el.child(spinner(12))))
       .child(div().flex_1())
       .child(iconButton(t, "kit-settings", "settings", "Настройки", () => run("app.settings"), 15));
   }

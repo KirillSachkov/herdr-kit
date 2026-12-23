@@ -3,6 +3,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, Textarea, TextareaState, Popup, ScrollHandle } from "gpui-base";
 import { base } from "./model.js";
 import { pasted, pick, wanted } from "./talk.js";
+import { FADE } from "./motion.js";
 import { icon, picture } from "./ui.js";
 
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
@@ -28,14 +29,14 @@ export function chip(t, id, f, { engine, open, drop } = {}) {
 }
 
 export class Composer {
-  /** `host`: { send(cx, later), paste(cx), long(cx, text), past(), changed(), commands(), find(q), agent() }; `commands` and `find` answer later. */
+  /** `host`: { rows, send(cx, later), paste(cx), long(cx, text), past(), changed(), commands(), find(q), agent() }; `commands` and `find` answer later. */
   constructor(cx, host) {
     this.host = host;
     this.files = [];
     this.list = null;
     this.scroll = ScrollHandle.new();
     this.ta = TextareaState.new({ placeholder: host.placeholder });
-    this.ta.set_auto_grow(1, 12);
+    this.ta.set_auto_grow(host.rows ?? 1, 12);
     this.was = "";
     this.ta.on("change", (_e, cx) => {
       const v = this.ta.value(), cut = pasted(this.was, v);
@@ -119,7 +120,7 @@ export class Composer {
   }
 
   /** `left` and `right`: what stands in the row under the text. `chips`: more of them than the files. `note`: a line over the text. `button`: send or stop. */
-  render(t, { width, left, right, chips = [], button, focused, note }) {
+  render(t, { width, left, right, chips = [], button, focused, note, motion }) {
     const open = this.list?.items.length > 0;
     const act = (el, name, run) => el.on_action(name, (_e, cx) => { run(cx); cx.notify(); });
     let field = div().id("kit-write").w_full().min_w(0).key_context(open ? "KitList" : !this.ta.value() || this.recalled != null ? "KitRecall" : "KitWrite").child(Textarea.new(this.ta).w_full().px(15).pt(13).pb(5).text_size(14).line_height("21px").text_color(t.foreground));
@@ -127,13 +128,13 @@ export class Composer {
     field = act(field, "kit_list_enter", cx => this.take(cx)); field = act(field, "kit_list_tab", cx => this.take(cx));
     field = act(field, "kit_list_escape", () => { this.list = null; }); field = act(field, "kit_escape", cx => this.host.escape(cx));
     field = act(field, "kit_recall_up", () => this.recall(1)); field = act(field, "kit_recall_down", () => this.recall(-1));
-    const all = [...chips, ...this.files.map((f, i) => chip(t, `kit-file-${i}`, f, { engine: this.host.engine, drop: () => { this.files.splice(i, 1); this.host.changed(); } }))];
+    const all = [...chips, ...this.files.map((f, i) => chip(t, `kit-file-${i}`, f, { engine: this.host.engine, drop: () => { this.files.splice(i, 1); this.host.changed(); } })).map((x, i) => motion.enter(`chip-${this.files[i].path}`, x, { place: x => x.flex_none() }))];
     const card = v_flex().id("kit-card").w_full().rounded(16).border_1().border_color(focused ? t.input : t.border).bg(t.raised).shadow_sm()
       .on_click(() => this.focus())
-      .children(note ? [note] : [])
+      .children(note ? [motion.enter("note", note, { rise: 0 })] : [])
       .when(all.length > 0, el => el.child(h_flex().flex_wrap().gap(8).items_end().px(13).pt(13).children(all)))
       .child(field)
       .child(h_flex().w_full().h(44).pl(8).pr(8).pb(4).gap(3).items_center().children(left).child(div().flex_1()).children(right).child(button));
-    return Popup.new("kit-composer", card).anchor("bottom_left").w_full().when(open, el => el.content(this.menu(t, width)));
+    return Popup.new("kit-composer", card).anchor("bottom_left").w_full().when(open, el => el.content(motion.enter("list", this.menu(t, width), { rise: 5, how: FADE, place: x => x })));
   }
 }

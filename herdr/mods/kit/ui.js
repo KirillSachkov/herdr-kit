@@ -1,28 +1,41 @@
 import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { appHome } from "herdr";
+import { hueOf } from "./model.js";
+import { pill } from "./motion.js";
 
-const OURS = new Set(["code", "list", "tree", "comment", "arrow-up", "arrow-down", "open", "shield", "copy", "globe", "tool", "agent", "think", "stop", "image"]);
+const OURS = new Set(["code", "list", "tree", "comment", "arrow-up", "arrow-down", "open", "shield", "copy", "globe", "tool", "agent", "think", "stop", "image", "worktree", "comet", "undo", "sliders"]);
 export const icon = (name, size = 14) => svg(`mods/${OURS.has(name) ? "kit" : "workspace-chrome"}/${name}.svg`).size(size).flex_none();
 
 export const iconButton = (t, id, glyph, label, action, size = 14) => h_flex().id(id).size(24).flex_none().items_center().justify_center().rounded(6)
-  .text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().tooltip(label).accessibility_label(label)
+  .text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).active(s => s.opacity(0.6)).cursor_pointer().tooltip(label).accessibility_label(label)
   .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
   .on_click((e, cx) => { cx.stop_propagation(); action(e, cx); }).child(icon(glyph, size));
 
+/** Something goes on. Herdr turns a picture 30 times a second: the fading tail hides the steps a plain arc shows. */
+export const spinner = (size = 13) => icon("comet", size).spin(1300);
+
+/** Copies, and says so with a tick for a moment. */
+let copied = null;
+export const copyButton = (t, id, label, text, size = 13) => copied === id ? iconButton(t, id, "check", "Скопировано", () => {}, size).text_color(t.done)
+  : iconButton(t, id, "copy", label, (_e, cx) => { cx.write_to_clipboard(text); copied = id; cx.notify(); cx.timer.after(1400, cx => { if (copied === id) copied = null; cx.notify(); }); }, size);
+
 /** A few views of one thing, one of them on: [{ id, glyph, label, run }]. */
-export const segments = (t, id, now, items) => h_flex().flex_none().p(2).gap(1).rounded(7).bg(t.hover).children(items.map(x => h_flex().id(`${id}-${x.id}`).w(26).h(20).items_center().justify_center().rounded(5).cursor_pointer()
-  .text_color(x.id === now ? t.foreground : t.dim).when(x.id === now, el => el.bg(t.selected)).hover(s => s.text_color(t.foreground)).tooltip(x.label).accessibility_label(x.label)
+export const segments = (t, id, now, items) => h_flex().relative().flex_none().p(2).gap(1).rounded(7).bg(t.hover).child(pill(t, id, 2 + 27 * items.findIndex(x => x.id === now), 26, 20, 2, 5)).children(items.map(x => h_flex().id(`${id}-${x.id}`).w(26).h(20).items_center().justify_center().rounded(5).cursor_pointer()
+  .text_color(x.id === now ? t.foreground : t.dim).hover(s => s.text_color(t.foreground)).tooltip(x.label).accessibility_label(x.label)
   .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { cx.stop_propagation(); x.run(cx); cx.notify(); }).child(icon(x.glyph, 13))));
 
 /** The "+" at the start of a line. Its place is up to whoever draws it. */
 export const plus = (t, id, run) => h_flex().id(id).size(18).flex_none().items_center().justify_center().rounded(5).bg(t.accent).text_color(t.accent_foreground).cursor_pointer()
   .hover(s => s.opacity(0.85)).tooltip("Комментарий к строке").accessibility_label("Комментарий к строке").on_click((_e, cx) => { cx.stop_propagation(); run(cx); cx.notify(); }).child(icon("plus", 12));
 
+/** A project's folder, always in the same colour. */
+export const folder = (t, path, size = 14) => icon("folder", size).text_color(t[["ansi4", "ansi5", "ansi2", "ansi3", "ansi6", "ansi1"][hueOf(path) % 6]]);
+
 /** Working spins, waiting and finished are dots; quiet threads get none. */
 export function mark(t, status) {
   const cell = h_flex().size(12).flex_none().items_center().justify_center();
-  if (status === "working") return cell.child(icon("spinner", 12).text_color(t.working).spin(900));
+  if (status === "working") return cell.child(spinner(12).text_color(t.working));
   if (status === "blocked" || status === "done") return cell.child(div().size(7).rounded(4).bg(t[status]));
   return cell;
 }
@@ -46,6 +59,8 @@ function make(engine, key, op, args, again) {
 }
 /** { name, w, h } of a picture from anywhere on the disk; null until it's there. */
 export function shown(engine, path, version = "") { const p = make(engine, `${path}\0${version}`, "picture", { path }, true); return p?.name ? p : null; }
+/** Whether it's still being made ready. */
+export const coming = (path, version = "") => made.get(`${path}\0${version}`) === null;
 export function picture(engine, path, version) { const p = shown(engine, path, version); return p && image(`cache/kit/${p.name}`); }
 /** The same of a Mermaid source, or { failed }. */
 export const drawn = (engine, source, look) => make(engine, `mermaid\0${look.text}${look.fill}\0${source}`, "diagram", { source, look });
@@ -53,5 +68,7 @@ export const drawn = (engine, source, look) => make(engine, `mermaid\0${look.tex
 /** A picture no larger than the room for it; a press shows it large. */
 export function shot(t, id, p, maxW, maxH, open) {
   const k = Math.min(1, maxW / (p.w || maxW), maxH / (p.h || maxH)), w = Math.round((p.w || maxW) * k), h = Math.round((p.h || maxH) * k);
-  return div().id(id).w(w).h(h).flex_none().when(Boolean(open), el => el.cursor_pointer().tooltip("Показать крупно").on_click((_e, cx) => { cx.stop_propagation(); open(cx); cx.notify(); })).child(image(`cache/kit/${p.name}`).w(w).h(h).rounded(9));
+  return div().id(id).w(w).h(h).flex_none().when(Boolean(open), el => el.cursor_pointer().tooltip("Показать крупно").on_click((_e, cx) => { cx.stop_propagation(); open(cx); cx.notify(); })).child(image(`cache/kit/${p.name}`).w(w).h(h).rounded(10));
 }
+/** Its place while it's made ready. */
+export const blank = (t, id, w, h) => div().id(id).w(w).h(h).flex_none().rounded(10).bg(t.hover).loop("opacity", { from: 1, to: 0.45, period: 900 });

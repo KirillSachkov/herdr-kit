@@ -1,16 +1,21 @@
 // Pins, the chosen project and the way from a click to an open thread.
 import { closeOverlay, openOverlay, agents, layout, notify, panes, props, run, setShared, shared, spaces, terminals } from "herdr";
-import { base, buildThreads } from "./model.js";
+import { base, buildThreads, LOOK } from "./model.js";
 import { format } from "./code.js";
 
-const PINNED_PROJECTS = "kit.pins.projects", PINNED_THREADS = "kit.pins.threads", ADDED = "kit.projects", CHOSEN = "kit.project", MODE = "kit.mode", FOLDS = "kit.folds", AGENT = "kit.agent";
+const PINNED_PROJECTS = "kit.pins.projects", PINNED_THREADS = "kit.pins.threads", ADDED = "kit.projects", CHOSEN = "kit.project", LOOKED = "kit.look", FOCUS = "kit.focus", FOLDS = "kit.folds", AGENT = "kit.agent", CLOSED = "kit.closed", ARCHIVE = "kit.archive";
 export const pinnedProjects = () => shared(PINNED_PROJECTS) ?? [];
 export const pinnedThreads = () => shared(PINNED_THREADS) ?? [];
 export const addedProjects = () => shared(ADDED) ?? [];
 export const chosen = () => shared(CHOSEN) ?? null;
 export const choose = path => { if (path !== chosen()) setShared(CHOSEN, path); };
-export const mode = () => shared(MODE) === "threads" ? "threads" : "projects";
-export const setMode = m => setShared(MODE, m);
+/** How the sidebar looks: model.js has what there is to choose from. */
+export const look = () => ({ ...LOOK, ...shared(LOOKED) });
+export const setLook = l => setShared(LOOKED, { ...shared(LOOKED), ...l });
+export const resetLook = () => setShared(LOOKED, {});
+/** The one project whose threads are listed, when both lists are shown. */
+export const only = () => shared(FOCUS) ?? null;
+export const setOnly = path => setShared(FOCUS, path);
 export const folds = () => shared(FOLDS) ?? {};
 export const setFold = (path, open) => setShared(FOLDS, { ...folds(), [path]: open });
 /** What the last new thread was started with. */
@@ -26,6 +31,19 @@ export function togglePinnedThread(r) {
   setShared(PINNED_THREADS, l.some(same) ? l.filter(p => !same(p))
     : [...l, { agent: r.agent, session: r.session, title: r.title, project: r.project, cwd: r.cwd, updated: r.at }]);
 }
+/** Threads put away, and when. The session stays on disk; its agent, if one is ready, is let go. */
+export const closed = () => shared(CLOSED) ?? {};
+export function putAway(r, engine) {
+  if (r.kind !== "past") run("pane.close", { pane: r.pane });
+  else if (r.chat && r.status !== "working") engine?.call("chat.release", { chat: r.chat }).catch(() => {});
+  if (r.key) setShared(CLOSED, Object.fromEntries([[r.key, Date.now()], ...Object.entries(closed()).filter(([k]) => k !== r.key).slice(0, 499)]));
+  if (r.pinned) togglePinnedThread(r);
+  if (r.active && r.kind === "past") openNew();
+}
+export const bringBack = r => { const { [r.key]: _, ...rest } = closed(); setShared(CLOSED, rest); };
+export function reopen(r) { bringBack(r); openThread(r); }
+export const archiveOpen = () => shared(ARCHIVE) === true;
+export const setArchiveOpen = on => setShared(ARCHIVE, on);
 export function addProject(path) {
   if (!addedProjects().includes(path)) setShared(ADDED, [...addedProjects(), path]);
   choose(path);
@@ -68,7 +86,7 @@ export function openNew(d) {
   setShared(OPENED, { new: true, at: Date.now() });
   centre("chat");
 }
-/** Where a new chat goes: `tree` is a checkout's path, "new", or null for the project's own. */
+/** Where a new chat goes: `tree` is a checkout's path, "new" (from the branch `from`), or null for the project's own. */
 export const draft = () => shared(DRAFT) ?? { project: chosen(), tree: null };
 export const setDraft = d => setShared(DRAFT, { ...draft(), ...d });
 /** Model, effort and access last chosen for each agent. Nothing chosen: the agent's own settings. */
@@ -127,6 +145,7 @@ function open(spec) {
 }
 export const openSearch = () => open({ kind: "dialog", width: 560, height: 440, props: { view: "search" } });
 export const openRename = row => open({ kind: "dialog", width: 420, height: 60, props: { view: "rename", row } });
+export const openLook = () => open({ kind: "popup", width: 312, props: { view: "look" } });
 export const openMenu = (data, width = 230) => open({ kind: "popup", width, props: { view: "menu", ...data } });
 
 // The right panel. A list of names is narrow, code is wide; each keeps the width the person gave it.

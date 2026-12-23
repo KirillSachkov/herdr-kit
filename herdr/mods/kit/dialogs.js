@@ -5,7 +5,7 @@ import { Engine } from "./engine.js";
 import { ago, base, buildProjects, matches, statusText } from "./model.js";
 import { locate } from "./code.js";
 import * as store from "./store.js";
-import { icon, mark, programIcon } from "./ui.js";
+import { icon, mark, programIcon, spinner } from "./ui.js";
 
 /** Arrow keys, Enter and Esc over a list of `{ action }`. */
 function keys(view, items) {
@@ -58,7 +58,8 @@ export class Menu {
       ...(r.kind === "past" && r.session && !r.elsewhere ? [item("terminal", "Продолжить в терминале", () => store.please("terminal", r))] : []),
       ...(r.session ? [item("git-branch", "Продолжить в копии", () => store.openCopy(r))] : []),
       item("folder", "Скопировать путь", () => cx.write_to_clipboard(r.cwd ?? r.project)),
-      ...(r.kind !== "past" ? [item("x", "Закрыть", () => run("pane.close", { pane: r.pane }), true)] : []),
+      ...(r.filed ? store.closed()[r.key] ? [{ ...item("undo", "Вернуть в список", () => store.bringBack(r)), separated: true }] : []
+        : r.status !== "working" || r.kind !== "past" ? [{ ...item(r.kind === "past" ? "archive" : "x", r.kind === "past" ? "Убрать в архив" : "Закрыть терминал", () => store.putAway(r, this.engine)), separated: true }] : []),
     ];
     if (send) {
       const list = store.waiting(send.root).map(n => ({ ...n, ...this.moved?.get(n.id) }));
@@ -132,12 +133,25 @@ export class Search {
     this.engine = new Engine(cx, ["sessions", "chats"], (topic, d) => { if (topic === "chats") this.chats = d; else { this.sessions = d; this.projects.learn(d); } });
     this.projects = new store.Projects(this.engine);
     this.input = InputState.new({ placeholder: "Название треда или проекта" });
-    this.input.on("change", (_e, cx) => { this.query = this.input.value().trim(); this.at = 0; cx.notify(); });
+    this.input.on("change", (_e, cx) => { this.query = this.input.value().trim(); this.at = 0; this.dig(cx); cx.notify(); });
     this.input.on("submit", () => this.found?.[this.at]?.action());
     if (!checking()) this.input.focus();
   }
+  /** The list holds only the newest threads; the engine looks through all of them, however old. */
+  dig(cx) {
+    const q = this.query;
+    this.digging = q.length > 1;
+    if (!this.digging) { this.old = []; return; }
+    cx.spawn(async cx => {
+      await cx.sleep(220);
+      if (this.query !== q) return;
+      const l = await this.engine.call("sessions.find", { q }).catch(() => []);
+      if (this.query !== q) return;
+      this.old = l; this.projects.learn(l); this.digging = false; cx.notify();
+    });
+  }
   results() {
-    const threads = store.threads(this.sessions, this.projects, this.chats);
+    const have = new Set(this.sessions.map(s => s.session)), threads = store.threads([...this.sessions, ...(this.old ?? []).filter(s => !have.has(s.session))], this.projects, this.chats);
     const projects = buildProjects({ threads, pins: store.pinnedProjects(), extra: store.addedProjects(), now: Date.now() });
     const go = action => () => { store.dismiss(); action(); };
     return [
@@ -160,6 +174,7 @@ export class Search {
           .child(div().flex_none().max_w(220).truncate().text_size(11.5).text_color(t.dim)
             .child(x.project ? "проект" : [statusText(x.thread), base(x.thread.project), ago(x.thread.at, now)].filter(Boolean).join(" · ")))
           .when(Boolean(x.thread) && x.thread.status !== "idle", el => el.child(mark(t, x.thread.status))))
-          : [div().p(12).text_color(t.dim).child(this.engine.error ?? "Ничего не нашлось")]));
+          : this.digging ? [] : [div().p(12).text_color(t.dim).child(this.engine.error ?? "Ничего не нашлось")])
+        .children(this.digging ? [h_flex().h(34).px(9).gap(9).flex_none().items_center().text_color(t.dim).child(spinner(13)).child("Ищу и в старых тредах")] : []));
   }
 }

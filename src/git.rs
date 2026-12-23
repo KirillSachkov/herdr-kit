@@ -1,5 +1,5 @@
 //! Git through the user's own `git`, read only: what changed and diffs as ready-to-draw rows.
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
 use similar::{ChangeTag, TextDiff};
 use std::{collections::HashMap, path::Path, process::Stdio};
@@ -85,10 +85,12 @@ fn trees(s: &str) -> Vec<Value> {
         .collect()
 }
 
-/// Checkouts of a repository and the branch of this one.
+/// Checkouts of a repository, the branch of this one, and all branches, the last used first.
 pub async fn checkouts(root: &Path) -> Result<Value> {
-    let (list, branch) = tokio::join!(git(root, &["worktree", "list", "--porcelain"]), git(root, &["branch", "--show-current"]));
-    Ok(json!({"trees": trees(&list?), "branch": branch.ok().map(|b| b.trim().to_owned()).filter(|b| !b.is_empty())}))
+    let recent = ["for-each-ref", "--sort=-committerdate", "--count=300", "--format=%(refname:short)", "refs/heads"];
+    let (list, branch, all) = tokio::join!(git(root, &["worktree", "list", "--porcelain"]), git(root, &["branch", "--show-current"]), git(root, &recent));
+    let all = all.unwrap_or_default();
+    Ok(json!({"trees": trees(&list?), "branch": branch.ok().map(|b| b.trim().to_owned()).filter(|b| !b.is_empty()), "branches": all.lines().collect::<Vec<_>>()}))
 }
 
 /// A short Latin name out of a message, for a branch and a folder.
@@ -109,8 +111,12 @@ fn slug(text: &str) -> String {
     if out.is_empty() { "chat".into() } else { out }
 }
 
-/// A new checkout on its own branch, from what `root` is on now. Next to the ones other tools make.
-pub async fn new_tree(root: &Path, dir: &Path, name: &str) -> Result<String> {
+/// A new checkout on its own branch, from the branch `from`, else from what `root` is on now. Next to the ones other tools make.
+pub async fn new_tree(root: &Path, dir: &Path, name: &str, from: Option<&str>) -> Result<String> {
+    let from = match from {
+        Some(b) => git(root, &["rev-parse", "--verify", "-q", &format!("refs/heads/{b}^{{commit}}")]).await.map_err(|_| anyhow!("Ветки {b} больше нет"))?.trim().to_owned(),
+        None => "HEAD".into(),
+    };
     let list = git(root, &["worktree", "list", "--porcelain"]).await?;
     let main = list.lines().find_map(|l| l.strip_prefix("worktree ")).unwrap_or_default();
     let home = dir.join(Path::new(main).file_name().unwrap_or_default());
@@ -121,10 +127,10 @@ pub async fn new_tree(root: &Path, dir: &Path, name: &str) -> Result<String> {
         if path.exists() || git(root, &["rev-parse", "--verify", "-q", &format!("refs/heads/{branch}")]).await.is_ok() { continue }
         std::fs::create_dir_all(&home)?;
         let path = path.to_string_lossy().into_owned();
-        git(root, &["worktree", "add", "-b", &branch, &path, "HEAD"]).await?;
+        git(root, &["worktree", "add", "-b", &branch, &path, &from]).await?;
         return Ok(path);
     }
-    bail!("Не нашёл свободного имени для рабочей копии")
+    bail!("Не нашёл свободного имени для worktree")
 }
 
 /// Changed files of a scope. `v` changes with the file, so a client asks only for the diffs that moved.
@@ -348,12 +354,21 @@ mod tests {
         let (d, home) = (repo().await, tempfile::tempdir().unwrap());
         git(d.path(), &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]).await.unwrap();
         let name = "Почини вход: ёжик не заходит через SSO в понедельник";
-        let a = new_tree(d.path(), home.path(), name).await.unwrap();
-        let b = new_tree(d.path(), home.path(), name).await.unwrap();
+        let a = new_tree(d.path(), home.path(), name, None).await.unwrap();
+        let b = new_tree(d.path(), home.path(), name, None).await.unwrap();
         assert!(a.ends_with("/pochini-vhod-ezhik-ne-zahodit"), "{a}");
         assert_eq!(b, format!("{a}-2"));
         let v = checkouts(Path::new(&b)).await.unwrap();
         assert_eq!((v["branch"].as_str(), v["trees"].as_array().unwrap().len()), (Some("chat/pochini-vhod-ezhik-ne-zahodit-2"), 3));
+        // From a branch that has no folder of its own.
+        git(d.path(), &["branch", "old"]).await.unwrap();
+        git(d.path(), &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "two"]).await.unwrap();
+        let c = new_tree(d.path(), home.path(), "x", Some("old")).await.unwrap();
+        let at = async |p: &Path, r: &str| git(p, &["rev-parse", r]).await.unwrap();
+        assert_eq!(at(Path::new(&c), "HEAD").await, at(d.path(), "old").await);
+        assert_ne!(at(Path::new(&c), "HEAD").await, at(d.path(), "HEAD").await);
+        assert!(new_tree(d.path(), home.path(), "x", Some("none")).await.is_err());
+        assert!(checkouts(d.path()).await.unwrap()["branches"].as_array().unwrap().iter().any(|b| b == "old"));
         assert_eq!(slug("!!!"), "chat");
     }
     #[tokio::test]

@@ -7,7 +7,7 @@ import { icon, iconButton } from "./ui.js";
 
 export const action = (t, id, label, primary, run) => h_flex().id(id).h(26).px(10).flex_none().items_center().rounded(7).text_size(12).cursor_pointer()
   .bg(primary ? t.solid : t.hover).text_color(primary ? t.solid_foreground : t.foreground)
-  .hover(s => s.opacity(0.85)).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { run(cx); cx.notify(); }).child(label);
+  .hover(s => s.opacity(0.85)).active(s => s.opacity(0.65)).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { run(cx); cx.notify(); }).child(label);
 
 const LINE = 20;
 const rowsOf = (text, width) => text.split("\n").reduce((n, l) => n + breaks(l, Math.max(16, Math.floor(width / 7.1))).length, 0);

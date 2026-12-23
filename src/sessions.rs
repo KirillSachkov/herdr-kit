@@ -92,7 +92,7 @@ impl Sessions {
                     asked = tokio::time::Instant::now();
                     // The Claude half shows without waiting for Codex to start.
                     self.publish(&chats).await;
-                    match chats.codex.sessions(&chats, 100).await {
+                    match chats.codex.sessions(&chats, 100, None).await {
                         Ok(l) => *self.codex.lock().unwrap() = l,
                         Err(e) => eprintln!("codex sessions: {e:#}"),
                     }
@@ -106,6 +106,23 @@ impl Sessions {
             // A burst of writes becomes one read.
             tokio::time::sleep(Duration::from_millis(1200)).await;
         }
+    }
+
+    /// Threads of any age by the words of their title or project: the list itself holds only the newest.
+    pub async fn find(&self, chats: &Arc<Chats>, q: &str) -> anyhow::Result<Value> {
+        let words: Vec<String> = q.to_lowercase().split_whitespace().map(str::to_owned).collect();
+        let Some(long) = words.iter().max_by_key(|w| w.len()).cloned() else { return Ok(json!([])) };
+        let has = move |x: &Value| {
+            let t = format!("{} {}", x["title"].as_str().unwrap_or(""), Path::new(x["project"].as_str().unwrap_or("")).file_name().unwrap_or_default().to_string_lossy()).to_lowercase();
+            words.iter().all(|w| t.contains(w))
+        };
+        let (codex, claude) = tokio::join!(chats.codex.sessions(chats, 60, Some(&long)), {
+            let has = has.clone();
+            tokio::task::spawn_blocking(move || history::claude_sessions(60, |x| x["entry"] != "sdk-cli" && has(x)))
+        });
+        let mut all = claude?;
+        all.extend(codex.unwrap_or_default().into_iter().filter(|x| has(x)));
+        Ok(merge(all, &HashMap::new(), |p| Path::new(p).is_dir()).into())
     }
 
     async fn publish(&self, chats: &Arc<Chats>) {

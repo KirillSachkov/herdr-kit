@@ -8,7 +8,7 @@ const session = arg("--session-id") ?? arg("--resume") ?? crypto.randomUUID(), c
 const dir = `${homedir()}/.claude/projects/${cwd.replace(/[^a-zA-Z0-9]/g, "-")}`, file = `${dir}/${session}.jsonl`;
 const out = (v: any) => process.stdout.write(JSON.stringify(v) + "\n");
 let parent: string | null = arg("--resume-session-at");
-const keep = (v: any) => { mkdirSync(dir, { recursive: true }); const uuid = v.uuid ?? crypto.randomUUID(); appendFileSync(file, JSON.stringify({ sessionId: session, cwd, entrypoint: "sdk-cli", timestamp: new Date().toISOString(), parentUuid: parent, ...v, uuid }) + "\n"); parent = uuid; };
+const keep = (v: any) => { mkdirSync(dir, { recursive: true }); const uuid = v.uuid ?? crypto.randomUUID(); appendFileSync(file, JSON.stringify({ sessionId: session, cwd, entrypoint: "sdk-cli", gitBranch: process.pid % 3 ? "main" : "fix/login-page", timestamp: new Date().toISOString(), parentUuid: parent, ...v, uuid }) + "\n"); parent = uuid; };
 const state = (s: string) => out({ type: "system", subtype: "session_state_changed", state: s });
 if (arg("--fork-session") !== null && process.argv.includes("--fork-session")) { const from = `${dir}/${arg("--resume")}.jsonl`; if (existsSync(from) && !existsSync(file)) { mkdirSync(dir, { recursive: true }); writeFileSync(file, readFileSync(from)); } }
 if (!parent && existsSync(file)) parent = JSON.parse(readFileSync(file, "utf8").trim().split("\n").at(-1)!).uuid;
