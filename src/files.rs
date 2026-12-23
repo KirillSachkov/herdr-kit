@@ -127,6 +127,26 @@ pub fn grep(root: &Path, q: &str) -> Result<Value> {
     Ok(found.into_iter().flat_map(|(p, h)| h.into_iter().map(move |(n, t)| json!([p, n, t]))).take(500).collect())
 }
 
+/// Herdr draws pictures only from its own folder: a link to the file there, by another name when the file changes.
+/// Links nobody asked for in a week go.
+pub fn picture(path: &Path, dir: &Path) -> Result<String> {
+    use std::{hash::{DefaultHasher, Hash, Hasher}, os::unix::fs::MetadataExt};
+    let m = std::fs::metadata(path)?;
+    let mut h = DefaultHasher::new();
+    (path, m.mtime(), m.mtime_nsec(), m.len()).hash(&mut h);
+    let name = format!("{:016x}.{}", h.finish(), path.extension().and_then(|e| e.to_str()).unwrap_or("png").to_lowercase());
+    let to = dir.join(&name);
+    if !to.exists() {
+        std::fs::create_dir_all(dir)?;
+        let now = std::time::UNIX_EPOCH.elapsed()?.as_secs() as i64;
+        for e in std::fs::read_dir(dir)?.flatten() {
+            if e.metadata().is_ok_and(|m| now - m.ctime() > 7 * 86_400) { let _ = std::fs::remove_file(e.path()); }
+        }
+        if std::fs::hard_link(path, &to).is_err() { std::fs::copy(path, &to)?; }
+    }
+    Ok(name)
+}
+
 pub fn read(path: &Path) -> Result<Value> {
     let meta = std::fs::metadata(path).with_context(|| format!("Нет файла {}", path.display()))?;
     let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -179,6 +199,18 @@ mod tests {
         let v = version(b"agent");
         write(&p, "mine", &v).unwrap();
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "mine");
+    }
+    #[test]
+    fn a_changed_picture_gets_another_name() {
+        let d = tempfile::tempdir().unwrap();
+        let (p, to) = (d.path().join("A.PNG"), d.path().join("cache"));
+        std::fs::write(&p, "1").unwrap();
+        let a = picture(&p, &to).unwrap();
+        assert!(a.ends_with(".png") && picture(&p, &to).unwrap() == a);
+        std::fs::remove_file(&p).unwrap();
+        std::fs::write(&p, "22").unwrap();
+        let b = picture(&p, &to).unwrap();
+        assert!(a != b && std::fs::read(to.join(b)).unwrap() == b"22" && std::fs::read(to.join(a)).unwrap() == b"1");
     }
     #[test]
     fn a_save_keeps_the_mode_and_the_link() {

@@ -44,7 +44,7 @@ export class Changes {
     this.focus = cx.focus_handle();
     this.seen = 0;
     if (checking()) return;
-    cx.spawn(async cx => { for (;;) if (await nextCommand() === "close") { if (this.scope.id !== "all") store.setScope(this.repo.root, { id: "all" }); else store.hidePanel(); cx.notify(); } });
+    cx.spawn(async cx => { for (;;) if (await nextCommand() === "close" && !store.inChat()) { if (this.scope.id !== "all") store.setScope(this.repo.root, { id: "all" }); else store.hidePanel(); cx.notify(); } });
     // A file asked for from elsewhere waits here for its diff.
     cx.timer.every(100, cx => {
       if (!this.aim || !this.repo.data || this.fetching || !this.geom || window()?.visible === false) return;

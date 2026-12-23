@@ -1,0 +1,115 @@
+// A conversation as turns, and what a chat says about agents: no drawing here, tests/talk.test.ts runs it.
+
+export const ms = ts => typeof ts === "string" ? Date.parse(ts) || 0 : ts ?? 0;
+const plural = (n, one, few, many) => { const a = n % 100, b = n % 10; return a > 10 && a < 20 ? many : b === 1 ? one : b > 1 && b < 5 ? few : many; };
+
+/** "меньше секунды", "13 с", "2 мин 5 с", "1 ч 4 мин" */
+export function took(t) {
+  const s = Math.round(t / 1000);
+  if (s < 1) return "меньше секунды";
+  if (s < 60) return `${s} с`;
+  const m = Math.floor(s / 60);
+  return m < 60 ? `${m} мин${s % 60 ? ` ${s % 60} с` : ""}` : `${Math.floor(m / 60)} ч${m % 60 ? ` ${m % 60} мин` : ""}`;
+}
+
+/**
+ * A message and all that came after it up to the next one.
+ * `steps`: what the agent did on the way; `answer`: what it said once it was done with that.
+ * A turn that ended without an answer keeps everything in `steps` and shows it.
+ */
+export function turns(items, working = false) {
+  const out = [];
+  let t = null;
+  const open = user => { out.push(t = { id: user?.id ?? "start", user, rest: [] }); };
+  for (const i of items) {
+    if (i.kind === "user") open(i);
+    else { if (!t) open(null); t.rest.push(i); }
+  }
+  out.forEach((t, n) => {
+    t.live = working && n === out.length - 1;
+    let k = t.rest.length;
+    while (k > 0 && !["tool", "think"].includes(t.rest[k - 1].kind)) k--;
+    const tail = t.rest.slice(k), said = tail.some(i => i.kind === "text");
+    t.steps = said && !t.live ? t.rest.slice(0, k) : [];
+    t.answer = said && !t.live ? tail : t.rest;
+    const last = t.rest.at(-1);
+    t.ms = t.user && last ? Math.max(0, ms(last.end ?? last.ts) - ms(t.user.ts)) : 0;
+    t.at = ms(last?.end ?? last?.ts);
+    t.files = t.live ? [] : changed(t.rest);
+  });
+  return out;
+}
+
+/** Files the agent edited: [{ path, add, del }], in the order it did. */
+export function changed(items) {
+  const m = new Map();
+  for (const { tool } of items) if (tool?.icon === "edit" && tool.path && tool.st === "ok") {
+    const f = m.get(tool.path) ?? { path: tool.path, add: 0, del: 0 };
+    for (const r of tool.diff ?? []) if (r.k === "+") f.add++; else if (r.k === "-") f.del++;
+    m.set(tool.path, f);
+  }
+  return [...m.values()];
+}
+
+/** Neighbouring actions become one group; words, notes and errors stand on their own. */
+export function parts(items) {
+  const out = [];
+  for (const i of items) {
+    if (i.kind !== "tool" && i.kind !== "think") out.push({ id: i.id, item: i });
+    else if (out.at(-1)?.group) out.at(-1).group.push(i);
+    else out.push({ id: `g-${i.id}`, group: [i] });
+  }
+  return out;
+}
+
+/** "3 файла, 2 команды, поиск" */
+export function summary(items) {
+  const n = {};
+  for (const i of items) { const k = i.kind === "think" ? "think" : i.tool.icon; n[k] = (n[k] ?? 0) + 1; }
+  const say = (k, one, few, many) => n[k] ? `${n[k]} ${plural(n[k], one, few, many)}` : null;
+  const s = [say("edit", "правка", "правки", "правок"), say("terminal", "команда", "команды", "команд"), say("file", "файл прочитан", "файла прочитано", "файлов прочитано"),
+    n.search || n.globe ? `${(n.search ?? 0) + (n.globe ?? 0)} ${plural((n.search ?? 0) + (n.globe ?? 0), "поиск", "поиска", "поисков")}` : null,
+    say("agent", "субагент", "субагента", "субагентов"), (n.tool ?? 0) + (n.list ?? 0) ? `${(n.tool ?? 0) + (n.list ?? 0)} ${plural((n.tool ?? 0) + (n.list ?? 0), "действие", "действия", "действий")}` : null].filter(Boolean);
+  return s.length ? s.join(", ") : "Размышление";
+}
+
+/** What the text before the cursor asks for: `/name` at a word's start, or `@file`. */
+export function wanted(text, cursor, agent) {
+  const head = text.slice(0, cursor), m = /(^|\s)([/$@])([^\s/@$]*(?:[/.][^\s@]*)?)$/.exec(head);
+  if (!m) return null;
+  const start = head.length - m[3].length - 1;
+  if (m[2] === "@") return { kind: "file", q: m[3], start, end: cursor };
+  // A path isn't a command, and Claude reads one only at the very start.
+  if (m[3].includes("/") || m[2] === "$" && agent !== "codex" || agent === "claude" && start > 0) return null;
+  return { kind: "command", q: m[3], start, end: cursor };
+}
+/** Names that start with it, then ones with a word that does, then the rest that have it. */
+export function pick(list, q, max = 40) {
+  q = q.toLowerCase();
+  const score = n => n.startsWith(q) ? 0 : n.split(/[-:_ ]/).some(w => w.startsWith(q)) ? 1 : n.includes(q) ? 2 : 9;
+  return list.map((x, i) => ({ x, i, s: score(x.name.toLowerCase()) })).filter(x => x.s < 9).sort((a, b) => a.s - b.s || a.i - b.i).slice(0, max).map(x => x.x);
+}
+
+/** "claude-opus-5-6[1m]" and "opus" are both "Opus 5.6". */
+export function modelName(id, models = []) {
+  if (!id) return null;
+  const known = models.find(m => m.id === id && m.id !== "default");
+  if (known) return known.name.replace(/^GPT-/, "");
+  const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?![\d])/.exec(id);
+  return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}` : id.replace(/^gpt-/, "");
+}
+export const EFFORTS = { low: "Low", medium: "Medium", high: "High", xhigh: "XHigh", max: "Max", ultra: "Ultra", persistent: "Persistent" };
+export const MODES = [
+  { id: "ask", name: "Спрашивать", about: "Разрешение на каждую правку и команду" },
+  { id: "edits", name: "Правки сразу", about: "Файлы правит сам, об остальном спрашивает" },
+  { id: "plan", name: "Только план", about: "Читает и предлагает, ничего не меняет" },
+  { id: "full", name: "Полный доступ", about: "Работает без вопросов" },
+];
+
+/** "/a/b.js:12", "b.js#L12-L20" → { path, line } */
+export function place(url) {
+  let s = url.replace(/^file:\/\//, "");
+  try { s = decodeURIComponent(s); } catch {}
+  const m = /^(.*?)(?:#L(\d+)(?:-L?\d+)?|:(\d+)(?::\d+)?)?$/.exec(s);
+  return { path: m[1], line: Number(m[2] ?? m[3]) || null };
+}

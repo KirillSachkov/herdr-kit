@@ -37,11 +37,13 @@ export function sessionOf(term, sessions, taken) {
  * Every thread, in the order shown: pinned, then waiting, working, finished, the rest by time.
  * `projectOf(folder)` names the repository a folder belongs to.
  */
-export function buildThreads({ sessions, agents, terminals, panes, spaces, pins, projectOf }) {
+export function buildThreads({ sessions, agents, terminals, panes, spaces, pins, projectOf, chats = [], opened = null, now = Date.now() }) {
+  const chatOf = new Map(chats.filter(c => c.session).map(c => [c.session, c]));
   const term = new Map(terminals.map(t => [t.address, t]));
   const place = new Map(spaces.flatMap(s => s.tabs.map(tab => [tab.id, { space: s, tab }])));
   const agentAt = new Map(agents.map(a => [a.pane, a]));
-  const isAgent = p => agentAt.has(p.pane) || p.program?.agent;
+  // Known by its program before it has reported anything.
+  const isAgent = p => agentAt.has(p.pane) || p.program?.agent || ["claude", "codex"].includes(p.program?.key);
   const withAgent = new Set(panes.filter(isAgent).map(p => p.tab));
   const taken = new Set(), shells = new Set(), rows = [];
 
@@ -49,7 +51,7 @@ export function buildThreads({ sessions, agents, terminals, panes, spaces, pins,
     const at = place.get(p.tab);
     if (!at || at.tab.settled) continue;
     const { space, tab } = at;
-    const common = { pane: p.pane, terminal: p.terminal, tab: tab.id, space: space.id, active: space.active && tab.active, focused: p.focused };
+    const common = { pane: p.pane, terminal: p.terminal, tab: tab.id, space: space.id, active: !opened && space.active && tab.active, focused: p.focused };
     const where = space.machine ? null : projectOf(p.cwd ?? space.folder);
     const project = where ?? `${space.machine ?? ""}/${space.name}`;
     if (isAgent(p)) {
@@ -72,11 +74,21 @@ export function buildThreads({ sessions, agents, terminals, panes, spaces, pins,
       });
     }
   }
-  const past = s => ({
-    kind: "past", key: `${s.agent}:${s.session}`, id: `${s.agent}:${s.session}`, project: s.project, title: s.title, agent: s.agent, session: s.session,
-    cwd: s.cwd, status: s.live?.busy ? "working" : "idle", elsewhere: s.live?.app ?? null, at: s.updated,
-  });
+  const here = r => Boolean(opened && (opened.chat && opened.chat === r.chat || opened.session && opened.session === r.session));
+  const past = s => {
+    const c = chatOf.get(s.session), ours = c && (c.live || c.status !== "idle");
+    const r = {
+      kind: "past", key: `${s.agent}:${s.session}`, id: `${s.agent}:${s.session}`, project: s.project, title: c?.named && c.title || s.title, agent: s.agent, session: s.session, chat: c?.id,
+      cwd: s.cwd, status: c && c.status !== "idle" ? c.status : c && !c.seen ? "done" : s.live?.busy && !ours ? "working" : "idle", elsewhere: ours ? null : s.live?.app ?? null, at: Math.max(s.updated, c?.updated ?? 0),
+    };
+    return { ...r, active: here(r) };
+  };
   for (const s of sessions) if (!taken.has(s.session)) rows.push(past(s));
+  // A chat that has just begun isn't on disk yet.
+  const listed = new Set(sessions.map(s => s.session));
+  for (const c of chats) if (!listed.has(c.session) && !taken.has(c.session) && (c.status !== "idle" || now - c.updated < DAY) && c.title) {
+    rows.push({ ...past({ ...c, session: c.session ?? c.id }), session: c.session, key: c.session ? `${c.agent}:${c.session}` : null, id: `chat:${c.id}`, active: here({ chat: c.id }) });
+  }
   // A pinned thread stays even once it's too old for the list.
   const have = new Set(rows.map(r => r.key));
   for (const p of pins) if (!have.has(`${p.agent}:${p.session}`)) rows.push(past(p));

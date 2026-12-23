@@ -75,5 +75,5 @@ export const bubble = (t, x, y, run) => h_flex().id("kit-bubble").absolute().lef
 export function sendButton(t, place) {
   const n = store.waiting(place.root).length;
   if (!n) return null;
-  return action(t, "kit-send", `Отправить ${n}`, true, () => store.openMenu({ send: { root: place.root, home: place.home, pane: place.pane } }));
+  return action(t, "kit-send", `Отправить ${n}`, true, () => store.chatShown() ? store.sayNotes(place.root) : store.openMenu({ send: { root: place.root, home: place.home, pane: place.pane } }));
 }

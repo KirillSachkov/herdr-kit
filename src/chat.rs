@@ -132,7 +132,7 @@ impl Chat {
     pub fn state(&self, i: &Inner) -> Value {
         let m = &i.meta;
         json!({"id": m.id, "agent": m.agent, "cwd": m.cwd, "project": m.project, "session": m.session, "title": m.title, "model": m.model, "actual_model": i.actual_model,
-            "effort": m.effort, "mode": m.mode, "status": i.status, "since": i.since, "updated": m.updated, "seen": i.seen, "ctx": i.ctx, "asks": i.asks})
+            "effort": m.effort, "mode": m.mode, "status": i.status, "since": i.since, "updated": m.updated, "seen": i.seen, "named": m.named, "live": i.claude.is_some(), "ctx": i.ctx, "asks": i.asks})
     }
     /// The state never overtakes what was said before it: a view that sees "idle" has the whole answer.
     pub fn changed(&self) {

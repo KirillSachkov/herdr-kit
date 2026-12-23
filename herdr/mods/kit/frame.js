@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { checking, nextCommand, run, settings, window } from "herdr";
+import { checking, nextCommand, panes, playSound, run, settings, window } from "herdr";
 import { Engine } from "./engine.js";
 import { ago, base, limitsOf } from "./model.js";
 import * as store from "./store.js";
@@ -9,15 +9,23 @@ import { icon, iconButton, programIcon } from "./ui.js";
 /** The thread on screen and the two panels beside it, in place of a tab strip. */
 export class Bar {
   constructor(cx) {
-    this.sessions = [];
-    this.engine = new Engine(cx, ["sessions"], (_topic, d) => { this.sessions = d; this.projects.learn(d); });
+    this.sessions = []; this.chats = [];
+    this.engine = new Engine(cx, ["sessions", "chats"], (topic, d) => { if (topic === "chats") this.told(d); else { this.sessions = d; this.projects.learn(d); } });
     this.projects = new store.Projects(this.engine);
     // For keys.json and `herdr-app do`. The bar listens: it's on screen whatever else is hidden.
     if (!checking()) cx.spawn(async cx => {
       const commands = {
-        search: store.openSearch, new: store.openNew, file: store.findFile,
+        search: store.openSearch, new: () => store.openNew(), file: store.findFile,
         mode: () => store.setMode(store.mode() === "projects" ? "threads" : "projects"),
         files: () => this.toggle("files"), changes: () => this.toggle("changes"),
+        do: async () => {
+          const { what, row: r } = store.pleased() ?? {};
+          try {
+            if (what === "rename") store.openRename(r);
+            else if (what === "terminal") await this.toTerminal(r);
+            else if (what === "chat") { store.openThread({ ...r, kind: "past" }); run("pane.close", { pane: r.pane }); }
+          } catch (e) { store.say("Не получилось", String(e.message ?? e)); }
+        },
         paste: async () => {
           const { pane, at } = store.pasteTo() ?? {};
           if (!pane || Date.now() - at > 3000) return;
@@ -35,14 +43,37 @@ export class Bar {
       }
     });
   }
+  /** The chat lets go of the conversation, and a terminal goes on with it. */
+  async toTerminal(r) {
+    const session = r.chat ? (await this.engine.call("chat.release", { chat: r.chat })).session : r.session;
+    store.start(r.project, session ? store.RESUME[r.agent](session) : store.NEW[r.agent], r.cwd, this.projects.of);
+  }
+  /** A chat finished or waits while the person looks elsewhere: the same sounds Herdr has for terminals. */
+  told(chats) {
+    const now = store.chatShown() && window()?.active !== false ? store.opened().chat : null;
+    for (const c of chats) {
+      const was = this.chats.find(x => x.id === c.id)?.status;
+      if (was && was !== c.status && c.id !== now && (c.status === "blocked" || c.status === "idle" && was === "working")) playSound(c.status === "blocked" ? "blocked" : "done");
+    }
+    this.chats = chats;
+  }
+  /** Something else brought a terminal up (a notification, a key): show it. Closing one changes nothing here. */
+  follow() {
+    const here = panes(), on = here.find(p => p.focused)?.pane ?? null, was = this.pane;
+    this.pane = on;
+    if (!here.length) { if (!store.chatShown() && this.engine.ws) store.openNew(); }
+    else if (store.chatShown() && was !== undefined && on && on !== was && (was === null || here.some(p => p.pane === was))) store.showTerminals();
+  }
   toggle(id) {
     if (store.panelShown() === id) store.hidePanel();
     else store.showPanel(id, id === "changes" || store.fileOpen());
   }
   render(t) {
     const sidebar = store.node("sidebar"), w = window();
-    const all = store.threads(this.sessions, this.projects).filter(r => r.active);
-    const r = all.find(r => r.focused) ?? all[0];
+    this.follow();
+    const all = store.threads(this.sessions, this.projects, this.chats).filter(r => r.active);
+    const o = store.chatShown() ? store.opened() : null;
+    const r = o?.new ? { title: "Новый тред", project: store.draft().project } : all.find(r => r.focused) ?? all[0] ?? (o && { ...o, kind: "past", title: o.title || "Новый тред" });
     const open = store.panelShown();
     const lights = sidebar?.hidden && w?.platform === "macos" && !w.fullscreen ? (12 + 64) / settings().zoom : 0;
     const toggle = (id, glyph, label) => h_flex().id(`kit-${id}`).h(28).px(9).gap(6).flex_none().items_center().rounded(7).text_size(12.5).cursor_pointer()
@@ -59,7 +90,11 @@ export class Bar {
       .child(h_flex().flex_1().min_w(0).gap(8).items_center().text_size(13)
         .when(Boolean(r), el => el
           .child(div().min_w(0).truncate().text_color(t.foreground).child(r.title))
-          .child(div().flex_none().max_w(180).truncate().text_color(t.dim).child(base(r.project)))))
+          .child(div().flex_none().max_w(180).truncate().text_color(t.dim).child(r.project ? base(r.project) : ""))
+          .children([
+            r.kind === "past" && r.session && !r.elsewhere && iconButton(t, "kit-to-terminal", "terminal", "Продолжить в терминале", () => store.please("terminal", r)),
+            r.kind === "agent" && r.session && r.status !== "working" && iconButton(t, "kit-to-chat", "comment", "Открыть в чате", () => store.please("chat", r)),
+          ].filter(Boolean))))
       .child(toggle("files", "files", "Файлы"))
       .child(toggle("changes", "git-compare", "Изменения"));
   }

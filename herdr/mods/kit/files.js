@@ -1,5 +1,5 @@
 // Files of the thread on screen: a tree with search, and in its place the open file.
-import { div, image } from "gpui-kit";
+import { div } from "gpui-kit";
 import { h_flex, v_flex, Editor, EditorState, Input, InputState, ScrollHandle, Scrollbar, TextView } from "gpui-base";
 import { checking, exec, nextCommand, settings, theme, window } from "herdr";
 import { Engine } from "./engine.js";
@@ -10,7 +10,7 @@ import { SIDE, WIDE } from "./changes.js";
 import { blocks, definitions, table } from "./markdown.js";
 import { codeFont, empty, MARK, markColor, Place, Repo, Rows, treeName } from "./panel.js";
 import * as store from "./store.js";
-import { icon, iconButton, plus, segments } from "./ui.js";
+import { icon, iconButton, picture, plus, segments } from "./ui.js";
 
 const ROW = 27;
 /** A page is drawn whole; a huge one in portions. */
@@ -50,7 +50,7 @@ export class Files {
       cx.notify();
     });
     cx.spawn(async cx => {
-      for (;;) if (await nextCommand() === "close") { if (this.doc) this.back(); else store.hidePanel(); cx.notify(); }
+      for (;;) if (await nextCommand() === "close" && !store.inChat()) { if (this.doc) this.back(); else store.hidePanel(); cx.notify(); }
     });
   }
 
@@ -353,7 +353,7 @@ export class Files {
       ...(d.gone && text ? [bar("Файла больше нет на диске")] : []),
       ...(d.failed ? [bar(`Не сохранилось: ${d.failed}`)] : []),
       text ? (reading ? this.page(t, d, placed, card) : this.source(t, d, cards && this.cards ? placed.map(p => card(p, true)) : []))
-        : d.kind === "image" ? h_flex().flex_1().min_h(0).p(14).items_center().justify_center().child(image(d.full).max_w_full().max_h_full())
+        : d.kind === "image" ? h_flex().flex_1().min_h(0).p(14).items_center().justify_center().children([picture(this.engine, d.full, d.version)?.max_w_full().max_h_full()].filter(Boolean))
           : v_flex().flex_1().child(empty(t, { loading: "Загружаю…", gone: "Такого файла нет", large: "Файл больше 2 МБ, здесь его не открыть", binary: "Это не текст" }[d.kind]))
             .when(d.kind === "large" || d.kind === "binary", el => el.child(h_flex().px(14).child(action(t, "kit-open", "Открыть в программе", false, () => { exec("open", [d.full]).catch(() => {}); })))),
     ];

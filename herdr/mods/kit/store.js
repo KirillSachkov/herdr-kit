@@ -47,8 +47,43 @@ export class Projects {
   };
 }
 
-export const threads = (sessions, projects) =>
-  buildThreads({ sessions, agents: agents(), terminals: terminals(), panes: panes(), spaces: spaces(), pins: pinnedThreads(), projectOf: projects.of });
+export const threads = (sessions, projects, chats = []) =>
+  buildThreads({ sessions, chats, opened: chatShown() ? opened() : null, agents: agents(), terminals: terminals(), panes: panes(), spaces: spaces(), pins: pinnedThreads(), projectOf: projects.of });
+
+// The centre: the open terminals, or a chat in their place. One chat view shows any of them.
+const OPENED = "kit.open", DRAFT = "kit.draft", TASTE = "kit.taste", DO = "kit.do", SAY = "kit.say";
+/** What the chat view shows: { new: true }, or { chat?, session?, agent, cwd, project, title }. */
+export const opened = () => shared(OPENED) ?? { new: true };
+export const chatShown = () => node("center")?.active === "chat";
+const centre = id => { if (node("center")?.active !== id) run("layout.select", { stack: "center", child: id }); };
+export function openChat(c) { setShared(OPENED, { ...c, at: Date.now() }); if (c.project) choose(c.project); centre("chat"); }
+/** The same chat, better known: its id came from the engine. */
+export const knowChat = c => setShared(OPENED, { ...opened(), ...c });
+export const showTerminals = () => centre("main");
+/** An empty chat; `d` sets what it starts with: { project, tree }. */
+export function openNew(d) {
+  const project = d?.project ?? chosen();
+  setDraft({ ...(project !== draft().project ? { tree: null } : {}), project, ...d });
+  if (project) choose(project);
+  setShared(OPENED, { new: true, at: Date.now() });
+  centre("chat");
+}
+/** Where a new chat goes: `tree` is a checkout's path, "new", or null for the project's own. */
+export const draft = () => shared(DRAFT) ?? { project: chosen(), tree: null };
+export const setDraft = d => setShared(DRAFT, { ...draft(), ...d });
+/** Model, effort and access last chosen for each agent. Nothing chosen: the agent's own settings. */
+export const taste = agent => shared(TASTE)?.[agent] ?? {};
+export const setTaste = (agent, t) => setShared(TASTE, { ...shared(TASTE), [agent]: { ...taste(agent), ...t } });
+/** Which part has the keyboard, for ⌘W: every copy of the mod hears a command. */
+export const keyboard = { chat: false, feed: null };
+export const inChat = () => keyboard.chat || Boolean(keyboard.feed?.is_focused());
+
+/** Work the bar does, since menus close before it's done: { what: "terminal" | "chat" | "rename", row }. */
+export function please(what, row) { setShared(DO, { what, row, at: Date.now() }); run("kit.do"); }
+export const pleased = () => { const d = shared(DO); return d && Date.now() - d.at < 5000 ? d : null; };
+/** Comments of a folder go to the chat on screen. */
+export const sayNotes = root => setShared(SAY, { root, at: Date.now() });
+export const toSay = () => shared(SAY) ?? null;
 
 /** A tab in the project's space; the first thread of a project makes the space. */
 export function start(project, argv, folder, projectOf, task) {
@@ -58,19 +93,18 @@ export function start(project, argv, folder, projectOf, task) {
   if (space) run("tab.new", { space: space.id, ...args });
   else run("space.new", { name: base(project), ...args });
   choose(project);
+  showTerminals();
 }
 
 export const NEW = { shell: null, claude: ["claude"], codex: ["codex", "--no-daemon"] };
-const RESUME = { claude: id => ["claude", "--resume", id], codex: id => ["codex", "--no-daemon", "resume", id] };
-const FORK = { claude: id => ["claude", "--resume", id, "--fork-session"], codex: id => ["codex", "--no-daemon", "fork", id] };
+export const RESUME = { claude: id => ["claude", "--resume", id], codex: id => ["codex", "--no-daemon", "resume", id] };
 
-export function openThread(r, projectOf) {
-  if (r.kind !== "past") return run("pane.focus", { pane: r.pane });
-  // Two programs writing one conversation would tangle it.
-  if (r.elsewhere) return openOverlay({ mod: "kit", kind: "dialog", width: 400, height: 172, props: { view: "elsewhere", row: r } });
-  start(r.project, RESUME[r.agent](r.session), r.cwd, projectOf);
+export function openThread(r) {
+  if (r.kind === "past") return openChat({ chat: r.chat, session: r.session, agent: r.agent, cwd: r.cwd, project: r.project, title: r.title });
+  showTerminals();
+  run("pane.focus", { pane: r.pane });
 }
-export const openCopy = (r, projectOf) => start(r.project, FORK[r.agent](r.session), r.cwd, projectOf);
+export const openCopy = r => openChat({ fork: r.session, agent: r.agent, cwd: r.cwd, project: r.project, title: r.title });
 
 export const dismiss = () => closeOverlay(props().overlay);
 export const say = (title, body) => notify({ title, body, level: "warning" });
@@ -82,7 +116,7 @@ function open(spec) {
   overlay = openOverlay({ mod: "kit", ...spec });
 }
 export const openSearch = () => open({ kind: "dialog", width: 560, height: 440, props: { view: "search" } });
-export const openNew = () => open({ kind: "dialog", width: 480, height: 400, props: { view: "new" } });
+export const openRename = row => open({ kind: "dialog", width: 420, height: 60, props: { view: "rename", row } });
 export const openMenu = (data, width = 230) => open({ kind: "popup", width, props: { view: "menu", ...data } });
 
 // The right panel. A list of names is narrow, code is wide; each keeps the width the person gave it.
@@ -162,8 +196,11 @@ export function sendHere(cx, list, home, pane) {
   sent(list);
 }
 export const pasteTo = () => shared(PASTE);
-export function sendNew(list, home, agent, projects) {
-  start(projects.of(home), NEW[agent], home, projects.of, format(list, home));
-  sent(list);
+/** A new chat with the comments waiting in it. */
+export function sendNew(home, agent, projects) {
+  const project = projects.of(home);
+  setAgent(agent);
+  openNew({ project, tree: home === project ? null : home });
 }
+export const markSent = list => sent(list);
 export const copyNotes = (cx, list, home) => cx.write_to_clipboard(format(list, home));

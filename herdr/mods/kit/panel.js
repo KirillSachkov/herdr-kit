@@ -10,12 +10,20 @@ import { icon } from "./ui.js";
 export class Place {
   constructor(engine) { this.engine = engine; this.tops = new Map(); }
   look() {
+    if (store.chatShown()) {
+      const o = store.opened(), d = store.draft();
+      const cwd = o.new ? (d.tree && d.tree !== "new" ? d.tree : d.project) : o.cwd;
+      return this.in(cwd, null);
+    }
     const space = spaces().find(s => s.active), tab = space?.tabs.find(t => t.active);
     if (space?.machine) return { away: true };
     const here = panes().filter(p => p.tab === tab?.id && p.terminal);
     const p = here.find(p => p.focused) ?? here.find(p => p.pane === this.pane) ?? here[0];
     this.pane = p?.pane;
-    const cwd = p?.cwd ?? space?.folder;
+    // Comments go to an agent; pasted into a shell they would be commands.
+    return this.in(p?.cwd ?? space?.folder, p?.program?.agent ? p.pane : null);
+  }
+  in(cwd, pane) {
     if (cwd && !this.tops.has(cwd)) {
       if (this.engine.ws && this.asking !== cwd) {
         this.asking = cwd;
@@ -25,8 +33,7 @@ export class Place {
     }
     if (!cwd) return null;
     const top = this.tops.get(cwd), home = top ?? cwd;
-    // Comments go to an agent; pasted into a shell they would be commands.
-    return this.now = { home, root: top ? store.treeOf(home) : home, git: Boolean(top), pane: p?.program?.agent ? p.pane : null };
+    return this.now = { home, root: top ? store.treeOf(home) : home, git: Boolean(top), pane };
   }
 }
 

@@ -1,0 +1,46 @@
+import { expect, test } from "bun:test";
+import { changed, modelName, parts, pick, place, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
+const user = (id: string, ts = 1000) => ({ id, kind: "user", text: id, ts }), text = (id: string, more = {}) => ({ id, kind: "text", text: id, ts: 5000, ...more });
+const tool = (id: string, icon = "terminal", more = {}) => ({ id, kind: "tool", tool: { icon, title: id, st: "ok", ...more }, ts: 3000 });
+
+test("a finished turn folds the way and keeps the answer", () => {
+  const [t] = turns([user("u"), text("смотрю"), tool("a"), { id: "th", kind: "think", text: "x" }, text("готово", { end: 14_000 })]);
+  expect(t.steps.map((i: any) => i.id)).toEqual(["смотрю", "a", "th"]);
+  expect(t.answer.map((i: any) => i.id)).toEqual(["готово"]);
+  expect(took(t.ms)).toBe("13 с");
+});
+test("a running turn and one without an answer hide nothing", () => {
+  const items = [user("u"), text("смотрю"), tool("a")];
+  expect(turns(items, true)[0].answer.length).toBe(2);
+  expect(turns([...items, { id: "n", kind: "note", text: "Остановлено" }])[0].answer.length).toBe(3);
+  expect(turns([text("хвост"), user("u")]).map((t: any) => t.id)).toEqual(["start", "u"]);
+});
+test("neighbouring actions are one group", () => {
+  const p = parts([tool("a"), tool("b", "file"), text("t"), tool("c", "edit")]);
+  expect(p.map((x: any) => x.group?.length ?? x.item.id)).toEqual([2, "t", 1]);
+  expect(summary([tool("a"), tool("b"), tool("c", "file"), tool("d", "search")])).toBe("2 команды, 1 файл прочитан, 1 поиск");
+  expect(summary([{ id: "x", kind: "think", text: "" }])).toBe("Размышление");
+});
+test("edits add up by file, refused ones don't count", () => {
+  const diff = [{ k: "+" }, { k: "+" }, { k: "-" }, { k: " " }];
+  expect(changed([tool("a", "edit", { path: "/r/a", diff }), tool("b", "edit", { path: "/r/a", diff }), tool("c", "edit", { path: "/r/b", diff, st: "error" })])).toEqual([{ path: "/r/a", add: 4, del: 2 }]);
+});
+test("what is being typed", () => {
+  expect(wanted("/rev", 4, "claude")).toEqual({ kind: "command", q: "rev", start: 0, end: 4 });
+  expect(wanted("сделай /rev", 11, "claude")).toBeNull();
+  expect(wanted("сделай $rev", 11, "codex")).toMatchObject({ kind: "command", start: 7 });
+  expect(wanted("/usr/bin", 8, "claude")).toBeNull();
+  expect(wanted("глянь @src/ap и", 13, "claude")).toMatchObject({ kind: "file", q: "src/ap", start: 6, end: 13 });
+  expect(wanted("a@b.com", 7, "claude")).toBeNull();
+  expect(pick([{ name: "code-review" }, { name: "review" }, { name: "preview" }, { name: "x" }], "rev").map((x: any) => x.name)).toEqual(["review", "code-review", "preview"]);
+});
+test("names and places", () => {
+  expect(modelName("claude-opus-5-6[1m]")).toBe("Opus 5.6");
+  expect(modelName("claude-haiku-4-5-20251001")).toBe("Haiku 4.5");
+  expect(modelName("claude-opus-5")).toBe("Opus 5");
+  expect(modelName("opus", [{ id: "opus", name: "Opus 5.6" }])).toBe("Opus 5.6");
+  expect(modelName("gpt-6.2-sol", [{ id: "gpt-6.2-sol", name: "GPT-6.2-Sol" }])).toBe("6.2-Sol");
+  expect(place("/a/b.js:12")).toEqual({ path: "/a/b.js", line: 12 });
+  expect(place("b%20c.js#L3-L9")).toEqual({ path: "b c.js", line: 3 });
+  expect(took(125_000)).toBe("2 мин 5 с");
+});

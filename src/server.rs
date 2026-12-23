@@ -139,6 +139,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
         "find" => { let q = s("q").to_owned(); off(move || Ok(json!(files::find(&root, &q)))).await }
         "grep" => { let q = s("q").to_owned(); off(move || files::grep(&root, &q)).await }
         "read" => { let p = PathBuf::from(s("path")); off(move || files::read(&p)).await }
+        "picture" => { let (p, d) = (PathBuf::from(s("path")), PathBuf::from(s("dir"))); off(move || files::picture(&p, &d)).await.map(Value::from) }
         "write" => {
             let (p, t, e) = (PathBuf::from(s("path")), s("text").to_owned(), s("version").to_owned());
             off(move || files::write(&p, &t, &e)).await

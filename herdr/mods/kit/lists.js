@@ -9,7 +9,7 @@ import { icon, iconButton, mark, programIcon } from "./ui.js";
 const PAGE = 40;
 // Under a project: enough to find yesterday's thread, not its whole history.
 const FEW = 5;
-const { openMenu: menu, openNew, openSearch } = store;
+const { openMenu: menu, openSearch } = store;
 // `herdr-app check` has no engine: draw one of each row so it tests the drawing too.
 const SAMPLE = [{ agent: "claude", session: "a", title: "Пример", project: "/a", cwd: "/a", updated: Date.now() },
   { agent: "codex", session: "b", title: "Второй", project: "/b", cwd: "/b", updated: 1, live: { pid: 1, app: "orca", busy: true } }];
@@ -19,7 +19,8 @@ export class Sidebar {
   constructor(cx) {
     this.sessions = checking() ? SAMPLE : [];
     this.ready = checking();
-    this.engine = new Engine(cx, ["sessions"], (_topic, d) => { this.sessions = d; this.projects.learn(d); this.ready = true; });
+    this.chats = [];
+    this.engine = new Engine(cx, ["sessions", "chats"], (topic, d) => { if (topic === "chats") this.chats = d; else { this.sessions = d; this.projects.learn(d); this.ready = true; } });
     this.projects = new store.Projects(this.engine);
     this.hovered = null;
     this.shown = PAGE;
@@ -69,7 +70,7 @@ export class Sidebar {
       .text_color(mode === id ? t.foreground : t.dim).when(mode === id, el => el.bg(t.selected)).when(mode !== id, el => el.hover(s => s.text_color(t.foreground)))
       .on_click(() => store.setMode(id)).child(label);
     return v_flex().flex_none().px(8)
-      .child(line("kit-new", "square-pen", "Новый тред", openNew).h(34).mb(4).border_1().border_color(t.border).bg(t.hover).text_color(t.foreground).hover(s => s.bg(t.selected)))
+      .child(line("kit-new", "square-pen", "Новый тред", () => store.openNew()).h(34).mb(4).border_1().border_color(t.border).bg(t.hover).text_color(t.foreground).hover(s => s.bg(t.selected)))
       .child(line("kit-search", "search", "Поиск", openSearch))
       .child(h_flex().mt(8).mb(6).gap(4).items_center()
         .child(h_flex().flex_1().p(2).rounded(8).bg(t.hover).text_size(12.5).child(side("projects", "Проекты")).child(side("threads", "Треды")))
@@ -87,7 +88,7 @@ export class Sidebar {
         .child(div().min_w(0).truncate().font_medium().text_color(p.open || p.marks.length || open ? t.foreground : t.muted).child(p.name))
         .when(Boolean(p.hint), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(p.hint))))
       .children([this.pin(t, p.path, p.pinned, () => store.togglePinnedProject(p.path)),
-        hot && this.small(t, `new-in-${p.path}`, "plus", `Новый тред в ${p.name}`, () => { store.choose(p.path); menu({ project: { path: p.path }, create: true }); })].filter(Boolean))
+        hot && this.small(t, `new-in-${p.path}`, "plus", `Новый тред в ${p.name}`, () => store.openNew({ project: p.path, tree: null }))].filter(Boolean))
       // Unfolded, the threads say it themselves.
       .children(open ? [] : p.marks.slice(0, 3).map(s => mark(t, s)));
   }
@@ -99,7 +100,7 @@ export class Sidebar {
     return this.hover(h_flex().id(`thread-${r.id}`).h(nested ? 29 : 44).pl(nested ? 24 : 8).pr(8).gap(8).rounded(7).flex_none().items_center().cursor_pointer(), r.id)
       .when(r.active, el => el.bg(t.selected)).when(!r.active, el => el.hover(s => s.bg(t.hover)))
       .tooltip([r.title, statusText(r)].filter(Boolean).join("\n"))
-      .on_click(() => store.openThread(r, this.projects.of))
+      .on_click(() => store.openThread(r))
       .on_mouse_down("right", () => menu({ thread: r }))
       .child(programIcon(t, r, nested ? 13 : 14))
       .child(v_flex().flex_1().min_w(0)
@@ -140,11 +141,11 @@ export class Sidebar {
 
   render(t) {
     const mode = store.mode(), now = Date.now();
-    const all = store.threads(this.sessions, this.projects);
+    const all = store.threads(this.sessions, this.projects, this.chats);
     // The chosen project follows the thread on screen: a new thread starts there.
     const active = all.find(r => r.active);
-    if (active && active.tab !== this.tab) store.choose(active.project);
-    this.tab = active?.tab;
+    if (active && active.id !== this.tab) store.choose(active.project);
+    this.tab = active?.id;
     const list = buildProjects({ threads: all, pins: store.pinnedProjects(), extra: store.addedProjects(), now });
     if (this.ready && store.chosen() && !list.some(p => p.path === store.chosen())) store.choose(null);
     // Next and previous agent go down the list as it's drawn.
