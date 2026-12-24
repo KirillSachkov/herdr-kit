@@ -1,10 +1,10 @@
-// Runs in every page the panel shows, before the page's own scripts: what a browser with a window does around a page, and one without can't.
+// Runs in every HTML file the panel shows, before the page's own scripts: what a browser with a window does around a page, and one without can't.
 (() => {
   const say = window.__kit;
   // The page itself has nothing to say to the panel.
   delete window.__kit;
   if (!say) return;
-  const tell = m => say(JSON.stringify(m)), alone = /*alone*/false;
+  const tell = m => say(JSON.stringify(m));
 
   // Its name, also one that changes: the browser tells only of the first.
   if (top === self) {
@@ -36,15 +36,16 @@
     if (now !== cursor) tell({ cursor: cursor = now });
   }, { capture: true, passive: true });
 
-  // Links that lead out of the browser, and out of a file that is shown alone.
+  // Links that lead out of the file are for the panel, and so are windows it would open.
   addEventListener("click", e => {
     const a = e.composedPath().find(x => x instanceof HTMLAnchorElement && x.href);
     if (!a || e.button || e.defaultPrevented) return;
-    const url = a.href, web = /^(https?|file|blob|data|about|javascript):/i.test(url), here = url.split("#")[0] === location.href.split("#")[0];
-    if (web && (!alone || here || /^(blob|data|about|javascript):/i.test(url))) return;
+    const url = a.href, here = url.split("#")[0] === location.href.split("#")[0];
+    if (here || /^(blob|data|about|javascript):/i.test(url)) return;
     e.preventDefault();
     tell({ link: url });
   });
+  window.open = url => { if (url) tell({ link: new URL(url, location.href).href }); return null; };
   // A video this browser can't play.
   addEventListener("error", e => { if (e.target?.dataset?.kit !== undefined) tell({ failed: true }); }, true);
 

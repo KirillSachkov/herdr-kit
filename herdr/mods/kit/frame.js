@@ -191,7 +191,6 @@ export class Bar {
             r.kind === "past" && r.chat && !r.blank && !r.elsewhere && !busy(r) && iconButton(t, "kit-handoff", "handoff", "Передать в новый тред", () => store.openHandoff(r)),
             r.kind === "agent" && r.session && !busy(r) && iconButton(t, "kit-to-chat", "comment", "Открыть в чате", () => store.please("chat", r)),
           ].filter(Boolean))))
-      .when(Boolean(store.page()), el => el.child(toggle("web", "globe", "Страница")))
       .child(toggle("files", "files", "Файлы"))
       .child(toggle("changes", "git-compare", "Изменения"))
       .child(toggle("side", "terminal", "Терминал"));

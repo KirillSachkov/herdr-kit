@@ -206,17 +206,6 @@ export function leads(url) {
   const to = place(s);
   return to.path ? to : null;
 }
-/** What a person writes where the address is: an address, also without its beginning, or words to look for. */
-export function typed(s) {
-  const text = s.trim(), to = text && leads(text);
-  if (!text) return null;
-  if (to?.page) return to.page;
-  if (/^[^\s/]+\.[a-zа-яё]{2,}(?::\d+)?(?:[/?#]\S*)?$/i.test(text)) return `https://${text}`;
-  if (/^[\w-]+:\d+(?:[/?#]\S*)?$/.test(text)) return `http://${text}`;
-  return `https://www.google.com/search?q=${encodeURIComponent(text)}`;
-}
-/** An address as it's read: without what every one has. */
-export const plain = url => { try { return decodeURI(url).replace(/^https?:\/\/(?:www\.)?/, "").replace(/\/$/, ""); } catch { return url; } };
 /** "/a/b.js:12", "b.js#L12-L20", "b.md#part" → { path, line } */
 export function place(url) {
   let s = url.replace(/^file:\/\/(?:localhost)?/, "").replace(/#(?!L\d)[^#/]*$/, "");

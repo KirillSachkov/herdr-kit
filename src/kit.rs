@@ -24,7 +24,7 @@ kit send <id> <text | ->
 kit stop <id>
 kit close <id>
     --confirmed        the user agreed: for send, stop and close of a thread you didn't make
-kit show <file[:line] | folder | address>
+kit show <file[:line] | folder>
                        opens it beside this conversation, when the user has it on screen";
 
 /// The words of a command as the daemon takes them.
@@ -58,7 +58,8 @@ fn parse(args: &[String]) -> Result<Value> {
         v["thread"] = words.remove(0).into();
     }
     if name == "show" {
-        if words.is_empty() { bail!("kit show needs a file, a folder or an address") }
+        if words.is_empty() { bail!("kit show needs a file or a folder") }
+        if words.iter().any(|w| w.starts_with("http://") || w.starts_with("https://")) { bail!("Herdr shows files, not sites: put the address in your answer, a press on it opens the user's browser") }
         let l = words.drain(..).map(|w| what(&w).with_context(|| format!("There is no file {w}"))).collect::<Result<Vec<_>>>()?;
         v["what"] = l.into();
     }
@@ -69,9 +70,8 @@ fn parse(args: &[String]) -> Result<Value> {
     Ok(v)
 }
 
-/// What a word names: {url} of a page, {path, line} of something on this disk.
+/// What a word names on this disk: {path, line}.
 fn what(w: &str) -> Option<Value> {
-    if w.starts_with("http://") || w.starts_with("https://") { return Some(json!({"url": w})) }
     let local = w.strip_prefix("file://").map(|p| p.strip_prefix("localhost").unwrap_or(p).split(['?', '#']).next().unwrap_or("").replace("%20", " "));
     let w = local.as_deref().unwrap_or(w);
     let full = |p: &str| std::path::absolute(p).ok().filter(|_| !p.is_empty()).and_then(|p| p.exists().then(|| p.components().collect::<std::path::PathBuf>()));
@@ -205,11 +205,10 @@ mod tests {
         assert_eq!(what(&f("x:1")), Some(json!({"path": f("x:1")})));
         assert_eq!(what(&link), Some(json!({"path": md})));
         assert_eq!(what(&f("none.md")), None);
-        assert_eq!(s("open", &["http://localhost:3000/a?b"]), Some(json!([{"url": "http://localhost:3000/a?b"}])));
         assert_eq!(s("open", &["-a", "Google Chrome", &md]), Some(json!([{"path": md}])));
         assert_eq!(s("cursor", &["-r", "-g", &format!("{md}:7")]), Some(json!([{"path": md, "line": 7}])));
         // The program itself is wanted.
-        for (name, a) in [("open", vec!["-a", "Docker"]), ("open", vec!["-a", "Figma", &md]), ("open", vec!["mailto:a@b.c"]), ("open", vec![&f("Tool.app")]), ("open", vec!["-b", "com.x", &md]), ("code", vec!["--wait", &md]), ("code", vec!["--install-extension", "x"]), ("code", vec![]), ("open", vec!["none.md"])] {
+        for (name, a) in [("open", vec!["-a", "Docker"]), ("open", vec!["-a", "Figma", &md]), ("open", vec!["http://localhost:3000/a?b"]), ("open", vec!["mailto:a@b.c"]), ("open", vec![&f("Tool.app")]), ("open", vec!["-b", "com.x", &md]), ("code", vec!["--wait", &md]), ("code", vec!["--install-extension", "x"]), ("code", vec![]), ("open", vec!["none.md"])] {
             assert_eq!(s(name, &a), None, "{name} {a:?}");
         }
     }

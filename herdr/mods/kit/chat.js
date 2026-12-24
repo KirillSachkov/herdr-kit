@@ -253,9 +253,9 @@ export class Chat {
       return Boolean(!d.item || first || moved);
     }
   }
-  present(p, { url, path, line }) {
+  present(p, { path, line }) {
     const writes = store.keyboard.chat;
-    if (url) store.openLink(url); else store.openFile(null, path, { quiet: true, ...(line ? { a: line } : {}) });
+    store.openFile(null, path, { quiet: true, ...(line ? { a: line } : {}) });
     // A terminal that leaves the panel takes the keyboard from everybody.
     if (writes) for (const ms of [40, 250]) this.cx.timer.after(ms, () => { if (this.now === p && store.chatShown() && !store.inChat()) p.composer.focus(); });
   }

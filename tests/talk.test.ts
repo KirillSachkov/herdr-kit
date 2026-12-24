@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { agentsOf, handover, upNext, leads, plain, typed, letter, opening, ago, changed, flags, stuck, unlinked, wrong, modelName, parts, pasted, pick, place, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
+import { agentsOf, handover, upNext, leads, letter, opening, ago, changed, flags, stuck, unlinked, wrong, modelName, parts, pasted, pick, place, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
 const user = (id: string, ts = 1000) => ({ id, kind: "user", text: id, ts }), text = (id: string, more = {}) => ({ id, kind: "text", text: id, ts: 5000, ...more });
 const tool = (id: string, icon = "terminal", more = {}) => ({ id, kind: "tool", tool: { icon, title: id, st: "ok", ...more }, ts: 3000 });
 
@@ -94,11 +94,6 @@ test("every link leads into the window, but for what belongs to another program"
   for (const url of ["vscode://file/w/shop/a.ts:12:3", "cursor://file//w/shop/a.ts:12", "/w/shop/a.ts:12", "file:///w/shop/a.ts#L12", "idea://open?file=/w/shop/a.ts&line=12"]) expect(leads(url)).toEqual({ path: "/w/shop/a.ts", line: 12 });
   expect([leads("server.ts:3")?.path, leads("mailto:a@b.c"), leads("javascript:alert(1)"), leads("#part")]).toEqual(["server.ts", { out: "mailto:a@b.c" }, null, null]);
 });
-test("an address may be written without its beginning; anything else is looked for", () => {
-  expect([typed("localhost:3000"), typed("shop:8080/a"), typed(" x.com/a b "), typed("x.com/a"), typed("")]).toEqual(["http://localhost:3000", "http://shop:8080/a", "https://www.google.com/search?q=x.com%2Fa%20b", "https://x.com/a", null]);
-  expect([plain("https://www.x.com/"), plain("http://localhost:3000/%D0%B0"), plain("http://x/%")]).toEqual(["x.com", "localhost:3000/а", "http://x/%"]);
-});
-
 test("another agent's part begins at its first message", () => {
   const t = turns([user("a"), text("1"), { ...user("b"), leg: 1 }, text("2"), { ...user("c"), leg: 1 }, text("3"), { ...user("d"), leg: 2 }]);
   expect(t.map((x: any) => [x.id, x.leg, x.after])).toEqual([["a", 0, null], ["b", 1, 0], ["c", 1, null], ["d", 2, 1]]);

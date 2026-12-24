@@ -1,4 +1,4 @@
-//! Pages, of the web and of this disk, alive in the panel. The window has nothing that shows a page, so the browser that is installed draws them unseen,
+//! HTML files and videos of this disk, alive in the panel. The window has nothing that shows a page, so the browser that is installed draws them unseen,
 //! in a profile of its own; the panel shows its pictures and tells it what the mouse and the keys do. It's talked to over a pipe: a port would be open to every program here.
 use crate::{cache, home, hub::Hub};
 use anyhow::{Context, Result, bail};
@@ -27,7 +27,7 @@ fn browser() -> Option<PathBuf> {
 // The browser: questions with answers, words without, and what it tells by itself
 
 type Answer = oneshot::Sender<Result<Value>>;
-struct Browser { out: mpsc::UnboundedSender<String>, waiting: Mutex<HashMap<u64, Answer>>, n: AtomicU64, child: tokio::sync::Mutex<tokio::process::Child>, name: Mutex<String>, sessions: Mutex<HashMap<String, String>>, loads: Mutex<HashMap<String, (String, String)>>, scale: f64, png: AtomicBool }
+struct Browser { out: mpsc::UnboundedSender<String>, waiting: Mutex<HashMap<u64, Answer>>, n: AtomicU64, child: tokio::sync::Mutex<tokio::process::Child>, sessions: Mutex<HashMap<String, String>>, loads: Mutex<HashMap<String, (String, String)>>, scale: f64, png: AtomicBool }
 impl Browser {
     fn put(&self, session: &str, method: &str, params: Value) -> u64 {
         let id = self.n.fetch_add(1, Ordering::Relaxed) + 1;
@@ -52,7 +52,6 @@ impl Browser {
 fn spawn(bin: &Path, profile: &Path, scale: f64) -> Result<(tokio::process::Child, OwnedFd, OwnedFd)> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(profile)?;
-    // The person's logins live here.
     std::fs::set_permissions(profile, std::fs::Permissions::from_mode(0o700))?;
     let ((theirs_in, ours_out), (ours_in, theirs_out)) = (std::io::pipe()?, std::io::pipe()?);
     let mut cmd = tokio::process::Command::new(bin);
@@ -79,15 +78,14 @@ fn spawn(bin: &Path, profile: &Path, scale: f64) -> Result<(tokio::process::Chil
 /// How a page is to be drawn. `scale` is that of the browser.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Look { pub w: u32, pub h: u32, pub dark: bool, pub scale: f64 }
-/// One page of a tab. `going`: which sending to an address hasn't been answered yet; 0: none.
+/// The file in a tab. `going`: which sending to an address hasn't been answered yet; 0: none.
 #[derive(Default)]
-struct Leaf { target: String, session: String, url: String, title: String, loading: bool, going: u64, back: Option<i64>, forward: Option<i64>, error: Option<String>, dialog: Value, chooser: Option<i64> }
-/// `leaves`: a page and the windows it opened, one over another; the last is on screen, and the way back from it leads to the one below.
-/// `alone`: a file of the disk that is shown by itself; its links are the panel's to open.
-struct Tab { leaves: Vec<Leaf>, look: Look, dir: PathBuf, alone: bool, n: u64, frame: Value, casts: Option<String>, acked: Instant, touched: Option<Instant>, seen: Instant }
+struct Leaf { target: String, session: String, url: String, title: String, loading: bool, going: u64, error: Option<String>, dialog: Value, chooser: Option<i64> }
+struct Tab { leaf: Leaf, look: Look, dir: PathBuf, n: u64, frame: Value, casts: Option<String>, acked: Instant, touched: Option<Instant>, seen: Instant }
 impl Tab {
     fn state(&self) -> Value {
-        self.leaves.last().map_or(Value::Null, |l| json!({"url": l.url, "title": l.title, "loading": l.loading, "back": l.back.is_some() || self.leaves.len() > 1, "forward": l.forward.is_some(), "error": l.error, "dialog": l.dialog}))
+        let l = &self.leaf;
+        json!({"url": l.url, "title": l.title, "loading": l.loading, "error": l.error, "dialog": l.dialog})
     }
     fn touched(&self) -> bool { self.touched.is_some_and(|t| t.elapsed() < TOUCH) }
 }
@@ -113,8 +111,7 @@ impl Web {
         for _ in 0..4 {
             let b = self.start(&bin, scale)?;
             // One that found the last one still closing ends at once.
-            if let Ok(Ok(v)) = tokio::time::timeout(Duration::from_secs(20), b.ask("", "Browser.getVersion", json!({}))).await {
-                *b.name.lock().unwrap() = v["userAgent"].as_str().unwrap_or("").replace("Headless", "");
+            if let Ok(Ok(_)) = tokio::time::timeout(Duration::from_secs(20), b.ask("", "Browser.getVersion", json!({}))).await {
                 // Tells of windows that close.
                 b.put("", "Target.setDiscoverTargets", json!({"discover": true}));
                 b.put("", "Target.setAutoAttach", json!({"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true, "filter": [{"type": "page"}]}));
@@ -131,7 +128,7 @@ impl Web {
         let (child, from, to) = spawn(bin, &self.home, scale)?;
         let (mut from, mut to) = (BufReader::with_capacity(1 << 18, pipe::Receiver::from_owned_fd(from)?), pipe::Sender::from_owned_fd(to)?);
         let (out, mut words) = mpsc::unbounded_channel::<String>();
-        let b = Arc::new(Browser { out, waiting: Mutex::default(), n: AtomicU64::new(0), child: tokio::sync::Mutex::new(child), name: Mutex::default(), sessions: Mutex::default(), loads: Mutex::default(), scale, png: AtomicBool::new(false) });
+        let b = Arc::new(Browser { out, waiting: Mutex::default(), n: AtomicU64::new(0), child: tokio::sync::Mutex::new(child), sessions: Mutex::default(), loads: Mutex::default(), scale, png: AtomicBool::new(false) });
         let (me, it) = (self.me.clone(), Arc::downgrade(&b));
         tokio::spawn(async move {
             let write = async { while let Some(m) = words.recv().await { if to.write_all(m.as_bytes()).await.is_err() || to.write_all(b"\0").await.is_err() { break } } };
@@ -159,7 +156,7 @@ impl Web {
         let known = b.sessions.lock().unwrap();
         let mut tabs = self.tabs.lock().unwrap();
         tabs.retain(|id, t| {
-            if !t.leaves.iter().any(|l| known.contains_key(&l.target)) { return true }
+            if !known.contains_key(&t.leaf.target) { return true }
             self.hub.publish(&topic(id), Some("state"), json!({"state": null}));
             false
         });
@@ -167,14 +164,14 @@ impl Web {
 
     // What the panel asks for
 
-    /// Shows an address in a tab; one that is there already stays as it is, `again`: loads anew.
-    pub async fn open(&self, id: &str, url: &str, look: Look, dir: &Path, alone: bool, again: bool) -> Result<Value> {
+    /// Shows a file in a tab; one that is there already stays as it is, `again`: loads anew.
+    pub async fn open(&self, id: &str, url: &str, look: Look, dir: &Path, again: bool) -> Result<Value> {
         let url = &address(url)?;
         let b = self.browser(look.scale).await?;
         let session = {
             // Two that ask at once get the same one.
             let _one = self.link.lock().await;
-            let has = |me: &Self| me.tabs.lock().unwrap().get(id).and_then(|t| t.leaves.last().map(|l| l.session.clone()));
+            let has = |me: &Self| me.tabs.lock().unwrap().get(id).map(|t| t.leaf.session.clone());
             match has(self) {
                 Some(s) => s,
                 None => {
@@ -184,8 +181,8 @@ impl Web {
                     let now = Instant::now();
                     // No name is used twice: the window knows a picture by its name.
                     let n = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as u64);
-                    self.tabs.lock().unwrap().insert(id.into(), Tab { leaves: vec![leaf], look, dir: dir.into(), alone, n, frame: Value::Null, casts: None, acked: now, touched: None, seen: now });
-                    self.prepare(&b, &session, look, alone);
+                    self.tabs.lock().unwrap().insert(id.into(), Tab { leaf, look, dir: dir.into(), n, frame: Value::Null, casts: None, acked: now, touched: None, seen: now });
+                    self.prepare(&b, &session, look);
                     // An address given sooner would come to a page that isn't ready for it.
                     b.ask(&session, "Page.getFrameTree", json!({})).await?;
                     session
@@ -195,7 +192,7 @@ impl Web {
         self.size(id, look).await;
         let there = {
             let mut tabs = self.tabs.lock().unwrap();
-            let Some(l) = tabs.get_mut(id).and_then(|t| t.leaves.last_mut()) else { bail!("Страница закрылась") };
+            let Some(l) = tabs.get_mut(id).map(|t| &mut t.leaf) else { bail!("Страница закрылась") };
             let there = l.url == *url && l.error.is_none();
             if !there { l.url = url.clone(); l.title.clear(); }
             if !there || again { l.loading = true; l.error = None; }
@@ -219,17 +216,13 @@ impl Web {
             let why = why.filter(|w| !w.contains("ERR_ABORTED"));
             me.with(&session, |l, _| if l.going == n { l.going = 0; if let Some(w) = &why { l.url = url; l.loading = false; l.error = Some(said(w)); } });
             me.told(&id);
-            // The page with the reason takes its place in the history a moment later.
-            if why.is_some() { tokio::time::sleep(Duration::from_millis(250)).await; me.steps(&b, &session); }
         });
     }
     /// Everything a page needs before it runs.
-    fn prepare(&self, b: &Browser, session: &str, look: Look, alone: bool) {
-        let script = include_str!("page.js").replace("/*alone*/false", if alone { "true" } else { "false" });
+    fn prepare(&self, b: &Browser, session: &str, look: Look) {
         for (method, params) in [
             ("Page.enable", json!({})), ("Runtime.enable", json!({})), ("Runtime.addBinding", json!({"name": "__kit"})),
-            ("Page.addScriptToEvaluateOnNewDocument", json!({"source": script})),
-            ("Emulation.setUserAgentOverride", json!({"userAgent": *b.name.lock().unwrap()})),
+            ("Page.addScriptToEvaluateOnNewDocument", json!({"source": include_str!("page.js")})),
             // Its caret blinks and its fields know they have the keyboard.
             ("Emulation.setFocusEmulationEnabled", json!({"enabled": true})),
             ("Page.setInterceptFileChooserDialog", json!({"enabled": true})),
@@ -242,7 +235,7 @@ impl Web {
         let mut tabs = self.tabs.lock().unwrap();
         let Some(t) = tabs.get_mut(id).filter(|t| t.look != look) else { return };
         t.look = look;
-        for l in &t.leaves { dress(&b, &l.session, look); }
+        dress(&b, &t.leaf.session, look);
     }
     pub fn snapshot(&self, id: &str) -> Value { self.tabs.lock().unwrap().get(id).map_or(json!({"state": null}), |t| json!({"state": t.state(), "frame": t.frame})) }
 
@@ -251,7 +244,7 @@ impl Web {
         let Some(b) = self.link.lock().await.clone() else { return };
         let mut tabs = self.tabs.lock().unwrap();
         let Some(t) = tabs.get_mut(id) else { return };
-        let Some(s) = t.leaves.last().map(|l| l.session.clone()) else { return };
+        let s = t.leaf.session.clone();
         for e in all {
             if e["t"] != "move" && e["t"] != "wheel" { t.touched = Some(Instant::now()); }
             for (method, params) in gesture(e) { b.put(&s, method, params); }
@@ -259,24 +252,20 @@ impl Web {
     }
     pub async fn act(&self, id: &str, what: &str, v: &Value) -> Result<Value> {
         let Some(b) = self.link.lock().await.clone() else { return Ok(Value::Null) };
-        let (s, target, back, forward, chooser, url, failed, more) = {
+        let (s, chooser, url, failed) = {
             let mut tabs = self.tabs.lock().unwrap();
             let Some(t) = tabs.get_mut(id) else { return Ok(Value::Null) };
             t.touched = Some(Instant::now());
-            let more = t.leaves.len() > 1;
-            let Some(l) = t.leaves.last_mut() else { return Ok(Value::Null) };
-            (l.session.clone(), l.target.clone(), l.back, l.forward, if what == "files" { l.chooser.take() } else { None }, l.url.clone(), l.error.is_some(), more)
+            let l = &mut t.leaf;
+            (l.session.clone(), if what == "files" { l.chooser.take() } else { None }, l.url.clone(), l.error.is_some())
         };
         match what {
-            "back" => match back { Some(e) => { b.put(&s, "Page.navigateToHistoryEntry", json!({"entryId": e})); } None if more => { b.put("", "Target.closeTarget", json!({"targetId": target})); } None => {} },
-            "forward" => if let Some(e) = forward { b.put(&s, "Page.navigateToHistoryEntry", json!({"entryId": e})); },
             "reload" if failed => {
                 self.with(&s, |l, _| { l.loading = true; l.error = None; });
                 self.told(id);
                 self.go(&b, id, &s, &url);
             }
             "reload" => { b.put(&s, "Page.reload", json!({})); }
-            "stop" => { b.put(&s, "Page.stopLoading", json!({})); }
             "dialog" => { b.ask(&s, "Page.handleJavaScriptDialog", json!({"accept": v["accept"] == true, "promptText": v["text"].as_str().unwrap_or("")})).await?; }
             "files" => if let Some(node) = chooser { b.ask(&s, "DOM.setFileInputFiles", json!({"files": v["paths"], "backendNodeId": node})).await?; },
             "pause" => { b.put(&s, "Runtime.evaluate", json!({"expression": "document.querySelectorAll('video,audio').forEach(x => x.pause())"})); }
@@ -293,7 +282,7 @@ impl Web {
     pub async fn close(&self, id: &str) {
         let Some(t) = self.tabs.lock().unwrap().remove(id) else { return };
         for k in 0..=KEEP { let _ = std::fs::remove_file(t.dir.join(name(id, t.n.wrapping_sub(k)))); }
-        if let Some(b) = self.link.lock().await.clone() { for l in &t.leaves { b.put("", "Target.closeTarget", json!({"targetId": l.target})); } }
+        if let Some(b) = self.link.lock().await.clone() { b.put("", "Target.closeTarget", json!({"targetId": t.leaf.target})); }
     }
     /// Somebody began or stopped looking.
     pub async fn tidy(&self) {
@@ -314,7 +303,7 @@ impl Web {
             if self.tabs.lock().unwrap().is_empty() { self.shutdown().await; }
         }
     }
-    /// Asked to close, it writes down the logins and ends its helpers as well.
+    /// Asked to close, it ends its helpers as well.
     pub async fn shutdown(&self) {
         let Some(b) = self.link.lock().await.take() else { return };
         b.put("", "Browser.close", json!({}));
@@ -324,24 +313,20 @@ impl Web {
 
     // What the browser tells
 
-    /// The page of a session, wherever it is; false: it's nobody's.
+    /// The page of a session, and the name of its tab; None: it's nobody's.
     fn with(&self, session: &str, f: impl FnOnce(&mut Leaf, bool)) -> Option<String> {
         let mut tabs = self.tabs.lock().unwrap();
-        for (id, t) in tabs.iter_mut() {
-            let (n, touched) = (t.leaves.len(), t.touched());
-            if let Some(i) = t.leaves.iter().position(|l| l.session == session) {
-                f(&mut t.leaves[i], touched);
-                return (i + 1 == n).then(|| id.clone())
-            }
-        }
-        None
+        let (id, t) = tabs.iter_mut().find(|(_, t)| t.leaf.session == session)?;
+        let touched = t.touched();
+        f(&mut t.leaf, touched);
+        Some(id.clone())
     }
     fn told(&self, id: &str) { if let Some(t) = self.tabs.lock().unwrap().get(id) { self.hub.publish(&topic(id), Some("state"), json!({"state": t.state()})); } }
-    /// Pictures come from the page on top, while somebody looks.
+    /// Pictures come while somebody looks.
     fn cast(&self, b: &Browser, id: &str) {
         let mut tabs = self.tabs.lock().unwrap();
         let Some(t) = tabs.get_mut(id) else { return };
-        let want = t.leaves.last().filter(|_| self.hub.watched(&topic(id))).map(|l| l.session.clone());
+        let want = self.hub.watched(&topic(id)).then(|| t.leaf.session.clone());
         if want == t.casts { return }
         if want.is_some() || t.casts.is_some() { t.seen = Instant::now(); }
         if let Some(s) = t.casts.take() { b.put(&s, "Page.stopScreencast", json!({})); }
@@ -357,35 +342,23 @@ impl Web {
                 let target = w(&info["targetId"]);
                 b.sessions.lock().unwrap().insert(target.clone(), session.clone());
                 if info["url"] == "about:blank#kit" { return }
-                // A window a page opened. One that hides who opened it belongs to the tab that was pressed just now.
-                let mut tabs = self.tabs.lock().unwrap();
-                let from = tabs.iter().find(|(_, t)| t.leaves.iter().any(|l| info["openerId"] == l.target.as_str())).or_else(|| tabs.iter().filter(|(_, t)| t.touched()).max_by_key(|(_, t)| t.touched)).map(|(id, _)| id.clone());
-                let Some((id, t)) = from.and_then(|id| tabs.get_mut(&id).map(|t| (id, t))) else { drop(tabs); b.put("", "Target.closeTarget", json!({"targetId": target})); return };
-                t.leaves.push(Leaf { target, session: session.clone(), url: w(&info["url"]), loading: true, ..Leaf::default() });
-                let (look, alone) = (t.look, t.alone);
-                drop(tabs);
-                self.prepare(b, &session, look, alone);
-                self.cast(b, &id);
-                self.told(&id);
+                // `page.js` turns windows into links; one that came all the same has no place here.
+                b.put("", "Target.closeTarget", json!({"targetId": target}));
             }
             "Target.targetDestroyed" => {
                 let target = w(&p["targetId"]);
                 b.sessions.lock().unwrap().remove(&target);
                 let mut tabs = self.tabs.lock().unwrap();
-                let Some((id, t)) = tabs.iter_mut().find(|(_, t)| t.leaves.iter().any(|l| l.target == target)) else { return };
-                let id = id.clone();
-                t.leaves.retain(|l| l.target != target);
-                if t.leaves.is_empty() { tabs.remove(&id); drop(tabs); self.hub.publish(&topic(&id), Some("state"), json!({"state": null})); return }
+                let Some(id) = tabs.iter().find(|(_, t)| t.leaf.target == target).map(|(id, _)| id.clone()) else { return };
+                tabs.remove(&id);
                 drop(tabs);
-                self.cast(b, &id);
-                self.told(&id);
+                self.hub.publish(&topic(&id), Some("state"), json!({"state": null}));
             }
             "Page.frameNavigated" if p["frame"]["parentId"].is_null() => {
                 let f = &p["frame"];
                 let url = format!("{}{}", w(&f["url"]), w(&f["urlFragment"]));
                 let mut why = false;
                 let id = self.with(s, |l, _| if f["unreachableUrl"].is_string() { l.url = w(&f["unreachableUrl"]); why = l.going == 0 && l.error.is_none(); } else if !url.starts_with("about:blank") { if l.url != url { l.title.clear(); } l.url = url; l.error = None; l.dialog = Value::Null; });
-                self.steps(b, s);
                 let Some(id) = id else { return };
                 // The page a browser draws in place of one that didn't come: only who sends it there is told the reason.
                 if why { self.go(b, &id, s, &w(&f["unreachableUrl"])); }
@@ -393,7 +366,6 @@ impl Web {
             }
             "Page.navigatedWithinDocument" => {
                 let id = self.with(s, |l, _| if p["frameId"] == l.target.as_str() && l.going == 0 { l.url = w(&p["url"]); });
-                self.steps(b, s);
                 if let Some(id) = id { self.told(&id); }
             }
             m @ ("Page.frameStartedLoading" | "Page.frameStoppedLoading") => {
@@ -438,18 +410,6 @@ impl Web {
             }
             _ => {}
         }
-    }
-    /// Whether there is a way back and forward.
-    fn steps(&self, b: &Arc<Browser>, session: &str) {
-        let (Some(me), b, session) = (self.me.upgrade(), b.clone(), session.to_owned()) else { return };
-        tokio::spawn(async move {
-            let Ok(v) = b.ask(&session, "Page.getNavigationHistory", json!({})).await else { return };
-            let (l, at) = (v["entries"].as_array().cloned().unwrap_or_default(), v["currentIndex"].as_i64().unwrap_or(0) as usize);
-            let to = |i: Option<usize>| i.and_then(|i| l.get(i)).filter(|e| e["url"].as_str().is_some_and(|u| !u.starts_with("about:blank"))).and_then(|e| e["id"].as_i64());
-            let mut news = false;
-            let id = me.with(&session, |x, _| { let now = (to(at.checked_sub(1)), to(Some(at + 1))); news = (x.back, x.forward) != now; (x.back, x.forward) = now; });
-            if let Some(id) = id.filter(|_| news) { me.told(&id); }
-        });
     }
     fn frame(&self, b: &Arc<Browser>, s: &str, p: &Value) {
         let Ok(pic) = data_encoding::BASE64.decode(p["data"].as_str().unwrap_or("").as_bytes()) else { return };
@@ -496,20 +456,14 @@ fn dress(b: &Browser, session: &str, l: Look) {
 }
 /// Why a page didn't come.
 fn said(code: &str) -> String {
-    let has = |l: &[&str]| l.iter().any(|x| code.contains(x));
-    if has(&["CONNECTION_REFUSED", "CONNECTION_RESET", "EMPTY_RESPONSE", "CONNECTION_CLOSED"]) { "Сервер по этому адресу не отвечает" }
-    else if has(&["NAME_NOT_RESOLVED", "ADDRESS_UNREACHABLE"]) { "Такого сайта нет, или до него не достать" }
-    else if has(&["INTERNET_DISCONNECTED", "NETWORK_CHANGED"]) { "Нет сети" }
-    else if has(&["TIMED_OUT"]) { "Сервер отвечает слишком долго" }
-    else if has(&["ERR_CERT", "ERR_SSL"]) { "Соединение с сайтом не защищено" }
-    else if has(&["FILE_NOT_FOUND"]) { "Такого файла больше нет" }
+    if code.contains("FILE_NOT_FOUND") { "Такого файла больше нет" }
     else { return format!("Страница не открылась: {code}") }.into()
 }
-/// A path of the disk becomes an address; an address stays one.
-fn address(s: &str) -> Result<String> {
+/// The address of a file.
+fn address(path: &str) -> Result<String> {
     use std::fmt::Write;
-    if !s.starts_with('/') { if ["http://", "https://", "file:///"].iter().any(|p| s.starts_with(p)) { return Ok(s.into()) } bail!("Это не адрес страницы: {s}") }
-    Ok(s.bytes().fold("file://".into(), |mut s, b| { if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) { s.push(b as char) } else { let _ = write!(s, "%{b:02X}"); } s }))
+    if !path.starts_with('/') { bail!("Это не файл: {path}") }
+    Ok(path.bytes().fold("file://".into(), |mut s, b| { if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) { s.push(b as char) } else { let _ = write!(s, "%{b:02X}"); } s }))
 }
 
 /// A page around a video, for its player. Told where it is.
@@ -585,8 +539,7 @@ mod tests {
     #[test]
     fn a_path_becomes_an_address() {
         assert_eq!(address("/a b/ж#1.html").unwrap(), "file:///a%20b/%D0%B6%231.html");
-        assert_eq!(address("http://localhost:3000/a?b#c").unwrap(), "http://localhost:3000/a?b#c");
-        for bad in ["javascript:alert(1)", "chrome://settings", "a.html", ""] { assert!(address(bad).is_err(), "{bad}"); }
+        for bad in ["https://x.y", "javascript:alert(1)", "chrome://settings", "a.html", ""] { assert!(address(bad).is_err(), "{bad}"); }
     }
     #[test]
     fn keys_are_told_as_a_browser_knows_them() {
@@ -608,7 +561,7 @@ mod tests {
     /// What the panel would do and hear.
     struct Panel { web: Arc<Web>, c: Arc<Client>, dir: tempfile::TempDir, heard: Vec<Value> }
     impl Panel {
-        async fn new(alone: bool, html: &str) -> Option<Self> {
+        async fn new(html: &str) -> Option<Self> {
             browser()?;
             let (dir, hub) = (tempfile::tempdir().unwrap(), Arc::new(Hub::default()));
             std::fs::write(dir.path().join("a.html"), html).unwrap();
@@ -616,11 +569,11 @@ mod tests {
             c.subscribe("web:t", true);
             let mut p = Self { web, c, dir, heard: vec![] };
             // Where a browser can't run at all there is nothing to try.
-            if let Err(e) = p.open("a.html", alone).await { eprintln!("браузер не открылся: {e:#}"); return None }
+            if let Err(e) = p.open("a.html").await { eprintln!("браузер не открылся: {e:#}"); return None }
             p.until(|v| v["state"]["loading"] == false && v["state"]["url"].as_str().is_some_and(|u| u.ends_with("a.html"))).await;
             Some(p)
         }
-        async fn open(&mut self, file: &str, alone: bool) -> Result<Value> { self.web.open("t", &self.dir.path().join(file).to_string_lossy(), Look { w: 600, h: 400, dark: false, scale: 2.0 }, &self.dir.path().join("pics"), alone, false).await }
+        async fn open(&mut self, file: &str) -> Result<Value> { self.web.open("t", &self.dir.path().join(file).to_string_lossy(), Look { w: 600, h: 400, dark: false, scale: 2.0 }, &self.dir.path().join("pics"), false).await }
         async fn until(&mut self, is: impl Fn(&Value) -> bool) -> Value {
             let end = Instant::now() + Duration::from_secs(8);
             while Instant::now() < end {
@@ -638,8 +591,7 @@ mod tests {
     const AT: &str = "<!doctype html><meta charset=utf-8><style>*{position:absolute;margin:0;left:0;width:200px;height:40px}html,body{width:600px;height:400px}</style>";
     #[tokio::test]
     async fn a_page_is_drawn_and_takes_the_mouse_and_the_keys() {
-        let Some(mut p) = Panel::new(false, &format!("{AT}<input id=i style='top:0' oninput='document.title=value'><select style='top:50px' onchange='document.title=value'><option>один<option>два<option>три</select><button style='top:100px' onclick='document.title=prompt(\"имя?\",\"x\")'>b</button><a style='top:150px' href='b.html' target=_blank>нов</a>")).await else { return };
-        std::fs::write(p.dir.path().join("b.html"), "<title>вторая</title>б").unwrap();
+        let Some(mut p) = Panel::new(&format!("{AT}<input id=i style='top:0' oninput='document.title=value'><select style='top:50px' onchange='document.title=value'><option>один<option>два<option>три</select><button style='top:100px' onclick='document.title=prompt(\"имя?\",\"x\")'>b</button><button style='top:150px' onclick='window.open(\"b.html\")'>нов</button>")).await else { return };
         let f = p.until(|v| v["frame"]["w"] == 600).await;
         let pic = p.dir.path().join("pics").join(f["frame"]["name"].as_str().unwrap());
         // Twice as sharp as it's big.
@@ -660,11 +612,9 @@ mod tests {
         assert_eq!(p.until(|v| !v["state"]["dialog"].is_null()).await["state"]["dialog"], json!({"kind": "prompt", "text": "имя?", "value": "x"}));
         p.web.act("t", "dialog", &json!({"accept": true, "text": "ответ"})).await.unwrap();
         p.title("ответ").await;
-        // A window of its own stands over the page, and the way back leads out of it.
+        // A window it would open is the panel's to open.
         p.press(10, 170).await;
-        assert_eq!(p.until(|v| v["state"]["title"] == "вторая").await["state"]["back"], true);
-        p.web.act("t", "back", &json!({})).await.unwrap();
-        p.title("ответ").await;
+        assert!(p.until(|v| v["link"].is_string()).await["link"].as_str().unwrap().ends_with("/b.html"));
         let left = |p: &Panel| std::fs::read_dir(p.dir.path().join("pics")).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("live-")).count() as u64;
         assert!(left(&p) <= KEEP);
         p.web.close("t").await;
@@ -675,7 +625,7 @@ mod tests {
     }
     #[tokio::test]
     async fn links_of_a_file_are_the_panels_and_a_page_has_no_say_without_a_press() {
-        let Some(mut p) = Panel::new(true, &format!("{AT}<title>раз</title><a style='top:0' href='b.docx'>d</a><a style='top:50px' href='https://example.com/x'>w</a><a style='top:100px' href='#here' onclick='document.title=\"тут\"'>h</a><script>setTimeout(()=>window.__kit?document.title='видит':navigator.clipboard?.writeText('чужое'),50)</script>")).await else { return };
+        let Some(mut p) = Panel::new(&format!("{AT}<title>раз</title><a style='top:0' href='b.docx'>d</a><a style='top:50px' href='https://example.com/x'>w</a><a style='top:100px' href='#here' onclick='document.title=\"тут\"'>h</a><script>setTimeout(()=>window.__kit?document.title='видит':navigator.clipboard?.writeText('чужое'),50)</script>")).await else { return };
         std::fs::write(p.dir.path().join("b.docx"), "x").unwrap();
         tokio::time::sleep(Duration::from_millis(300)).await;
         p.press(10, 20).await;
@@ -685,13 +635,13 @@ mod tests {
         p.press(10, 120).await;
         p.title("тут").await;
         assert!(!p.heard.iter().any(|v| v["copied"].is_string()));
-        p.open("нет.html", true).await.unwrap();
+        p.open("нет.html").await.unwrap();
         assert_eq!(p.until(|v| v["state"]["error"].is_string()).await["state"]["error"], "Такого файла больше нет");
         // Killed, it is told of, and the next page starts it anew.
         let b = p.web.link.lock().await.clone().unwrap();
         b.child.lock().await.kill().await.unwrap();
         p.until(|v| v["state"].is_null() && v.get("state").is_some()).await;
-        p.open("a.html", true).await.unwrap();
+        p.open("a.html").await.unwrap();
         p.title("раз").await;
         p.web.shutdown().await;
     }

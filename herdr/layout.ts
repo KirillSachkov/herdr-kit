@@ -28,8 +28,6 @@ need("panel-body").children.push({ id: "side", type: "column", children: [
   { id: "side-view", type: "stack", active: "side-none", terminal_padding: [6, 12], children: [{ id: "side-none", type: "block", content: kit("side-none") },
     ...Array.from({ length: SLOTS }, (_, i) => ({ id: blockOf(i + 1), type: "block", content: { terminal: nameOf(i + 1) } }))] },
 ] });
-// A page of the web, see web.js. Its button is there only while one is open.
-need("panel-body").children.push({ id: "web", type: "block", content: kit("web") });
 // The chat is an island like the panel beside it, and takes the terminals' place in the middle; which of them is up is a click like any other.
 const sheet = need("sheet"), main = need("main");
 sheet.children.splice(sheet.children.indexOf(main), 1, { id: "center", type: "stack", active: "main", children: [main, { id: "chat", type: "column", corners: { radii: [11, 11, 11, 11], outside: "chrome" }, children: [{ id: "chat-view", type: "block", content: kit("chat") }] }] });

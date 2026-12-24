@@ -1,7 +1,7 @@
-// A page that lives in the panel. The engine's browser draws it, unseen; here its pictures follow one another, and the mouse and the keys go to it.
+// An HTML file or a video that lives in the panel. The engine's browser draws it, unseen; here its pictures follow one another, and the mouse and the keys go to it.
 import { div, image, View } from "gpui-kit";
 import { h_flex, Input, InputState, v_flex } from "gpui-base";
-import { appHome, exec, pickFiles, theme, window } from "herdr";
+import { appHome, pickFiles, theme, window } from "herdr";
 import { action } from "./comments.js";
 import { empty } from "./panel.js";
 import { inside, zoom } from "./size.js";
@@ -48,9 +48,9 @@ class Picture extends View {
 }
 
 export class Live {
-  /** `tab`: its name in the engine. `alone`: a file shown by itself, its links are for the panel. `told()`: its address, name or trouble changed. */
-  constructor(cx, engine, tab, { alone = false, go, told } = {}) {
-    Object.assign(this, { cx, engine, tab, alone, go, told });
+  /** `tab`: its name in the engine. `go(url)`: what a press on a link does. */
+  constructor(cx, engine, tab, { go }) {
+    Object.assign(this, { cx, engine, tab, go });
     this.topic = `web:${tab}`; this.frames = []; this.line = []; this.state = null; this.error = null;
     this.focus = cx.focus_handle();
     this.view = cx.new(Picture, { live: this });
@@ -64,7 +64,7 @@ export class Live {
     if (d.frame) this.frame(d.frame);
     if (d.cursor) { this.cursor = d.cursor; this.draw(); }
     if (d.copied) this.cx.write_to_clipboard(d.copied);
-    if (d.link) this.go ? this.go(d.link) : store.openLink(d.link);
+    if (d.link) this.go(d.link);
     if (d.file) store.openFile(null, d.file);
     if (d.choose) this.choose(d.choose.many);
     if (d.failed) { this.failed = true; return true; }
@@ -75,7 +75,6 @@ export class Live {
     if (!d.state && was) { this.frames = []; this.asked = null; if (Date.now() - (this.began ?? 0) < 3000) this.error = "Браузер закрылся"; }
     const ask = d.state?.dialog;
     if (!ask) this.field = null; else if (ask.kind === "prompt" && !was?.dialog) { this.field = InputState.new({ value: ask.value ?? "" }); this.field.on("submit", (_e, cx) => { this.reply(true); cx.notify(); }); this.field.focus(); }
-    this.told?.(d.state, was);
     return true;
   }
   frame(f) {
@@ -85,7 +84,7 @@ export class Live {
   }
   draw() { this.view.set_props({ live: this }); }
 
-  /** Called at every drawing that shows it. `url`: an address or a path; `version`: another one loads it anew. */
+  /** Called at every drawing that shows it. `url`: the path of the file; `version`: another one loads it anew. */
   show(url, version, w, h, night) {
     if (!this.engine.ws || w < 50 || h < 50) return;
     if (!this.on) { this.on = true; this.engine.follow(this.topic); }
@@ -95,9 +94,9 @@ export class Live {
     if (this.asked !== want) {
       if (this.error && this.tried === want) return;
       const again = this.url === url && Boolean(this.asked);
-      if (this.url !== url && this.alone) this.frames = [];
+      if (this.url !== url) this.frames = [];
       Object.assign(this, { asked: want, tried: want, sharp: look.scale, url, size, began: Date.now(), error: null, failed: false });
-      this.engine.call("web.open", { tab: this.tab, url, ...look, dir: `${appHome()}/cache/kit`, alone: this.alone, again }, true)
+      this.engine.call("web.open", { tab: this.tab, url, ...look, dir: `${appHome()}/cache/kit`, again }, true)
         // The old link took the question with it.
         .catch(e => { if (this.asked !== want) return; if (unlinked(e.message)) this.asked = null; else this.error = wrong(e, "Страница не открылась").text; this.redraw(); });
     } else if (this.size !== size && !this.sizing) {
@@ -144,11 +143,11 @@ export class Live {
   choose(many) { pickFiles({ prompt: "Выбрать", multiple: many }).then(paths => { if (paths?.length) this.act("files", { paths }); }).catch(() => {}); }
 
   /** The picture and what stands over it, in a box of this size. */
-  render(t, w, h, { url = this.state?.url } = {}) {
+  render(t, w, h, { url }) {
     const why = this.error ?? this.state?.error, ask = this.state?.dialog;
     return div().w(w).h(h).flex_none().relative().overflow_hidden().children([
       !why && this.view,
-      why && v_flex().absolute().inset_0().child(empty(t, why)).child(h_flex().px(14).gap(6).child(action(t, "kit-live-again", "Повторить", true, () => this.retry())).child(action(t, "kit-live-out", "Открыть в браузере", false, () => outside(url)))),
+      why && v_flex().absolute().inset_0().child(empty(t, why)).child(h_flex().px(14).gap(6).child(action(t, "kit-live-again", "Повторить", true, () => this.retry())).child(action(t, "kit-live-out", "Открыть в браузере", false, () => store.outside(url)))),
       ask && h_flex().absolute().inset_0().items_start().justify_center().pt(48).bg("#00000055").on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_key_down((e, cx) => { if (e.key === "escape") { this.reply(false); cx.stop_propagation(); cx.notify(); } }).child(this.ask(t, ask, w)),
     ].filter(Boolean));
@@ -161,5 +160,3 @@ export class Live {
     ].filter(Boolean));
   }
 }
-/** The person's own browser, only when a button says so. */
-export const outside = url => { if (url) exec("open", [url]).catch(() => {}); };

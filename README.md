@@ -18,7 +18,7 @@ The texts of the window are in Russian so far.
 - **Handoff.** The agent writes a short brief and a fresh one goes on from it, even when the first has hit its limit.
 - **Files and changes** with comments that go to the agent.
 - **Any file an agent makes opens on the right**, wherever it lies: Markdown with pictures and diagrams, live HTML pages, PDF, images, CSV and Excel with sorting, Word, PowerPoint, notebooks, SQLite, archives, audio, video. A path in an answer or in the terminal is a link.
-- **Sites and localhost open in a tab beside the chat**, to scroll, press and fill in. What an agent starts with `open`, `code` or `cursor` opens here too.
+- **What an agent starts with `open`, `code` or `cursor` opens here too**, when it is a file. Sites and localhost open in your own browser.
 - **Drawings in answers:** charts, sliders with formulas, diagrams, tables.
 
 ![An answer with sliders and a chart, dark theme](docs/images/chat-dark.png)
@@ -27,7 +27,7 @@ The texts of the window are in Russian so far.
 
 You need the Herdr desktop app opened at least once (tested with 0.1.21), [Rust](https://rustup.rs) 1.92+, [Bun](https://bun.sh), and at least one [agent](#agents) with your login. It is made on macOS and also runs on Linux.
 
-Pages and videos are shown by the Chrome, Edge, Brave or Chromium you have, in a profile of its own; some sound and rare videos need `ffmpeg`. Old Word files, RTF and Apple's own formats open on macOS only.
+HTML files and videos are shown by the Chrome, Edge, Brave or Chromium you have, in a profile of its own; some sound and rare videos need `ffmpeg`. Old Word files, RTF and Apple's own formats open on macOS only.
 
 ```sh
 git clone https://github.com/KirillSachkov/herdr-kit && cd herdr-kit

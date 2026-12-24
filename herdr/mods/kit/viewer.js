@@ -1,7 +1,7 @@
 // Files that aren't text to edit, and texts that have a look: tables, pages, pictures, sound. The engine makes them into what the window can draw.
 import { div, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle, Scrollbar } from "gpui-base";
-import { appHome, exec } from "herdr";
+import { appHome } from "herdr";
 import { isMarkdown } from "./code.js";
 import { action } from "./comments.js";
 import { codeFont } from "./font.js";
@@ -25,7 +25,7 @@ export const formOf = d => d.kind === "text" ? isMarkdown(d.path) ? "md" : /\.(m
 export const viewOf = form => ({ glyph: VIEWS[form][0], label: VIEWS[form][1] });
 /** What the button to another program says. */
 export const opener = d => d.kind === "dir" ? "Показать в Finder" : /\.x?html?$/i.test(d.path) ? "Открыть в браузере" : "Открыть в программе";
-export const openOut = d => exec("open", [d.full]).catch(() => {});
+export const openOut = d => store.outside(d.full);
 
 export class Viewer {
   /** `show(path)`: opens a picture of a page; `go(d)`: what a press on a link does there. */
@@ -36,7 +36,7 @@ export class Viewer {
     this.cells = new Rows(cx, "kit-cells", 40, false);
     this.across = ScrollHandle.new();
     // Pages and videos are alive: the engine's browser shows them.
-    this.live = new Live(cx, engine, "file", { alone: true, go: url => { if (this.at) this.go(this.now)(url, cx); } });
+    this.live = new Live(cx, engine, "file", { go: url => { if (this.at) this.go(this.now)(url, cx); } });
   }
   /** Which file is open, `form`: as what; and whether anybody sees it. */
   watch(form, seen) {

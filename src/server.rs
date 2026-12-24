@@ -172,7 +172,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
             let turn = FEW.acquire().await?;
             off(move || { let _turn = turn; view::leaf(&p, n, w, &d) }).await.context("Страница не нарисовалась")
         }
-        "web.open" => app.web.open(s("tab"), s("url"), look(), Path::new(s("dir")), v["alone"] == true, v["again"] == true).await,
+        "web.open" => app.web.open(s("tab"), s("url"), look(), Path::new(s("dir")), v["again"] == true).await,
         "web.size" => { app.web.size(s("tab"), look()).await; Ok(Value::Null) }
         "web.input" => { app.web.input(s("tab"), v["l"].as_array().map_or(&[][..], |l| l)).await; Ok(Value::Null) }
         "web.do" => app.web.act(s("tab"), s("do"), &v).await,
@@ -271,7 +271,7 @@ async fn kit(app: &Arc<App>, v: &Value) -> Result<Value> {
     }
     if s("do") == "show" {
         let (Some(c), Some(x)) = (by, v["what"].get(0)) else { bail!("This agent has no thread in Herdr") };
-        let name = x["url"].as_str().or(x["path"].as_str()).unwrap_or("");
+        let name = x["path"].as_str().unwrap_or("");
         let topic = format!("chat:{}", c.id);
         // Only the conversation on screen is followed. Over another one it would come out of nowhere.
         if !app.hub.watched(&topic) { return Ok(format!("The user has another thread on screen, so nothing was opened. Link to it in your answer, a press opens it in Herdr: {name}").into()) }

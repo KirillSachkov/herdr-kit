@@ -1,4 +1,4 @@
-// What is pressed with ⌘ in a terminal opens on the right, as from a chat: a file, a page of the web.
+// What is pressed with ⌘ in a terminal opens on the right, as from a chat: a file. A site is for the browser of the person, Herdr sends it there.
 import { home, terminals } from "herdr";
 import { sides } from "./slots.js";
 import { openFile, openLink } from "./store.js";
@@ -15,8 +15,7 @@ function inSide({ raw }, name) {
 export function handleLink({ link, source }) {
   if (link.kind === "url") {
     const to = leads(link.url);
-    // A server of another machine isn't on this one.
-    if (!to || to.out || source.machine && (!to.page || /\/\/(?:localhost|127\.|0\.0\.0\.0|\[::1\])/i.test(to.page))) return "pass";
+    if (!to?.path) return "pass";
     openLink(link.url);
     return "handled";
   }
