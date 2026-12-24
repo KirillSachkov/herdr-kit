@@ -1,5 +1,7 @@
 // The list of chats as the engine tells it: the whole of it, or one that changed. No drawing here, tests/chat.test.ts runs it.
 
+import { known } from "./known.js";
+
 /** What the sidebar, the bar and the search show of a chat, all through `buildThreads`. The rest of it is told many times a second while an agent works. */
 const SHOWN = ["status", "title", "updated", "live", "session", "named", "fork", "project", "cwd", "agent", "end", "open", "closed", "parent", "from", "handoff"];
 /** An answer may arrive after a newer change. Without numbers the last word counts. */
@@ -15,6 +17,7 @@ export class Chats {
   #same(a, b) { return a.id === b.id && this.shows.every(k => a[k] === b[k]); }
   /** `d`: all chats, or { one }. Tells whether anything a list shows is new, and whose status changed: [{ was, now }]. */
   hear(d) {
+    known().chats = this;
     const moved = [], told = (was, now) => { if (was && was.status !== now.status) moved.push({ was: was.status, now }); return now; };
     if (Array.isArray(d)) {
       this.heard = true;

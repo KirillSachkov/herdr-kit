@@ -185,7 +185,7 @@ export class Search {
           .child(div().flex_none().max_w(220).truncate().text_size(11.5).text_color(t.dim)
             .child(x.project ? "новый тред в проекте" : [x.thread.elsewhere && `в ${appName(x.thread.elsewhere)}`, base(x.thread.project), ago(x.thread.at, now)].filter(Boolean).join(" · ")))
           .when(Boolean(x.thread) && x.thread.status !== "idle", el => el.child(mark(t, x.thread.status))))
-          : this.digging ? [] : [div().p(12).text_color(t.dim).child(this.engine.error ?? "Ничего не нашлось")])
+          : this.digging ? [] : this.engine.error || this.chats.heard ? [div().p(12).text_color(t.dim).child(this.engine.error ?? "Ничего не нашлось")] : [])
         .children(this.digging ? [h_flex().h(34).px(9).gap(9).flex_none().items_center().text_color(t.dim).child(spinner(13)).child("Ищу и в старых тредах")] : []));
   }
 }

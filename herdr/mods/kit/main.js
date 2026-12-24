@@ -22,6 +22,7 @@ export default class Kit extends View {
     this.name = props()?.view ?? "search";
     if (this.overlay = props()?.overlay) store.came(this.overlay);
     this.part = new (PARTS[this.name] ?? Search)(cx);
+    this.part.engine?.recall();
     this.meter = new Meter(this.name);
   }
   render(cx) {

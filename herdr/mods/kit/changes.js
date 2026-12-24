@@ -3,11 +3,12 @@ import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { checking, nextCommand, window } from "herdr";
 import { Engine } from "./engine.js";
+import { keep } from "./known.js";
 import { base, folderRows } from "./model.js";
 import { langOf, paint, untab, wrap } from "./code.js";
 import { Draft, noteCard, sendButton } from "./comments.js";
 import { build, chosen, folded, keyOf, names, ROOM } from "./diff.js";
-import { FADE, Motion } from "./motion.js";
+import { Motion } from "./motion.js";
 import { codeFont } from "./font.js";
 import { empty, kindColor, MARK, markColor, Place, Repo, Rows, treeName } from "./panel.js";
 import { measured, pointer } from "./size.js";
@@ -18,6 +19,8 @@ import { icon, iconButton, pictures, shot, shown } from "./ui.js";
 /** From this width the files stand beside the diff, not over it. */
 export const WIDE = 760, SIDE = 270;
 const PULL = 9;
+/** How long the diff before may stay on screen after a press, in milliseconds. */
+const PATIENCE = 200;
 const total = (files, k) => files.reduce((n, f) => n + f[k], 0);
 
 /** Diffs shown in a row go in the order of the list. */
@@ -36,6 +39,8 @@ export class Changes {
     this.folds = new Map();
     /** Closed folders of the tree. */
     this.closed = new Set();
+    /** The same of other checkouts. */
+    this.past = new Map();
     this.width = this.height = 0;
     /** Moves on when diffs or folds change. */
     this.stamp = 0;
@@ -51,12 +56,12 @@ export class Changes {
     cx.spawn(async cx => { for (;;) if (await nextCommand() === "close" && !store.inChat() && !store.covered()) { if (this.scope.id !== "all") store.setScope(this.repo.root, { id: "all" }); else store.hidePanel(); cx.notify(); } });
     // A file asked for from elsewhere waits here for its diff.
     cx.timer.every(100, cx => {
-      if (this.repo.late && !this.repo.away) cx.notify();
+      if ((this.repo.late || !this.ready && this.at) && !this.repo.away) cx.notify();
       this.resume(cx);
       if (!this.aim || !this.repo.data || this.fetching || !this.geom || window()?.visible === false) return;
       const path = this.aim, s = this.sections().find(s => s.files.some(f => f.path === path));
       this.aim = null;
-      if (s) this.go(cx, s.id, s.files.find(f => f.path === path));
+      if (s) cx.spawn(cx => this.go(cx, s.id, s.files.find(f => f.path === path)));
     });
   }
 
@@ -70,6 +75,13 @@ export class Changes {
     const own = d.base && d.base.split("/").slice(1).join("/") === d.branch;
     return [work, { id: "branch", title: own ? "В коммитах, не отправлено" : "В коммитах ветки", files: inOrder(d.done) }].filter(s => s.files.length);
   }
+  /** Another checkout: what was read and folded in the last few of them is there when the person comes back. */
+  visit(root) {
+    const { diffs, folds, closed, active } = this;
+    if (this.at) keep(this.past, this.at, { diffs, folds, closed, active }, 6);
+    this.at = root; this.ready = false;
+    Object.assign(this, this.past.get(root) ?? { diffs: new Map(), folds: new Map(), closed: new Set(), active: null });
+  }
   look(scope) {
     this.draft?.leave();
     this.scope = { ...scope };
@@ -81,13 +93,19 @@ export class Changes {
       .then(() => { this.stamp++; if (this.scope === mine) this.fetch(); });
   }
   /** Shows a file's diff from its top. */
-  go(cx, section, f) {
+  async go(cx, section, f) {
     const key = keyOf(section, f);
     this.draft?.leave();
-    this.active = key;
     this.folds.set(key, false);
-    this.stamp++;
-    this.fetch();
+    // The row lights up at once; the diff before stays until this one is read.
+    this.next = key;
+    if (!this.diffs.has(key)) {
+      cx.notify();
+      await Promise.race([this.fetch(), cx.sleep(PATIENCE)]);
+      if (this.next !== key) return;
+    } else this.fetch();
+    this.next = null; this.active = key; this.stamp++;
+    cx.notify();
     if (!this.geom) return;
     const items = this.items(...this.geom), i = items.findIndex(x => x.k === "file" && x.key === key);
     this.view.heights = items.map(x => x.h);
@@ -95,29 +113,33 @@ export class Changes {
   }
 
   /** Asks for diffs that are new or moved on; the old one stays on screen meanwhile. */
-  async fetch() {
-    if (this.fetching) { this.more = true; return; }
-    const { root } = this.repo, all = this.sections(), scope = this.scope, c = chosen(all, this.active), open = c && keyOf(c.s.id, c.f);
-    const known = new Set(all.flatMap(s => s.files.map(f => keyOf(s.id, f))));
-    for (const key of this.diffs.keys()) if (!known.has(key)) this.diffs.delete(key);
-    let n = 0;
-    const want = all.map(s => ({ id: s.id, files: s.files.filter(f => { const key = keyOf(s.id, f); return (!folded(this.folds, key, f, n++) || key === open) && this.diffs.get(key)?.v !== f.v; }) })).filter(s => s.files.length);
-    if (!want.length) return;
-    this.fetching = true; this.more = false;
-    try {
-      const got = await Promise.all(want.map(s => this.engine.call("git.diffs", { root, scope: s.id, files: s.files.map(f => ({ path: f.path, m: f.m })) })));
-      if (root === this.repo.root) want.forEach((s, i) => {
-        for (const f of s.files) {
-          const d = got[i][f.path];
-          for (const r of d.rows) [r.s, r.w] = untab(r.s, r.w ?? []);
-          this.diffs.set(keyOf(s.id, f), { ...d, v: f.v, lang: langOf(f.path) });
-        }
-      });
-      this.error = null;
-    } catch (e) { this.error = wrong(e, "Изменения не прочитались").text; }
-    this.fetching = false;
-    this.stamp++;
-    if (this.more || root !== this.repo.root || scope !== this.scope) this.fetch();
+  fetch() {
+    if (this.fetching) { this.more = true; return this.fetching; }
+    return this.fetching = this.read().finally(() => { this.fetching = null; });
+  }
+  async read() {
+    for (;;) {
+      this.more = false;
+      const { root } = this.repo, all = this.sections(), scope = this.scope, c = chosen(all, this.next ?? this.active), open = c && keyOf(c.s.id, c.f), { diffs } = this;
+      const known = new Set(all.flatMap(s => s.files.map(f => keyOf(s.id, f))));
+      for (const key of diffs.keys()) if (!known.has(key)) diffs.delete(key);
+      let n = 0;
+      const want = all.map(s => ({ id: s.id, files: s.files.filter(f => { const key = keyOf(s.id, f); return (!folded(this.folds, key, f, n++) || key === open) && diffs.get(key)?.v !== f.v; }) })).filter(s => s.files.length);
+      if (!want.length) return;
+      try {
+        const got = await Promise.all(want.map(s => this.engine.call("git.diffs", { root, scope: s.id, files: s.files.map(f => ({ path: f.path, m: f.m })) })));
+        want.forEach((s, i) => {
+          for (const f of s.files) {
+            const d = got[i][f.path];
+            for (const r of d.rows) [r.s, r.w] = untab(r.s, r.w ?? []);
+            diffs.set(keyOf(s.id, f), { ...d, v: f.v, lang: langOf(f.path) });
+          }
+        });
+        this.error = null;
+      } catch (e) { this.error = wrong(e, "Изменения не прочитались").text; }
+      this.stamp++;
+      if (!this.more && root === this.repo.root && scope === this.scope) return;
+    }
   }
 
   /** What the list of diffs draws, kept between redraws: a hover changes none of it. */
@@ -171,8 +193,10 @@ export class Changes {
     const place = this.place.look();
     if (!place || place.away) return empty(t, place ? "Изменения с другой машины здесь не показываю" : this.engine.error ?? "Открой тред, и здесь будут его изменения");
     if (!place.git) return empty(t, `${base(place.root)} – не git-репозиторий, изменения сравнить не с чем`);
-    if (this.repo.follow(place)) { this.diffs.clear(); this.folds.clear(); this.closed.clear(); this.stamp++; this.draft?.leave(); this.error = this.active = null; this.scope = { id: "all" }; }
+    if (this.repo.follow(place)) { this.visit(place.root); this.stamp++; this.draft?.leave(); this.error = this.next = null; this.scope = { id: "all" }; }
     this.repo.wake();
+    // The names may be known from the files beside; the diffs are asked for without waiting for them again.
+    if (!this.ready && this.repo.data && this.engine.ws && !this.fetching) this.fetch();
     const ask = this.asks(r => r.root === place.root);
     if (ask) { this.aim = ask.path; if (store.scopeOf(place.root).id !== "all") store.setScope(place.root, { id: "all" }); }
     const scope = store.scopeOf(place.root);
@@ -183,10 +207,12 @@ export class Changes {
     this.geom = this.width ? [cols, line, room] : null;
     const items = this.geom ? this.items(cols, line, room) : [], list = names(all, store.tree(), this.closed);
     const said = this.repo.error ?? this.engine.error ?? this.scope.error ?? (!data || !["all", "work"].includes(this.scope.id) && !this.scope.files ? "Загружаю…" : !["all", "work"].includes(this.scope.id) ? "В этом коммите нет изменений файлов" : "Всё в коммитах. Прошлые коммиты – в меню «Все изменения»");
-    const now = chosen(all, this.active), one = !store.all() && now, diff = () => this.motion.enter(`diff-${one ? keyOf(one.s.id, one.f) : "all"}`, this.view.render(items.map(x => x.h), i => this.item(t, items[i], i, { line, gutter, font }).flex_none()), { rise: 0, how: FADE, place: x => x.flex().flex_col().flex_1().min_w(0).min_h(0) });
+    const now = chosen(all, this.active), one = !store.all() && now, diff = () => this.motion.box(`diff-${one ? keyOf(one.s.id, one.f) : "all"}`, this.view.render(items.map(x => x.h), i => this.item(t, items[i], i, { line, gutter, font }).flex_none()), x => x.flex().flex_col().flex_1().min_w(0).min_h(0));
     // Once for all rows: looking it up goes through every file.
-    this.on = now && keyOf(now.s.id, now.f);
-    const left = () => this.names.render(list.map(x => x.h), i => this.name(t, list[i], i).flex_none());
+    this.on = this.next ?? (now && keyOf(now.s.id, now.f));
+    // All of it comes at once: the names, the numbers and the diff.
+    this.ready ||= Boolean(this.repo.error ?? this.error ?? this.scope.error) || (files.length ? Boolean(this.geom) && (one ? this.diffs.has(this.on) : !this.fetching) : Boolean(data) && !this.fetching);
+    const here = this.ready || this.repo.slow, left = () => this.names.render(list.map(x => x.h), i => this.name(t, list[i], i).flex_none());
     const full = list.reduce((n, x) => n + x.h, 0), most = Math.max(ROOM.name * 3, this.height - 200);
     const tall = this.tall = Math.min(full, most, this.pull?.h ?? store.split() ?? Math.max(ROOM.name * 4, this.height * 0.35));
     return measured(div().id("kit-changes").flex().flex_col().size_full().min_h(0).text_size(13).text_color(t.foreground)
@@ -201,8 +227,8 @@ export class Changes {
         if (this.pull) { store.setSplit(this.pull.h); this.pull = null; } else if (this.drag) this.drop(cx); else return;
         cx.notify();
       })
-      .child(this.header(t, place, data, files))
-      .children(!files.length ? [empty(t, said)] : wide
+      .child(this.header(t, place, here ? data : null, here ? files : []))
+      .children(!here ? [] : !files.length ? [empty(t, said)] : wide
         ? [h_flex().flex_1().min_h(0).w_full().items_stretch().border_t(1).border_color(t.border).child(diff())
           .child(div().flex().flex_col().w(SIDE).flex_none().min_h(0).py(6).border_l(1).border_color(t.border).child(left()))]
         : [div().flex().flex_col().h(tall).flex_none().w_full().child(left()),
@@ -242,7 +268,7 @@ export class Changes {
     return row.when(Boolean(on), el => el.bg(t.selected)).tooltip(`${MARK[f.m] ?? f.m}: ${f.path}`)
       .drag_paths([`${this.repo.root}/${f.path}`])
       .on_hover((over, cx) => { if (over) this.under = key; else if (this.under === key) this.under = null; else return; cx.notify(); })
-      .on_click((e, cx) => { if (e.click_count === 2 && f.m !== "D") this.openFile(f, key); else this.go(cx, x.id, f); cx.notify(); })
+      .on_click((e, cx) => { if (e.click_count === 2 && f.m !== "D") this.openFile(f, key); else cx.spawn(cx => this.go(cx, x.id, f)); cx.notify(); })
       .on_mouse_down("right", () => store.openMenu({ file: { path: `${this.repo.root}/${f.path}` } }))
       .child(icon("file-text", 14).text_color(color))
       .child(h_flex().flex_1().min_w(0).gap(8).child(div().min_w(0).truncate().text_color(t.foreground).child(x.name))

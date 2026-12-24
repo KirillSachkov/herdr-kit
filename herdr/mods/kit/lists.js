@@ -227,13 +227,15 @@ export class Sidebar {
       const shown = this.shown.get(id) ?? (id === "check" ? READY : PAGE), left = rows.length - shown;
       const more = left > 0 ? [this.further(t, `more-${id}`, Math.min(left, PAGE), false, () => this.shown.set(id, shown + PAGE))] : [];
       const head = this.head(t, id, title, rows.length);
-      return [head, ...rows.filter((r, i) => i < shown || r.active).map(r => this.motion.enter(`${id}-${r.id}`, this.family(t, r, now, false), { rise: 0, place: x => x.w_full().flex_none() })), ...more];
+      return [head, ...rows.filter((r, i) => i < shown || r.active).map(r => this.motion.grow(`${id}-${r.chat ?? r.id}`, () => this.family(t, r, now, false))), ...more];
     });
   }
 
   render(t, cx) {
-    this.motion.begin(cx);
-    const L = this.look = store.look(), now = Date.now();
+    const L = store.look(), now = Date.now();
+    // Another look of the same threads: nothing has come.
+    this.motion.begin(cx, L !== this.look && JSON.stringify(L) !== JSON.stringify(this.look));
+    this.look = L;
     this.z = n => Math.round(n * L.scale * 2) / 2;
     /** Heights have a knob of their own; `pad` is the same for rows that grow with what's in them. */
     this.y = n => Math.round(n * L.scale * L.high * 2) / 2;

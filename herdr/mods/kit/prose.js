@@ -24,7 +24,7 @@ function pieces(id, text) {
     else list.push({ kind, start: b.start, end: b.end });
   }
   const links = definitions(text);
-  for (const p of list) { p.source = text.slice(p.start, p.end); if (links && p.kind === "text") p.source += `\n\n${links}`; }
+  for (const p of list) { p.body = p.source = text.slice(p.start, p.end); if (links && p.kind === "text") { p.links = `\n\n${links}`; p.source += p.links; } }
   // Only what is on screen is worth keeping.
   if (memo.size > 400) memo.clear();
   memo.set(id, { text, list });
@@ -33,24 +33,52 @@ function pieces(id, text) {
 
 const md = (id, source, go) => TextView.markdown(id, source).raw_html(false).selectable(true).on_link_click(go).w_full();
 
-/** While it's written: what is there already in one piece, and the last paragraph, which fades in. Only that one is read anew with every word. */
-function growing(id, text) {
-  const list = pieces(id, text), last = list.at(-1);
-  if (last?.kind !== "text") return list;
-  const b = blocks(last.source).filter(b => b.kind !== "table" && b.kind !== "code"), cut = b.at(-1);
-  if (!cut || b.length < 2) return [...list.slice(0, -1), { ...last, fresh: last.start }];
-  return [...list.slice(0, -1), { ...last, source: last.source.slice(0, cut.start).trimEnd() }, { ...last, source: last.source.slice(cut.start), fresh: last.start + cut.start }];
+/** Text that is written before the person's eyes, by its place: `done` letters of it stand in one view, `front`, what comes after them in a view for each paragraph. */
+const flows = new Map();
+/** READ: how long Herdr may take to read a text, in milliseconds. FEW: paragraphs worth putting together while more of them come. */
+const READ = 150, FEW = 4;
+/** Paragraphs with their places; a list is one, its items stand closer. */
+function paragraphs(text) {
+  const out = [];
+  for (const b of blocks(text)) if (b.kind === "item" && out.at(-1)?.kind === "item") out.at(-1).end = b.end; else out.push({ kind: b.kind, start: b.start, end: b.end });
+  return out;
+}
+/** Herdr reads Markdown beside the drawing: given new words, a view shows the old ones for one more frame, and a new view shows nothing. So a paragraph that is finished stays in its own view,
+ *  and they are put together out of sight; the whole takes their place once it's read. In one piece a selection runs through all of it. */
+function flow(key, p, go, motion, live) {
+  let s = flows.get(key);
+  const { body, links = "" } = p, now = Date.now(), all = from => paragraphs(body.slice(from)).map(b => ({ start: b.start + from, end: b.end + from }));
+  if (s && !body.startsWith(s.head)) { flows.delete(key); s = null; }
+  if (!s) {
+    if (!live) return md(key, p.source, go);
+    if (flows.size > 200) flows.delete(flows.keys().next().value);
+    s = { front: 0, done: all(0).at(-1)?.start ?? 0, next: null, born: new Map() };
+    s.head = body.slice(0, s.done);
+    flows.set(key, s);
+  }
+  if (s.next && now - s.next.at >= READ) { s.front = 1 - s.front; s.done = s.next.to; s.head = body.slice(0, s.done); s.next = null; }
+  const rest = all(s.done);
+  for (const b of rest) if (!s.born.has(b.start)) s.born.set(b.start, now);
+  if (!s.next && rest.length) {
+    const wet = rest.findIndex((b, i) => live && i === rest.length - 1 || now - s.born.get(b.start) < SLOW.duration + 80), dry = wet < 0 ? rest.length : wet;
+    if (live ? dry >= FEW : dry === rest.length) s.next = { to: rest[dry]?.start ?? body.length, at: now };
+  }
+  // Looks again by itself when there's something to wait for.
+  if ((s.next || !live && rest.length) && !s.waits) { s.waits = true; motion.after(s.next ? READ + 10 : SLOW.duration, () => { s.waits = false; }); }
+  const whole = (n, to) => div().id(`${key}-whole-${n}`).w_full().child(md(`${key}-f${n}`, body.slice(0, to).trimEnd() + links, go));
+  return v_flex().id(`${key}-flow`).w_full().relative().gap(10).children([
+    ...(s.done ? [whole(s.front, s.done)] : []),
+    ...rest.map(b => motion.enter(`${key}-${b.start}`, md(`${key}-at-${b.start}`, body.slice(b.start, b.end) + links, go), { rise: 0, how: SLOW })),
+    ...(s.next ? [whole(1 - s.front, s.next.to).absolute().top(0).left(0).opacity(0)] : []),
+  ]);
 }
 
 /** `width`: the room it has, for breaking lines of code. `look`: { engine, cwd, show(picture), visual(key, source, width), say(text) }, for pictures, diagrams and visuals.
- *  `motion`: it's being written, new paragraphs come in softly. */
-export function prose(t, id, text, go, width, look, motion) {
+ *  `motion`: of a view where text may be written live; `live`: it's being written now, new paragraphs come in softly. */
+export function prose(t, id, text, go, width, look, motion, live = false) {
   text = cited(text);
-  if (motion) return page(t, growing(id, text).map((p, i) => {
-    const el = piece(t, p.fresh === undefined ? `${id}-${i}` : `${id}-at-${p.fresh}`, p, go, width, look);
-    return p.fresh === undefined ? el : motion.enter(`${id}-${p.fresh}`, el, { rise: 0, how: SLOW });
-  }));
-  return page(t, pieces(id, text).map((p, i) => piece(t, `${id}-${i}`, p, go, width, look)));
+  const list = pieces(id, text);
+  return page(t, list.map((p, i) => p.kind === "text" && motion ? flow(`${id}-${i}`, p, go, motion, live && i === list.length - 1) : piece(t, `${id}-${i}`, p, go, width, look)));
 }
 const SLOW = { duration: 420, easing: "ease-out" };
 const page = (t, kids) => v_flex().w_full().gap(10).font_family(face()).text_size(14).line_height("22px").text_color(t.foreground).children(kids);

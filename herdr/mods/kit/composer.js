@@ -71,6 +71,12 @@ export class Composer {
   set(text) { this.was = text; this.ta.set_value(text); this.ta.set_selected_range({ start: text.length, end: text.length }); }
   /** Comes into the field before what is there already. */
   put({ text = "", files = [] }) { this.set([text, this.text].filter(Boolean).join("\n\n")); this.files = [...files, ...this.files.filter(f => !files.some(x => x.path === f.path))]; }
+  /** Takes away what has gone; what was written after it stays. */
+  less({ text, files }) {
+    const now = this.ta.value(), rest = now.startsWith(text) ? now.slice(text.length).trimStart() : now, more = this.files.filter(f => !files.includes(f));
+    this.clear();
+    if (rest || more.length) { this.set(rest); this.files = more; }
+  }
   clear() { this.was = ""; this.recalled = null; this.ta.set_value(""); this.files = []; this.list = null; }
   release() { this.ta.release(); this.scroll.release(); }
   attach(paths) {

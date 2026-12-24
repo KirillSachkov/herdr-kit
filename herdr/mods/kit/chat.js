@@ -17,20 +17,24 @@ import { prose } from "./prose.js";
 import { measured, zoom } from "./size.js";
 import * as store from "./store.js";
 import { EFFORTS, letter, modelName, MODES, NAMES, parts, place, resolve, unlinked, wrong } from "./talk.js";
-import { FADE, GLIDE, Motion, pill } from "./motion.js";
+import { FADE, GLIDE, MOVE, Motion, pill } from "./motion.js";
 import { changes, drop, output, Turn } from "./turn.js";
 import { icon, iconButton, line, linked, mark, pictures, shot, shown, programIcon, spinner } from "./ui.js";
-import { folderOf, startOf, there } from "./where.js";
+import { folderOf, startOf, there, where } from "./where.js";
 import { tray } from "./work.js";
 
 const WIDTH = 736;
 /** Turns drawn at once; earlier ones come by a button. */
 const TURNS = 10, ITEMS = 200;
 // The parts of the feed: earlier turns, a mark, the rest, its end.
-const MARK = 1, END = 3;
+const MARK = 2, END = 4;
 /** Conversations kept ready to be shown at once; the engine has the others. */
 const PAGES = 8;
+/** How long the page before may stay on screen after a press, in milliseconds. */
+const PATIENCE = 220;
 
+/** How much of what is drawn lies under the view. */
+const under = s => s.content_size().height - s.offset().y - s.viewport_size().height;
 /** Whether a view shows this already. The things in a turn are replaced when they change, so it's enough to compare which they are. */
 const same = (s, w) => s.look === w.look && s.near === w.near && s.x.user === w.x.user && s.x.rest.length === w.x.rest.length && s.x.rest.every((i, n) => i === w.x.rest[n]);
 
@@ -82,7 +86,7 @@ export class Chat {
     p = Object.assign(new Conversation(), { id, agent, cwd, limit: ITEMS, shown: TURNS, tail: 0, seats: new Map(), gone: [], ticks: 0, open: new Open(), set: new Map(), stick: true, scroll: ScrollHandle.new() });
     p.composer = new Composer(cx, {
       rows: id === "new" ? 2 : 1, placeholder: id === "new" ? "Напиши задачу. @ – файлы, / – команды" : "Сообщение",
-      engine: this.engine, agent: () => p.agent, focused: on => { store.keyboard.chat = on; },
+      engine: this.engine, agent: () => p.agent, focused: on => { store.keyboard.chat = on; this.light(on); },
       send: (cx, later) => this.send(cx, p, later), long: (cx, text) => this.long(cx, p, text), changed: cx => this.keep(cx, p),
       past: () => p.items.filter(i => i.kind === "user" && i.text && !letter(i.text)).map(i => i.text).reverse(),
       paste: cx => this.paste(cx, p), escape: cx => this.escape(cx, p),
@@ -100,45 +104,87 @@ export class Chat {
     return p;
   }
   get now() { return this.pages.get(this.at) ?? null; }
+  /** The edge of the field tells who has the keyboard. A press or a menu takes it for a moment and gives it back: that isn't shown. */
+  light(on) {
+    const n = this.lights = (this.lights ?? 0) + 1;
+    if (on) { this.lit = true; return; }
+    const dim = cx => { if (this.lights !== n) return; if (this.menus.now || store.covered()) { cx.timer.after(250, dim); return; } this.lit = false; cx.notify(); };
+    this.cx.timer.after(250, dim);
+  }
 
   /** Follows what the person opened. Runs outside of drawing: it makes fields and scrolls. */
   async turn(cx, o) {
     this.failed = null;
+    const mine = () => this.want === o.at, soon = cx.sleep(PATIENCE), keys = cx.sleep(40);
     if (o.new) {
-      this.leave();
-      this.at = "new";
-      this.page(cx, "new", store.lastAgent(), store.draft().project);
+      const { project } = store.draft();
+      this.page(cx, "new", store.lastAgent(), project);
+      if (project && !this.folders.checkouts(project)) await Promise.race([soon, this.folders.trees(project)]);
+      if (!mine()) return;
+      this.await(null); this.land("new");
+      cx.notify();
     } else {
-      // One the engine doesn't have any more is made again from what it was.
-      let id = this.chats.heard && !this.chats.list.some(c => c.id === o.chat) ? null : o.chat;
-      if (!id && !o.session && !o.fork) return store.openNew();
-      if (!id) {
-        const known = o.session && this.chats.list.find(c => c.session === o.session);
-        // The page of a chat not known yet: its name is on the bar, the rest comes in a moment.
-        if (!known) { this.leave(); this.at = null; cx.notify(); }
-        const r = known ? { chat: known.id } : await this.engine.call("chat.new", { agent: o.agent, cwd: o.cwd, session: o.session, fork: o.fork, before: o.before, title: o.title, updated: 0, open: o.order });
-        if (this.want !== o.at) return;
-        id = r.chat;
-        // What was written in it goes over to it.
-        const said = o.chat && o.chat !== id ? store.draftOf(o.chat) : null;
-        if (said) { store.keepDraft(id, said); store.keepDraft(o.chat, null); }
-        store.knowChat({ chat: id });
+      // The page on screen stays until the next one can be drawn whole. What takes longer than an eye forgives is waited for on an empty page: its name is on the bar.
+      let id = null, whole = false;
+      soon.then(() => { if (mine() && !whole && this.at !== id) { this.land(id); cx.notify(); } });
+      try {
+        // One the engine doesn't have any more is made again from what it was.
+        id = this.chats.heard && !this.chats.list.some(c => c.id === o.chat) ? null : o.chat ?? null;
+        if (!id && !o.session && !o.fork) { whole = true; return store.openNew(); }
+        if (!id) {
+          const known = o.session && this.chats.list.find(c => c.session === o.session);
+          const r = known ? { chat: known.id } : await this.engine.call("chat.new", { agent: o.agent, cwd: o.cwd, session: o.session, fork: o.fork, before: o.before, title: o.title, updated: 0, open: o.order });
+          if (!mine()) return;
+          id = r.chat;
+          // What was written in it goes over to it.
+          const said = o.chat && o.chat !== id ? store.draftOf(o.chat) : null;
+          if (said) { store.keepDraft(id, said); store.keepDraft(o.chat, null); }
+          store.knowChat({ chat: id });
+        }
+        const p = this.page(cx, id, o.agent, o.cwd);
+        p.from = null; p.limit = ITEMS;
+        this.await(this.at === id ? null : id);
+        this.home(p); this.forget(p);
+        const branch = this.branch(p);
+        await this.engine.call("chat.open", { chat: id, limit: p.limit, show: true });
+        if (this.next === id) await Promise.race([soon, Promise.all([p.branch ? null : branch, this.drawn(cx, p)])]);
+      } catch (e) {
+        if (mine()) this.failed = e;
       }
-      if (this.at !== id) this.leave();
-      this.at = id;
-      const p = this.page(cx, id, o.agent, o.cwd);
-      p.from = null;
-      this.home(p); p.limit = ITEMS;
-      this.forget(p);
-      await this.engine.call("chat.open", { chat: id, limit: p.limit, show: true });
-      this.branch(p);
+      if (!mine()) return;
+      whole = true;
+      if (this.at !== id) this.land(id);
+      cx.notify();
     }
     // The press that opened it gives the keyboard to what's under it; take it once that's over.
-    await cx.sleep(40);
-    if (this.want === o.at && store.chatShown()) this.now?.composer.focus();
+    await keys;
+    if (mine() && store.chatShown()) this.now?.composer.focus();
     cx.notify();
   }
-  branch(p) { this.engine.call("git.trees", { root: p.cwd }).then(r => { p.branch = r.branch; }, () => {}); }
+  /** The page that comes after the one on screen: followed and drawn already, not seen yet. */
+  await(id) {
+    if (this.next && this.next !== id) this.unfollow(this.next);
+    this.next = id;
+  }
+  /** Everything on a page has its size, its visuals and pictures, and it stands at its end. */
+  async drawn(cx, p) {
+    this.settle(p); cx.notify();
+    const made = s => s.near === "-" || s.h !== undefined && !s.waits && ![...s.visuals.values()].some(v => v.hold.waits?.());
+    while (this.next === p.id && !(p.foot !== undefined && [...p.seats.values()].every(made) && p.scroll.content_size().height && under(p.scroll) <= 1)) {
+      if (under(p.scroll) > 1) { p.scroll.scroll_to_item(END); cx.notify(); }
+      await cx.sleep(4);
+    }
+  }
+  /** Shows a page from now on, null: an empty one. One that has its words is there at once, those of a slow one fade in. */
+  land(id) {
+    this.leave();
+    this.at = id;
+    if (this.next === id) this.next = null;
+    const p = this.now;
+    this.landed = true;
+    if (p) { p.slow = !p.ready; if (id !== "new") { this.home(p); this.settle(p); } }
+  }
+  branch(p) { return this.engine.call("git.trees", { root: p.cwd }).then(r => { p.branch = r.branch; }, () => {}); }
   forget(p) {
     this.pages.delete(p.id); this.pages.set(p.id, p);
     for (const [id, old] of this.pages) {
@@ -148,9 +194,10 @@ export class Chat {
       for (const s of [...old.gone, ...old.seats.values()]) drop(s);
     }
   }
+  unfollow(id) { this.engine.call("unsub", { topic: `chat:${id}` }).catch(() => {}); }
   /** A chat off screen isn't followed: the list tells when it finishes or asks. */
   leave() {
-    if (this.at && this.at !== "new") this.engine.call("unsub", { topic: `chat:${this.at}` }).catch(() => {});
+    if (this.at && this.at !== "new") this.unfollow(this.at);
     this.menus.now = this.big = this.found = null;
   }
 
@@ -173,7 +220,7 @@ export class Chat {
     } else if (topic.startsWith("chat:")) {
       const p = this.pages.get(topic.slice(5));
       // One we left before it was opened: the request to follow it came last.
-      if (!p || topic.slice(5) !== this.at) { this.engine.call("unsub", { topic }).catch(() => {}); return false; }
+      if (!p || p !== this.now && p.id !== this.next) { this.unfollow(topic.slice(5)); return false; }
       const { first, done } = p.hear(d);
       // The way there folds itself when the answer is ready.
       if (done && !p.open.has(done)) p.seats.get(done)?.motion.flip(done);
@@ -224,8 +271,10 @@ export class Chat {
   again() { this.cx.notify(); this.stale = true; }
   show(pic) { this.big = pic; this.again(); }
   still(p) { p.stick = false; p.wheel = Date.now() + 450; this.again(); }
+  /** How much of the conversation is cut above because its place got lower. */
+  cut(p) { return p.foot === undefined ? 0 : Math.max(0, Math.round(p.scroll.viewport_size().height - (this.height ?? 0) + p.foot)); }
   /** Back to the end, and to a few turns. */
-  home(p) { p.stick = true; p.shown = TURNS; p.tail = 0; p.mark = null; p.scroll.scroll_to_item(END); }
+  home(p) { p.stick = true; p.lid = 0; p.shown = TURNS; p.tail = 0; p.mark = null; p.scroll.scroll_to_item(END); }
   /** Stays at the end while new text comes, until the person scrolls up. */
   watch(cx) {
     if (this.stale) { this.stale = false; cx.notify(); }
@@ -234,11 +283,13 @@ export class Chat {
     // The clocks of what is going on, once a second.
     if (Date.now() - (this.tick ?? 0) > 1000 && (p.working || p.state?.jobs?.length)) { this.tick = Date.now(); p.ticks++; this.settle(p); if (p.state.jobs?.length) cx.notify(); }
     if (p.peek && Date.now() - p.peek.at > 1500) this.read(cx, p);
-    const s = p.scroll, left = s.content_size().height - s.offset().y - s.viewport_size().height, size = `${s.content_size().height} ${s.viewport_size().height}`;
+    const s = p.scroll, left = under(s), size = `${s.content_size().height} ${s.viewport_size().height}`;
     if (this.watched(p) && this.settle(p)) cx.notify();
     if (Date.now() - (p.wheel ?? 0) <= 100) return;
     // Grown (or the room for it shrank) under a view that follows it: go after it.
     if (p.stick && left > 1 && p.size !== size) { p.size = size; s.scroll_to_item(END); cx.notify(); }
+    // At the very top what was cut above comes down.
+    else if (!p.stick && s.offset().y <= 1 && Math.abs(this.cut(p) - (p.lid ?? 0)) > 1) { p.lid = this.cut(p); cx.notify(); }
     // The end of what is drawn: more turns, or the end itself.
     else if (!p.stick && left < 40) { if (p.tail) p.tail = Math.max(0, p.tail - TURNS); else p.stick = true; this.settle(p); cx.notify(); }
   }
@@ -338,7 +389,7 @@ export class Chat {
       const over = this.found ? 100 : 60, to = y => { p.mark = markAt(x, { y, hit: id }); if (this.settle(p)) cx.notify(); p.scroll.scroll_to_item(MARK); cx.notify(); };
       to(p.scroll.viewport_size().height - over);
       await cx.sleep(60);
-      to(-over);
+      to(-over - this.cut(p));
       await cx.sleep(20);
       if (this.settle(p)) cx.notify();
       done();
@@ -369,12 +420,15 @@ export class Chat {
     p.busy = true;
     this.failed = null;
     // The field is free at once: a new worktree takes its time, and what is written meanwhile is another message.
-    if (!apart) { if (edit) this.unedit(null, p); else p.composer.clear(); }
+    // Without one the words stay until they stand in the conversation: a moment with neither would be a blink.
+    let stays = p.id === "new" && store.draft().tree !== "new";
+    const free = () => { if (stays) { stays = false; p.composer.less(kept); } };
+    if (!apart) { if (edit) this.unedit(null, p); else if (!stays) p.composer.clear(); }
     cx.spawn(async cx => {
       // `q`: the chat it goes to. Words that didn't get through come back into its field.
       let q = p.id === "new" ? null : p;
       try {
-        if (!q) q = await this.begin(cx, p, text, title);
+        if (!q) q = await this.begin(cx, p, text, title, free);
         const shown = this.now === q;
         if (shown) this.home(q);
         this.settle(q);
@@ -386,7 +440,7 @@ export class Chat {
       } catch (e) {
         this.failed = e;
         const back = q ?? p;
-        if (apart) ; else if (edit) { const was = back.composer.held; back.composer.set(kept.text); back.composer.files = kept.files; back.edit = { ...edit, was }; } else back.composer.put(kept);
+        if (apart || stays) ; else if (edit) { const was = back.composer.held; back.composer.set(kept.text); back.composer.files = kept.files; back.edit = { ...edit, was }; } else back.composer.put(kept);
       }
       if (p.id === "new") q?.say(null);
       p.busy = false;
@@ -398,7 +452,7 @@ export class Chat {
     cx.notify();
   }
   /** Makes a chat for its first message and shows it, with the message in it already. A person who has gone elsewhere meanwhile stays there. */
-  async begin(cx, p, text, title) {
+  async begin(cx, p, text, title, free) {
     let d = store.draft();
     const agent = store.lastAgent(), set = this.chosen(p);
     if (!d.project) throw new Error("Выбери проект");
@@ -408,7 +462,12 @@ export class Chat {
     if (d.tree === "new") this.folders.forget(d.project);
     // The next one doesn't start in a new worktree by itself, nor in one that is gone.
     if (store.draft().project === d.project && (d.tree === "new" || !d.tree)) store.setDraft({ tree: null, from: null });
-    q.ready = true; q.say(text);
+    q.ready = true; q.say(text); free();
+    // The field has just let go of these words: they are there at once.
+    q.fresh.clear();
+    // Known already, as a rule: the row under the field has it from the first moment.
+    const git = d.tree !== "new" && this.folders.checkouts(d.project);
+    if (git) q.branch = where(d, git).branch;
     store.setFold(r.project, true);
     if (this.at !== "new" || !store.chatShown()) return q;
     // What was written while it was made goes on in it.
@@ -416,7 +475,7 @@ export class Chat {
     // The field goes down from the middle to its place under the conversation.
     q.from = { at: Date.now(), rise: this.fresh.rise(this.height) };
     store.openChat({ chat: r.chat, agent, cwd: r.cwd, project: r.project, title });
-    this.want = store.opened().at; this.at = r.chat;
+    this.want = store.opened().at; this.await(null); this.at = r.chat;
     this.branch(q);
     return q;
   }
@@ -475,7 +534,7 @@ export class Chat {
   // Drawing
 
   render(t, cx) {
-    this.motion.begin(cx);
+    this.motion.begin(cx, this.landed || this.next); this.landed = false;
     const o = store.opened();
     if (o.at !== this.want && this.engine.ws && !checking()) {
       this.want = o.at;
@@ -498,6 +557,9 @@ export class Chat {
         cx.stop_propagation(); cx.notify();
       }), (s, cx) => { const w = Math.floor(s.w), h = Math.floor(s.h); if (w !== this.width || h !== this.height) { this.width = w; this.height = h; cx.notify(); } })
       .on_drop((e, cx) => { if (p) { p.composer.attach(e.paths); p.composer.focus(); cx.notify(); } });
+    // The page that comes next is made ready where nobody sees it.
+    const next = this.next && this.pages.get(this.next);
+    if (next?.ready) root.child(this.feed(t, next)).child(v_flex().id("kit-behind").absolute().left(0).right(0).bottom(0).opacity(0).child(this.dock(t, next)));
     if (!p) return root.child(h_flex().size_full().items_center().justify_center().text_color(t.dim).child(this.failed ?? this.engine.error ?? (this.engine.ws ? "" : "Подключаюсь…")));
     return p.id === "new" ? root.child(this.motion.box("fresh", this.fresh.render(t, this.wide, { write: this.write(t, p), right: this.pickMode(t, p), said: this.failed ? this.trouble(t) : p.busy && store.draft().tree === "new" ? div().text_size(12.5).text_color(t.dim).child("Создаю worktree…") : null }), x => x.flex_1().min_h(0).w_full())) : root.child(this.feed(t, p)).child(this.dock(t, p)).children(this.motion.presence("large", Boolean(this.big), () => this.large(t), { rise: 0, how: FADE, place: x => x.absolute().inset_0() }));
   }
@@ -506,7 +568,7 @@ export class Chat {
     const b = this.wasBig = this.big ?? this.wasBig, k = Math.min(((this.width ?? 800) - 64) / b.w, ((this.height ?? 600) - 110) / b.h, b.grow ? 1.8 : 1), size = { ...b, w: b.w * k, h: b.h * k };
     return v_flex().id("kit-large").size_full().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_scroll_wheel((_e, cx) => cx.stop_propagation()).bg(`${t.background}f2`).on_click((_e, cx) => { this.big = null; cx.notify(); })
       .child(h_flex().h(48).px(14).gap(6).flex_none().items_center().justify_end().children(b.list?.length > 1 ? [div().px(6).text_color(t.dim).child(`${b.n + 1} из ${b.list.length}`)] : []).children(b.path ? [action(t, "kit-large-open", "Открыть файл", false, () => { exec("open", [b.path]).catch(() => {}); })] : []).child(iconButton(t, "kit-large-close", "x", "Закрыть Esc", (_e, cx) => { this.big = null; cx.notify(); }, 16)))
-      .child(h_flex().flex_1().min_h(0).relative().items_center().justify_center().pb(48).child(this.motion.enter(`large-${b.path ?? b.name}`, shot(t, "kit-large-pic", size, size.w, size.h), { rise: 0, how: FADE, place: x => x.flex_none() }))
+      .child(h_flex().flex_1().min_h(0).relative().items_center().justify_center().pb(48).child(shot(t, "kit-large-pic", size, size.w, size.h))
         .children(b.list?.length > 1 ? [this.turner(t, "left", b.n > 0, -1), this.turner(t, "right", b.n < b.list.length - 1, 1)].filter(Boolean) : []));
   }
   turner(t, side, can, d) {
@@ -534,7 +596,7 @@ export class Chat {
   get wide() { return Math.min(WIDTH, (this.width ?? 800) - 40); }
   column(el) { return h_flex().w_full().flex_none().justify_center().child(el.w(this.wide)); }
 
-  trouble(t) { return div().id("kit-trouble").min_w(0).truncate().text_size(12.5).text_color(t.blocked).tooltip(this.bad.why).child(this.failed); }
+  trouble(t, bad = { said: this.failed, why: this.bad.why }) { return div().id("kit-trouble").min_w(0).truncate().text_size(12.5).text_color(t.blocked).tooltip(bad.why).child(bad.said); }
 
   /** What the agent may do without asking. */
   pickMode(t, p) {
@@ -556,7 +618,7 @@ export class Chat {
     return c.render(t, {
       note: p.edit && h_flex().w_full().h(34).pl(15).pr(9).gap(8).items_center().border_b(1).border_color(t.border).text_size(12.5).text_color(t.muted).child(icon("square-pen", 13)).child(div().flex_1().min_w(0).truncate().child("Правишь сообщение. Разговор после него начнётся заново, файлы останутся как есть"))
         .child(iconButton(t, "kit-edit-off", "x", "Не править Esc", (_e, cx) => { this.unedit(cx, p); cx.notify(); }, 12)),
-      width: this.wide, focused: store.keyboard.chat, button, motion: this.motion,
+      width: this.wide, focused: this.lit, button, motion: this.motion,
       chips: list.length ? [chip(t, "kit-notes-chip", { name: `Комментарии к коду: ${list.length}`, glyph: "comment" }, { drop: () => p.quiet(list) })] : [],
       left: [
         iconButton(t, "kit-attach", "plus", "Прикрепить файлы", (_e, cx) => this.attach(cx, p), 16).size(28).rounded(8),
@@ -597,13 +659,13 @@ export class Chat {
   feed(t, p) {
     const { from, more, older: before, body: rest, half, cut } = this.plan(p), all = p.turns, seen = p.seats, wants = [...before, ...rest];
     // Something a turn shows has changed with a press here: its view learns it right after this drawing.
-    if (!this.late && wants.some(w => !seen.has(w.key) || !same(seen.get(w.key), w))) { this.late = true; this.cx.spawn(async cx => { await cx.sleep(1); this.late = false; if (this.now === p && this.settle(p)) cx.notify(); }); }
+    if (!this.late && wants.some(w => !seen.has(w.key) || !same(seen.get(w.key), w))) { this.late = true; this.cx.spawn(async cx => { await cx.sleep(1); this.late = false; if ((this.now === p || this.next === p.id) && this.settle(p)) cx.notify(); }); }
     const part = l => l.flatMap(w => seen.has(w.key) ? [seen.get(w.key).view] : []), column = kids => v_flex().w(this.wide).flex_none().gap(PAD.gap).children(kids.filter(Boolean));
     const older = column([
       more && h_flex().justify_center().child(action(t, "kit-older", "Показать раньше", false, cx => {
         const first = all[from], ask = from < TURNS && p.older > 0;
         // What was at the top stays there, the earlier turns go above it.
-        if (first) { p.mark = markAt(first, { y: p.scroll.viewport_size().height + p.scroll.offset().y - HEAD, wait: ask }); p.scroll.scroll_to_item(MARK); }
+        if (first) { p.mark = markAt(first, { y: p.scroll.viewport_size().height + p.scroll.offset().y - HEAD - (p.lid ?? 0), wait: ask }); p.scroll.scroll_to_item(MARK); }
         p.stick = false; p.wheel = Date.now() + 200; p.shown += TURNS;
         this.settle(p);
         if (ask) { p.limit = Math.max(p.limit, p.items.length) + ITEMS; cx.spawn(cx => this.guard(cx, () => this.engine.call("chat.open", { chat: p.id, limit: p.limit }))); }
@@ -611,17 +673,23 @@ export class Chat {
       ...part(before),
     ]).pt(PAD.top).when(more || cut > 0 || half, el => el.pb(half ? PAD.cut : PAD.gap));
     const body = column([...part(rest), !all.length && p.ready && div().py(40).text_center().text_color(t.dim).child("Напиши первое сообщение")]).pb(18);
-    const row = el => h_flex().w_full().flex_none().items_start().justify_center().child(el);
-    const view = div().size_full().relative()
-      .child(v_flex().id(`kit-feed-${p.id}`).absolute().inset_0().overflow_y_scroll().track_scroll(p.scroll)
+    const row = (part, el) => measured(h_flex().id(`kit-${part}-${p.id}`).w_full().flex_none().items_start().justify_center().child(el), ({ h }) => { p.tall[part] = h; });
+    // The end stays right over the field while that grows and shrinks, by the layout alone: a scroll told from here comes a frame late.
+    // So the conversation never gets lower than it was at its end: what doesn't fit any more is cut above.
+    // A scroll says of a short one that it's as high as its place: its parts are measured instead.
+    const tall = p.tall ??= { older: 0, body: 0 };
+    if (p.stick) p.held = Math.max(p.held ?? 0, Math.min(tall.older + tall.body + (p.lid ?? 0) + 1, p.scroll.viewport_size().height));
+    const view = v_flex().size_full().relative().overflow_hidden().justify_end()
+      .child(v_flex().id(`kit-feed-${p.id}`).w_full().flex_1().min_h(p.held ?? 0).overflow_y_scroll().track_scroll(p.scroll)
         .on_scroll_wheel((e, cx) => { p.wheel = Date.now(); if (e.delta.y > 0 && p.stick && p.scroll.content_size().height > p.scroll.viewport_size().height + 1) { p.stick = false; cx.notify(); } if (this.watched(p) && this.settle(p)) cx.notify(); })
-        .child(row(older)).child(div().h(0).flex_none().relative().top(p.mark?.y ?? 0)).child(row(body)).child(div().h(1).flex_none()))
+        .child(div().w_full().flex_none().h(p.lid ?? 0).transition("height", MOVE)).child(row("older", older)).child(div().h(0).flex_none().relative().top(p.mark?.y ?? 0)).child(row("body", body)).child(div().h(1).flex_none()))
       .child(Scrollbar.vertical(`kit-feed-${p.id}`).absolute().inset_0())
-      .children(this.found ? [this.motion.enter("finder", this.finder(t), { rise: -6, top: 8, how: FADE, place: x => x.absolute().right(16) })] : [])
-      .children(this.motion.presence("end", !p.stick && p.scroll.content_size().height - p.scroll.offset().y - p.scroll.viewport_size().height > 40, () => h_flex().w_full().justify_center().child(h_flex().id("kit-end").size(30).items_center().justify_center().rounded(15).border_1().border_color(t.border).bg(t.popover).shadow_lg().text_color(t.muted).cursor_pointer().hover(s => s.text_color(t.foreground))
+      .children(this.found && p === this.now ? [this.motion.enter("finder", this.finder(t), { rise: -6, top: 8, how: FADE, place: x => x.absolute().right(16) })] : [])
+      .children(p !== this.now ? [] : this.motion.presence("end", !p.stick && under(p.scroll) > 40, () => h_flex().w_full().justify_center().child(h_flex().id("kit-end").size(30).items_center().justify_center().rounded(15).border_1().border_color(t.border).bg(t.popover).shadow_lg().text_color(t.muted).cursor_pointer().hover(s => s.text_color(t.foreground))
         .tooltip("К последнему сообщению").accessibility_label("К последнему сообщению").on_click((_e, cx) => { this.home(p); this.settle(p); cx.notify(); }).child(icon("arrow-down", 15))), { rise: 0, how: FADE, place: x => x.absolute().left(0).right(0).bottom(8) }));
-    const place = x => x.flex_1().min_h(0).w_full();
-    return p.ready && !p.from ? this.motion.enter(`feed-${p.id}`, view, { rise: 0, how: FADE, place }) : this.motion.box(`feed-${p.id}`, view, place);
+    // Out of sight it lies under the page before it, as large as that one: the same way from the root, so all it has made stays with it.
+    const place = p === this.now ? x => x.flex_1().min_h(0).w_full() : x => x.absolute().top(0).left(0).right(0).bottom(p.foot ?? 0).opacity(0);
+    return p.slow && p.ready ? this.motion.enter(`feed-${p.id}`, view, { rise: 0, how: FADE, place }) : this.motion.box(`feed-${p.id}`, view, place);
   }
   /** The next or the previous picture of the same row. */
   leaf(d) {
@@ -642,23 +710,23 @@ export class Chat {
 
   dock(t, p) {
     const ask = p.state?.asks?.[0], row = this.sessions.find(s => s.session && s.session === p.state?.session), away = row?.live && !p.state?.live && p.state?.status === "idle" ? row.live.app : null;
-    return this.column(v_flex().flex_none().pb(4).gap(8).children([
-      ask && this.motion.enter(`ask-${ask.id}-${p.asked?.n ?? 0}`, ask.kind === "question" ? this.question(t, p, ask) : this.permission(t, p, ask), { rise: 10 }),
-      this.failed && h_flex().px(8).child(this.trouble(t)),
-      away && h_flex().w_full().px(14).py(9).gap(10).items_center().rounded(12).border_1().border_color(t.border).child(div().flex_1().min_w(0).text_color(t.muted).child(`Разговор открыт в ${appName(away)}. Закрой его там, чтобы продолжить здесь`))
-        .child(action(t, "kit-away", "Продолжить в копии", false, () => store.openCopy({ session: p.state.session, agent: p.agent, cwd: p.cwd, project: p.state.project, title: p.state.title }))),
+    return measured(this.column(v_flex().flex_none().pb(4).gap(8).children([
+      this.motion.slot(`ask-${p.id}`, ask && { ask, asked: p.asked && { ...p.asked }, more: p.state.asks.length - 1 }, x => this.card(t, p, x.ask.id + (x.asked?.n ?? ""), x.asked ? this.question(t, p, x) : this.permission(t, p, x)), 8),
+      this.motion.slot(`failed-${p.id}`, this.failed && { said: this.failed, why: this.bad.why }, x => h_flex().px(8).child(this.trouble(t, x)), 8),
+      this.motion.slot(`away-${p.id}`, away, away => h_flex().w_full().px(14).py(9).gap(10).items_center().rounded(12).border_1().border_color(t.border).child(div().flex_1().min_w(0).text_color(t.muted).child(`Разговор открыт в ${appName(away)}. Закрой его там, чтобы продолжить здесь`))
+        .child(action(t, "kit-away", "Продолжить в копии", false, () => store.openCopy({ session: p.state.session, agent: p.agent, cwd: p.cwd, project: p.state.project, title: p.state.title }))), 8),
       tray(t, p, this.acts(p), this.motion),
       p.from && Date.now() - p.from.at < 1000 ? this.motion.enter("write", this.write(t, p), { rise: p.from.rise, fade: false, how: GLIDE }) : this.motion.box("write", this.write(t, p)),
       h_flex().h(28).mt(-4).pl(9).gap(12).items_center().text_size(12).text_color(t.dim)
         .child(h_flex().min_w(0).gap(6).items_center().child(icon("folder", 12)).child(div().min_w(0).truncate().child(base(p.cwd))))
         .children(p.branch ? [h_flex().min_w(0).gap(6).items_center().child(icon("git-branch", 12)).child(div().min_w(0).truncate().child(p.branch))] : [])
         .child(div().flex_1()).child(this.pickMode(t, p)),
-    ].filter(Boolean)));
+    ].filter(Boolean))).id(`kit-dock-${p.id}`), ({ h }, cx) => { if (p.foot === h) return; p.foot = h; if (this.next === p.id) cx.notify(); });
   }
-  card(t, id, children) { return v_flex().id(id).w_full().px(14).py(12).gap(10).rounded(16).border_1().border_color(t.input).bg(t.raised).children(children.filter(Boolean)); }
-  permission(t, p, ask) {
-    const more = (p.state.asks.length ?? 1) - 1;
-    return this.card(t, `kit-ask-${ask.id}`, [
+  /** The card stays while one question follows another: only what is in it changes. */
+  card(t, p, stamp, children) { return v_flex().id("kit-ask").w_full().rounded(16).border_1().border_color(t.input).bg(t.raised).child(this.motion.fit(`ask-${p.id}`, stamp, v_flex().w_full().px(14).py(12).gap(10).children(children.filter(Boolean)))); }
+  permission(t, p, { ask, more }) {
+    return [
       h_flex().gap(8).items_center().child(mark(t, "blocked")).child(div().flex_1().min_w(0).truncate().font_medium().text_size(13.5).child(ask.title)).children(more ? [div().flex_none().text_size(12).text_color(t.dim).child(`и ещё ${more}`)] : []),
       (ask.detail || ask.diff?.length) && v_flex().id(`kit-ask-body-${ask.id}`).w_full().max_h(Math.max(140, (window()?.height ?? 900) / zoom() * 0.32)).overflow_y_scroll().children([
         ask.detail && ask.detail !== ask.title && (ask.markdown ? prose(t, `kit-plan-${ask.id}`, ask.detail, url => this.go(p, url), this.wide - 28) : output(t, ask.detail).text_color(t.foreground)),
@@ -666,13 +734,12 @@ export class Chat {
       ].filter(Boolean)),
       h_flex().gap(7).items_center().children(ask.choices.map((c, i) => action(t, `kit-choice-${c.id}`, c.label, i === 0, cx => this.answer(cx, p, ask, { choice: c.id })).h(30).px(13).rounded(8).text_size(13)))
         .child(div().flex_1().min_w(0).truncate().pl(6).text_size(12).text_color(t.dim).child("Или напиши, что сделать иначе")),
-    ]);
+    ];
   }
-  question(t, p, ask) {
-    const { n, question: q, on } = p.asked;
-    return this.card(t, `kit-ask-${ask.id}`, [
+  question(t, p, { ask, asked: { n, question: q, on } }) {
+    return [
       h_flex().gap(8).items_start().child(h_flex().h(20).flex_none().items_center().child(mark(t, "blocked"))).child(div().flex_1().min_w(0).font_medium().text_size(13.5).line_height("20px").child(q.text)).children(ask.questions.length > 1 ? [div().flex_none().text_size(12).text_color(t.dim).child(`${n + 1} из ${ask.questions.length}`)] : []),
-      v_flex().id(`kit-options-${ask.id}`).w_full().gap(3).max_h(Math.max(160, (window()?.height ?? 900) / zoom() * 0.36)).overflow_y_scroll().children((q.options ?? []).map((o, i) => h_flex().id(`kit-option-${n}-${i}`).w_full().flex_none().px(10).py(8).ml(-4).gap(10).items_start().rounded(9).cursor_pointer().when(on.has(o.label), el => el.bg(t.selected)).hover(st => st.bg(t.hover))
+      v_flex().id(`kit-options-${ask.id}-${n}`).w_full().gap(3).max_h(Math.max(160, (window()?.height ?? 900) / zoom() * 0.36)).overflow_y_scroll().children((q.options ?? []).map((o, i) => h_flex().id(`kit-option-${n}-${i}`).w_full().flex_none().px(10).py(8).ml(-4).gap(10).items_start().rounded(9).cursor_pointer().when(on.has(o.label), el => el.bg(t.selected)).hover(st => st.bg(t.hover))
         .on_click((_e, cx) => {
           if (!q.multi) { this.reply(cx, p, [o.label]); return; }
           if (!on.delete(o.label)) on.add(o.label);
@@ -684,7 +751,7 @@ export class Chat {
         q.multi && action(t, "kit-reply", n + 1 < ask.questions.length ? "Дальше" : "Ответить", on.size > 0, cx => { if (on.size) this.reply(cx, p, [...on]); }).h(30).px(13).rounded(8).text_size(13),
         div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child("Или напиши свой ответ внизу"),
       ].filter(Boolean)),
-    ]);
+    ];
   }
 
   /** `herdr-app check` has no engine: one of each, so it tests the drawing too. */

@@ -49,7 +49,8 @@ export class Turn extends View {
   render(cx) {
     const seat = this.seat, { p, x, last, next, side } = seat, meter = this.chat.engine.meter, room = `${this.chat.wide} ${zoom()} ${fontKey()}`;
     if (this.room !== room) { this.room = room; this.tall.clear(); }
-    this.motion.begin(cx);
+    // Pages are drawn out of sight before they are shown: nothing comes in there. `waits`: something in it is still being made.
+    this.motion.begin(cx, this.chat.at !== p.id); seat.waits = false;
     const draw = () => measured(div().w_full().child(this.exchange(theme(), p, x, last, next, side) ?? div().h(0)), ({ h }) => { seat.h = h; });
     return meter?.watching ? meter.time("turn", draw) : draw();
   }
@@ -70,6 +71,7 @@ export class Turn extends View {
         cx.notify();
       });
     }
+    seat.waits ||= !have;
     return have?.view ?? null;
   }
 
@@ -109,10 +111,15 @@ export class Turn extends View {
   /** The turn piece by piece, from top to bottom, as `laid` takes it. Each is made only if it's near the screen: { key, make }. */
   body(t, p, x, last, { open, words, flip, copy, piece }) {
     const row = (key, make) => ({ key, make }), way = () => [...this.some(t, p, `${x.id}-steps`, parts(x.steps), y => piece(y)), row("rule", () => line(t).mx(0))];
+    // «Работал 2 с» comes over the steps when they're done: they make way for it.
+    const head = `head-${x.id}`, done = x.steps.length > 0;
+    if (done && this.done === false && !this.motion.calm) this.motion.flip(head);
+    this.done = done;
+    const steps = done && row("steps", () => h_flex().id(`kit-steps-${x.id}`).h(26).ml(-6).px(6).gap(6).self_start().items_center().rounded(7).cursor_pointer().text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).on_click(flip)
+      .tooltip(summary(x.steps)).child(x.ms ? `Работал ${took(x.ms)}` : summary(x.steps)).child(icon(open ? "chevron-down" : "chevron-right", 12)));
     return [
       x.user && row(`m-${x.user.id}`, () => this.born(p, x.user.id, this.mine(t, p, x.user))),
-      x.steps.length > 0 && row("steps", () => h_flex().id(`kit-steps-${x.id}`).h(26).ml(-6).px(6).gap(6).self_start().items_center().rounded(7).cursor_pointer().text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).on_click(flip)
-        .tooltip(summary(x.steps)).child(x.ms ? `Работал ${took(x.ms)}` : summary(x.steps)).child(icon(open ? "chevron-down" : "chevron-right", 12))),
+      this.motion.folds.has(head) ? { inner: [steps], box: make => this.motion.fold(head, true, make, PAD.piece) } : steps,
       // Cut in two at a place a search found, it stays in pieces.
       ...(!x.steps.length ? [] : p.mark?.hit ? open ? way() : [] : open || this.motion.folds.has(x.id) ? [{ inner: way(), box: make => this.motion.fold(x.id, open, make, PAD.piece) }] : []),
       !open && x.pics.length > 0 && row("pics", () => this.pics(t, p, x.id, x.pics, 420, x.at)),
@@ -135,9 +142,10 @@ export class Turn extends View {
   }
   /** Pictures of one step or message: one is shown whole, several stand side by side and open as a row. `at`: when they were made, the same file may hold another one later. */
   pics(t, p, id, list, max, at = "") {
-    const h = list.length > 1 ? Math.min(max, 190) : max;
+    const h = list.length > 1 ? Math.min(max, 190) : max, seat = this.seat;
     const all = list.flatMap((path, n) => {
       const pic = shown(this.chat.engine, path, at), key = `pic-${p.id}-${id}-${n}`;
+      if (!pic && coming(path, at)) seat.waits = true;
       if (!pic) return coming(path, at) ? [blank(t, `${key}-wait`, Math.min(h * 1.5, 300), Math.min(h, 200))] : [];
       return [this.motion.enter(key, shot(t, `kit-${key}`, pic, list.length > 1 ? this.chat.wide * 0.6 : this.chat.wide - 21, h, () => this.chat.show({ ...pic, path, list, n, at })), { rise: 0, place: x => x.flex_none() })];
     });
@@ -172,7 +180,7 @@ export class Turn extends View {
     if (y.group) return this.group(t, p, y, live);
     const i = y.item;
     if (isAgent(i)) return agentRow(t, p, i, { open: p.open.has(i.id), width: this.chat.wide, motion: this.motion, glyphs: GLYPH, go: url => this.chat.go(p, url), flip: id => this.unfold(p, id), stop: (cx, j) => this.chat.acts(p).stop(cx, j) });
-    if (i.kind === "text") return prose(t, `kit-say-${i.id}`, i.text, url => this.chat.go(p, url), this.chat.wide, Object.assign(this.media ??= { ...this.chat.media(p), visual: (...a) => this.visual(p, ...a), say: text => this.chat.say(p, text) }, { at: i.end ?? i.ts }), last ? this.motion : null);
+    if (i.kind === "text") return prose(t, `kit-say-${i.id}`, i.text, url => this.chat.go(p, url), this.chat.wide, Object.assign(this.media ??= { ...this.chat.media(p), visual: (...a) => this.visual(p, ...a), say: text => this.chat.say(p, text) }, { at: i.end ?? i.ts }), this.motion, last);
     if (i.kind === "error") return this.fault(t, p, i);
     return h_flex().w_full().gap(10).items_center().text_size(12).text_color(t.dim).child(div().flex_1().h(1).bg(t.border)).child(i.text).child(div().flex_1().h(1).bg(t.border));
   }
@@ -183,12 +191,15 @@ export class Turn extends View {
       hand: p.state?.session ? () => store.openHandoff({ kind: "past", chat: p.id, agent: p.agent, session: p.state.session, cwd: p.cwd, project: p.state.project, title: p.state.title }) : null,
       terminal: () => store.start(p.state.project ?? p.cwd, null, p.cwd) });
   }
-  /** Actions in a row: a few are listed, of many only the last ones. */
+  /** Actions in a row: a few are listed, of many only the last two while it goes on. One that leaves folds away. */
   group(t, p, y, live) {
-    const g = y.group, open = p.open.has(y.id), few = g.length <= 4 || open, tail = live ? g.slice(-2) : [];
+    const g = y.group, many = g.length > 4, open = p.open.has(y.id), last = g.length - 2;
+    const rows = l => l.flatMap(r => r.make ? [r.make()] : r), all = () => rows(this.some(t, p, y.id, g, i => this.step(t, p, i)));
+    const row = (i, on) => this.motion.turned(`s-${i.id}`, on, () => v_flex().w_full().gap(1).children(this.step(t, p, i)));
     return v_flex().w_full().gap(1).children([
-      g.length > 4 && this.quiet(t, `kit-${y.id}`, open ? "chevron-down" : "chevron-right", summary(g), null, (_e, cx) => { this.unfold(p, y.id); cx.notify(); }),
-      ...(g.length > 4 && !live ? [this.motion.fold(y.id, open, () => v_flex().w_full().gap(1).children(this.some(t, p, y.id, g, i => this.step(t, p, i)).flatMap(r => r.make ? [r.make()] : r)))] : (few ? this.some(t, p, y.id, g, i => this.step(t, p, i)).flatMap(r => r.make ? [r.make()] : r) : tail.flatMap(i => this.step(t, p, i)))),
+      many && this.quiet(t, `kit-${y.id}`, open ? "chevron-down" : "chevron-right", summary(g), null, (_e, cx) => { this.unfold(p, y.id); cx.notify(); }),
+      many && !live && this.motion.fold(y.id, open, () => v_flex().w_full().gap(1).children(all())),
+      ...(many && live && open ? all() : open && many ? [] : g.slice(-6).map(i => row(i, !many || Boolean(live) && g.indexOf(i) >= last))),
     ].filter(Boolean));
   }
   quiet(t, id, glyph, label, more, run, busy) {

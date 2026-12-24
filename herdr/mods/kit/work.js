@@ -56,7 +56,8 @@ export function letterRow(t, p, u, l, { open, width, flip, visit, go, motion }) 
 /** Under the last words of a turn that goes on: a mark, and how long it has been. Words only when something is wrong. */
 export function status(t, p, x) {
   const since = x.user?.ts ? Date.now() - x.user.ts : 0, bad = stuck(p.state);
-  return h_flex().id("kit-status").h(24).gap(9).items_center().child(mark(t, bad ? "failed" : p.state.status, 15))
+  // As high as the row of buttons that takes its place: the end of an answer moves nothing.
+  return h_flex().id("kit-status").h(24).mt(-4).gap(9).items_center().child(mark(t, bad ? "failed" : p.state.status, 15))
     .children(bad ? [div().min_w(0).truncate().text_color(tone(t, "failed")).child(bad.text)] : since > 2000 ? [dim(t, ago(since))] : [])
     .when(Boolean(bad?.why), el => el.tooltip(bad.why));
 }
@@ -66,9 +67,9 @@ const row = (t, id) => h_flex().id(id).w_full().h(34).pl(13).pr(7).gap(9).items_
 export function tray(t, p, act, motion) {
   const s = p.state ?? {}, working = s.status && s.status !== "idle", key = JSON.stringify((s.plan ?? []).map(x => x.text));
   const plan = (s.plan ?? []).length && p.unplan !== key && (working || s.plan.some(x => x.st !== "done")) ? s.plan : null, jobs = (s.jobs ?? []).filter(j => j.back), queue = s.queue ?? [];
-  const rows = [plan && ["plan", tasks(t, p, plan, key, working, act, motion)], ...jobs.map(j => [j.id, job(t, p, j, act, motion)]), ...queue.map((q, n) => [q.id, waiting(t, q, n, act)])].filter(Boolean);
-  if (!rows.length) return null;
-  return motion.enter("tray", v_flex().id("kit-tray").w_full().max_h(330).overflow_y_scroll().rounded(14).border_1().border_color(t.border).children(rows.map(([id, r], n) => motion.enter(`tray-${id}`, div().w_full().when(n > 0, el => el.border_t(1).border_color(t.border)).child(r), { rise: 0, place: x => x.w_full().flex_none() }))));
+  const rows = [plan && ["plan", () => tasks(t, p, plan, key, working, act, motion)], ...jobs.map(j => [j.id, () => job(t, p, j, act, motion)]), ...queue.map((q, n) => [q.id, () => waiting(t, q, n, act)])].filter(Boolean);
+  return motion.slot(`tray-${p.id}`, rows.length && rows, rows => v_flex().id("kit-tray").w_full().max_h(330).overflow_y_scroll().rounded(14).border_1().border_color(t.border)
+    .children(motion.rows(`tray-${p.id}`, rows.map(([id, make]) => [id, n => div().w_full().when(n > 0, el => el.border_t(1).border_color(t.border)).child(make())]))), 8);
 }
 function tasks(t, p, plan, key, working, act, motion) {
   const done = plan.filter(x => x.st === "done").length, now = plan.find(x => x.st === "now") ?? plan.find(x => x.st === "todo"), open = p.open.has("plan");
@@ -77,9 +78,9 @@ function tasks(t, p, plan, key, working, act, motion) {
     .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(open ? "" : now?.text ?? ""))
     .children(working ? [] : [iconButton(t, "kit-plan-hide", "x", "Скрыть", (_e, cx) => { p.unplan = key; cx.notify(); }, 12)])
     .child(icon(open ? "chevron-down" : "chevron-right", 12).text_color(t.dim).mr(4)))
-    .children(open ? [motion.enter("plan-rows", v_flex().w_full().px(13).pb(10).gap(1).children(plan.map((x, n) => h_flex().w_full().py(3).gap(9).items_start().text_color(x.st === "now" ? t.foreground : x.st === "done" ? t.dim : t.muted)
+    .children([motion.turned(`plan-rows-${p.id}`, open, () => v_flex().w_full().px(13).pb(10).gap(1).children(plan.map((x, n) => h_flex().w_full().py(3).gap(9).items_start().text_color(x.st === "now" ? t.foreground : x.st === "done" ? t.dim : t.muted)
       .child(h_flex().size(14).mt(3).flex_none().items_center().justify_center().children([x.st === "done" ? icon("check", 12).text_color(tone(t, "done")) : x.st === "now" && working ? spin(t, 12) : div().size(8).rounded(4).border_1().border_color(x.st === "now" ? tone(t, "working") : t.dim)]))
-      .child(div().flex_1().min_w(0).line_height("20px").child(x.text)))), { rise: -4 })] : []);
+      .child(div().flex_1().min_w(0).line_height("20px").child(x.text)))))].filter(Boolean));
 }
 function job(t, p, j, act, motion) {
   const peek = p.peek?.id === j.id ? p.peek : null, shell = j.kind === "shell";
@@ -87,7 +88,7 @@ function job(t, p, j, act, motion) {
     .child(spin(t, 13)).child(div().min_w(0).truncate().child(j.title || (shell ? "Команда" : "Субагент"))).child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.dim).child(shell ? "" : j.now ?? ""))
     .child(dim(t, ago(Date.now() - j.since))).child(iconButton(t, `kit-job-stop-${j.id}`, "stop", shell ? "Остановить команду" : "Остановить субагента", (_e, cx) => act.stop(cx, j), 12))
     .children(shell ? [icon(peek ? "chevron-down" : "chevron-right", 12).text_color(t.dim).mr(4)] : []))
-    .children(peek ? [motion.enter(`peek-${j.id}`, div().mx(13).mb(11).font_family(codeFont().family).text_size(12).line_height("18px").text_color(t.muted).child(peek.text ? peek.text.trimEnd().split("\n").slice(-TAIL).join("\n") : p.agent === "codex" ? "Codex отдаст вывод, когда команда закончится" : peek.text === "" ? "Пока ничего не вывела" : "Читаю…"), { rise: -4 })] : []);
+    .children([motion.slot(`peek-${j.id}`, peek, peek => div().mx(13).mb(11).font_family(codeFont().family).text_size(12).line_height("18px").text_color(t.muted).child(peek.text ? peek.text.trimEnd().split("\n").slice(-TAIL).join("\n") : p.agent === "codex" ? "Codex отдаст вывод, когда команда закончится" : peek.text === "" ? "Пока ничего не вывела" : "Читаю…"))].filter(Boolean));
 }
 const waiting = (t, q, n, act, l = letter(q.text)) => row(t, `kit-queue-${q.id}`)
   .child(icon("clock", 13).text_color(t.dim)).child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(`${n ? "Затем" : "Дальше"}: ${l ? `${l.says.toLowerCase()} «${l.title}» – ${opening(l.text)}` : q.text.split("\n")[0] || `файлы, ${q.files.length}`}`))

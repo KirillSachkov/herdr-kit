@@ -2,10 +2,11 @@
 // `at` and `project` are for a drawing: they answer at once, and the answer on its way redraws whoever asked. What acts on it waits for `find`.
 
 export class Folders {
-  #known = new Map();
+  #known;
   #asking = new Map();
   #trees = new Map();
-  constructor(engine) { this.engine = engine; }
+  /** What other copies of the mod have learnt is known here too. */
+  constructor(engine) { this.engine = engine; this.#known = engine.known?.folders ?? new Map(); this.all = engine.known?.trees; }
 
   /** The list of sessions names the project of each folder in it, but not the checkout. */
   learn(sessions) {
@@ -34,15 +35,15 @@ export class Folders {
   checkouts(project, ms = 60_000) {
     let c = this.#trees.get(project);
     if (project && this.engine.ws && (!c || Date.now() - c.at > ms)) {
-      this.#trees.set(project, c = { ...c, at: Date.now() });
-      this.engine.call("git.trees", { root: project }).then(r => { c.now = r; }, () => { c.now ??= null; });
+      this.#trees.set(project, c = { now: this.all?.get(project), ...c, at: Date.now() });
+      this.engine.call("git.trees", { root: project }).then(r => { c.now = r; this.all?.set(project, r); }, () => { c.now ??= null; });
     }
     return c?.now ?? null;
   }
   /** All checkouts of a project as they are this moment; outside git none. */
-  trees(project) { return this.engine.call("git.trees", { root: project }).then(r => { this.#trees.set(project, { at: Date.now(), now: r }); return r.trees ?? []; }, () => []); }
+  trees(project) { return this.engine.call("git.trees", { root: project }).then(r => { this.#trees.set(project, { at: Date.now(), now: r }); this.all?.set(project, r); return r.trees ?? []; }, () => []); }
   /** A new worktree has come: the list is old. */
-  forget(project) { this.#trees.delete(project); }
+  forget(project) { this.#trees.delete(project); this.all?.delete(project); }
   /** The project a list puts a folder under; one nobody knows yet stands for itself. */
   project = dir => {
     if (!dir) return null;

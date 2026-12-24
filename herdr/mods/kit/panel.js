@@ -3,6 +3,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle, Scrollbar } from "gpui-base";
 import { checking, panes, spaces, window } from "herdr";
 import { Folders } from "./folders.js";
+import { keep } from "./known.js";
 import { base, near } from "./model.js";
 import * as store from "./store.js";
 import { unlinked, wrong } from "./talk.js";
@@ -45,7 +46,7 @@ export class Repo {
     if (place.root === this.root && place.git === this.git) return false;
     if (this.root) this.engine.leave(this.topic);
     this.root = place.root; this.home = place.home; this.git = place.git;
-    this.data = null; this.error = null; this.late = false;
+    this.data = this.engine.known.repos.get(this.root) ?? null; this.error = null; this.late = false; this.since = Date.now();
     // Outside git there's nothing to compare, only files that come and go.
     this.engine.follow(this.topic);
     return true;
@@ -64,6 +65,7 @@ export class Repo {
       const data = await this.engine.call("git.changes", { root });
       if (root === this.root) {
         this.data = data; this.error = null;
+        keep(this.engine.known.repos, root, data);
         this.moved?.(data);
       }
     } catch (e) {
@@ -75,6 +77,8 @@ export class Repo {
     } finally { this.busy = false; }
     if (this.late || root !== this.root) this.load();
   }
+  /** What comes in a moment needs no word about waiting. */
+  get slow() { return Date.now() - this.since > 300; }
   /** Called while drawing: what changed behind a hidden window is read when it shows. */
   wake() { if (this.late && !this.busy) this.load(); }
 }

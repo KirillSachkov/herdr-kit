@@ -19,10 +19,10 @@ export function askStill() {
 }
 
 export class Motion {
-  constructor() { this.turn = 0; this.here = new Map(); this.folds = new Map(); this.sizes = new Map(); }
-  /** Before every drawing. */
-  begin(cx) {
-    this.cx = cx; this.turn++;
+  constructor() { this.turn = 0; this.here = new Map(); this.folds = new Map(); this.sizes = new Map(); this.on = new Map(); this.lasts = new Map(); this.fits = new Map(); this.lists = new Map(); }
+  /** Before every drawing. `calm`: this one shows something else than the last, so what is in it is just there; motion is for what comes under the person's eyes. */
+  begin(cx, calm = !this.turn) {
+    this.cx = cx; this.turn++; this.calm = calm;
     if (this.here.size > 200) for (const [k, v] of this.here) if (v.turn < this.turn - 1) this.here.delete(k);
     if (this.sizes.size > 400) this.sizes.clear();
   }
@@ -46,10 +46,12 @@ export class Motion {
     if (still) return box;
     let s = this.here.get(key);
     if (!s || s.turn < this.turn - 1) {
-      this.here.set(key, s = { step: 0 });
+      this.here.set(key, s = { step: this.calm ? 2 : 0 });
       const mine = s;
-      this.after(FRAME, () => { mine.step = 1; });
-      this.after(FRAME + how.duration + 60, () => { mine.step = 2; });
+      if (!this.calm) {
+        this.after(FRAME, () => { mine.step = 1; });
+        this.after(FRAME + how.duration + 60, () => { mine.step = 2; });
+      }
     }
     s.turn = this.turn;
     if (s.step === 2) return box;
@@ -66,11 +68,63 @@ export class Motion {
       return [this.enter(key, make(), opts)];
     }
     if (!was || still) return [];
-    if (!s.gone) { s.gone = true; const mine = s; this.after(FADE.duration + 30, () => { if (mine.gone) this.here.delete(key); }); }
+    if (!s.gone) {
+      const mine = s; s.gone = { out: 1 };
+      this.after(FRAME, () => { if (mine.gone) mine.gone.out = 0; }); this.after(FRAME + FADE.duration + 30, () => { if (mine.gone) this.here.delete(key); });
+    }
     s.turn = this.turn;
-    return [this.box(key, make(), opts.place).when(Boolean(opts.top), x => x.top(opts.top)).opacity(0).transition("opacity", FADE)];
+    return [this.box(key, make(), opts.place).when(Boolean(opts.top), x => x.top(opts.top)).opacity(s.gone.out).transition("opacity", FADE)];
   }
 
+  /** What is there or isn't as things go: folds by itself when that changes. */
+  turned(key, on, make, gap = 0) {
+    const was = this.on.get(key);
+    if (was !== undefined && was !== on && !this.calm) this.flip(key);
+    if (this.on.size > 400) this.on.clear();
+    this.on.set(key, on);
+    return this.fold(key, on, make, gap);
+  }
+  /** A row that comes into a list: the others make way for it. */
+  grow(key, make) {
+    let s = this.here.get(key);
+    if (!s || s.turn < this.turn - 1) { this.here.set(key, s = {}); if (!this.calm) this.flip(key); }
+    s.turn = this.turn;
+    return this.fold(key, true, make);
+  }
+  /** A place that something takes and leaves: it unfolds with it, and folds away with what stood there last. `what` goes to `make`; nothing: the place is empty. */
+  slot(key, what, make, gap = 0) {
+    if (what) this.lasts.set(key, what);
+    const last = this.lasts.get(key), el = this.turned(key, Boolean(what), () => last ? make(last) : div(), gap);
+    if (!el) this.lasts.delete(key);
+    return el;
+  }
+  /** Rows that come and go one by one, [[id, make]]: a new one makes room, one that left folds away where it stood. */
+  rows(key, now) {
+    const was = this.lists.get(key), all = now.map(([id, make]) => ({ id, make, on: true }));
+    for (const [n, old] of (was ?? []).entries()) if (!now.some(([id]) => id === old.id)) all.splice(n ? all.findIndex(x => x.id === was[n - 1].id) + 1 : 0, 0, { ...old, on: false });
+    const drawn = [], left = [];
+    for (const x of all) {
+      const id = `${key}-${x.id}`;
+      if (was && !was.some(o => o.id === x.id)) this.on.set(id, false);
+      const el = this.turned(id, x.on, () => x.make(drawn.length));
+      if (el) { drawn.push(el); left.push(x); } else this.on.delete(id);
+    }
+    this.lists.set(key, left);
+    return drawn;
+  }
+  /** What keeps its place while something else is shown in it: goes from the height of the last to the height of this. `stamp`: what is shown. */
+  fit(key, stamp, el) {
+    let s = this.fits.get(key);
+    if (!s || s.turn < this.turn - 1) this.fits.set(key, s = { stamp });
+    if (s.stamp !== stamp) {
+      s.stamp = stamp;
+      if (!still && !this.calm && s.h) { const mine = s.move = { from: s.h, step: 0 }; this.after(FRAME, () => { mine.step = 1; }); this.after(FRAME + MOVE.duration + 40, () => { if (s.move === mine) s.move = null; }); }
+    }
+    s.turn = this.turn;
+    if (this.fits.size > 50) for (const [k, v] of this.fits) if (v.turn < this.turn - 1) this.fits.delete(k);
+    return div().id(`fit-${key}`).w_full().flex_none().when(Boolean(s.move), x => x.overflow_hidden().h(s.move.step ? s.h : s.move.from).transition("height", MOVE))
+      .child(measured(div().id(`fits-${key}`).w_full().flex_none().child(el), ({ h }) => { s.h = h; }));
+  }
   /** Called by the press that folds or unfolds. */
   flip(key) { if (!still) this.folds.set(key, { step: 0 }); }
   /** What unfolds under its row. `gap`: the space the column puts between its parts, so it doesn't jump. */
@@ -78,7 +132,7 @@ export class Motion {
     const s = this.folds.get(key);
     if (!open && !s) return null;
     if (s && s.open !== open) Object.assign(s, { open, step: 0, set: false });
-    const box = div().id(`fold-${key}`).w_full().flex_none(), inner = measured(div().id("in").w_full().flex_none().child(make()),
+    const box = div().id(`fold-${key}`).w_full().flex_none(), inner = measured(div().id(`sized-${key}`).w_full().flex_none().child(make()),
       ({ h }, cx) => { this.sizes.set(key, h); if (s?.wait) { s.wait = false; this.cx = cx; this.go(s, key); cx.notify(); } });
     if (gap) { box.mt(-gap); inner.pt(gap); }
     if (s) {

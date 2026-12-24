@@ -57,7 +57,10 @@ export class Fresh {
 
   /** Two choices: the branch, and whether to work where it is or in a new worktree from it. */
   places(t, d) {
-    const { folders, menus: m } = this.chat, c = folders.checkouts(d.project, 15_000);
+    const { folders, menus: m } = this.chat, known = folders.checkouts(d.project, 15_000);
+    // Those of the project before stand here for the moment it takes to learn about this one.
+    if (known) this.last = { c: known }; else if (this.last) this.last.lost ??= Date.now();
+    const c = known ?? (Date.now() - this.last?.lost < 250 ? this.last.c : null);
     if (!c) return [];
     const at = where(d, c), { fresh, linked, branch } = at;
     return [

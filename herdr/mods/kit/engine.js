@@ -1,6 +1,7 @@
 // The link to herdr-kitd. Each view copy has its own socket: when the copy goes, so does the link.
 import { WebSocket } from "websocket";
 import { exec, home, checking } from "herdr";
+import { keep, known } from "./known.js";
 import { inTurn } from "./mail.js";
 
 const BIN = `${home()}/.local/bin/herdr-kitd`;
@@ -19,10 +20,21 @@ export class Engine {
     this.topics = topics;
     this.on = on;
     this.error = null;
+    this.known = known();
     this.redraw = () => cx.notify();
     this.calls = new Map();
     this.n = 0;
     if (!checking()) cx.spawn(cx => this.stay(cx));
+  }
+
+  /** What other copies have heard already, for the first drawing. */
+  recall() {
+    for (const t of this.topics) { const d = t === "chats" ? this.known.chats?.list.slice() : this.known.topics.get(t); if (d) this.on(t, d); }
+  }
+  /** Lists only: what is said of one chat or folder is for who follows it. */
+  heard(topic, d) {
+    if (["sessions", "catalog", "usage"].includes(topic)) keep(this.known.topics, topic, d);
+    return this.on(topic, d);
   }
 
   async stay(cx) {
@@ -63,11 +75,15 @@ export class Engine {
   }
 
   async serve(cx, ok) {
-    const r = await exec(BIN, ["ensure"], { timeout: 10_000 });
-    if (r.code !== 0) throw new Error(r.stderr.trim() || "herdr-kitd не запустился");
-    const { port, token } = JSON.parse(r.stdout);
     const links = (globalThis[LINKS] ??= new Set());
-    const ws = await WebSocket.connect(`ws://127.0.0.1:${port}/`);
+    // Where another copy is connected this one can be too: no need to ask for the engine by a process.
+    if (!links.size || !this.known.at) {
+      const r = await exec(BIN, ["ensure"], { timeout: 10_000 });
+      if (r.code !== 0) throw new Error(r.stderr.trim() || "herdr-kitd не запустился");
+      this.known.at = JSON.parse(r.stdout);
+    }
+    const { port, token } = this.known.at;
+    const ws = await WebSocket.connect(`ws://127.0.0.1:${port}/`).catch(e => { this.known.at = null; throw e; });
     this.redraw = () => cx.notify();
     const link = { build: BUILD, ws, engine: this };
     links.add(link);
@@ -77,7 +93,7 @@ export class Engine {
       this.send = inTurn(text => ws.write(text));
       await this.send(JSON.stringify({ token }));
       this.ws = ws;
-      this.sub = topic => this.call("sub", { topic }).then(d => { if (this.on(topic, d) !== false) cx.notify(); }, () => {});
+      this.sub = topic => this.call("sub", { topic }).then(d => { if (this.heard(topic, d) !== false) cx.notify(); }, () => {});
       for (const topic of this.topics) this.sub(topic);
       // A view that follows nothing yet waits for the link to ask its first question.
       cx.notify();
@@ -87,7 +103,7 @@ export class Engine {
         this.send(ACK).catch(() => {});
         let news = this.error !== null;
         const take = () => { for (const v of JSON.parse(m)) {
-          if (v.ev) { if (this.on(v.ev, v.data) !== false) news = true; } else {
+          if (v.ev) { if (this.heard(v.ev, v.data) !== false) news = true; } else {
             news = true;
             const c = this.calls.get(v.id);
             this.calls.delete(v.id);

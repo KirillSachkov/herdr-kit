@@ -20,7 +20,7 @@ const asTable = (columns, rows) => [columns, columns.map(() => "---"), ...rows].
 
 /** props: { key, source, width, host, kept, hold }. `host`: { go(url), say(text), still(), engine }; `kept`: what the person set, it outlives the view; `hold`: gets `free`, for what has to be let go of. */
 export class Visual extends View {
-  init(props, cx) { this.cx = cx; this.sliders = new Map(); this.made = new Map(); this.firm = new Map(); this.past = new Map(); props.hold.free = () => { for (const s of this.sliders.values()) s.release(); this.sliders.clear(); }; this.take(props); }
+  init(props, cx) { this.cx = cx; this.sliders = new Map(); this.made = new Map(); this.firm = new Map(); this.past = new Map(); props.hold.waits = () => this.waits; props.hold.free = () => { for (const s of this.sliders.values()) s.release(); this.sliders.clear(); }; this.take(props); }
   update(props) { this.take(props); }
   take({ key, source, width, host, kept }) {
     Object.assign(this, { key, width, host, kept });
