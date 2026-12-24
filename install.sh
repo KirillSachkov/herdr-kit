@@ -5,6 +5,10 @@ set -eu
 cd "$(dirname "$0")"
 app="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
 bin="$HOME/.local/bin/herdr-kitd"
+kit="${HERDR_KIT_STATE:-$HOME/.local/state/herdr-kit}/agent/bin/kit"
+if [ "${1:-}" != --now ] && [ -x "$kit" ] && busy="$("$kit" threads 2>/dev/null | grep -E '^[^ ]+  [^ ]+  (working|asks the user)  ')"; then
+  printf 'Установка перезапустит движок и оборвёт эти треды:\n%s\nДождись их или запусти ./install.sh --now\n' "$busy" >&2; exit 1
+fi
 cargo build --release
 if [ -x "$bin" ]; then "$bin" stop; fi
 mkdir -p "$HOME/.local/bin" "$app/mods/kit"

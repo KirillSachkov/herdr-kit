@@ -1,0 +1,35 @@
+#!/bin/sh
+# The window without the person's screen: a container with Herdr, this repository and stand-in agents.
+#   bench/bench up         build it all and open the window (the first time takes minutes)
+#   bench/bench push       the mod and the stand-in agent after an edit in herdr/ or tests/
+#   bench/bench engine     the engine after an edit in src/
+#   bench/bench do <<'S'   steps with a mouse and keys, see bench/steps.sh; pictures land in bench/shots/
+#   bench/bench demo       a few threads that look like work
+#   bench/bench sh '…'     any command inside
+#   bench/bench log        what the window complains about
+#   bench/bench down       take the container away; `down all` also takes the image and the build cache
+set -eu
+here="$(cd "$(dirname "$0")" && pwd)"; repo="$(dirname "$here")"; name=herdr-kit-bench
+in_() { docker exec -i "$name" "$@"; }
+engine() {
+  docker run --rm --cpus 4 -v "$repo":/repo:ro -v $name-cargo:/usr/local/cargo/registry -v $name-target:/target -e CARGO_TARGET_DIR=/target -w /repo rust:1-bookworm cargo build --release --locked 2>&1 | grep -E '^(error|warning: unused)|Finished' -A5
+  in_ sh -c 'mkdir -p ~/.local/bin; cp /target/release/herdr-kitd ~/.local/bin/.new && mv -f ~/.local/bin/.new ~/.local/bin/herdr-kitd; herdr-kitd stop' >/dev/null
+}
+case "${1:-}" in
+  up)
+    mkdir -p "$here/shots"
+    docker build -q -t $name "$here" >/dev/null
+    docker rm -f $name >/dev/null 2>&1 || true
+    docker run -d --name $name --init --cpus 6 -m 4g -v "$repo":/repo:ro -v "$here/shots":/shots -v $name-target:/target:ro $name >/dev/null
+    engine; in_ bash /repo/bench/start.sh; echo "Готово: bench/bench do" ;;
+  push) in_ sh /repo/bench/push.sh; in_ sh -c 'herdr-app check ~/.config/herdr-app/mods/kit' ;;
+  engine) engine ;;
+  do) { echo '. /repo/bench/steps.sh'; cat; } | in_ bash -s ;;
+  demo) in_ bun /repo/bench/demo.ts ;;
+  sh) shift; in_ bash -c "$*" ;;
+  log) in_ sh -c 'grep -a "ERROR\|script" /tmp/app.log | grep -v xinput | tail -n 20' ;;
+  down)
+    docker rm -f $name >/dev/null 2>&1 || true
+    [ "${2:-}" != all ] || { docker volume rm $name-cargo $name-target; docker image rm $name; } ;;
+  *) sed -n '2,12p' "$0" | cut -c3- ;;
+esac

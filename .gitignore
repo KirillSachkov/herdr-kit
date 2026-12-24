@@ -1,3 +1,4 @@
 /target
 herdr/**/gpui-kit.d.ts
 herdr/**/jsconfig.json
+/bench/shots

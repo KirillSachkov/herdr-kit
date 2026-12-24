@@ -66,9 +66,10 @@ async function agent(agent: string, opts: any) {
   return { chat, session: st.session };
 }
 const m = await Link.open();
-const home = "/w/home", big = "/w/big";
+// Folders to measure on, big ones tell more: bun tests/live.ts ~/work/big
+const folders = process.argv.length > 2 ? process.argv.slice(2) : [join(import.meta.dir, "..")];
 const speed = async () => {
-  for (const r of [home, big]) {
+  for (const r of folders) {
     await time(`status ${r.split("/").pop()}`, () => m.call("git.changes", { root: r }));
     await time("  tree", () => m.call("tree", { root: r, dirs: ["", "docs"] }));
     await time("  find (cold)", () => m.call("find", { root: r, q: "readme" }));

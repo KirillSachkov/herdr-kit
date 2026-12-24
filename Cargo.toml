@@ -2,7 +2,10 @@
 name = "herdr-kit"
 version = "0.1.0"
 edition = "2024"
-license = "Apache-2.0"
+license = "MIT"
+description = "Threads, one chat for Claude Code and Codex, files and changes for the Herdr desktop app"
+repository = "https://github.com/KirillSachkov/herdr-kit"
+publish = false
 
 [[bin]]
 name = "herdr-kitd"

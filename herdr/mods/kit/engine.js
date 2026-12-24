@@ -5,10 +5,12 @@ import { inTurn } from "./mail.js";
 
 const BIN = `${home()}/.local/bin/herdr-kitd`;
 const LINKS = Symbol.for("herdr-kit.links");
-/** The newest build of this mod that has a link: a hot reload leaves copies of the older ones behind until they are collected. */
+/** The newest build of this mod that has a link. A hot reload leaves copies of the older ones behind: most until they are collected, some for good and on screen. */
 const NEWEST = Symbol.for("herdr-kit.newest");
 const BUILD = (globalThis[NEWEST] ?? 0) + 1;
 const ACK = '{"ack":1}';
+/** How long a copy has to show that it's on screen: it is asked to draw itself, and what nobody sees isn't drawn. */
+const PROOF = 500;
 const sleep = (cx, ms) => new Promise(done => cx.timer.after(ms, done));
 
 export class Engine {
@@ -17,6 +19,7 @@ export class Engine {
     this.topics = topics;
     this.on = on;
     this.error = null;
+    this.redraw = () => cx.notify();
     this.calls = new Map();
     this.n = 0;
     if (!checking()) cx.spawn(cx => this.stay(cx));
@@ -24,8 +27,8 @@ export class Engine {
 
   async stay(cx) {
     for (let wait = 300; ; wait = Math.min(wait * 2, 10_000)) {
-      // Nobody sees this copy any more. If it came back, it and its heir would take the link from each other.
-      if (globalThis[NEWEST] > BUILD) return;
+      // Nobody sees this copy: its link would only cost. `drawn` brings it back.
+      if (globalThis[NEWEST] > BUILD && !await this.shown(cx, [this])) { this.parked = true; return; }
       try {
         await this.serve(cx, () => { wait = 300; });
       } catch (e) {
@@ -39,16 +42,36 @@ export class Engine {
     }
   }
 
+  /** At every drawing of the part this link is for. */
+  drawn(cx) {
+    this.seen = true;
+    if (!this.parked) return;
+    this.parked = false;
+    cx.spawn(async cx => { await sleep(cx, 1); await this.stay(cx); });
+  }
+  /** Whether some of these copies are on screen; `seen` tells which. */
+  async shown(cx, engines) {
+    for (const e of engines) { e.seen = false; try { e.redraw(); } catch { /* a copy that is gone */ } }
+    await sleep(cx, PROOF);
+    return engines.some(e => e.seen);
+  }
+  /** Takes the links of older copies nobody sees. */
+  async succeed(cx, links) {
+    const old = [...links].filter(l => l.build < BUILD && l.engine);
+    if (old.length) await this.shown(cx, old.map(l => l.engine));
+    for (const l of old) if (!l.engine.seen) { links.delete(l); l.ws.close().catch(() => {}); }
+  }
+
   async serve(cx, ok) {
     const r = await exec(BIN, ["ensure"], { timeout: 10_000 });
     if (r.code !== 0) throw new Error(r.stderr.trim() || "herdr-kitd не запустился");
     const { port, token } = JSON.parse(r.stdout);
     const links = (globalThis[LINKS] ??= new Set());
     const ws = await WebSocket.connect(`ws://127.0.0.1:${port}/`);
-    const link = { build: BUILD, ws };
+    this.redraw = () => cx.notify();
+    const link = { build: BUILD, ws, engine: this };
     links.add(link);
-    globalThis[NEWEST] = Math.max(BUILD, globalThis[NEWEST] ?? 0);
-    for (const l of links) if (l.build !== globalThis[NEWEST]) { links.delete(l); l.ws.close().catch(() => {}); }
+    if (BUILD > (globalThis[NEWEST] ?? 0)) { globalThis[NEWEST] = BUILD; cx.spawn(cx => this.succeed(cx, links)); }
     try {
       // Herdr holds a few writes at a time and refuses the rest: a burst of questions would lose some.
       this.send = inTurn(text => ws.write(text));

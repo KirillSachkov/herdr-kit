@@ -1,0 +1,41 @@
+# herdr-kit
+
+A layout for the desktop app Herdr: a list of open threads, one chat for Claude Code and Codex, files and changes with comments for the agent. A Rust engine and a JS mod. Herdr itself, its plugins and the settings of the agents belong elsewhere.
+
+## Language
+
+Write to people in Russian: replies, issues, commits, `docs/` and the texts of the window. Agent instructions, skills, code and comments are in English. Change `README.md` and `README.ru.md` together.
+
+## Where to start
+
+| Task | Read first |
+| --- | --- |
+| The list, statuses, closing, children, handoff, the `kit` command | [docs/threads.md](docs/threads.md) |
+| The chat, an agent's protocol, the engine | [docs/architecture.md](docs/architecture.md), sections «Движок» and «Чат» |
+| Anything drawn in the window | [docs/architecture.md](docs/architecture.md), sections «Окно», «Движение» and «Скорость», then `~/.config/herdr-app/AGENTS.md`: Herdr's own guide to mods |
+| What agents of the chat are told | `herdr/agent/skills/`, with the `writing-for-agents` skill |
+| Which check to run, the bench | [docs/testing.md](docs/testing.md) |
+| A choice of behaviour or looks, a new feature | [docs/decisions.md](docs/decisions.md) |
+
+Open work and ideas are the [GitHub issues](https://github.com/KirillSachkov/herdr-kit/issues). An issue labelled `proposal` waits for the owner's yes. An unfinished piece of work leaves its state and the next step in its issue.
+
+## Rules
+
+- This repository is public. Code, tests, pictures, issues and commits use invented names: `shop`, `site`. Paths, project names and talks of the owner's computer stay out.
+- The engine changes a chat only through `Chat::with`. The lock of a chat is taken before the lock of an agent.
+- The names of agents are known to `claude.rs`, `codex.rs` and `server.rs`; everything else goes through `agent.rs`.
+- Session files of Claude and Codex are read only.
+- Logic that can be tested stands apart from drawing: a pure module in `herdr/mods/kit/` with a test in `tests/`.
+- A status, a limit or a rule has one home; look for it in `model.js` and `chat/threads.rs` before adding another.
+
+## Work
+
+1. Work on `main`. A big change made beside another agent's goes to a worktree.
+2. Run the checks that [docs/testing.md](docs/testing.md) names for what you touched. What is seen is also tried with a mouse on the bench: `bench/bench`. The owner's screen, mouse and running threads stay theirs.
+3. Update the document that describes the behaviour, in the same commit.
+4. Commit and push to `main`, then check that CI is green.
+5. `./install.sh` puts it into the owner's Herdr. It restarts the engine, so it refuses while an agent works; `--now` cuts them off and needs the owner's yes. Then `herdr-app status` has empty `errors`.
+
+An assigned change includes its commit, push and install. Ask the owner before: a change of what [docs/decisions.md](docs/decisions.md) says, a new dependency on an outside service, a release, a change of the repository's settings, deleting anything in `~/.local/state/herdr-kit` or `~/.config/herdr-app`.
+
+A decision of the owner goes to [docs/decisions.md](docs/decisions.md) with its reason and date. A remark first looks for the rule that should have caught it: fix the way to it, or fix the one case; a new rule comes with the owner's word or a repeat.

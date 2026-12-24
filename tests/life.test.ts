@@ -9,6 +9,8 @@ mock.module("herdr", () => ({
   layout: () => ({ id: "root", children: [{ id: "center", active: centre }] }), props: () => ({}),
   run: (command: string, args: any = {}) => { ran.push([command, args]); if (command === "layout.select" && args.stack === "center") centre = args.child; if (command === "tab.close" || command === "pane.close") { panes = []; tabs = []; agents = []; terminals = []; } },
   openOverlay: nothing, closeOverlay: nothing, notify: nothing, pickFolder: nothing, checking: () => false, window: () => ({ active: true }), settings: () => ({}), fonts: () => [],
+  // One make-believe Herdr serves all files of a run: these two are for engine.test.ts.
+  exec: async () => ({ code: 0, stdout: '{"port":1,"token":"t"}', stderr: "" }), home: () => "/h",
 }));
 const store = await import("../herdr/mods/kit/store.js"), { lastClosed, sections, UNREAD } = await import("../herdr/mods/kit/model.js");
 

@@ -4,6 +4,8 @@
 import { appendFileSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { pages } from "./visuals.ts";
+/** The same words as a person would say them, for pictures. */
+const PLAIN: Record<string, string> = { edit: "Почини вход", ask: "Собери сайт", table: "Сравни ", visual: "Посчитай, ", calc: "Посчитай, " };
 const arg = (n: string) => { const i = process.argv.indexOf(n); return i < 0 ? null : process.argv[i + 1]; };
 let session = arg("--session-id") ?? arg("--resume") ?? crypto.randomUUID(); const cwd = process.cwd();
 const dir = `${homedir()}/.claude/projects/${cwd.replace(/[^a-zA-Z0-9]/g, "-")}`; let file = `${dir}/${session}.jsonl`;
@@ -65,7 +67,7 @@ async function turn({ content, uuid }: any) {
   busy = true; stop = false; life(uuid, "started"); state("running");
   const whole = content.filter(b => b.type === "text").map(b => b.text).join("\n"), run = [...whole.matchAll(/^\$ (.+)$/gm)].map(m => m[1]), brief = /`(kit new --handoff [^`]*)`/.exec(whole)?.[1];
   // Of a message of another thread only its words count, and of all of them not the commands.
-  const text = brief ? "передаю" : whole.replace(/^<thread [^>]*>\n/, "").replace(/\n<note>.*<\/note>\n<\/thread>$/, "").replace(/^\$ .*\n?/gm, "").trim() || "команда", has = (w: string) => text.includes(w);
+  const text = brief ? "передаю" : whole.replace(/^<thread [^>]*>\n/, "").replace(/\n<note>.*<\/note>\n<\/thread>$/, "").replace(/^\$ .*\n?/gm, "").trim() || "команда", has = (w: string) => text.includes(w) || Boolean(PLAIN[w] && text.includes(PLAIN[w]));
   if (text === "/clear") { session = crypto.randomUUID(); file = `${dir}/${session}.jsonl`; parent = null; out({ type: "conversation_reset" }); }
   else keep({ type: "user", uuid, message: { role: "user", content } });
   out({ type: "system", subtype: "init", session_id: session, model: "claude-opus-5-6[1m]" });
@@ -105,6 +107,7 @@ async function turn({ content, uuid }: any) {
   if (has("edit")) {
     await tool("Read", { file_path: `${cwd}/README.md` }, "…"); await tool("Grep", { pattern: "login" }, "src/a.js:1"); await tool("Bash", { command: "ls -la", description: "Показать файлы" }, "total 4\nREADME.md");
     await tool("Read", { file_path: `${cwd}/src/app.js` }, "…"); await tool("Bash", { command: "npm test" }, "1 failed\nExpected 2", 300, true);
+    mkdirSync(`${cwd}/src`, { recursive: true });
     writeFileSync(`${cwd}/src/app.js`, "export const a = 2;\nexport const b = 3;\n");
     await tool("Edit", { file_path: `${cwd}/src/app.js`, old_string: "export const a = 1;\n", new_string: "export const a = 2;\nexport const b = 3;\n" }, "ok");
   }

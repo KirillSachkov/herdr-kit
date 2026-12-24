@@ -25,6 +25,7 @@ export default class Kit extends View {
     this.meter = new Meter(this.name);
   }
   render(cx) {
+    this.part.engine?.drawn(cx);
     if (!measuring()) return this.draw(cx);
     if (!this.meter.watching) this.meter.watch(cx);
     if (this.part.engine) this.part.engine.meter = this.meter;

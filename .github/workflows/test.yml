@@ -1,0 +1,32 @@
+name: Test
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+      - uses: Swatinem/rust-cache@v2
+      - run: git config --global user.name test && git config --global user.email test@example.com && git config --global init.defaultBranch main
+      - run: bun test tests/*.test.ts
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked
+      # Stand-in agents, no accounts and no model.
+      - run: bun tests/threads.ts
+      - run: bun tests/load.ts
