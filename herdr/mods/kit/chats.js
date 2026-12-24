@@ -1,13 +1,15 @@
 // The list of chats as the engine tells it: the whole of it, or one that changed. No drawing here, tests/chat.test.ts runs it.
 
 /** What the sidebar, the bar and the search show of a chat, all through `buildThreads`. The rest of it is told many times a second while an agent works. */
-const SHOWN = ["status", "title", "updated", "seen", "live", "session", "named", "project", "cwd", "agent", "end"];
+const SHOWN = ["status", "title", "updated", "live", "session", "named", "fork", "project", "cwd", "agent", "end"];
 /** An answer may arrive after a newer change. Without numbers the last word counts. */
 const late = (was, now) => was?.rev > now.rev;
 
 export class Chats {
   /** The newest first. */
   list = [];
+  /** Whether the engine has told all of them. */
+  heard = false;
   /** `more`: fields this view shows besides. The step that goes on comes every second: only who shows it draws for it. */
   constructor(more = []) { this.shows = [...SHOWN, ...more]; }
   #same(a, b) { return a.id === b.id && this.shows.every(k => a[k] === b[k]); }
@@ -15,6 +17,7 @@ export class Chats {
   hear(d) {
     const moved = [], told = (was, now) => { if (was && was.status !== now.status) moved.push({ was: was.status, now }); return now; };
     if (Array.isArray(d)) {
+      this.heard = true;
       const old = this.list, had = new Map(old.map(c => [c.id, c]));
       let kept = false;
       this.list = d.map(c => { const was = had.get(c.id); if (late(was, c)) { kept = true; return was; } return told(was, c); });

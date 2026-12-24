@@ -8,7 +8,7 @@ import { chip } from "./composer.js";
 import { laid, PAD, PARTS, since } from "./feed.js";
 import { base } from "./model.js";
 import { FADE, Motion } from "./motion.js";
-import { codeFont } from "./panel.js";
+import { codeFont, fontKey } from "./font.js";
 import { prose } from "./prose.js";
 import { measured, zoom } from "./size.js";
 import * as store from "./store.js";
@@ -47,7 +47,7 @@ export class Turn extends View {
   init({ seat }) { this.seat = seat; this.chat = seat.chat; seat.visuals = new Map(); this.drawing = new Set(); this.motion = seat.motion = new Motion(); this.from = new Map(); this.tall = new Map(); }
   update({ seat }) { this.seat = seat; }
   render(cx) {
-    const seat = this.seat, { p, x, last, next, side } = seat, meter = this.chat.engine.meter, room = `${this.chat.wide} ${zoom()}`;
+    const seat = this.seat, { p, x, last, next, side } = seat, meter = this.chat.engine.meter, room = `${this.chat.wide} ${zoom()} ${fontKey()}`;
     if (this.room !== room) { this.room = room; this.tall.clear(); }
     this.motion.begin(cx);
     const draw = () => measured(div().w_full().child(this.exchange(theme(), p, x, last, next, side) ?? div().h(0)), ({ h }) => { seat.h = h; });
@@ -56,8 +56,8 @@ export class Turn extends View {
 
   /** The view of one visual; null while it's being made. What the person set there stays with the page. */
   visual(p, key, source, width) {
-    const seat = this.seat, all = seat.visuals, have = all.get(key), kept = p.set.get(key) ?? p.set.set(key, {}).get(key), props = { key, source, width, kept, host: seat.host ??= { engine: this.chat.engine, go: url => this.chat.go(p, url), say: text => this.chat.say(p, text), still: () => this.chat.still(p) } };
-    if (have?.source === source && have.width === width) return have.view;
+    const seat = this.seat, all = seat.visuals, type = fontKey(), have = all.get(key), kept = p.set.get(key) ?? p.set.set(key, {}).get(key), props = { key, source, width, kept, host: seat.host ??= { engine: this.chat.engine, go: url => this.chat.go(p, url), say: text => this.chat.say(p, text), still: () => this.chat.still(p) } };
+    if (have?.source === source && have.width === width && have.type === type) return have.view;
     if (!this.drawing.has(key)) {
       this.drawing.add(key);
       this.motion.cx.spawn(async cx => {
@@ -65,8 +65,8 @@ export class Turn extends View {
         await cx.sleep(1);
         this.drawing.delete(key);
         if (seat.over) return;
-        if (have) { Object.assign(have, { source, width }); have.view.set_props({ ...props, hold: have.hold }); }
-        else { const hold = {}; all.set(key, { source, width, hold, view: cx.new(Visual, { ...props, hold }) }); }
+        if (have) { Object.assign(have, { source, width, type }); have.view.set_props({ ...props, hold: have.hold }); }
+        else { const hold = {}; all.set(key, { source, width, type, hold, view: cx.new(Visual, { ...props, hold }) }); }
         cx.notify();
       });
     }

@@ -4,7 +4,7 @@ import { checking, nextCommand, panes, playSound, run, spaces, window } from "he
 import { Chats } from "./chats.js";
 import { Engine } from "./engine.js";
 import { Folders } from "./folders.js";
-import { ago, base, lastAway, limitsOf, lookId, LOOKS, nextUp, ownOnly } from "./model.js";
+import { ago, base, closable, lastAway, limitsOf, lookId, LOOKS, nextUp, ownOnly } from "./model.js";
 import { toggle as measure } from "./perf.js";
 import { measured, zoom } from "./size.js";
 import * as store from "./store.js";
@@ -25,9 +25,9 @@ export class Bar {
         search: store.openSearch, new: () => store.openNew(), file: store.findFile,
         mode: () => { const { id, name, about, ...l } = LOOKS[(LOOKS.findIndex(x => x.id === lookId(store.look())) + 1) % LOOKS.length]; store.setLook(l); },
         next: () => { const all = this.threads(), r = nextUp(store.look().own ? ownOnly(all) : all, store.closed()); if (r) store.openThread(r); },
-        archive: () => { const r = this.threads().find(r => r.active && r.kind === "past" && r.key); if (r && r.status !== "working") store.putAway(r, this.engine); },
-        // Like a closed tab of a browser: the last one put away comes back, open.
-        reopen: () => { const r = lastAway(this.threads(), store.closed()); if (r) store.reopen(r); },
+        archive: () => { const r = this.threads().find(r => r.active && r.kind === "past"); if (r && closable(r)) store.putAway(r, this.engine); },
+        // Like a tab of a browser: the last closed one comes back, open.
+        reopen: () => { const r = lastAway(this.threads(), store.closed()); if (r) store.openThread(r); },
         perf: measure,
         // A chat on screen hides the terminals: a key must not end what can't be seen.
         "end-tab": () => { if (!store.chatShown() && panes().some(p => p.focused)) run("tab.close", { confirmed: true }); },
@@ -63,6 +63,7 @@ export class Bar {
     chat: r => { store.openThread({ ...r, kind: "past" }); store.end(r); },
     /** The chat lets go of the conversation, and a terminal goes on with it. */
     terminal: async r => {
+      store.bringBack(r.key);
       const session = r.chat ? (await this.engine.call("chat.release", { chat: r.chat })).session : r.session;
       await this.start(r.project, session ? store.RESUME[r.agent](session) : store.NEW[r.agent], r.cwd);
     },
@@ -98,6 +99,13 @@ export class Bar {
     if (!here.length) { if (!store.chatShown() && this.engine.ws) store.openNew(); }
     else if (store.chatShown() && was !== undefined && on && on !== was && (was === null || here.some(p => p.pane === was))) store.showTerminals();
   }
+  /** What a thread on screen had to tell is told, as soon as the window is in front. */
+  visit(all) {
+    if (checking() || window()?.active === false) return;
+    const r = all.find(r => r.focused) ?? all[0], came = Boolean(r) && r.key !== this.here;
+    this.here = r?.key;
+    store.sawThread(r, came);
+  }
   toggle(id) {
     if (store.panelShown() === id) store.hidePanel();
     else store.showPanel(id, id === "changes" || store.fileOpen());
@@ -106,6 +114,7 @@ export class Bar {
     const sidebar = store.node("sidebar"), w = window();
     this.follow();
     const all = this.threads().filter(r => r.active);
+    this.visit(all);
     const o = store.chatShown() ? store.opened() : null;
     const r = o?.new ? { title: "Новый тред", project: store.draft().project } : all.find(r => r.focused) ?? all[0] ?? (o && { ...o, kind: "past", title: o.title || "Новый тред" });
     const open = store.panelShown();

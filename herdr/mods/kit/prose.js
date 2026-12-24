@@ -4,12 +4,11 @@ import { h_flex, v_flex, TextView } from "gpui-base";
 import { action } from "./comments.js";
 import { langOf, layers } from "./code.js";
 import { blocks, cited, definitions, table } from "./markdown.js";
-import { codeFont, kindColor } from "./panel.js";
+import { codeFont, face } from "./font.js";
+import { kindColor } from "./panel.js";
 import { VISUAL, read } from "./spec.js";
 import { blank, coming, copyButton, drawn, shot, shown } from "./ui.js";
 
-// The font Herdr ships for its own text has no bold.
-export const FACE = ".SystemUIFont";
 const memo = new Map();
 /** A picture on its own line that lies on this disk. */
 const IMAGE = /^\s*!\[([^\]]*)\]\(<?(?!https?:|data:)([^)>]+\.(?:png|jpe?g|gif|webp))>?(?:\s+"[^"]*")?\)\s*$/i;
@@ -54,7 +53,7 @@ export function prose(t, id, text, go, width, look, motion) {
   return page(t, pieces(id, text).map((p, i) => piece(t, `${id}-${i}`, p, go, width, look)));
 }
 const SLOW = { duration: 420, easing: "ease-out" };
-const page = (t, kids) => v_flex().w_full().gap(10).font_family(FACE).text_size(14).line_height("22px").text_color(t.foreground).children(kids);
+const page = (t, kids) => v_flex().w_full().gap(10).font_family(face()).text_size(14).line_height("22px").text_color(t.foreground).children(kids);
 function piece(t, key, p, go, width, look) {
   if (p.kind === "table") return grid(t, key, p.source, go);
   if (p.kind === "image" && look) {

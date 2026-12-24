@@ -2,7 +2,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState, ScrollHandle } from "gpui-base";
 import { checking, exec, props, run } from "herdr";
 import { Engine } from "./engine.js";
-import { ago, base, buildProjects, matches, statusText } from "./model.js";
+import { ago, base, buildProjects, closable, matches, statusText } from "./model.js";
 import { locate } from "./code.js";
 import { Chats } from "./chats.js";
 import { Folders } from "./folders.js";
@@ -55,15 +55,14 @@ export class Menu {
       item("terminal", "Терминал", () => store.start(path, null)),
     ];
     if (r) return [
-      ...(["done", "failed"].includes(r.status) && store.look().check === "hand" ? [item("check", "Проверено", () => store.markChecked([r]))] : []),
-      ...(r.key ? [item(r.pinned ? "pin-off" : "pin", r.pinned ? "Открепить" : "Закрепить", () => store.togglePinnedThread(r))] : []),
+      ...(r.session ? [item(r.pinned ? "pin-off" : "pin", r.pinned ? "Открепить" : "Закрепить", () => store.togglePinnedThread(r))] : []),
       ...(r.kind !== "past" ? [item("square-pen", "Переименовать", () => run("tab.rename", { id: r.tab }))] : r.session ? [item("square-pen", "Переименовать", () => store.please("rename", r))] : []),
       ...(r.kind === "agent" && r.session && r.status !== "working" ? [item("comment", "Открыть в чате", () => store.please("chat", r))] : []),
       ...(r.kind === "past" && r.session && !r.elsewhere ? [item("terminal", "Продолжить в терминале", () => store.please("terminal", r))] : []),
       ...(r.session ? [item("git-branch", "Продолжить в копии", () => store.openCopy(r))] : []),
+      ...(r.status === "idle" && r.session ? [item("unread", "Отметить непрочитанным", () => store.markUnread(r))] : []),
       item("folder", "Скопировать путь", cx => cx.write_to_clipboard(r.cwd ?? r.project)),
-      ...(r.filed ? store.closed()[r.key] ? [{ ...item("undo", "Вернуть в список", () => store.bringBack(r)), separated: true }] : []
-        : r.status !== "working" || r.kind !== "past" ? [{ ...item(r.kind === "past" ? "archive" : "x", r.kind === "past" ? "Убрать в архив" : "Закрыть терминал", () => store.please("away", r)), separated: true }] : []),
+      ...(r.kind !== "past" || closable(r) ? [{ ...item("x", "Закрыть", () => store.please("away", r)), separated: true }] : []),
     ];
     if (send) {
       const list = store.waiting(send.root).map(n => ({ ...n, ...this.moved?.get(n.id) }));

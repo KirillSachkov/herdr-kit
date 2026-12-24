@@ -5,7 +5,8 @@ import { theme } from "herdr";
 import { action } from "./comments.js";
 import { FADE, MOVE } from "./motion.js";
 import { area, cells, circles, columns, hue, line, links } from "./plot.js";
-import { cell, FACE, prose } from "./prose.js";
+import { face } from "./font.js";
+import { cell, prose } from "./prose.js";
 import { data, dots, fewer, figure, fill, graph, num, read, scale, scope, short, thin, val } from "./spec.js";
 import { copyButton, icon, iconButton } from "./ui.js";
 
@@ -67,7 +68,7 @@ export class Visual extends View {
     // Paths keep no colours, so a new theme needs nothing new.
     let s;
     try { s = this.once("scope", () => scope(spec, this.kept.set)); } catch (e) { return this.fault(t, "all", e.message); }
-    return v_flex().w_full().gap(14).py(4).font_family(FACE).text_size(13).line_height("19px").text_color(t.foreground).children([
+    return v_flex().w_full().gap(14).py(4).font_family(face()).text_size(13).line_height("19px").text_color(t.foreground).children([
       spec.title && div().w_full().text_size(14.5).line_height("20px").font_semibold().child(fill(spec.title, s)),
       spec.inputs.length > 0 && this.inputs(t, spec.inputs, s),
       ...this.blocks(t, spec.body, s, this.width),

@@ -3,7 +3,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState } from "gpui-base";
 import { down, sift } from "./menus.js";
 import { base, buildProjects } from "./model.js";
-import { FACE } from "./prose.js";
+import { face } from "./font.js";
 import { measured } from "./size.js";
 import * as store from "./store.js";
 import { icon, line } from "./ui.js";
@@ -32,7 +32,7 @@ export class Fresh {
   render(t, wide, { write, right, said }) {
     const d = store.draft();
     return v_flex().size_full().justify_center().items_center().pb(SIZE.under)
-      .child(h_flex().w(wide).h(SIZE.title).pb(22).justify_center().items_end().font_family(FACE).text_size(27).line_height("36px").gap(8)
+      .child(h_flex().w(wide).h(SIZE.title).pb(22).justify_center().items_end().font_family(face()).text_size(27).line_height("36px").gap(8)
         .child(div().flex_none().child(d.project ? "Что делаем в" : "Что делаем?")).children(d.project ? [h_flex().min_w(0).child(div().min_w(0).truncate().font_semibold().child(base(d.project))).child(div().flex_none().child("?"))] : []))
       .child(measured(div().id("kit-fresh-write").w(wide), s => { this.tall = s.h; }).child(write))
       .child(h_flex().w(wide).h(SIZE.row).pt(6).px(6).gap(2).items_center().text_size(12.5)

@@ -1,8 +1,8 @@
 // What an agent has going besides its words: sub-agents, commands in the background, a task list, waiting messages.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { codeFont } from "./panel.js";
-import { FACE, prose } from "./prose.js";
+import { codeFont, face } from "./font.js";
+import { prose } from "./prose.js";
 import { shine } from "./motion.js";
 import { ago, doing, stage } from "./talk.js";
 import { icon, iconButton, spinner } from "./ui.js";
@@ -91,7 +91,7 @@ export function trouble(t, p, i, last, act) {
   const idle = p.state?.status === "idle", back = i.until ? new Date(i.until) : null, two = n => String(n).padStart(2, "0");
   const when = back && i.until > Date.now() ? ` Вернётся ${back.toDateString() === new Date().toDateString() ? "" : `${two(back.getDate())}.${two(back.getMonth() + 1)} `}в ${two(back.getHours())}:${two(back.getMinutes())}.` : "";
   const button = (id, label, run) => h_flex().id(id).h(27).px(11).flex_none().items_center().rounded(8).bg(t.hover).cursor_pointer().text_size(12.5).hover(s => s.bg(t.selected)).on_click((_e, cx) => { run(cx); cx.notify(); }).child(label);
-  return h_flex().w_full().pl(13).pr(8).py(7).gap(10).items_center().rounded(11).border_1().border_color(t.border).font_family(FACE)
+  return h_flex().w_full().pl(13).pr(8).py(7).gap(10).items_center().rounded(11).border_1().border_color(t.border).font_family(face())
     .child(div().size(7).flex_none().rounded(4).bg(t.blocked)).child(div().flex_1().min_w(0).py(4).line_height("19px").child(`${i.text}${when && !/[.!?]$/.test(i.text) ? "." : ""}${when}`))
     .children(!last || !idle ? [] : i.why === "login" ? [button("kit-login", "Открыть терминал", act.terminal)] : [button("kit-again", act.fresh ? "Повторить" : "Продолжить", act.again)]);
 }

@@ -1,7 +1,7 @@
 // What the files and changes views share: which folder the thread on screen works in, and what changed there.
 import { div } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle, Scrollbar } from "gpui-base";
-import { checking, panes, settings, spaces, window } from "herdr";
+import { checking, panes, spaces, window } from "herdr";
 import { Folders } from "./folders.js";
 import { base, near } from "./model.js";
 import * as store from "./store.js";
@@ -135,6 +135,5 @@ export function treeName(t, repo, place, short) {
 
 export const MARK = { "?": "Новый", A: "Новый", M: "Изменён", D: "Удалён", U: "Конфликт", T: "Изменён" };
 export const markColor = (t, m) => m === "?" || m === "A" ? t.ansi2 : m === "D" || m === "U" ? t.ansi1 : t.working;
-export const codeFont = () => { const s = settings(); return { family: s.font_family ?? "JetBrains Mono", size: Math.max(11, (s.font_size ?? 14) - 2) }; };
 export const kindColor = (t, kind) => ({ keyword: t.ansi5, string: t.ansi2, comment: t.dim, number: t.ansi3 })[kind];
 export const empty = (t, text) => div().p(14).text_size(12.5).line_height("19px").text_color(t.dim).child(text);

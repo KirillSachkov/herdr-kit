@@ -168,7 +168,7 @@ test("what no list shows redraws none", () => {
   expect(c.list[0].ctx).toEqual([1, 2]);
   expect(c.hear([chat("a", 3), chat("b", 2)]).shown).toBe(false);
   expect(c.hear([chat("b", 2), chat("a", 3)]).shown).toBe(true);
-  for (const more of [{ seen: false }, { title: "x" }, { live: true }, { status: "blocked" }, { session: "y" }, { named: true }]) expect(c.hear({ one: chat("a", 3, more) }).shown).toBe(true);
+  for (const more of [{ fork: true }, { title: "x" }, { live: true }, { status: "blocked" }, { session: "y" }, { named: true }]) expect(c.hear({ one: chat("a", 3, more) }).shown).toBe(true);
 });
 test("the step that goes on redraws only the list that shows it, an end redraws all", () => {
   const bar = new Chats(), side = new Chats(["line"]);

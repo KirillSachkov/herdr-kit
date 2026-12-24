@@ -9,8 +9,8 @@ import { action, bubble, Draft, noteCard, sendButton } from "./comments.js";
 import { SIDE, WIDE } from "./changes.js";
 import { blocks, definitions, table, target } from "./markdown.js";
 import { FADE, Motion } from "./motion.js";
-import { codeFont, empty, MARK, markColor, Place, Repo, Rows, treeName } from "./panel.js";
-import { FACE } from "./prose.js";
+import { empty, MARK, markColor, Place, Repo, Rows, treeName } from "./panel.js";
+import { codeFont, face } from "./font.js";
 import { inside, measured } from "./size.js";
 import * as store from "./store.js";
 import { icon, iconButton, picture, plus, segments } from "./ui.js";
@@ -433,7 +433,7 @@ export class Files {
   }
   block(t, d, b, i, placed) {
     const source = d.text.slice(b.start, b.end), head = /^h(\d)$/.exec(b.kind)?.[1], pad = head ? (i ? (head < 3 ? 14 : 10) : 4) : b.kind === "item" ? 2 : 5;
-    const el = div().w_full().flex_none().pl(LANE).pr(20).pt(pad).pb(head ? 4 : pad).font_family(FACE).text_size(PAGE).line_height(`${LINE}px`);
+    const el = div().w_full().flex_none().pl(LANE).pr(20).pt(pad).pb(head ? 4 : pad).font_family(face()).text_size(PAGE).line_height(`${LINE}px`);
     if (b.kind === "table") return el.child(this.grid(t, d, b, i, source, placed));
     if (b.kind === "rule") return el.py(12).child(div().h(1).w_full().bg(t.border));
     return this.line(t, d, `kit-text-${i}`, b.a, b.b, el.child(b.kind === "front"

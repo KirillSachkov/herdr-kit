@@ -9,6 +9,7 @@ import { Conversation, outgoing } from "./conversation.js";
 import { Engine } from "./engine.js";
 import { aim, around, HEAD, markAt, PAD, plan } from "./feed.js";
 import { Folders } from "./folders.js";
+import { fontKey } from "./font.js";
 import { Fresh } from "./fresh.js";
 import { down, Menus } from "./menus.js";
 import { appName, base } from "./model.js";
@@ -103,12 +104,14 @@ export class Chat {
       this.at = "new";
       this.page(cx, "new", store.lastAgent(), store.draft().project);
     } else {
-      let id = o.chat;
+      // One the engine doesn't have any more is made again from what it was.
+      let id = this.chats.heard && !this.chats.list.some(c => c.id === o.chat) ? null : o.chat;
+      if (!id && !o.session && !o.fork) return store.openNew();
       if (!id) {
         const known = o.session && this.chats.list.find(c => c.session === o.session);
         // The page of a chat not known yet: its name is on the bar, the rest comes in a moment.
         if (!known) { this.leave(); this.at = null; cx.notify(); }
-        const r = known ? { chat: known.id } : await this.engine.call("chat.new", { agent: o.agent, cwd: o.cwd, session: o.session, fork: o.fork, before: o.before, title: o.title, updated: o.fork ? undefined : 0 });
+        const r = known ? { chat: known.id } : await this.engine.call("chat.new", { agent: o.agent, cwd: o.cwd, session: o.session, fork: o.fork, before: o.before, title: o.title, updated: 0 });
         if (this.want !== o.at) return;
         id = r.chat;
         store.knowChat({ chat: id });
@@ -174,7 +177,7 @@ export class Chat {
   /** What has to be drawn now: what `plan` says, and for each turn `look`: all else it shows, as one text. */
   plan(p) {
     const o = plan(p.turns, { shown: p.shown, tail: p.tail, older: p.older, mark: p.mark, range: p.range, height: key => p.seats.get(key)?.h });
-    const all = `${this.wide} ${zoom()} ${p.state?.status} ${p.state?.session} ${p.open.rev} ${p.mark?.hit ?? ""} ${Boolean(this.found)} ${pictures()}`;
+    const all = `${this.wide} ${zoom()} ${fontKey()} ${p.state?.status} ${p.state?.session} ${p.open.rev} ${p.mark?.hit ?? ""} ${Boolean(this.found)} ${pictures()}`;
     for (const w of [...o.older, ...o.body]) w.look = `${all} ${w.last} ${w.next?.id} ${w.next?.turn} ${w.x.live} ${w.x.live || w.x.back ? p.ticks : 0} ${w.side}`;
     return o;
   }
