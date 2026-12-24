@@ -18,6 +18,8 @@ pub struct Message<'a> {
 pub struct Past {
     pub items: Vec<Value>,
     pub plan: Vec<Value>,
+    /// There is more before it: see `whole`.
+    pub cut: bool,
 }
 impl Past {
     /// A copy ends before a message (Codex: a turn) of the conversation it was made of.
@@ -46,11 +48,15 @@ pub trait Agent: Send + Sync {
     fn back<'a>(&'a self, c: &'a Arc<Chat>, to: &'a Value) -> Fut<'a>;
     /// The conversation from the disk; None: what is `loaded` still holds.
     fn past<'a>(&'a self, c: &'a Arc<Chat>, loaded: bool) -> Fut<'a, Option<Past>>;
+    /// All of it, when `past` gave only the end. It may be big: nobody keeps it.
+    fn whole<'a>(&'a self, _: &'a Arc<Chat>) -> Fut<'a, Vec<Value>> { Box::pin(async { Ok(vec![]) }) }
+    /// Whether there is a session on the disk that another program could go on with.
+    fn kept<'a>(&'a self, c: &'a Arc<Chat>) -> Fut<'a, bool>;
+    /// Whether a session is still there, for a copy of it that hasn't begun.
+    fn has(&self, session: &str) -> bool;
     fn stop_job<'a>(&'a self, c: &'a Arc<Chat>, job: &'a Value) -> Fut<'a>;
     /// Lets go of the session, so that another program may take it.
     fn leave<'a>(&'a self, c: &'a Arc<Chat>) -> Fut<'a>;
-    /// The chat's model, effort or mode changed.
-    fn changed(&self, _: &Chat) {}
     /// A name the agent gave the conversation itself.
     fn title(&self, _: &Meta) -> Option<String> { None }
     /// Slash commands or skills in a folder.

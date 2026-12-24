@@ -1,26 +1,42 @@
 //! Claude Code over its own stream-json protocol: the user's CLI, login and settings.
 use crate::{agent::{Agent, Fut, Message, Past}, attach, catalog::Catalog, chat::{Chat, Meta}, history, proc::{self, Proc}, talk::{Talk, problem}, tools};
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::Path, sync::{Arc, Mutex, MutexGuard}, time::Duration};
-use tokio::process::Command;
+use tokio::{process::Command, sync::oneshot};
 
 /// What Claude Code keeps of a chat between its calls. Only this module looks inside.
 /// Taken after the chat's own lock or without it, never before it.
 #[derive(Default)]
-pub struct Hold(Mutex<Held>);
+pub struct Hold {
+    held: Mutex<Held>,
+    /// Held while a deaf one is ended: until then the session isn't free, and nobody but us has it.
+    ending: tokio::sync::Mutex<()>,
+}
 #[derive(Default)]
 struct Held {
     proc: Option<Proc>,
     /// The person went back: it resumes from this record of the session.
     cut: Option<String>,
-    /// Model, effort or mode changed: it starts anew on the same session before the next turn.
-    stale: bool,
-    /// Size of the session file when it was read or our own agent left it: more than that was added by another program.
+    /// What it runs with now; what the chat is set to may be newer.
+    runs: Choice,
+    /// Size of the session file when it was read or our own agent left it: more than that was added by a terminal.
     size: u64,
+    /// Our questions to it, by id.
+    asked: HashMap<String, oneshot::Sender<Result<Value>>>,
+}
+#[derive(Default, Clone, PartialEq)]
+struct Choice { model: Option<String>, effort: Option<String>, mode: Option<String> }
+impl Choice {
+    fn of(m: &Meta) -> Self { Self { model: m.model.clone(), effort: m.effort.clone(), mode: m.mode.clone() } }
 }
 impl Hold {
-    fn lock(&self) -> MutexGuard<'_, Held> { self.0.lock().unwrap() }
+    fn lock(&self) -> MutexGuard<'_, Held> { self.held.lock().unwrap() }
+    fn take(&self) -> Option<Proc> {
+        let mut h = self.lock();
+        h.asked.clear();
+        h.proc.take()
+    }
 }
 /// Our agent is gone. What it wrote is on the screen already, with the notes and errors that no file keeps.
 fn left(c: &Arc<Chat>, error: Option<String>) {
@@ -83,11 +99,33 @@ impl Claude {
     pub fn new(catalog: Arc<Catalog>) -> Self {
         Self { known: Arc::new(Known { catalog, commands: Mutex::default() }) }
     }
-    /// Two programs writing one session corrupt it: refuse while another one has it open.
-    fn free(&self, c: &Chat) -> Result<()> {
-        if c.claude.lock().proc.is_some() { return Ok(()) }
-        if c.lock().meta.session.as_ref().is_some_and(|s| history::claude_live().contains_key(s)) {
-            bail!("Эта сессия открыта в другом приложении (терминал или Orca). Закрой её там, и чат продолжит разговор.");
+    /// Two programs writing one session corrupt it: refuse while a terminal has it open. One that was closed just now takes a moment to go.
+    async fn free(&self, c: &Chat) -> Result<()> {
+        let _over = c.claude.ending.lock().await;
+        for _ in 0..30 {
+            if c.claude.lock().proc.is_some() { return Ok(()) }
+            let session = c.lock().meta.session.clone();
+            if session.is_none_or(|s| !history::claude_live().contains_key(&s)) { return Ok(()) }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        bail!("Этот разговор открыт в терминале. Закрой его там, и чат продолжит")
+    }
+    /// Gives a running agent the settings chosen since it began: a new one would end what goes on in the background.
+    async fn adapt(&self, c: &Chat, to: &Choice) -> Result<()> {
+        let was = c.claude.lock().runs.clone();
+        if to.model != was.model {
+            // Without one it takes what is set for everywhere.
+            request(c, match &to.model { Some(m) => json!({"subtype": "set_model", "model": m}), None => json!({"subtype": "set_model"}) }).await?;
+            c.claude.lock().runs.model = to.model.clone();
+        }
+        if to.effort != was.effort {
+            request(c, json!({"subtype": "apply_flag_settings", "settings": {"effortLevel": to.effort}})).await?;
+            c.claude.lock().runs.effort = to.effort.clone();
+        }
+        if to.mode != was.mode {
+            let usual = settings()["mode"].as_str().unwrap_or("ask").to_owned();
+            request(c, json!({"subtype": "set_permission_mode", "mode": mode(to.mode.as_deref().unwrap_or(&usual))})).await?;
+            c.claude.lock().runs.mode = to.mode.clone();
         }
         Ok(())
     }
@@ -100,8 +138,9 @@ impl Claude {
         if let Some(e) = &meta.effort { cmd.args(["--effort", e]); }
         if let Some(m) = &meta.mode {
             cmd.args(["--permission-mode", mode(m)]);
-            if m == "full" { cmd.arg("--allow-dangerously-skip-permissions"); }
         }
+        // Not given by this, only possible to give later.
+        cmd.arg("--allow-dangerously-skip-permissions");
         let session = meta.session.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         match &meta.fork {
             _ if history::claude_file(&session).is_some() => {
@@ -124,15 +163,18 @@ impl Claude {
         let mut h = c.claude.lock();
         let p = Proc::start(cmd, move |v, reply| {
             if is_hello(&v) { known.learn(&m.cwd, &v); return }
-            if let Some(c) = chat.upgrade() { c.with(|t| m.on(t, &v, reply)); }
+            let Some(c) = chat.upgrade() else { return };
+            if v["type"] == "control_response" { return answered(&c, &v["response"]) }
+            if v["type"] == "system" && v["subtype"] == "init" { follow(&c, v["session_id"].as_str()); }
+            c.with(|t| m.on(t, &v, reply));
         }, move |pid, words| {
             let Some(c) = last.upgrade() else { return };
             // Ours to clear only if no newer one took over.
-            let mine = { let mut h = c.claude.lock(); let mine = h.proc.as_ref().is_some_and(|p| p.pid() == pid); if mine { h.proc = None } mine };
+            let mine = { let mut h = c.claude.lock(); let mine = h.proc.as_ref().is_some_and(|p| p.pid() == pid); if mine { h.proc = None; h.asked.clear(); } mine };
             if mine { left(&c, Some(if words.is_empty() { "Claude Code завершился".into() } else { words })) }
         })?;
         p.write(hello())?;
-        (h.proc, h.cut, h.stale) = (Some(p), None, false);
+        (h.proc, h.cut, h.runs) = (Some(p), None, Choice::of(&meta));
         drop(h);
         c.lock().meta.session = Some(session);
         Ok(())
@@ -144,19 +186,57 @@ fn write(c: &Chat, v: Value) -> Result<()> {
 fn control(c: &Chat, request: Value) -> Result<()> {
     write(c, json!({"type": "control_request", "request_id": uuid::Uuid::new_v4().to_string(), "request": request}))
 }
+/// The same, and waits for its answer.
+async fn request(c: &Chat, request: Value) -> Result<Value> {
+    let (id, (tx, rx)) = (uuid::Uuid::new_v4().to_string(), oneshot::channel());
+    c.claude.lock().asked.insert(id.clone(), tx);
+    write(c, json!({"type": "control_request", "request_id": id, "request": request}))?;
+    match tokio::time::timeout(Duration::from_secs(10), rx).await {
+        Ok(r) => r.context("Claude Code завершился")?,
+        Err(_) => { c.claude.lock().asked.remove(&id); bail!("Claude Code не ответил") }
+    }
+}
+fn answered(c: &Chat, r: &Value) {
+    let Some(tx) = r["request_id"].as_str().and_then(|id| c.claude.lock().asked.remove(id)) else { return };
+    let _ = tx.send(match r["error"].as_str() { Some(e) => Err(anyhow!("{e}")), None => Ok(r["response"].clone()) });
+}
+/// After `/clear` the CLI goes on in a new session: so does the chat. The one before stays on the disk as any past one.
+fn follow(c: &Arc<Chat>, session: Option<&str>) {
+    let Some(new) = session else { return };
+    {
+        let mut i = c.lock();
+        if i.meta.session.as_deref() == Some(new) { return }
+        let old = i.meta.session.replace(new.into()).filter(|s| history::claude_file(s).is_some());
+        (i.meta.fork, i.meta.before) = (None, None);
+        i.meta.past.extend(old);
+    }
+    c.with(|t| t.anew(cleared()));
+}
+fn cleared() -> Value { json!({"id": "cleared", "kind": "note", "text": "Разговор начат заново. Прежний есть в поиске"}) }
 
 impl Agent for Claude {
     fn solo(&self) -> bool { true }
     fn live(&self, c: &Chat) -> bool { c.claude.lock().proc.as_ref().is_some_and(Proc::alive) }
-    fn changed(&self, c: &Chat) { c.claude.lock().stale = true; }
+    fn has(&self, session: &str) -> bool { history::claude_file(session).is_some() }
+    fn kept<'a>(&'a self, c: &'a Arc<Chat>) -> Fut<'a, bool> {
+        Box::pin(async move { let s = c.lock().meta.session.clone(); Ok(s.is_some_and(|s| self.has(&s))) })
+    }
     fn title(&self, m: &Meta) -> Option<String> { history::claude_title(&history::claude_file(m.session.as_deref()?)?) }
 
     fn ready<'a>(&'a self, c: &'a Arc<Chat>) -> Fut<'a> {
         Box::pin(async move {
-            // New settings wait for the end of the turn: a restart would cut it.
-            let busy = !c.lock().talk.idle();
-            if self.live(c) && (busy || !c.claude.lock().stale) { return Ok(()) }
-            self.free(c)?;
+            if self.live(c) {
+                let (idle, alone, to) = { let i = c.lock(); (i.talk.idle(), i.talk.jobs().is_empty(), Choice::of(&i.meta)) };
+                // New settings wait for the end of the turn.
+                if !idle || c.claude.lock().runs == to { return Ok(()) }
+                match self.adapt(c, &to).await {
+                    Ok(()) => return Ok(()),
+                    // It can't change on the way. What goes on in the background is worth more: the settings wait for its end.
+                    Err(e) if !alone && self.live(c) => { eprintln!("claude: {e:#}"); return Ok(()) }
+                    Err(_) => {}
+                }
+            }
+            self.free(c).await?;
             self.start(c).await
         })
     }
@@ -174,6 +254,12 @@ impl Agent for Claude {
     }
     fn stop<'a>(&'a self, c: &'a Arc<Chat>) -> Fut<'a> {
         Box::pin(async move {
+            // Already gone, and nobody told of the end.
+            if !self.live(c) {
+                self.leave(c).await?;
+                c.with(|t| if !t.idle() { t.stopped = true; t.done(None) });
+                return Ok(())
+            }
             control(c, json!({"subtype": "interrupt", "cancel_queued": true}))?;
             // One that doesn't hear is ended, if it's still the same turn.
             let (turn, c) = (c.lock().talk.turns(), Arc::downgrade(c));
@@ -181,7 +267,8 @@ impl Agent for Claude {
                 tokio::time::sleep(Duration::from_secs(5)).await;
                 let Some(c) = c.upgrade() else { return };
                 if { let i = c.lock(); i.talk.idle() || i.talk.turns() != turn } { return }
-                let old = c.claude.lock().proc.take();
+                let _over = c.claude.ending.lock().await;
+                let old = c.claude.take();
                 if let Some(p) = old { p.end().await; left(&c, None); }
                 c.with(|t| if !t.idle() { t.stopped = true; t.done(None) });
             });
@@ -193,7 +280,7 @@ impl Agent for Claude {
     }
     fn back<'a>(&'a self, c: &'a Arc<Chat>, to: &'a Value) -> Fut<'a> {
         Box::pin(async move {
-            self.free(c)?;
+            self.free(c).await?;
             let id = to["id"].as_str().unwrap_or("").to_owned();
             let (session, copy) = { let i = c.lock(); (i.meta.session.clone(), i.meta.fork.is_some()) };
             let file = session.as_deref().and_then(history::claude_file);
@@ -224,9 +311,24 @@ impl Agent for Claude {
             let (file, before) = match (own, &meta.fork) { (None, Some(from)) => (history::claude_file(from), meta.before.clone()), (own, _) => (own, None) };
             let size = size(file.as_deref());
             if std::mem::replace(&mut c.claude.lock().size, size) == size && loaded { return Ok(None) }
-            let Some(file) = file else { return Ok(Some(Past::default())) };
-            let (items, plan) = tokio::task::spawn_blocking(move || history::claude_items(&file, &meta.cwd)).await?;
-            Ok(Some(Past { items, plan }.until(before.as_deref())))
+            let past = !meta.past.is_empty();
+            let mut p = match file {
+                Some(file) => tokio::task::spawn_blocking(move || {
+                    let p = history::claude_items(&file, &meta.cwd, false);
+                    // A copy ends where the part at hand may not reach.
+                    if p.cut && before.as_ref().is_some_and(|b| !p.items.iter().any(|i| i["id"] == **b)) { history::claude_items(&file, &meta.cwd, true) } else { p }.until(before.as_deref())
+                }).await?,
+                None => Past::default(),
+            };
+            if past && !p.cut { p.items.insert(0, cleared()); }
+            Ok(Some(p))
+        })
+    }
+    fn whole<'a>(&'a self, c: &'a Arc<Chat>) -> Fut<'a, Vec<Value>> {
+        Box::pin(async move {
+            let m = c.lock().meta.clone();
+            let Some(file) = m.session.as_deref().and_then(history::claude_file).or_else(|| history::claude_file(m.fork.as_deref()?)) else { return Ok(vec![]) };
+            Ok(tokio::task::spawn_blocking(move || history::claude_items(&file, &m.cwd, true).items).await?)
         })
     }
     fn stop_job<'a>(&'a self, c: &'a Arc<Chat>, job: &'a Value) -> Fut<'a> {
@@ -234,10 +336,12 @@ impl Agent for Claude {
     }
     fn leave<'a>(&'a self, c: &'a Arc<Chat>) -> Fut<'a> {
         Box::pin(async move {
-            let old = c.claude.lock().proc.take();
+            let old = c.claude.take();
             if let Some(p) = old {
+                // One that fell in the middle of a turn has cut it.
+                let fell = !p.alive();
                 p.end().await;
-                left(c, None);
+                left(c, fell.then(|| "Claude Code завершился".into()));
             }
             Ok(())
         })
@@ -300,6 +404,8 @@ fn thousands(v: &Value) -> Option<u64> {
 }
 impl Mapper {
     fn on(&mut self, t: &mut Talk, v: &Value, reply: &dyn Fn(Value)) {
+        // From here on a message is in the conversation; before that a stop drops it.
+        if v["type"] == "command_lifecycle" && v["state"] == "started" { return t.taken(v["command_uuid"].as_str().unwrap_or("")) }
         let sub = v["parent_tool_use_id"].as_str().map(|s| self.under.get(s).cloned().unwrap_or_else(|| s.to_owned()));
         let sub = sub.as_deref();
         match v["type"].as_str().unwrap_or("") {
@@ -324,7 +430,7 @@ impl Mapper {
                 "init" => {
                     t.model = v["model"].as_str().map(str::to_owned);
                     // A turn the CLI began itself (a background task reported back).
-                    t.set_status("working");
+                    t.begin();
                     t.changed();
                 }
                 "compact_boundary" => {
@@ -344,8 +450,8 @@ impl Mapper {
                     t.model = v["fallback_model"].as_str().map(str::to_owned);
                     t.note("note", &format!("Модель сменилась: {} → {}", v["original_model"].as_str().unwrap_or(""), v["fallback_model"].as_str().unwrap_or("")));
                 }
-                // The last word about a turn: nothing of it is left, not even a message sent on the way.
-                "session_state_changed" if v["state"] == "idle" => { if !t.idle() { t.done(None); } if !self.held { t.next(); } }
+                // Nothing is left, not even in the background. A message sent since then begins a turn that this isn't the end of.
+                "session_state_changed" if v["state"] == "idle" && t.heard() => { if !t.idle() { t.done(None); } if !self.held { t.next(); } }
                 s => self.task(t, s, v),
             },
             "rate_limit_event" => self.limit = v["rate_limit_info"]["resetsAt"].as_u64().filter(|_| v["rate_limit_info"]["status"] == "rejected").map(|s| s * 1000),
@@ -367,6 +473,8 @@ impl Mapper {
                         _ => problem(text.filter(|t| !t.is_empty()).unwrap_or(if words.is_empty() { "Ход завершился ошибкой".into() } else { words })),
                     }
                 }));
+                // A sub-agent in the background holds nobody up. A message on its way gets a turn of its own first.
+                if !self.held && t.heard() { t.next(); }
             }
             _ => {}
         }
@@ -471,7 +579,7 @@ fn question(v: &Value, cwd: &str) -> Value {
     let name = r["tool_name"].as_str().unwrap_or("");
     if name == "AskUserQuestion" {
         let qs: Vec<Value> = i["questions"].as_array().into_iter().flatten().enumerate().map(|(n, q)| json!({"id": n.to_string(), "header": q["header"], "text": q["question"], "multi": q["multiSelect"], "options": q["options"]})).collect();
-        json!({"id": id, "kind": "question", "questions": qs, "raw": {"input": i}})
+        json!({"id": id, "kind": "question", "from": r["agent_id"], "questions": qs, "raw": {"input": i}})
     } else {
         let t = tools::claude(name, i, cwd);
         let plan = name == "ExitPlanMode";
@@ -480,7 +588,7 @@ fn question(v: &Value, cwd: &str) -> Value {
             choices.push(json!({"id": "always", "label": "Всегда"}));
         }
         choices.push(json!({"id": "deny", "label": if plan { "Доработать" } else { "Отклонить" }}));
-        json!({"id": id, "kind": "tool", "title": if plan { "План готов".into() } else { t["title"].clone() }, "detail": if plan { i["plan"].clone() } else { t["detail"].clone() },
+        json!({"id": id, "kind": "tool", "from": r["agent_id"], "title": if plan { "План готов".into() } else { t["title"].clone() }, "detail": if plan { i["plan"].clone() } else { t["detail"].clone() },
             "markdown": plan, "diff": t["diff"], "choices": choices, "raw": {"input": i, "permission_suggestions": r["permission_suggestions"]}})
     }
 }
@@ -497,7 +605,7 @@ mod tests {
     fn sys(what: &str, more: Value) -> Value { let mut v = json!({"type": "system", "subtype": what}); for (k, x) in more.as_object().unwrap() { v[k] = x.clone(); } v }
     fn use_(id: &str, name: &str, input: Value) -> Value { json!({"type": "assistant", "message": {"id": format!("m{id}"), "content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}}) }
     fn result(id: &str, text: &str) -> Value { json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": id, "content": text}]}}) }
-    fn begun() -> (Talk, Mapper) { let mut t = Talk::new(0); t.said("u", &json!({"text": "x"})); t.news(); (t, Mapper { cwd: "/r".into(), ..Default::default() }) }
+    fn begun() -> (Talk, Mapper) { let mut t = Talk::new(0); t.said("u", &json!({"text": "x"})); t.taken("u"); t.news(); (t, Mapper { cwd: "/r".into(), ..Default::default() }) }
     fn st<'a>(t: &'a Talk, id: &str) -> &'a str { t.item(id).unwrap()["tool"]["st"].as_str().unwrap() }
 
     #[test]
@@ -546,10 +654,38 @@ mod tests {
         for (r, goes) in [(json!({"type": "result"}), true), (json!({"type": "result", "terminal_reason": "aborted_streaming"}), false), (json!({"type": "result", "is_error": true, "result": "беда"}), false)] {
             let (mut t, mut m) = begun();
             hear(&mut t, &mut m, &[r]);
-            assert!(!t.news().next && t.idle());
+            assert_eq!((t.news().next, t.idle()), (goes, true));
             hear(&mut t, &mut m, &[idle()]);
             assert_eq!(t.news().next, goes);
         }
+    }
+    #[test]
+    fn the_queue_goes_while_a_sub_agent_works_on_but_after_what_was_said_on_the_way() {
+        let (mut t, mut m) = begun();
+        let life = |id: &str, state: &str| json!({"type": "command_lifecycle", "command_uuid": id, "state": state});
+        hear(&mut t, &mut m, &[life("u", "queued"), life("u", "started"), use_("a", "Agent", json!({"description": "x"})), sys("task_started", json!({"task_id": "s", "tool_use_id": "a", "task_type": "local_agent", "is_backgrounded": true}))]);
+        t.said("on the way", &json!({"text": "ещё"}));
+        t.news();
+        // It gets a turn of its own.
+        hear(&mut t, &mut m, &[json!({"type": "result"})]);
+        assert!(!t.news().next && t.idle());
+        hear(&mut t, &mut m, &[life("on the way", "started"), sys("init", json!({})), json!({"type": "result"})]);
+        assert!(t.news().next && t.idle() && t.jobs().len() == 1);
+        // The next one was sent before the CLI said that the last turn is over.
+        t.said("q", &json!({"text": "из очереди"}));
+        hear(&mut t, &mut m, &[sys("session_state_changed", json!({"state": "idle"}))]);
+        assert!(!t.idle() && !t.news().next);
+    }
+    #[test]
+    fn a_question_holds_the_chat_whatever_else_begins() {
+        let (mut t, mut m) = begun();
+        hear(&mut t, &mut m, &[json!({"type": "control_request", "request_id": "1", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "ls"}}})]);
+        t.said("more", &json!({"text": "ещё"}));
+        assert_eq!(t.status(), "blocked");
+        hear(&mut t, &mut m, &[sys("init", json!({}))]);
+        assert_eq!(t.status(), "blocked");
+        t.unask("1");
+        assert_eq!(t.status(), "working");
     }
     #[test]
     fn a_used_up_limit_and_a_lost_login_are_told_apart() {

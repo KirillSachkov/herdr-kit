@@ -1,4 +1,5 @@
-//! Programs of the agents: JSON lines both ways, each in a process group of its own, so that all it started ends with it.
+//! Programs of the agents: JSON lines both ways. All that one started ends with it.
+use crate::kin;
 use anyhow::{Context, Result, anyhow};
 use serde_json::Value;
 use std::{process::Stdio, sync::{Arc, atomic::{AtomicBool, Ordering}}, time::Duration};
@@ -9,6 +10,8 @@ pub struct Proc {
     tx: mpsc::UnboundedSender<Value>,
     pid: i32,
     up: Arc<AtomicBool>,
+    /// What it started is gone too.
+    clear: Arc<AtomicBool>,
 }
 impl Proc {
     /// `on` gets every message it prints and a way to answer; `over` gets its pid and last complaints once it has ended.
@@ -19,7 +22,8 @@ impl Proc {
         let mut child = cmd.spawn().with_context(|| format!("Не удалось запустить {name}"))?;
         let (tx, mut rx) = mpsc::unbounded_channel::<Value>();
         let (mut stdin, mut stderr) = (child.stdin.take().context("stdin")?, child.stderr.take().context("stderr")?);
-        let me = Self { pid: child.id().context("pid")? as i32, up: Arc::new(AtomicBool::new(true)), tx };
+        let me = Self { pid: child.id().context("pid")? as i32, up: Arc::new(AtomicBool::new(true)), clear: Default::default(), tx };
+        kin::begun(me.pid);
         tokio::spawn(async move {
             while let Some(v) = rx.recv().await {
                 if stdin.write_all(format!("{v}\n").as_bytes()).await.is_err() { break }
@@ -38,14 +42,16 @@ impl Proc {
                 });
             }
         });
-        let (up, pid, back) = (me.up.clone(), me.pid, me.tx.downgrade());
+        let (up, clear, pid, back) = (me.up.clone(), me.clear.clone(), me.pid, me.tx.downgrade());
         tokio::spawn(async move {
             listen(&mut child, |v| on(v, &|r| if let Some(tx) = back.upgrade() { let _ = tx.send(r); })).await;
             up.store(false, Ordering::Relaxed);
+            let rest = tokio::task::spawn_blocking(move || { kin::over(pid); clear.store(true, Ordering::Relaxed); });
             // The last of them may still be on the way; what it left behind may hold them open for long.
             let _ = tokio::time::timeout(Duration::from_millis(300), complaints).await;
             let words = words.borrow().trim().to_owned();
             over(pid, words);
+            let _ = rest.await;
         });
         Ok(me)
     }
@@ -61,6 +67,8 @@ impl Proc {
     /// Asks the group to end, and makes it if it doesn't listen.
     fn stop(&self) {
         if !self.alive() { return }
+        // Once it's gone nobody knows whose they were.
+        kin::see();
         unsafe { libc::killpg(self.pid, libc::SIGTERM) };
         let (up, pid) = (self.up.clone(), self.pid);
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
@@ -70,11 +78,11 @@ impl Proc {
             });
         }
     }
-    /// Ends it and waits until it let go of its files: two agents in one session would spoil it.
+    /// Ends it and waits until it let go of its files, and what it started is gone: two agents in one session would spoil it.
     pub async fn end(&self) {
         self.stop();
         for _ in 0..140 {
-            if !self.alive() { break }
+            if self.clear.load(Ordering::Relaxed) { break }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
@@ -159,13 +167,24 @@ mod tests {
     async fn one_that_ignores_the_end_is_killed_with_all_it_started() {
         let kid = Arc::new(Mutex::new(0));
         let k = kid.clone();
-        let p = Proc::start(sh(r#"trap '' TERM; sleep 300 & echo "{\"kid\":$!}"; while :; do sleep 1; done"#), move |v, _| *k.lock().unwrap() = v["kid"].as_i64().unwrap() as i32, |_, _| {}).unwrap();
+        let p = Proc::start(sh(r#"trap '' TERM; set -m; sleep 300 & echo "{\"kid\":$!}"; while :; do sleep 1; done"#), move |v, _| *k.lock().unwrap() = v["kid"].as_i64().unwrap() as i32, |_, _| {}).unwrap();
         assert!(until(|| *kid.lock().unwrap() > 0).await);
         p.end().await;
         let kid = *kid.lock().unwrap();
         // Dead for sure, or a zombie nobody has buried yet.
         let gone = || std::process::Command::new("ps").args(["-o", "stat=", "-p", &kid.to_string()]).output().is_ok_and(|o| { let s = String::from_utf8_lossy(&o.stdout).trim().to_owned(); s.is_empty() || s.starts_with('Z') });
         assert!(!p.alive() && until(gone).await);
+    }
+    #[tokio::test]
+    async fn one_that_crashes_takes_its_background_commands_with_it() {
+        let kid = Arc::new(Mutex::new(0));
+        let k = kid.clone();
+        let p = Proc::start(sh(r#"set -m; sleep 300 & echo "{\"kid\":$!}"; wait"#), move |v, _| *k.lock().unwrap() = v["kid"].as_i64().unwrap() as i32, |_, _| {}).unwrap();
+        assert!(until(|| *kid.lock().unwrap() > 0).await);
+        kin::see();
+        unsafe { libc::kill(p.pid(), libc::SIGKILL) };
+        let kid = *kid.lock().unwrap();
+        assert!(until(|| unsafe { libc::kill(kid, 0) } != 0).await);
     }
     #[tokio::test]
     async fn a_question_gets_its_answer_or_the_reason_there_is_none() {

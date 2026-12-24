@@ -5,6 +5,16 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex, Weak, atomic::{AtomicU64, Ordering}}, time::Duration};
 use tokio::{process::Command, sync::oneshot};
 
+/// How long a call may take.
+const WAIT: Duration = if cfg!(test) { Duration::from_millis(300) } else { Duration::from_secs(60) };
+/// No answer in that time: nobody knows whether it was heard.
+#[derive(Debug)]
+struct Silence(String);
+impl std::fmt::Display for Silence {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { write!(f, "Codex не ответил за минуту ({})", self.0) }
+}
+impl std::error::Error for Silence {}
+
 type Waiting = Mutex<HashMap<u64, oneshot::Sender<Result<Value>>>>;
 struct Link {
     proc: Proc,
@@ -19,9 +29,9 @@ impl Link {
         // It clears those who wait after it goes down: one that came later would wait in vain.
         if !self.proc.alive() { self.waiting.lock().unwrap().remove(&id); bail!("Codex завершился") }
         self.proc.write(json!({"id": id, "method": method, "params": params}))?;
-        match tokio::time::timeout(Duration::from_secs(60), rx).await {
+        match tokio::time::timeout(WAIT, rx).await {
             Ok(r) => r.context("Codex завершился")?,
-            Err(_) => { self.waiting.lock().unwrap().remove(&id); bail!("Codex не ответил на {method}") }
+            Err(_) => { self.waiting.lock().unwrap().remove(&id); Err(Silence(method.into()).into()) }
         }
     }
 }
@@ -106,7 +116,8 @@ impl Codex {
         // Everyone who asks would wait for it anew, one after another.
         if self.failed.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_secs(20)) { bail!("Codex не отвечает") }
         let mut cmd = Command::new("codex");
-        cmd.arg("app-server").current_dir(crate::home());
+        // A thread let go of is free at once, not in a minute: a terminal goes on with it.
+        cmd.args(["-c", "thread_unload_delay_secs=0", "app-server"]).current_dir(crate::home());
         let waiting = Arc::new(Waiting::default());
         let (me, last, answers, left) = (self.me.clone(), self.me.clone(), waiting.clone(), waiting.clone());
         let proc = Proc::start(cmd, move |v, reply| {
@@ -114,7 +125,7 @@ impl Codex {
             if let Some(method) = v["method"].as_str() {
                 if v.get("id").is_some() { me.asked(&v, reply) } else { me.event(method, &v["params"]) }
             } else if let Some(w) = v["id"].as_u64().and_then(|id| answers.lock().unwrap().remove(&id)) {
-                let _ = w.send(match v.get("error") { Some(e) => Err(anyhow!("{}", e["message"].as_str().unwrap_or("Codex: ошибка"))), None => Ok(v["result"].clone()) });
+                let _ = w.send(match v.get("error") { Some(e) => Err(anyhow!("Codex ответил ошибкой: {}", e["message"].as_str().unwrap_or("без причины"))), None => Ok(v["result"].clone()) });
             }
         }, move |pid, words| {
             left.lock().unwrap().clear();
@@ -161,11 +172,14 @@ impl Codex {
     /// Newest threads, or those with `find` in their name.
     pub async fn sessions(&self, limit: usize, find: Option<&str>) -> Result<Vec<Value>> {
         let r = self.link().await?.call("thread/list", json!({"limit": limit, "sortKey": "updated_at", "searchTerm": find})).await?;
-        Ok(r["data"].as_array().into_iter().flatten().filter_map(|t| {
-            let cwd = t["cwd"].as_str()?;
-            let title = t["name"].as_str().or(t["preview"].as_str()).filter(|s| !s.trim().is_empty())?;
-            Some(json!({"agent": "codex", "session": t["id"], "title": tools::clip(title.trim().lines().next().unwrap_or(""), 80), "cwd": cwd, "project": crate::history::project_of(cwd), "branch": t["gitInfo"]["branch"], "created": t["createdAt"].as_u64().unwrap_or(0) * 1000, "updated": t["updatedAt"].as_u64()? * 1000}))
-        }).collect())
+        Ok(r["data"].as_array().into_iter().flatten().filter_map(listed).collect())
+    }
+    /// These threads, whichever of them are known.
+    pub async fn named(&self, ids: &[String]) -> Vec<Value> {
+        if ids.is_empty() { return vec![] }
+        let Ok(l) = self.link().await else { return vec![] };
+        let all = futures_util::future::join_all(ids.iter().map(|id| l.call("thread/read", json!({"threadId": id, "includeTurns": false})))).await;
+        all.into_iter().flatten().filter_map(|r| listed(&r["thread"])).collect()
     }
 
     pub async fn limits(&self) -> Result<Value> {
@@ -203,7 +217,7 @@ impl Codex {
         let no = |why: &str| reply(json!({"id": v["id"], "error": {"code": -32601, "message": why}}));
         // Nobody can answer for a thread without a chat: refuse, don't hang it.
         let Some(c) = v["params"]["threadId"].as_str().and_then(|t| self.chat(t).or_else(|| self.kids.lock().unwrap().get(t).map(|k| k.0.clone()))) else { return no("no chat for this thread") };
-        if !c.with(|t| question(t, v).map(|q| t.ask(q)).is_some()) { no("not supported by herdr-kit") }
+        if !c.with(|t| question(t, v).map(|mut q| { q["from"] = v["params"]["threadId"].clone(); t.ask(q) }).is_some()) { no("not supported by herdr-kit") }
     }
 }
 
@@ -214,11 +228,14 @@ impl Agent for Codex {
             let m = c.lock().meta.clone();
             let known = |s: &str| self.threads.lock().unwrap().insert(s.to_owned(), Arc::downgrade(c));
             if let Some(s) = &m.session {
-                if !self.drives(s) {
-                    l.call("thread/resume", json!({"threadId": s, "cwd": m.cwd, "excludeTurns": true, "config": config()})).await?;
-                    known(s);
+                if self.drives(s) { return Ok(()) }
+                match l.call("thread/resume", json!({"threadId": s, "cwd": m.cwd, "excludeTurns": true, "config": config()})).await {
+                    Ok(_) => { known(s); return Ok(()) }
+                    // Codex writes a thread down with its first message: one without any is begun anew.
+                    Err(_) if m.end.is_empty() && c.lock().talk.items().is_empty() => {}
+                    Err(e) if e.to_string().contains("active writer") => bail!("Этот разговор открыт в терминале. Закрой его там, и чат продолжит"),
+                    Err(e) => return Err(e),
                 }
-                return Ok(());
             }
             let r = match &m.fork {
                 Some(from) => l.call("thread/fork", json!({"threadId": from, "beforeTurnId": m.before, "cwd": m.cwd, "excludeTurns": true, "config": config()})).await?,
@@ -237,14 +254,22 @@ impl Agent for Codex {
             let (meta, turn) = { let i = c.lock(); (i.meta.clone(), i.talk.turn.clone()) };
             let mut input = vec![json!({"type": "text", "text": attach::join(m.text, m.files), "text_elements": []})];
             input.extend(m.files.iter().filter(|p| attach::is_image(p)).map(|p| json!({"type": "localImage", "path": p})));
-            if let Some(t) = turn
-                && l.call("turn/steer", json!({"threadId": meta.session, "clientUserMessageId": m.id, "input": input, "expectedTurnId": t})).await.is_ok()
-            {
-                return Ok(());
+            const UNSURE: &str = "Codex долго не отвечает: сообщение могло и дойти, и потеряться. Подожди или останови его, прежде чем отправлять ещё раз";
+            if let Some(t) = turn {
+                match l.call("turn/steer", json!({"threadId": meta.session, "clientUserMessageId": m.id, "input": input, "expectedTurnId": t})).await {
+                    Ok(_) => return Ok(()),
+                    // Sent again it could come twice.
+                    Err(e) if e.is::<Silence>() => { c.with(|t| t.note("note", UNSURE)); return Ok(()) }
+                    // That turn is over, or takes nothing: a new one.
+                    Err(_) => {}
+                }
             }
             let mut p = json!({"threadId": meta.session, "clientUserMessageId": m.id, "input": input, "model": meta.model, "effort": meta.effort, "summary": "auto"});
             if let Some((approval, sandbox)) = rights(meta.mode.as_deref()) { (p["approvalPolicy"], p["sandboxPolicy"]) = (approval.into(), sandbox); }
-            let r = l.call("turn/start", p).await?;
+            let r = match l.call("turn/start", p).await {
+                Err(e) if e.is::<Silence>() => { c.with(|t| { t.taken(m.id); t.done(Some(problem(UNSURE))) }); return Ok(()) }
+                r => r?,
+            };
             c.with(|t| {
                 t.edit(m.id, |i| { i["turn"] = r["turn"]["id"].clone(); i["mid"] = false.into(); });
                 if !t.idle() { t.turn = r["turn"]["id"].as_str().map(str::to_owned); }
@@ -304,9 +329,27 @@ impl Agent for Codex {
             // A copy has no thread of its own until its first turn.
             let (from, before) = if m.session.is_some() { (m.session, None) } else { (m.fork, m.before) };
             let Some(from) = from else { return Ok(Some(Past::default())) };
-            let r = self.link().await?.call("thread/read", json!({"threadId": from, "includeTurns": true})).await?;
-            Ok(Some(Past { items: past(&r["thread"]["turns"], &m.cwd), plan: vec![] }.until(before.as_deref())))
+            let r = match self.link().await?.call("thread/read", json!({"threadId": from, "includeTurns": true})).await {
+                // Codex writes a thread down with its first message.
+                Err(e) if m.end.is_empty() && loaded && !e.is::<Silence>() => { eprintln!("codex: {e:#}"); return Ok(None) }
+                r => r?,
+            };
+            Ok(Some(Past { items: past(&r["thread"]["turns"], &m.cwd), ..Past::default() }.until(before.as_deref())))
         })
+    }
+    fn kept<'a>(&'a self, c: &'a Arc<Chat>) -> Fut<'a, bool> {
+        Box::pin(async move {
+            let (m, said) = { let i = c.lock(); (i.meta.clone(), !i.talk.items().is_empty()) };
+            if m.session.is_none() || said || !m.end.is_empty() { return Ok(m.session.is_some()) }
+            // Begun ahead of the first message, or never opened since the start: only Codex knows.
+            Ok(self.past(c, false).await.is_ok_and(|p| p.is_some_and(|p| !p.items.is_empty())))
+        })
+    }
+    fn has(&self, session: &str) -> bool {
+        fn any(dir: PathBuf, id: &str) -> bool {
+            std::fs::read_dir(dir).into_iter().flatten().flatten().any(|e| if e.file_type().is_ok_and(|t| t.is_dir()) { any(e.path(), id) } else { e.file_name().to_string_lossy().contains(id) })
+        }
+        any(dir().join("sessions"), session) || any(dir().join("archived_sessions"), session)
     }
     fn stop_job<'a>(&'a self, c: &'a Arc<Chat>, job: &'a Value) -> Fut<'a> {
         Box::pin(async move {
@@ -330,9 +373,18 @@ impl Agent for Codex {
     fn leave<'a>(&'a self, c: &'a Arc<Chat>) -> Fut<'a> {
         Box::pin(async move {
             let Some(s) = c.lock().meta.session.clone() else { return Ok(()) };
-            self.kids.lock().unwrap().retain(|_, k| !Arc::ptr_eq(&k.0, c));
-            if self.threads.lock().unwrap().remove(&s).is_some() && let Ok(l) = self.up() {
-                let _ = l.call("thread/unsubscribe", json!({"threadId": s})).await;
+            let kids: Vec<(String, String)> = { let mut k = self.kids.lock().unwrap(); let own = k.iter().filter(|(_, k)| Arc::ptr_eq(&k.0, c)).filter_map(|(id, k)| Some((id.clone(), k.1.turn.clone()?))).collect(); k.retain(|_, k| !Arc::ptr_eq(&k.0, c)); own };
+            if self.threads.lock().unwrap().remove(&s).is_none() { return Ok(()) }
+            let Ok(l) = self.up() else { return Ok(()) };
+            // One server for all: what the thread left in the background goes on without it, unless it's told to end.
+            for (id, turn) in kids { let _ = l.call("turn/interrupt", json!({"threadId": id, "turnId": turn})).await; }
+            let _ = l.call("thread/backgroundTerminals/clean", json!({"threadId": s})).await;
+            let _ = l.call("thread/unsubscribe", json!({"threadId": s})).await;
+            // Until the server lets go of it no terminal can take it.
+            for _ in 0..50 {
+                let Ok(r) = l.call("thread/loaded/list", json!({})).await else { break };
+                if !r["data"].as_array().is_some_and(|a| a.iter().any(|x| *x == *s)) { break }
+                tokio::time::sleep(Duration::from_millis(100)).await;
             }
             Ok(())
         })
@@ -402,6 +454,13 @@ fn shape(i: &Value, cwd: &str) -> Option<Value> {
     }
 }
 
+/// A thread as a row of the list.
+fn listed(t: &Value) -> Option<Value> {
+    let cwd = t["cwd"].as_str()?;
+    let title = t["name"].as_str().or(t["preview"].as_str()).filter(|s| !s.trim().is_empty())?;
+    Some(json!({"agent": "codex", "session": t["id"], "title": tools::clip(title.trim().lines().next().unwrap_or(""), 80), "cwd": cwd, "project": crate::history::project_of(cwd), "branch": t["gitInfo"]["branch"], "created": t["createdAt"].as_u64().unwrap_or(0) * 1000, "updated": t["updatedAt"].as_u64()? * 1000}))
+}
+
 /// The thread an item of a conversation gave to a new sub-agent.
 fn born(i: &Value) -> Option<&str> {
     match (i["type"].as_str()?, i["kind"].as_str(), i["tool"].as_str()) {
@@ -459,7 +518,7 @@ fn heard(t: &mut Talk, cwd: &str, method: &str, p: &Value) -> bool {
     match method {
         "turn/started" => {
             t.turn = p["turn"]["id"].as_str().map(str::to_owned);
-            t.set_status("working");
+            t.begin();
         }
         "turn/completed" => {
             let (stopped, e) = (p["turn"]["status"] == "interrupted", &p["turn"]["error"]);
@@ -484,8 +543,9 @@ fn heard(t: &mut Talk, cwd: &str, method: &str, p: &Value) -> bool {
             t.note("note", &format!("Модель сменилась: {} → {}", p["fromModel"].as_str().unwrap_or(""), p["toModel"].as_str().unwrap_or("")));
         }
         "item/started" if p["item"]["type"] == "contextCompaction" => t.doing(json!({"k": "compact"})),
-        // Our own message is already on screen.
-        "item/started" | "item/completed" if p["item"]["type"] != "userMessage" => {
+        // Our own message is already on screen: now it's in the conversation, too.
+        "item/started" | "item/completed" if p["item"]["type"] == "userMessage" => t.taken(p["item"]["clientId"].as_str().unwrap_or("")),
+        "item/started" | "item/completed" => {
             let i = &p["item"];
             if i["type"] == "contextCompaction" { t.doing(Value::Null); }
             let job = if method == "item/completed" { t.job_of(i["id"].as_str().unwrap_or("")).cloned() } else { None };
@@ -623,11 +683,64 @@ mod tests {
         assert_eq!((t.asks.len(), t.status()), (0, "working"));
         assert!(question(&t, &json!({"id": 1, "method": "x/y", "params": {}})).is_none());
     }
+    /// A server that answers at once, and writes down what it was asked; what `deaf` matches gets no answer.
+    fn server(deaf: &str) -> (Arc<Codex>, Arc<Chat>, tempfile::TempDir) {
+        let d = tempfile::tempdir().unwrap();
+        let hub = Arc::new(crate::hub::Hub::default());
+        let catalog = Catalog::new(hub.clone(), d.path().join("c"), vec![]);
+        let codex = Codex::new(catalog.clone());
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", r#"while read -r l; do echo "$l" >> "$0"; case "$l" in *"$1"*) ;; *) id=${l#*\"id\":}; echo "{\"id\":${id%%[,\}]*},\"result\":{\"data\":[],\"turn\":{\"id\":\"new\"}}}";; esac; done"#]).arg(d.path().join("log")).arg(deaf);
+        let waiting = Arc::new(Waiting::default());
+        let w = waiting.clone();
+        let proc = Proc::start(cmd, move |v, _| if let Some(tx) = v["id"].as_u64().and_then(|id| w.lock().unwrap().remove(&id)) { let _ = tx.send(Ok(v["result"].clone())); }, |_, _| {}).unwrap();
+        *codex.now.lock().unwrap() = Some(Arc::new(Link { proc, next: AtomicU64::new(1), waiting }));
+        let all = crate::chat::Chats::new(hub, d.path().into(), catalog, vec![("codex", codex.clone())]);
+        let c = all.create(&json!({"agent": "codex", "cwd": "/", "session": "th"})).unwrap();
+        codex.threads.lock().unwrap().insert("th".into(), Arc::downgrade(&c));
+        (codex, c, d)
+    }
+    fn asked(d: &tempfile::TempDir) -> Vec<String> {
+        std::fs::read_to_string(d.path().join("log")).unwrap_or_default().lines().map(|l| serde_json::from_str::<Value>(l).unwrap()["method"].as_str().unwrap().to_owned()).collect()
+    }
+    #[tokio::test]
+    async fn a_message_that_may_have_come_is_not_sent_again() {
+        for (deaf, asks) in [("turn/steer", vec!["turn/steer"]), ("none", vec!["turn/steer"])] {
+            let (codex, c, d) = server(deaf);
+            c.with(|t| { t.said("a", &json!({})); t.turn = Some("1".into()); t.said("b", &json!({})) });
+            codex.send(&c, Message { id: "b", text: "x", files: &[], mid: true }).await.unwrap();
+            assert_eq!(asked(&d), asks);
+            assert_eq!(c.lock().talk.items().last().unwrap()["kind"] == "note", deaf == "turn/steer");
+        }
+        let (codex, c, d) = server("turn/start");
+        c.with(|t| t.said("a", &json!({})));
+        codex.send(&c, Message { id: "a", text: "x", files: &[], mid: false }).await.unwrap();
+        assert_eq!((asked(&d), c.lock().talk.idle()), (vec!["turn/start".to_owned()], true));
+        assert!(!c.lock().talk.items().last().unwrap()["text"].as_str().unwrap().contains("Не отправлено"));
+    }
+    #[tokio::test]
+    async fn a_thread_let_go_of_leaves_nothing_at_work() {
+        let (codex, c, d) = server("none");
+        codex.kids.lock().unwrap().insert("kid".into(), (c.clone(), Kid { item: "x".into(), first: true, turn: Some("7".into()), said: String::new() }));
+        codex.leave(&c).await.unwrap();
+        assert_eq!(asked(&d), ["turn/interrupt", "thread/backgroundTerminals/clean", "thread/unsubscribe", "thread/loaded/list"]);
+    }
+    #[test]
+    fn a_message_codex_wrote_down_is_taken_and_one_cut_by_a_stop_is_not() {
+        let mut t = begun();
+        let own = |id: &str| json!({"item": {"type": "userMessage", "id": "x", "clientId": id}});
+        hear(&mut t, "item/started", own("u"));
+        for id in ["a", "b"] { t.said(id, &json!({"text": id, "files": []})); }
+        hear(&mut t, "item/started", own("a"));
+        hear(&mut t, "turn/completed", json!({"turn": {"status": "interrupted"}}));
+        assert!(!t.news().next);
+        assert_eq!((t.queue[0]["id"].as_str(), t.queue.len(), t.place("a").is_some(), t.place("b").is_some()), (Some("b"), 1, true, false));
+    }
     #[test]
     fn history_gives_each_turn_to_its_first_message() {
         let m = |id: &str| json!({"type": "userMessage", "id": id, "content": [{"type": "text", "text": id}]});
         let l = past(&json!([{"id": "t1", "items": [m("a"), m("b")]}, {"id": "t2", "items": [m("c")]}]), "/r");
         assert_eq!(l.iter().map(|i| (i["turn"].as_str(), i["mid"] == true)).collect::<Vec<_>>(), [(Some("t1"), false), (None, true), (Some("t2"), false)]);
-        assert_eq!(Past { items: l, plan: vec![] }.until(Some("t2")).items.len(), 2);
+        assert_eq!(Past { items: l, plan: vec![], cut: false }.until(Some("t2")).items.len(), 2);
     }
 }

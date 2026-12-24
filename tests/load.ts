@@ -16,9 +16,18 @@ let bad = 0; const check = (ok: boolean, name: string, more: any = "") => { if (
 const until = async (ms: number, f: () => boolean) => { const t = Date.now(); while (Date.now() - t < ms) { if (f()) return Date.now() - t; await sleep(20); } return null; };
 
 // The limit a Mac gives to what it starts.
-const daemon = spawn("/bin/sh", ["-c", `ulimit -n 256; exec "${bin}" serve`], { env, stdio: ["ignore", "ignore", "inherit"] }); let gone = false; daemon.on("exit", () => { gone = true; });
+let daemon: ReturnType<typeof spawn>, gone = false;
+const serve = () => { gone = false; daemon = spawn("/bin/sh", ["-c", `ulimit -n 256; exec "${bin}" serve`], { env, stdio: ["ignore", "ignore", "inherit"] }); daemon.on("exit", () => { gone = true; }); };
 const info = async () => { for (;;) { try { return JSON.parse(readFileSync(join(root, "state/daemon.json"), "utf8")); } catch { await sleep(30); } } };
-const a = await info();
+// An address left by a crash, whose port and pid are somebody else's now, is not our daemon's.
+const other = Bun.serve({ port: 0, fetch: () => new Response("no") }), bystander = spawn("/bin/sleep", ["300"]), stale = join(root, "stale"); mkdirSync(stale);
+writeFileSync(join(stale, "daemon.json"), JSON.stringify({ pid: bystander.pid, port: other.port, token: "x" })); writeFileSync(join(stale, "daemon.lock"), "");
+const run = (what: string) => { const p = Bun.spawnSync([bin, what], { env: { ...env, HERDR_KIT_STATE: stale } }); return p.stdout.toString(); };
+run("stop"); await sleep(200); check(up(bystander.pid!), "stop doesn't end a stranger that got the pid of a crashed daemon");
+const own = JSON.parse(run("ensure")); check(own.port !== other.port && own.pid !== bystander.pid, "and ensure starts a daemon of ours"); run("stop");
+check(await until(8000, () => !up(own.pid)) !== null, "which stop ends"); bystander.kill(); other.stop(true);
+
+serve(); let a = await info();
 class Link {
   n = 0; wait = new Map<number, any>(); items = new Map<string, any>(); st: any = {}; topics: Record<string, any> = {}; ack = true; held = 0; bytes = 0; ws!: WebSocket;
   static async open() {
@@ -81,7 +90,8 @@ try {
   await until(15_000, () => m.st.status === "idle");
 
   // A waiting message that can't go stays in the queue and says why.
-  const q = await Link.open(), qc = await start(q, "storm 2 очередь"); await until(4000, () => q.st.status === "working");
+  const q = await Link.open(), qc = await start(q, "storm 2 stiff очередь"); await until(4000, () => q.st.status === "working");
+  // `stiff`: it takes no new settings as it runs, so another one must start.
   await q.call("chat.send", { chat: qc, text: "потом", files: [], later: true }); await q.call("chat.set", { chat: qc, mode: "edits" });
   chmodSync(join(path, "claude"), 0o644); const why = await until(20_000, () => q.st.status === "idle" && [...q.items.values()].some(i => i.kind === "error"));
   // Asked anew: a view alone may still show what the engine has forgotten.
@@ -90,14 +100,46 @@ try {
   check(shown.some(i => i.kind === "error"), "and stays when the chat is opened anew");
   chmodSync(join(path, "claude"), 0o755);
 
+  // Settings go to the agent that runs: what it does in the background goes on.
+  const count = (s: string) => x("ps", ["-axo", "command="]).toString().split("\n").filter(l => l.trim() === s).length, second = 100_000 + process.pid, sh = `sleep ${second}`;
+  const g = await Link.open(), gc = await start(g, `shell ${second} и back`); await until(6000, () => g.st.status === "idle" && g.st.jobs.length === 1);
+  await g.call("chat.set", { chat: gc, mode: "edits", effort: "low" }); await g.call("chat.send", { chat: gc, text: "дальше", files: [] }); await until(6000, () => g.st.status === "idle");
+  check(count(sh) === 1 && g.st.jobs.length === 1, "new settings leave background work alone", `${count(sh)} running, ${g.st.jobs.length} listed`);
+
+  // `/clear` goes on in another session, and the chat with it.
+  const before = g.st.session; await g.call("chat.send", { chat: gc, text: "/clear", files: [] }); await until(6000, () => g.st.status === "idle" && g.st.session !== before);
+  await g.call("chat.send", { chat: gc, text: "после очистки", files: [] }); await until(6000, () => g.st.status === "idle");
+  const after = [...g.items.values()].map(i => i.text); check(g.st.session !== before && after[0] === "Разговор начат заново. Прежний есть в поиске" && !after.some(t => t?.includes("дальше")), "a cleared chat shows its new conversation", after.join(" | "));
+
+  // Said on the way and not taken when Stop came: back to the queue, and there it stays.
+  await g.call("chat.send", { chat: gc, text: "slow", files: [] }); await until(4000, () => g.st.status === "working" && g.items.size > after.length + 1);
+  await g.call("chat.send", { chat: gc, text: "не дошло", files: [] }); await g.call("chat.stop", { chat: gc }); await until(6000, () => g.st.status === "idle"); await sleep(300);
+  check(g.st.status === "idle" && g.st.queue.length === 1 && g.st.queue[0].text === "не дошло" && ![...g.items.values()].some(i => i.text === "не дошло" && i.kind === "user"), "a message the agent didn't take waits after Stop", JSON.stringify(g.st.queue));
+
+  // Of the agents started ahead of time only the last one is kept.
+  for (const effort of ["low", "medium", "high"]) await g.call("chat.prepare", { agent: "claude", cwd, mode: "ask", effort });
+  const spares = () => x("ps", ["-axo", "command="]).toString().split("\n").filter(l => l.includes(root) && /--effort (low|medium|high)/.test(l) && l.includes("--permission-mode default")).length;
+  await until(3000, () => spares() === 1); check(spares() === 1, "one agent waits ahead of time", spares());
+
+  // The daemon crashes in the middle of it all.
+  await g.call("chat.send", { chat: gc, text: `slow shell ${second}`, files: [] }); await until(5000, () => count(sh) === 2); await sleep(1500);
+  process.kill(a.pid, "SIGKILL"); await until(3000, () => gone); rmSync(join(root, "state/daemon.json"), { force: true });
+  check(count(sh) === 2, "a crash leaves agents at work", count(sh)); serve(); a = await info();
+  const agents = () => x("ps", ["-axo", "command="]).toString().split("\n").filter(l => l.includes(join(path, "claude"))).length;
+  await sleep(300); check(count(sh) === 0 && agents() === 0, "and the next daemon ends them with their commands", `${count(sh)} and ${agents()}`);
+  const h = await Link.open(); await h.call("chat.open", { chat: gc, limit: 200 }); await until(2000, () => !!h.st.queue);
+  check(h.st.status === "idle" && h.st.queue.length === 1 && [...h.items.values()].at(-1).kind === "error", "the queue is still there and the feed ends with what happened", [...h.items.values()].at(-1).text);
+  await h.call("chat.queue", { chat: gc, of: h.st.queue[0].id, do: "now" }); await until(8000, () => h.st.status === "idle" && [...h.items.values()].at(-1)?.text?.includes("не дошло"));
+  check(h.st.queue.length === 0 && [...h.items.values()].at(-1).text.startsWith("Готово"), "and goes when asked", [...h.items.values()].at(-1).text);
+
   // More windows than the system lets in.
   const many: WebSocket[] = []; for (let i = 0; i < 300; i++) { const w = new WebSocket(`ws://127.0.0.1:${a.port}`); w.onerror = () => {}; many.push(w); }
   await sleep(2500); for (const w of many) w.close(); await sleep(1500);
   check(!gone && (await Promise.race([Link.open().then(l => l.send("nothing")).then(() => true, () => false), sleep(4000).then(() => false)])), "300 connections at once don't end the engine");
 } finally {
-  daemon.kill("SIGTERM"); await until(12_000, () => gone);
+  daemon!.kill("SIGTERM"); await until(12_000, () => gone);
   const left = x("ps", ["-axo", "pid=,command="]).toString().split("\n").filter(s => s.includes(root)); check(gone && !left.length, "nothing is left after it", left.length);
   for (const s of left) try { process.kill(Number(s.trim().split(" ")[0]), "SIGKILL"); } catch {}
-  daemon.kill("SIGKILL"); for (const d of [root, cwd]) rmSync(d, { recursive: true, force: true });
+  daemon!.kill("SIGKILL"); for (const d of [root, cwd]) rmSync(d, { recursive: true, force: true });
 }
 console.log(bad ? `${bad} failed` : "all good"); process.exit(bad ? 1 : 0);

@@ -3,7 +3,7 @@ use anyhow::{Context, Result, bail};
 use ignore::{WalkBuilder, WalkState};
 use nucleo_matcher::{Config, Matcher, Utf32Str, pattern::{CaseMatching, Normalization, Pattern}};
 use serde_json::{Value, json};
-use std::{collections::HashMap, hash::{Hash, Hasher}, io::Write, path::{Path, PathBuf}, sync::{Mutex, atomic::{AtomicUsize, Ordering}}, time::{Duration, Instant}};
+use std::{collections::HashMap, hash::{Hash, Hasher}, io::{ErrorKind, Write}, path::{Path, PathBuf}, sync::{Mutex, atomic::{AtomicUsize, Ordering}}, time::{Duration, Instant}};
 
 const MAX_TEXT: u64 = 2 * 1024 * 1024;
 
@@ -131,7 +131,7 @@ pub fn grep(root: &Path, q: &str) -> Result<Value> {
 /// Links nobody asked for in a week go.
 pub fn picture(path: &Path, dir: &Path) -> Result<Value> {
     use std::{hash::{DefaultHasher, Hash, Hasher}, os::unix::fs::MetadataExt};
-    let m = std::fs::metadata(path)?;
+    let m = std::fs::metadata(path).with_context(|| format!("Нет картинки {}", path.display()))?;
     let mut h = DefaultHasher::new();
     (path, m.mtime(), m.mtime_nsec(), m.len()).hash(&mut h);
     let name = format!("{:016x}.{}", h.finish(), path.extension().and_then(|e| e.to_str()).unwrap_or("png").to_lowercase());
@@ -149,12 +149,13 @@ pub fn read(path: &Path) -> Result<Value> {
     let meta = std::fs::metadata(path).with_context(|| format!("Нет файла {}", path.display()))?;
     let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     if ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico"].contains(&ext.as_str()) {
-        return Ok(json!({"kind": "image", "size": meta.len()}));
+        let at = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+        return Ok(json!({"kind": "image", "size": meta.len(), "version": format!("{at:x}-{}", meta.len())}));
     }
     if meta.len() > MAX_TEXT {
         return Ok(json!({"kind": "large", "size": meta.len()}));
     }
-    let bytes = std::fs::read(path)?;
+    let bytes = std::fs::read(path).with_context(|| format!("Не удалось прочитать {}", path.display()))?;
     let v = version(&bytes);
     Ok(match String::from_utf8(bytes) {
         Ok(text) if !text.contains('\0') => json!({"kind": "text", "text": text, "version": v}),
@@ -162,29 +163,79 @@ pub fn read(path: &Path) -> Result<Value> {
     })
 }
 
-/// Saves only over the version the editor loaded, so an agent's edit is never lost.
-pub fn write(path: &Path, text: &str, expected: &str) -> Result<Value> {
+/// Saves only over the version the editor loaded, so an agent's edit is never lost: "conflict" if there's another one, "gone" if there's none.
+/// `expected` None: a new file, where there is none yet.
+pub fn write(path: &Path, text: &str, expected: Option<&str>) -> Result<Value> {
+    let why = || format!("Не удалось сохранить {}", path.display());
+    let saved = json!({"version": version(text.as_bytes())});
+    let Some(expected) = expected else {
+        if let Some(d) = path.parent() { std::fs::create_dir_all(d).with_context(why)?; }
+        let mut f = match std::fs::File::create_new(path) {
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => bail!("conflict"),
+            f => f.with_context(why)?,
+        };
+        if let Err(e) = f.write_all(text.as_bytes()).and_then(|_| f.sync_all()) {
+            let _ = std::fs::remove_file(path);
+            return Err(e).with_context(why);
+        }
+        return Ok(saved);
+    };
     // A link stays a link: replace what it points to.
-    let path = path.canonicalize()?;
-    if version(&std::fs::read(&path)?) != expected {
-        bail!("conflict");
-    }
-    let tmp = path.with_file_name(format!(".{}.kit{}", path.file_name().unwrap_or_default().to_string_lossy(), std::process::id()));
-    let mut f = std::fs::File::create(&tmp)?;
-    let done = f.write_all(text.as_bytes()).and_then(|_| f.sync_all()).and_then(|_| {
-        std::fs::set_permissions(&tmp, std::fs::metadata(&path)?.permissions())?;
-        std::fs::rename(&tmp, &path)
-    });
-    if done.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    done?;
-    Ok(json!({"version": version(text.as_bytes())}))
+    let same = |p: &Path| match std::fs::read(p) {
+        Err(e) if e.kind() == ErrorKind::NotFound => bail!("gone"),
+        b => if version(&b.with_context(why)?) == expected { Ok(()) } else { bail!("conflict") },
+    };
+    same(path)?;
+    let path = path.canonicalize().with_context(why)?;
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let tmp = path.with_file_name(format!(".{}.kit{}-{}", path.file_name().unwrap_or_default().to_string_lossy(), std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    let put = || -> std::io::Result<()> {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+        std::fs::set_permissions(&tmp, std::fs::metadata(&path)?.permissions())
+    };
+    // The disk took its time: an agent may have written meanwhile.
+    let done = put().with_context(why).and_then(|_| { #[cfg(test)] tests::meanwhile(&path); same(&path) }).and_then(|_| std::fs::rename(&tmp, &path).with_context(why));
+    if done.is_err() { let _ = std::fs::remove_file(&tmp); }
+    done.map(|_| saved)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// An agent that writes at the worst moment.
+    pub fn meanwhile(p: &Path) { if p.ends_with("raced.txt") { std::fs::write(p, "agent").unwrap() } }
+    #[test]
+    fn an_edit_made_while_saving_is_kept_too() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("raced.txt");
+        std::fs::write(&p, "one").unwrap();
+        assert_eq!(write(&p, "mine", Some(&version(b"one"))).unwrap_err().to_string(), "conflict");
+        assert_eq!((std::fs::read_to_string(&p).unwrap().as_str(), std::fs::read_dir(d.path()).unwrap().count()), ("agent", 1));
+    }
+    #[test]
+    fn a_new_file_takes_no_place_and_a_gone_one_is_told() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("a/b/new.txt");
+        let v = write(&p, "one", None).unwrap()["version"].as_str().unwrap().to_owned();
+        assert_eq!(write(&p, "two", None).unwrap_err().to_string(), "conflict");
+        write(&p, "two", Some(&v)).unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "two");
+        std::fs::remove_file(&p).unwrap();
+        assert_eq!(write(&p, "three", Some(&version(b"two"))).unwrap_err().to_string(), "gone");
+        assert!(!p.exists());
+    }
+    #[test]
+    fn a_picture_has_a_version_that_changes_with_it() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("a.png");
+        std::fs::write(&p, "1").unwrap();
+        let v = read(&p).unwrap()["version"].clone();
+        assert!(v.is_string() && read(&p).unwrap()["version"] == v);
+        std::fs::write(&p, "22").unwrap();
+        assert_ne!(read(&p).unwrap()["version"], v);
+    }
     #[test]
     fn a_save_over_someone_elses_edit_is_refused() {
         let d = tempfile::tempdir().unwrap();
@@ -192,10 +243,10 @@ mod tests {
         std::fs::write(&p, "one").unwrap();
         let v = read(&p).unwrap()["version"].as_str().unwrap().to_owned();
         std::fs::write(&p, "agent").unwrap();
-        assert!(write(&p, "mine", &v).unwrap_err().to_string().contains("conflict"));
+        assert!(write(&p, "mine", Some(&v)).unwrap_err().to_string().contains("conflict"));
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "agent");
         let v = version(b"agent");
-        write(&p, "mine", &v).unwrap();
+        write(&p, "mine", Some(&v)).unwrap();
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "mine");
     }
     #[test]
@@ -218,7 +269,7 @@ mod tests {
         std::fs::write(&p, "a").unwrap();
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::os::unix::fs::symlink(&p, &l).unwrap();
-        write(&l, "b", &version(b"a")).unwrap();
+        write(&l, "b", Some(&version(b"a"))).unwrap();
         assert!(l.is_symlink());
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "b");
         assert_eq!(p.metadata().unwrap().permissions().mode() & 0o777, 0o755);

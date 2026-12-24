@@ -1,12 +1,12 @@
 #!/usr/bin/env bun
 // Claude Code's protocol without a model, to try the chat in a window: put it on PATH as `claude`.
-// Words in a message choose what it does: ask, question, plan, edit, long, slow, fail, table, agent, back, tasks, picture, mermaid, visual (calc, charts, more, map, heavy, bad), tell <file>, retry, limit, squeeze.
+// Words in a message choose what it does: ask, question, plan, edit, long, slow, fail, table, agent, back, tasks, picture, mermaid, visual (calc, charts, more, map, heavy, bad), tell <file>, retry, limit, squeeze, shell, stiff; `/clear` begins a new session.
 import { appendFileSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { pages } from "./visuals.ts";
 const arg = (n: string) => { const i = process.argv.indexOf(n); return i < 0 ? null : process.argv[i + 1]; };
-const session = arg("--session-id") ?? arg("--resume") ?? crypto.randomUUID(), cwd = process.cwd();
-const dir = `${homedir()}/.claude/projects/${cwd.replace(/[^a-zA-Z0-9]/g, "-")}`, file = `${dir}/${session}.jsonl`;
+let session = arg("--session-id") ?? arg("--resume") ?? crypto.randomUUID(); const cwd = process.cwd();
+const dir = `${homedir()}/.claude/projects/${cwd.replace(/[^a-zA-Z0-9]/g, "-")}`; let file = `${dir}/${session}.jsonl`;
 const out = (v: any) => process.stdout.write(JSON.stringify(v) + "\n");
 let parent: string | null = arg("--resume-session-at");
 const keep = (v: any) => { mkdirSync(dir, { recursive: true }); const uuid = v.uuid ?? crypto.randomUUID(); appendFileSync(file, JSON.stringify({ sessionId: session, cwd, entrypoint: "sdk-cli", gitBranch: process.pid % 3 ? "main" : "fix/login-page", timestamp: new Date().toISOString(), parentUuid: parent, ...v, uuid }) + "\n"); parent = uuid; };
@@ -15,7 +15,8 @@ if (arg("--fork-session") !== null && process.argv.includes("--fork-session")) {
 if (!parent && existsSync(file)) parent = JSON.parse(readFileSync(file, "utf8").trim().split("\n").at(-1)!).uuid;
 const tasks = new Map<string, () => void>();
 const waiting = new Map<string, (v: any) => void>();
-let stop = false, busy = false, n = 0;
+let stop = false, busy = false, stiff = false, n = 0;
+const life = (uuid: string, state: string) => out({ type: "command_lifecycle", command_uuid: uuid, state });
 const queue: any[] = [], sleep = (ms: number) => Bun.sleep(ms);
 const say = async (text: string, ms = 12) => {
   const id = `msg${process.pid}-${++n}`;
@@ -61,16 +62,20 @@ const tool = async (name: string, input: any, result: string, ms = 350, bad = fa
 };
 const ask = (tool_name: string, input: any, more = {}) => new Promise<any>(done => { const id = `ask${++n}`; waiting.set(id, done); out({ type: "control_request", request_id: id, request: { subtype: "can_use_tool", tool_name, input, ...more } }); });
 async function turn({ content, uuid }: any) {
-  busy = true; stop = false; state("running");
+  busy = true; stop = false; life(uuid, "started"); state("running");
   const text = content.filter(b => b.type === "text").map(b => b.text).join("\n"), has = (w: string) => text.includes(w);
-  keep({ type: "user", uuid, message: { role: "user", content } });
-  out({ type: "system", subtype: "init", model: "claude-opus-5-6[1m]" });
+  if (text === "/clear") { session = crypto.randomUUID(); file = `${dir}/${session}.jsonl`; parent = null; out({ type: "conversation_reset" }); }
+  else keep({ type: "user", uuid, message: { role: "user", content } });
+  out({ type: "system", subtype: "init", session_id: session, model: "claude-opus-5-6[1m]" });
   let bad = false;
   await sleep(200);
   if (has("retry")) for (let i = 1; i < 4 && !stop; i++) { out({ type: "system", subtype: "api_retry", attempt: i, max_retries: 10, retry_delay_ms: 3000, error_status: 529 }); await sleep(3000); }
   if (has("squeeze")) { out({ type: "system", subtype: "status", status: "compacting" }); await sleep(3000); out({ type: "system", subtype: "compact_boundary", compact_metadata: { pre_tokens: 182_000, post_tokens: 21_000 } }); }
   if (has("agent")) { await say("Раздам проверку двум помощникам."); await Promise.all([helper("Проверка входа", 9), helper("Поиск устаревших страниц в документации проекта", 5)]); }
   if (has("back")) await dev();
+  // A command in a group of its own, as Claude's shells are.
+  if (has("shell")) Bun.spawn(["sleep", /shell (\d+)/.exec(text)?.[1] ?? "977"], { detached: true, stdio: ["ignore", "ignore", "ignore"] });
+  if (has("stiff")) stiff = true;
   if (has("tasks")) {
     const l = ["Прочитать код входа", "Исправить проверку пароля", "Прогнать тесты и посмотреть, что осталось"];
     for (const [i, subject] of l.entries()) await tell("TaskCreate", { subject }, { task: { id: String(i + 1), subject } });
@@ -107,7 +112,7 @@ async function turn({ content, uuid }: any) {
   else if (has("picture")) {}
   else if (has("table")) await say("## Сравнение\n\n| Вариант | Скорость | Цена |\n|---|---|---|\n| Простой | быстро, несколько секунд | 0 |\n| Полный | медленно | 10 |\n\nКоманда для запуска:\n\n```sh\nnpm run dev -- --port 3000\n```\n\nФайл [src/app.js](src/app.js:2), сайт [example](https://example.com).\n\n- первый пункт\n- второй **важный** пункт\n\n> Цитата в конце.");
   else if (has("long")) await say(Array.from({ length: 40 }, (_, i) => `Абзац ${i + 1}. Это длинный ответ, чтобы проверить прокрутку и то, как лента держится у конца, пока текст растёт.`).join("\n\n"), 6);
-  else if (!stop) await say(`Готово. Получил: «${text.split("\n")[0].slice(0, 80)}», вложений-картинок: ${content.filter(b => b.type === "image").length}.`);
+  else if (!stop && text !== "/clear") await say(`Готово. Получил: «${text.split("\n")[0].slice(0, 80)}», вложений-картинок: ${content.filter(b => b.type === "image").length}.`);
   out({ type: "result", is_error: bad, result: bad ? "API Error: 529 перегружен" : "", terminal_reason: stop ? "aborted" : "completed", modelUsage: { x: { contextWindow: 200000 } } });
   busy = false;
   if (queue.length) turn(queue.shift()); else state("idle");
@@ -119,7 +124,8 @@ for await (const l of console) {
     models: [model("default", "Default (recommended)"), model("opus", "Opus 5.6"), model("fable", "Fable 5.2"), model("sonnet", "Sonnet 5.6"), model("haiku", "Haiku 5.5"), model("claude-opus-5-5", "Opus 5.5"), model("claude-sonnet-5-5", "Sonnet 5.5"), model("claude-opus-5", "Opus 5")],
     commands: [["review", "Посмотреть изменения"], ["code-review", "Проверка кода по двум осям"], ["compact", "Сжать контекст"], ["init", "Создать CLAUDE.md"], ["research", "Исследовать вопрос"]].map(([name, description]) => ({ name, description })) } } });
   else if (v.type === "control_request" && v.request.subtype === "stop_task") { tasks.get(v.request.task_id)?.(); out({ type: "control_response", response: { subtype: "success", request_id: v.request_id } }); }
-  else if (v.type === "control_request") { stop = true; for (const f of waiting.values()) f({ behavior: "deny", message: "stop" }); waiting.clear(); out({ type: "control_response", response: { subtype: "success", request_id: v.request_id } }); }
+  else if (v.type === "control_request" && v.request.subtype !== "interrupt") out({ type: "control_response", response: stiff ? { subtype: "error", request_id: v.request_id, error: "not now" } : { subtype: "success", request_id: v.request_id } });
+  else if (v.type === "control_request") { stop = true; if (v.request.cancel_queued) for (const m of queue.splice(0)) life(m.uuid, "cancelled"); for (const f of waiting.values()) f({ behavior: "deny", message: "stop" }); waiting.clear(); out({ type: "control_response", response: { subtype: "success", request_id: v.request_id } }); }
   else if (v.type === "control_response") { const id = v.response.request_id; waiting.get(id)?.(v.response.response); waiting.delete(id); }
-  else if (v.type === "user") { const m = { content: v.message.content, uuid: v.uuid }; if (busy) queue.push(m); else turn(m); }
+  else if (v.type === "user") { const m = { content: v.message.content, uuid: v.uuid }; life(v.uuid, "queued"); if (busy) queue.push(m); else turn(m); }
 }

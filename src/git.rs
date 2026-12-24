@@ -1,5 +1,5 @@
 //! Git through the user's own `git`: what changed, diffs as ready-to-draw rows, and new checkouts. Nothing else here writes.
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 use similar::{ChangeTag, TextDiff};
 use std::{collections::HashMap, path::Path, process::Stdio, time::Duration};
@@ -16,7 +16,8 @@ async fn raw(root: &Path, args: &[&str], ok: &[i32], wait: Duration) -> Result<S
     c.env("GIT_TERMINAL_PROMPT", "0").env("LC_ALL", "C").kill_on_drop(true);
     let out = tokio::time::timeout(wait, c.stdin(Stdio::null()).output()).await.map_err(|_| anyhow!("git {} не ответил за {} с", args.iter().find(|a| !a.starts_with('-')).unwrap_or(&""), wait.as_secs()))??;
     if !ok.contains(&out.status.code().unwrap_or(-1)) {
-        bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+        // After the reason git may explain all of its options.
+        bail!("{}", String::from_utf8_lossy(&out.stderr).split("\nusage:").next().unwrap_or("").trim());
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
@@ -67,7 +68,7 @@ async fn sides(root: &Path, scope: &str) -> Result<(String, Option<String>)> {
         id if !id.is_empty() && id.bytes().all(|c| c.is_ascii_hexdigit()) => {
             (git(root, &["rev-parse", "--verify", "-q", &format!("{id}^1")]).await.map_or(EMPTY.into(), |s| s.trim().to_owned()), Some(id.into()))
         }
-        _ => bail!("unknown scope {scope}"),
+        _ => bail!("Нет такого набора изменений: {scope}"),
     })
 }
 
@@ -111,25 +112,37 @@ fn slug(text: &str) -> String {
 
 /// A new checkout on its own branch, from the branch `from`, else from what `root` is on now. Next to the ones other tools make.
 pub async fn new_tree(root: &Path, dir: &Path, name: &str, from: Option<&str>) -> Result<String> {
-    let from = match from {
-        Some(b) => git(root, &["rev-parse", "--verify", "-q", &format!("refs/heads/{b}^{{commit}}")]).await.map_err(|_| anyhow!("Ветки {b} больше нет"))?.trim().to_owned(),
-        None => "HEAD".into(),
-    };
-    let list = git(root, &["worktree", "list", "--porcelain"]).await?;
-    let main = list.lines().find_map(|l| l.strip_prefix("worktree ")).unwrap_or_default();
-    let home = dir.join(Path::new(main).file_name().unwrap_or_default());
+    if !root.is_dir() { bail!("Папки {} больше нет", root.display()) }
+    let list = git(root, &["worktree", "list", "--porcelain"]).await.with_context(|| format!("Не удалось создать worktree: {} – не репозиторий git", root.display()))?;
+    let at = from.map_or("HEAD".into(), |b| format!("refs/heads/{b}"));
+    let from = git(root, &["rev-parse", "--verify", "-q", &format!("{at}^{{commit}}")]).await.map_err(|_| match from {
+        Some(b) => anyhow!("Ветки {b} больше нет"),
+        None => anyhow!("Не удалось создать worktree: в репозитории ещё нет ни одного коммита. Сделай первый"),
+    })?.trim().to_owned();
+    let trees: Vec<&str> = list.lines().filter_map(|l| l.strip_prefix("worktree ")).collect();
+    let home = dir.join(Path::new(trees.first().unwrap_or(&"")).file_name().unwrap_or_default());
+    std::fs::create_dir_all(&home).with_context(|| format!("Не удалось создать папку {}", home.display()))?;
+    // As git writes it: a tree whose folder was deleted by hand is still on its list.
+    let home = home.canonicalize()?;
+    let refs = git(root, &["for-each-ref", "--format=%(refname:short)", "refs/heads"]).await?.to_lowercase();
+    // A branch is a file and `a/b` a folder with one: both can't be there. A Mac doesn't tell large letters from small.
+    let taken = |b: &str| refs.lines().any(|r| r == b || r.strip_prefix(b).is_some_and(|x| x.starts_with('/')));
+    let group = if refs.lines().any(|r| r == "chat") { "chat-" } else { "chat/" };
     let base = slug(name);
     for n in 1..100 {
         let s = if n == 1 { base.clone() } else { format!("{base}-{n}") };
-        let (branch, path) = (format!("chat/{s}"), home.join(&s));
-        if path.exists() || git(root, &["rev-parse", "--verify", "-q", &format!("refs/heads/{branch}")]).await.is_ok() { continue }
-        std::fs::create_dir_all(&home)?;
+        let (branch, path) = (format!("{group}{s}"), home.join(&s));
         let path = path.to_string_lossy().into_owned();
+        if Path::new(&path).exists() || trees.contains(&&*path) || taken(&branch) { continue }
         // A big repository and its hooks take their time.
-        raw(root, &["worktree", "add", "-b", &branch, &path, &from], &[0], Duration::from_secs(600)).await?;
-        return Ok(path);
+        match raw(root, &["worktree", "add", "-b", &branch, &path, &from], &[0], Duration::from_secs(600)).await {
+            Ok(_) => return Ok(path),
+            // Another chat was quicker.
+            Err(e) if e.to_string().contains("already exists") => {}
+            Err(e) => return Err(e).context("Не удалось создать worktree"),
+        }
     }
-    bail!("Не нашёл свободного имени для worktree")
+    bail!("Не удалось создать worktree: все имена для «{base}» заняты")
 }
 
 /// Changed files of a scope. `v` changes with the file, so a client asks only for the diffs that moved.
@@ -383,6 +396,29 @@ mod tests {
         assert!(new_tree(d.path(), home.path(), "x", Some("none")).await.is_err());
         assert!(checkouts(d.path()).await.unwrap()["branches"].as_array().unwrap().iter().any(|b| b == "old"));
         assert_eq!(slug("!!!"), "chat");
+    }
+    #[tokio::test]
+    async fn a_new_checkout_finds_a_name_whatever_is_taken() {
+        let (d, home) = (repo().await, tempfile::tempdir().unwrap());
+        let r = d.path();
+        assert!(new_tree(r, home.path(), "x", None).await.unwrap_err().to_string().contains("ни одного коммита"));
+        git(r, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]).await.unwrap();
+        // The agent gave its branch another name, and the folder was deleted by hand.
+        let a = new_tree(r, home.path(), "x", None).await.unwrap();
+        git(Path::new(&a), &["branch", "-m", "feature"]).await.unwrap();
+        std::fs::remove_dir_all(&a).unwrap();
+        assert_eq!(new_tree(r, home.path(), "x", None).await.unwrap(), format!("{a}-2"));
+        // A folder of branches where a branch should be.
+        git(r, &["branch", "chat/y/z"]).await.unwrap();
+        assert!(new_tree(r, home.path(), "y", None).await.unwrap().ends_with("/y-2"));
+        // And a branch where the folder should be.
+        let r = repo().await;
+        git(r.path(), &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]).await.unwrap();
+        git(r.path(), &["branch", "Chat"]).await.unwrap();
+        let (b, c) = tokio::join!(new_tree(r.path(), home.path(), "z", None), new_tree(r.path(), home.path(), "z", None));
+        assert_ne!(b.unwrap(), c.unwrap());
+        assert!(new_tree(home.path(), home.path(), "x", None).await.unwrap_err().to_string().contains("не репозиторий git"));
+        assert!(new_tree(Path::new("/nowhere"), home.path(), "x", None).await.unwrap_err().to_string().starts_with("Папки /nowhere"));
     }
     #[tokio::test]
     async fn a_branch_adds_its_commits_and_other_checkouts_are_listed() {

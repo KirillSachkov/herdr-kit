@@ -1,11 +1,11 @@
 // What a chat adds to a conversation: attachments, a copy, a new checkout, the way to a terminal and back,
 // a start ahead of time. Real agents, a throwaway repo: bun tests/live-chat.ts
-import { mkdtempSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, realpathSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync as x } from "node:child_process";
 const bin = join(import.meta.dir, "../target/release/herdr-kitd");
-const state = mkdtempSync(join(tmpdir(), "kit-state-")), repo = mkdtempSync(join(tmpdir(), "kit-repo-")), trees = mkdtempSync(join(tmpdir(), "kit-trees-"));
+const state = mkdtempSync(join(tmpdir(), "kit-state-")), repo = mkdtempSync(join(tmpdir(), "kit-repo-")), trees = realpathSync(mkdtempSync(join(tmpdir(), "kit-trees-")));
 const env = { ...process.env, HERDR_KIT_STATE: state, HERDR_KIT_WORKTREES: trees };
 const git = (...a: string[]) => x("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: repo }).toString();
 git("init", "-q", "-b", "main");

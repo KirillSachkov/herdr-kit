@@ -30,6 +30,10 @@ pub struct Talk {
     turns: u64,
     /// The person cut this turn short.
     pub stopped: bool,
+    /// Messages the agent hasn't taken yet, by id: a stop may drop them on the way.
+    sent: Vec<String>,
+    /// Blocked with no turn going: a sub-agent that outlived its own asks something.
+    between: bool,
     dirty: BTreeSet<usize>,
     news: News,
 }
@@ -42,6 +46,10 @@ pub struct News {
     pub over: bool,
     /// The agent has nothing left to do: the next message of the queue may go.
     pub next: bool,
+    /// Items went or moved: a view needs all of them anew.
+    pub whole: bool,
+    /// Something changed that has to outlive the daemon.
+    pub keep: bool,
 }
 
 pub fn problem(text: impl Into<String>) -> Value {
@@ -50,14 +58,21 @@ pub fn problem(text: impl Into<String>) -> Value {
 fn some_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
+fn places(items: &[Value]) -> HashMap<String, usize> {
+    items.iter().enumerate().filter_map(|(n, v)| Some((v["id"].as_str()?.to_owned(), n))).collect()
+}
 
 impl Talk {
     pub fn new(since: u64) -> Self {
-        Self { status: "idle", since, items: vec![], at: HashMap::new(), asks: vec![], ctx: None, model: None, turn: None, jobs: vec![], plan: vec![], doing: Value::Null, queue: vec![], turns: 0, stopped: false, dirty: BTreeSet::new(), news: News::default() }
+        Self { status: "idle", since, items: vec![], at: HashMap::new(), asks: vec![], ctx: None, model: None, turn: None, jobs: vec![], plan: vec![], doing: Value::Null, queue: vec![], turns: 0, stopped: false, sent: vec![], between: false, dirty: BTreeSet::new(), news: News::default() }
     }
     #[cfg(test)]
     pub fn status(&self) -> &'static str { self.status }
     pub fn idle(&self) -> bool { self.status == "idle" }
+    /// Whether a question waits that belongs to no turn.
+    pub fn between(&self) -> bool { self.between }
+    /// The agent has all that was said to it.
+    pub fn heard(&self) -> bool { self.sent.is_empty() }
     pub fn turns(&self) -> u64 { self.turns }
     pub fn items(&self) -> &[Value] { &self.items }
     pub fn jobs(&self) -> &[Value] { &self.jobs }
@@ -130,31 +145,54 @@ impl Talk {
         (self.status, self.since) = (s, now());
         self.changed();
     }
+    /// A turn goes on. A question of a sub-agent may wait meanwhile.
+    pub fn begin(&mut self) {
+        self.between = false;
+        self.set_status(if self.asks.is_empty() { "working" } else { "blocked" });
+    }
     /// A message of the person, `{text, files}`. True: it joined a turn already going, so there is no place of its own to go back to.
     pub fn said(&mut self, id: &str, message: &Value) -> bool {
-        let mid = !self.idle();
+        let mid = !self.idle() && !self.between;
         if !mid && self.plan.iter().all(|p| p["st"] == "done") { self.plan.clear(); }
         self.put(json!({"id": id, "kind": "user", "text": message["text"], "files": message["files"], "mid": mid}));
-        self.set_status("working");
+        self.sent.push(id.into());
+        self.begin();
         mid
+    }
+    /// The agent has taken a message: it's in the conversation for good.
+    pub fn taken(&mut self, id: &str) { self.sent.retain(|s| s != id); }
+    /// What was said on the way and never reached the agent waits in the queue again, before the rest.
+    fn dropped(&mut self) {
+        let sent = std::mem::take(&mut self.sent);
+        let back: Vec<Value> = sent.iter().filter_map(|id| self.item(id)).filter(|i| i["mid"] == true).cloned().collect();
+        if back.is_empty() { return }
+        self.items.retain(|i| !back.iter().any(|b| b["id"] == i["id"]));
+        self.at = places(&self.items);
+        self.queue.splice(0..0, back.iter().map(|b| json!({"id": b["id"], "text": b["text"], "files": b["files"].as_array().into_iter().flatten().map(|f| &f["path"]).collect::<Vec<_>>()})));
+        (self.news.whole, self.news.keep) = (true, true);
+        self.changed();
     }
     /// A message for after this turn. False: there is no turn to wait for.
     pub fn wait(&mut self, message: Value) -> bool {
         if self.idle() { return false }
         self.queue.push(message);
+        self.news.keep = true;
         self.changed();
         true
     }
     pub fn waits(&self, id: &str) -> bool { self.queue.iter().any(|q| q["id"] == id) }
     pub fn unqueue(&mut self, id: &str) -> Option<Value> {
         let n = self.queue.iter().position(|q| q["id"] == id)?;
+        self.news.keep = true;
         self.changed();
         Some(self.queue.remove(n))
     }
     /// The agent has nothing left to do.
     pub fn next(&mut self) { self.news.next = true; }
 
+    /// `ask.from`: the sub-agent that asks, by the id of its job.
     pub fn ask(&mut self, ask: Value) {
+        if self.idle() { self.between = true; }
         self.asks.push(ask);
         self.set_status("blocked");
         self.changed();
@@ -163,9 +201,18 @@ impl Talk {
     pub fn unask(&mut self, id: &str) -> Option<Value> {
         let n = self.asks.iter().position(|a| a["id"] == id)?;
         let ask = self.asks.remove(n);
-        if self.asks.is_empty() && self.status == "blocked" { self.set_status("working"); }
+        if self.asks.is_empty() && self.status == "blocked" {
+            let between = std::mem::take(&mut self.between);
+            self.set_status(if between { "idle" } else { "working" });
+            if between { self.next(); }
+        }
         self.changed();
         Some(ask)
+    }
+    /// Nobody waits for the answers of a sub-agent that is gone.
+    fn unask_of(&mut self, job: &str) {
+        let l: Vec<String> = self.asks.iter().filter(|a| a["from"] == job).filter_map(|a| a["id"].as_str().map(str::to_owned)).collect();
+        for id in l { self.unask(&id); }
     }
     pub fn doing(&mut self, v: Value) {
         if self.doing == v { return }
@@ -200,11 +247,13 @@ impl Talk {
     pub fn job_end(&mut self, id: &str) -> Option<Value> {
         let n = self.jobs.iter().position(|j| j["id"] == id)?;
         self.changed();
-        Some(self.jobs.remove(n))
+        let job = self.jobs.remove(n);
+        self.unask_of(id);
+        Some(job)
     }
     /// Over in both places.
     pub fn job_over(&mut self, item: &str, st: &str, out: Option<String>) {
-        if let Some(n) = self.jobs.iter().position(|j| j["item"] == item) { self.jobs.remove(n); self.changed(); }
+        if let Some(id) = self.job_of(item).and_then(|j| j["id"].as_str().map(str::to_owned)) { self.job_end(&id); }
         self.edit(item, |i| {
             (i["tool"]["back"], i["tool"]["st"], i["end"]) = (false.into(), st.into(), now().into());
             if let Some(o) = out { i["tool"]["out"] = o.into(); }
@@ -231,9 +280,12 @@ impl Talk {
             self.put(e);
         }
         self.turn = None;
-        self.asks.clear();
         self.doing = Value::Null;
         self.jobs.retain(|j| j["back"] == true);
+        // A sub-agent that works on still waits for its answer.
+        let (stopped, jobs) = (self.stopped, &self.jobs);
+        self.asks.retain(|a| !stopped && jobs.iter().any(|j| j["id"] == a["from"]));
+        if self.stopped { self.dropped(); }
         // Whatever still spins was cut off with the turn.
         for n in 0..self.items.len() {
             let t = &self.items[n]["tool"];
@@ -241,12 +293,19 @@ impl Talk {
         }
         // How long it took is told by its last item.
         if let Some(n) = self.items.len().checked_sub(1) { self.items[n]["end"] = now().into(); self.dirty.insert(n); }
-        self.set_status("idle");
+        self.between = !self.asks.is_empty();
+        self.set_status(if self.between { "blocked" } else { "idle" });
         self.changed();
         self.news.over = true;
     }
     /// The agent is gone and all it ran with it.
     pub fn gone(&mut self) {
+        self.dropped();
+        if !self.asks.is_empty() || self.between {
+            self.asks.clear();
+            if std::mem::take(&mut self.between) { self.set_status("idle") }
+            self.changed();
+        }
         if self.jobs.is_empty() { return }
         self.jobs.clear();
         for (n, i) in self.items.iter_mut().enumerate().filter(|(_, i)| i["tool"]["back"] == true) {
@@ -258,9 +317,16 @@ impl Talk {
 
     /// The whole of it, as the agent keeps it.
     pub fn load(&mut self, items: Vec<Value>, plan: Vec<Value>) {
-        self.at = items.iter().enumerate().filter_map(|(n, v)| Some((v["id"].as_str()?.to_owned(), n))).collect();
+        self.at = places(&items);
         (self.items, self.plan) = (items, plan);
         self.dirty.clear();
+    }
+    /// The person asked the agent to forget all of it: a new conversation in the same place, of which only `note` is said.
+    pub fn anew(&mut self, note: Value) {
+        self.load(vec![note], vec![]);
+        self.ctx = None;
+        (self.news.whole, self.news.keep) = (true, true);
+        self.changed();
     }
     /// Forgets an item and all after it.
     pub fn cut(&mut self, n: usize) {
@@ -288,7 +354,7 @@ mod tests {
         assert_eq!((ids(t.changes()), t.dirty()), (["u", "x", "r", "u2"].map(str::to_owned).to_vec(), false));
         t.news();
         t.done(Some(problem("беда")));
-        assert_eq!(t.news(), News { state: true, over: true, next: false });
+        assert_eq!(t.news(), News { state: true, over: true, ..News::default() });
         assert_eq!((t.item("x").unwrap()["text"].as_str(), t.item("r").unwrap()["tool"]["st"].as_str(), t.items().last().unwrap()["kind"].as_str()), (Some("привет"), Some("stopped"), Some("error")));
         assert!(t.items().last().unwrap()["end"].is_u64() && t.quiet());
     }
@@ -318,6 +384,49 @@ mod tests {
         // Late for the turn: nothing waits, so nothing begins.
         t.done(None);
         assert!(!t.wait(json!({"id": "q"})) && t.unask("2").is_none() && t.idle());
+    }
+    #[test]
+    fn a_sub_agent_that_asks_after_the_turn_leaves_the_chat_at_rest() {
+        let mut t = Talk::new(0);
+        t.said("u", &json!({}));
+        t.put(row("a"));
+        t.job(json!({"id": "s", "item": "a", "back": true}));
+        t.ask(json!({"id": "1", "from": "s"}));
+        // The turn is over, the question isn't.
+        t.done(None);
+        assert_eq!((t.status(), t.between(), t.asks.len()), ("blocked", true, 1));
+        assert!(t.wait(json!({"id": "q"})));
+        t.news();
+        t.unask("1");
+        assert_eq!((t.status(), t.news().next), ("idle", true));
+        // One that asks in between and is gone waits for nothing.
+        t.ask(json!({"id": "2", "from": "s"}));
+        assert_eq!(t.status(), "blocked");
+        t.job_over("a", "ok", None);
+        assert_eq!((t.status(), t.asks.len()), ("idle", 0));
+        // A message meanwhile begins a turn of its own.
+        t.ask(json!({"id": "3"}));
+        assert!(!t.said("v", &json!({})));
+        t.unask("3");
+        assert_eq!(t.status(), "working");
+    }
+    #[test]
+    fn a_message_the_agent_never_took_goes_back_to_the_queue() {
+        let mut t = Talk::new(0);
+        t.said("u", &json!({}));
+        t.taken("u");
+        t.said("a", &json!({"text": "взято", "files": []}));
+        t.put(row("r"));
+        t.said("b", &json!({"text": "нет", "files": [{"path": "/x.rs", "name": "x.rs"}]}));
+        t.wait(json!({"id": "q"}));
+        t.taken("a");
+        t.news();
+        t.stopped = true;
+        t.done(None);
+        assert_eq!(t.items().iter().map(|i| i["id"].as_str().unwrap()).collect::<Vec<_>>(), ["u", "a", "r"]);
+        assert_eq!((t.queue.clone(), t.place("r")), (vec![json!({"id": "b", "text": "нет", "files": ["/x.rs"]}), json!({"id": "q"})], Some(2)));
+        let n = t.news();
+        assert!(n.whole && n.keep && !n.next && t.heard());
     }
     #[test]
     fn a_line_for_the_list_says_what_matters_now() {

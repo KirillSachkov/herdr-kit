@@ -1,7 +1,7 @@
 //! Past sessions, read (never written) from the agents' own files.
-use crate::{attach, home, tools};
+use crate::{agent::Past, attach, home, tools};
 use serde_json::{Value, json};
-use std::{collections::HashMap, fs::File, io::{Read, Seek, SeekFrom}, path::{Path, PathBuf}, sync::Mutex, time::{SystemTime, UNIX_EPOCH}};
+use std::{collections::HashMap, fs::File, io::{BufRead, Read, Seek, SeekFrom}, path::{Path, PathBuf}, sync::Mutex, time::{SystemTime, UNIX_EPOCH}};
 
 /// Session files reach hundreds of megabytes; a chat shows its end.
 const TAIL: u64 = 24 * 1024 * 1024;
@@ -61,6 +61,20 @@ fn chunk(path: &Path, from_end: bool, len: u64) -> Option<String> {
     Some(s)
 }
 
+/// The lines of a file's last `len` bytes, one by one: a long conversation is too big to hold as text.
+fn lines(path: &Path, len: u64) -> Option<impl Iterator<Item = String>> {
+    let mut f = File::open(path).ok()?;
+    let from = f.metadata().ok()?.len().saturating_sub(len);
+    f.seek(SeekFrom::Start(from)).ok()?;
+    let mut f = std::io::BufReader::new(f);
+    let mut b = vec![];
+    if from > 0 { f.read_until(b'\n', &mut b).ok()?; }
+    Some(std::iter::from_fn(move || {
+        b.clear();
+        (f.read_until(b'\n', &mut b).ok()? > 0).then(|| String::from_utf8_lossy(&b).into_owned())
+    }))
+}
+
 /// The end of a command's output.
 pub fn tail(path: &Path, len: u64) -> Option<String> {
     let mut f = File::open(path).ok()?;
@@ -116,6 +130,12 @@ fn claude_entry(path: &Path, at: u64) -> Option<Value> {
     Some(json!({"agent": "claude", "session": path.file_stem()?.to_str()?, "title": title, "project": project_of(&cwd), "cwd": cwd, "updated": at, "entry": entry, "branch": branch}))
 }
 
+/// One session, whatever is in it.
+pub fn claude_session(id: &str) -> Option<Value> {
+    let p = claude_file(id)?;
+    let at = ms(p.metadata().ok()?.modified().ok()?);
+    claude_entry(&p, at)
+}
 /// Newest Claude Code sessions. Unchanged files answer from memory.
 pub fn claude_sessions(limit: usize, keep: impl Fn(&Value) -> bool) -> Vec<Value> {
     let mut files: Vec<(u64, PathBuf)> = std::fs::read_dir(projects_dir())
@@ -171,9 +191,11 @@ pub fn claude_live() -> HashMap<String, Live> {
         .collect()
 }
 
-/// The conversation of a session file, and its task list.
-pub fn claude_items(path: &Path, cwd: &str) -> (Vec<Value>, Vec<Value>) {
-    chunk(path, true, TAIL).map(|s| claude_parse(&s, cwd)).unwrap_or_default()
+/// The conversation of a session file, and its task list. `whole`: from its beginning, however long it is.
+pub fn claude_items(path: &Path, cwd: &str, whole: bool) -> Past {
+    let Some(l) = lines(path, if whole { u64::MAX } else { TAIL }) else { return Past::default() };
+    let (items, plan) = claude_parse(l, cwd);
+    Past { items, plan, cut: !whole && path.metadata().is_ok_and(|m| m.len() > TAIL) }
 }
 /// What came right before a message in its session: None, no such message; Some(None), it was the first one.
 pub fn claude_before(path: &Path, id: &str) -> Option<Option<String>> {
@@ -187,13 +209,14 @@ pub fn claude_before(path: &Path, id: &str) -> Option<Option<String>> {
     None
 }
 
-fn claude_parse(text: &str, cwd: &str) -> (Vec<Value>, Vec<Value>) {
+fn claude_parse(lines: impl Iterator<Item = impl AsRef<str>>, cwd: &str) -> (Vec<Value>, Vec<Value>) {
     let mut items: Vec<Value> = vec![];
     let mut plan: Vec<Value> = vec![];
     // Where the conversation stood when each message was written, by the record before it.
     let mut asked: HashMap<String, usize> = HashMap::new();
     let mut at: HashMap<String, usize> = HashMap::new();
-    for l in text.lines() {
+    for l in lines {
+        let l = l.as_ref();
         // The bulk of a session file is bookkeeping: skip it without parsing.
         if !l.contains("\"type\":\"user\"") && !l.contains("\"type\":\"assistant\"") && !l.contains("compact_boundary") && !l.contains("\"queued_command\"") {
             continue;
@@ -253,6 +276,17 @@ fn claude_parse(text: &str, cwd: &str) -> (Vec<Value>, Vec<Value>) {
 mod tests {
     use super::*;
     #[test]
+    fn a_long_conversation_opens_from_its_end_and_is_read_whole_when_asked() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("s.jsonl");
+        let long = "слово ".repeat(2000);
+        let n = TAIL as usize / long.len() + 5;
+        std::fs::write(&f, (0..n).map(|n| json!({"type": "assistant", "uuid": format!("u{n}"), "message": {"id": format!("m{n}"), "role": "assistant", "content": [{"type": "text", "text": format!("{n} {long}")}]}}).to_string() + "\n").collect::<String>()).unwrap();
+        let (end, all) = (claude_items(&f, "/r", false), claude_items(&f, "/r", true));
+        assert!(end.cut && !all.cut && end.items.len() < n && all.items.len() == n);
+        assert_eq!((end.items.last(), end.items[0]["id"].as_str()), (all.items.last(), all.items[n - end.items.len()]["id"].as_str()));
+    }
+    #[test]
     fn a_session_becomes_a_conversation_without_the_noise() {
         let s = [
             r#"{"type":"user","uuid":"m","isMeta":true,"message":{"content":"Caveat"}}"#,
@@ -263,14 +297,14 @@ mod tests {
             r#"{"broken"#,
         ]
         .join("\n");
-        let (i, _) = claude_parse(&s, "/r");
+        let (i, _) = claude_parse(s.lines(), "/r");
         assert_eq!(i.iter().map(|x| x["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["user", "text", "tool"]);
         assert_eq!((i[0]["text"].as_str(), i[2]["tool"]["out"].as_str(), i[2]["tool"]["st"].as_str()), (Some("привет"), Some("нет"), Some("error")));
     }
     #[test]
     fn a_picture_from_another_app_is_shown() {
         let s = r#"{"type":"user","uuid":"u","message":{"content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw=="}},{"type":"text","text":"[Image #1] смотри"}]}}"#;
-        let (i, _) = claude_parse(s, "/r");
+        let (i, _) = claude_parse(s.lines(), "/r");
         let f = i[0]["files"][0]["path"].as_str().unwrap();
         assert_eq!((i[0]["text"].as_str(), i[0]["files"][0]["image"].as_bool()), (Some("смотри"), Some(true)));
         assert_eq!(std::fs::read(f).unwrap(), [0x89, b'P', b'N', b'G']);
@@ -285,7 +319,7 @@ mod tests {
             r#"{"type":"attachment","uuid":"q","attachment":{"type":"queued_command","commandMode":"prompt","prompt":"ещё"}}"#,
             r#"{"type":"user","uuid":"u3","parentUuid":"a1","message":{"content":"три"}}"#,
         ].join("\n");
-        let text = |s: &str| claude_parse(s, "/r").0.iter().map(|x| x["text"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        let text = |s: &str| claude_parse(s.lines(), "/r").0.iter().map(|x| x["text"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
         assert_eq!(text(&s), ["раз", "1", "три"]);
         assert_eq!(text(s.rsplit_once('\n').unwrap().0), ["раз", "1", "два", "2", "ещё"]);
         let d = tempfile::tempdir().unwrap();

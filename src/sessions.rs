@@ -34,14 +34,14 @@ fn talked(x: &Value, ours: &HashSet<String>) -> bool {
 
 /// One list from both agents: only projects that still exist, times to the minute so a
 /// busy agent doesn't redraw the list with every line it writes.
-fn merge(all: Vec<Value>, live: &HashMap<String, history::Live>, exists: impl Fn(&str) -> bool) -> Vec<Value> {
+fn merge(all: Vec<Value>, limit: usize, live: &HashMap<String, history::Live>, exists: impl Fn(&str) -> bool) -> Vec<Value> {
     let mut known: HashMap<String, bool> = HashMap::new();
     let mut l: Vec<Value> = all.into_iter().filter(|x| {
         let p = x["project"].as_str().unwrap_or("");
         !scratch(p) && *known.entry(p.to_owned()).or_insert_with(|| exists(p))
     }).collect();
     l.sort_by_key(|x| std::cmp::Reverse(x["updated"].as_u64()));
-    l.truncate(LIMIT);
+    l.truncate(limit);
     for x in &mut l {
         x["updated"] = (x["updated"].as_u64().unwrap_or(0) / 60_000 * 60_000).into();
         if let Some(v) = x["session"].as_str().and_then(|s| live.get(s)) {
@@ -117,20 +117,31 @@ impl Sessions {
     }
 
     /// Threads of any age by the words of their title or project: the list itself holds only the newest.
-    pub async fn find(&self, chats: &Chats, codex: &Codex, q: &str) -> anyhow::Result<Value> {
+    /// `also`: threads wanted whatever their title, as `agent:session`: the window knows names the agents don't.
+    pub async fn find(&self, chats: &Chats, codex: &Codex, q: &str, also: &[String]) -> anyhow::Result<Value> {
         let words: Vec<String> = q.to_lowercase().split_whitespace().map(str::to_owned).collect();
         let Some(long) = words.iter().max_by_key(|w| w.len()).cloned() else { return Ok(json!([])) };
+        let of = |agent: &str| -> Vec<String> { also.iter().filter_map(|x| x.split_once(':')).filter(|x| x.0 == agent && !x.1.contains('/')).map(|x| x.1.to_owned()).collect() };
+        let (theirs, own) = (of("codex"), of("claude"));
         let has = move |x: &Value| {
             let t = format!("{} {}", x["title"].as_str().unwrap_or(""), Path::new(x["project"].as_str().unwrap_or("")).file_name().unwrap_or_default().to_string_lossy()).to_lowercase();
             words.iter().all(|w| t.contains(w))
         };
-        let (codex, claude) = tokio::join!(codex.sessions(60, Some(&long)), {
+        let (codex, named, claude) = tokio::join!(codex.sessions(60, Some(&long)), codex.named(&theirs), {
             let (has, ours) = (has.clone(), chats.sessions());
-            tokio::task::spawn_blocking(move || history::claude_sessions(60, |x| talked(x, &ours) && has(x)))
+            tokio::task::spawn_blocking(move || {
+                let mut l = history::claude_sessions(60, |x| talked(x, &ours) && has(x));
+                l.extend(own.iter().filter_map(|id| history::claude_session(id)));
+                l
+            })
         });
         let mut all = claude?;
         all.extend(codex.unwrap_or_default().into_iter().filter(|x| has(x)));
-        Ok(merge(all, &HashMap::new(), |p| Path::new(p).is_dir()).into())
+        all.extend(named);
+        let mut seen = HashSet::new();
+        all.retain(|x| seen.insert(format!("{}:{}", x["agent"], x["session"])));
+        let all_of_them = all.len();
+        Ok(merge(all, all_of_them, &HashMap::new(), |p| Path::new(p).is_dir()).into())
     }
 
     async fn publish(&self, chats: &Arc<Chats>) {
@@ -141,7 +152,7 @@ impl Sessions {
         let ours = chats.sessions();
         let Ok(list) = tokio::task::spawn_blocking(move || {
             all.extend(history::claude_sessions(LIMIT, |x| talked(x, &ours)));
-            merge(all, &history::claude_live(), |p| Path::new(p).is_dir())
+            merge(all, LIMIT, &history::claude_live(), |p| Path::new(p).is_dir())
         }).await else { return };
         let v = Value::from(list);
         {
@@ -166,7 +177,7 @@ mod tests {
     fn keeps_real_projects_newest_first_and_marks_the_live_ones() {
         let s = |id: &str, p: &str, at: u64| json!({"session": id, "project": p, "updated": at, "title": "t"});
         let live = HashMap::from([("b".to_owned(), history::Live { pid: 7, app: "orca".into(), busy: true, name: Some("имя".into()) })]);
-        let l = merge(vec![s("a", "/r", 60_500), s("b", "/r", 180_999), s("c", "/gone", 9), s("d", "/private/var/x", 9)], &live, |p| p != "/gone");
+        let l = merge(vec![s("a", "/r", 60_500), s("b", "/r", 180_999), s("c", "/gone", 9), s("d", "/private/var/x", 9)], LIMIT, &live, |p| p != "/gone");
         assert_eq!(l, [
             json!({"session": "b", "project": "/r", "updated": 180_000, "title": "имя", "live": {"pid": 7, "app": "orca", "busy": true}}),
             json!({"session": "a", "project": "/r", "updated": 60_000, "title": "t"}),

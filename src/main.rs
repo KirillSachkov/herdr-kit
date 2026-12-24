@@ -12,6 +12,7 @@ mod files;
 mod git;
 mod history;
 mod hub;
+mod kin;
 mod proc;
 mod server;
 mod sessions;
@@ -54,8 +55,12 @@ fn address() -> Option<Value> {
     serde_json::from_str(&std::fs::read_to_string(state_dir().join("daemon.json")).ok()?).ok()
 }
 
+/// Whether a daemon runs: it holds the lock for as long as it lives. The address alone may be of one that crashed, and the port and the pid in it somebody else's by now.
+fn held() -> bool {
+    std::fs::File::open(state_dir().join("daemon.lock")).is_ok_and(|f| unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&f), libc::LOCK_SH | libc::LOCK_NB) } != 0)
+}
 fn alive(a: &Value) -> bool {
-    a["port"].as_u64().is_some_and(|p| {
+    held() && a["port"].as_u64().is_some_and(|p| {
         std::net::TcpStream::connect_timeout(&([127, 0, 0, 1], p as u16).into(), Duration::from_millis(300)).is_ok()
     })
 }
@@ -91,7 +96,7 @@ fn ensure() -> Result<()> {
             return Ok(());
         }
     }
-    anyhow::bail!("herdr-kitd did not start; see {}", state_dir().join("daemon.log").display())
+    anyhow::bail!("Движок не запустился, причина в {}", state_dir().join("daemon.log").display())
 }
 
 fn main() -> Result<()> {
@@ -127,10 +132,19 @@ async fn serve() -> Result<()> {
     // One daemon per state folder: the lock goes with the process, even after a crash.
     std::fs::create_dir_all(state_dir())?;
     let lock = std::fs::File::create(state_dir().join("daemon.lock"))?;
-    if unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+    // Somebody may be looking whether it's held right now: that takes a moment.
+    let take = || unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+    let mut tries = 1;
+    while !take() {
         // Two windows opened at once: the other one's daemon serves both.
-        return Ok(());
+        if tries == 20 { return Ok(()) }
+        tries += 1;
+        std::thread::sleep(Duration::from_millis(10));
     }
+    // What a crashed one left: its address, and its agents at work.
+    let _ = std::fs::remove_file(state_dir().join("daemon.json"));
+    kin::orphans();
+    tokio::spawn(kin::watch());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let token = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
     let app = server::App::new(token.clone());

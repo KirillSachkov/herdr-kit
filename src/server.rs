@@ -104,6 +104,7 @@ async fn client(app: Arc<App>, s: TcpStream) -> Result<()> {
         });
     }
     app.hub.remove(id);
+    app.watches.tidy();
     Ok(())
 }
 
@@ -125,9 +126,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
     match s("op") {
         "sub" => {
             client.subscribe(s("topic"), true);
-            if let Some(r) = s("topic").strip_prefix("repo:") {
-                app.watches.start(r)?;
-            }
+            app.watches.start(s("topic")).context("Не удалось следить за папкой")?;
             Ok(match s("topic") {
                 "sessions" => app.sessions.open(),
                 "chats" => chats.list(),
@@ -140,34 +139,35 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
                 _ => Value::Null,
             })
         }
-        "unsub" => { client.subscribe(s("topic"), false); Ok(Value::Null) }
+        "unsub" => { client.subscribe(s("topic"), false); app.watches.tidy(); Ok(Value::Null) }
         "usage" => Ok(app.usage.read(&app.codex, &app.hub, 15_000).await),
         "root" => { let d = s("dir").to_owned(); Ok(json!({"top": git::top(Path::new(&d)).await, "project": history::project_of(&d)})) }
-        "tree" => { let d = list("dirs"); off(move || files::tree(&root, &d)).await }
+        "tree" => { let d = list("dirs"); off(move || files::tree(&root, &d)).await.context("Не удалось прочитать папку") }
         "find" => { let q = s("q").to_owned(); off(move || Ok(json!(files::find(&root, &q)))).await }
-        "grep" => { let q = s("q").to_owned(); off(move || files::grep(&root, &q)).await }
+        "grep" => { let q = s("q").to_owned(); off(move || files::grep(&root, &q)).await.context("Не удалось искать в файлах") }
         "read" => { let p = PathBuf::from(s("path")); off(move || files::read(&p)).await }
-        "picture" => { let (p, d) = (PathBuf::from(s("path")), PathBuf::from(s("dir"))); off(move || files::picture(&p, &d)).await }
+        "picture" => { let (p, d) = (PathBuf::from(s("path")), PathBuf::from(s("dir"))); off(move || files::picture(&p, &d)).await.context("Не удалось показать картинку") }
         "diagram" => {
             let (t, d, look) = (s("source").to_owned(), PathBuf::from(s("dir")), v["look"].clone());
             // A renderer of others: whatever it does to one source, the app goes on. It can't be stopped halfway, so no more than two at a time.
             static TWO: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
             let made = async { let turn = TWO.acquire().await?; off(move || { let _turn = turn; crate::diagram::draw(&t, &look, &d) }).await };
-            tokio::time::timeout(Duration::from_secs(8), made).await.context("Схема рисуется слишком долго")?
+            tokio::time::timeout(Duration::from_secs(8), made).await.context("Схема рисуется слишком долго")?.context("Не удалось нарисовать схему")
         }
         "write" => {
-            let (p, t, e) = (PathBuf::from(s("path")), s("text").to_owned(), s("version").to_owned());
-            off(move || files::write(&p, &t, &e)).await
+            let (p, t, e) = (PathBuf::from(s("path")), s("text").to_owned(), v["expected"].as_str().or(v["version"].as_str()).map(str::to_owned));
+            off(move || files::write(&p, &t, e.as_deref())).await
         }
-        "git.trees" => git::checkouts(&root).await,
-        "text" => attach::text(s("text")),
-        "clipboard" => attach::clipboard(s("board")).await,
-        "commands" => chats.commands(s("agent"), s("cwd")).await,
-        "git.changes" => git::changes(&root).await,
-        "git.commit" => git::commit(&root, s("commit")).await,
+        "git.trees" => git::checkouts(&root).await.context("Не удалось прочитать ветки"),
+        "git.new_tree" => Ok(json!({"path": git::new_tree(&root, &trees_dir(), s("title"), v["from"].as_str()).await?})),
+        "text" => attach::text(s("text")).context("Не удалось сохранить вставленный текст"),
+        "clipboard" => attach::clipboard(s("board")).await.context("Не удалось взять из буфера обмена"),
+        "commands" => chats.commands(s("agent"), s("cwd")).await.context("Не удалось узнать команды агента"),
+        "git.changes" => git::changes(&root).await.context("Не удалось прочитать изменения"),
+        "git.commit" => git::commit(&root, s("commit")).await.context("Не удалось прочитать коммит"),
         "git.diffs" => {
             let files: Vec<_> = v["files"].as_array().into_iter().flatten().filter_map(|f| Some((f["path"].as_str()?.to_owned(), f["m"] == "?"))).collect();
-            git::diffs(&root, s("scope"), &files).await
+            git::diffs(&root, s("scope"), &files).await.context("Не удалось прочитать изменения")
         }
         "chat.new" => {
             let mut v = v;
@@ -188,8 +188,8 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
             let c = chats.get(s("chat"))?;
             client.subscribe(&format!("chat:{}", c.id), true);
             let loaded = chats.load(&c).await;
-            c.show(client, v["limit"].as_u64().unwrap_or(120) as usize);
-            loaded.map(|_| Value::Null)
+            chats.show(&c, client, v["limit"].as_u64().unwrap_or(120) as usize).await;
+            loaded.map(|_| Value::Null).context("Не удалось прочитать разговор")
         }
         "chat.send" => {
             let c = chats.get(s("chat"))?;
@@ -205,9 +205,9 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
         "chat.stop" => chats.stop(&chats.get(s("chat"))?).await.map(|_| Value::Null),
         "chat.answer" => chats.answer(&chats.get(s("chat"))?, &v).await.map(|_| Value::Null),
         "chat.set" => chats.set(&chats.get(s("chat"))?, &v).map(|_| Value::Null),
-        "sessions.find" => app.sessions.find(chats, &app.codex, s("q")).await,
+        "sessions.find" => app.sessions.find(chats, &app.codex, s("q"), &list("also")).await.context("Не удалось найти треды"),
         "chat.release" => chats.release(&chats.get(s("chat"))?).await,
         "chat.prepare" => chats.prepare(&v).await.map(|_| Value::Null),
-        op => bail!("unknown op {op}"),
+        op => bail!("Движок не знает команды {op}: он старше окна. Поставь его заново: ./install.sh"),
     }
 }
