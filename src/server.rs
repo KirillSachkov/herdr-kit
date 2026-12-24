@@ -186,6 +186,8 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
         }
         "chat.open" => {
             let c = chats.get(s("chat"))?;
+            // Somebody went to it, not only had it on the screen after a reload.
+            if v["show"] == true { chats.open_up(&c); }
             client.subscribe(&format!("chat:{}", c.id), true);
             let loaded = chats.load(&c).await;
             chats.show(&c, client, v["limit"].as_u64().unwrap_or(120) as usize).await;
@@ -205,9 +207,36 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
         "chat.stop" => chats.stop(&chats.get(s("chat"))?).await.map(|_| Value::Null),
         "chat.answer" => chats.answer(&chats.get(s("chat"))?, &v).await.map(|_| Value::Null),
         "chat.set" => chats.set(&chats.get(s("chat"))?, &v).map(|_| Value::Null),
+        // A terminal's thread may have no chat yet: it gets one, so that it can be opened again.
+        "chat.close" => {
+            let c = if s("chat").is_empty() { let mut v = v.clone(); v["open"] = false.into(); chats.create(&v)? } else { chats.get(s("chat"))? };
+            chats.close(&c).await.map(|_| Value::Null)
+        }
+        "chat.handoff" => Ok(json!({"chat": chats.hand_off(&chats.get(s("chat"))?, s("agent")).await?})),
+        "kit" => kit(app, &v).await,
         "sessions.find" => app.sessions.find(chats, &app.codex, s("q"), &list("also")).await.context("Не удалось найти треды"),
         "chat.release" => chats.release(&chats.get(s("chat"))?).await,
         "chat.prepare" => chats.prepare(&v).await.map(|_| Value::Null),
         op => bail!("Движок не знает команды {op}: он старше окна. Поставь его заново: ./install.sh"),
     }
+}
+
+/// What an agent asked for with `kit`. It's known by the chat its program was started for, or by its Codex thread.
+async fn kit(app: &Arc<App>, v: &Value) -> Result<Value> {
+    let s = |k: &str| v[k].as_str().unwrap_or("");
+    let by = app.chats.get(s("chat")).ok().or_else(|| app.codex.owner(s("codex")));
+    if by.is_none() && !(s("chat").is_empty() && s("codex").is_empty()) { bail!("This agent has no thread in Herdr: only agents of its chats have a say here") }
+    if s("do") == "find" {
+        let l = app.sessions.find(&app.chats, &app.codex, s("text"), &[]).await?;
+        let l: Vec<String> = l.as_array().into_iter().flatten().take(40).map(|x| {
+            let w = |k: &str| x[k].as_str().unwrap_or("");
+            format!("{}:{}  {}  «{}»", w("agent"), w("session"), Path::new(w("project")).file_name().unwrap_or_default().to_string_lossy(), w("title"))
+        }).collect();
+        return Ok(if l.is_empty() { "Nothing found".into() } else { l.join("\n") }.into());
+    }
+    // A Codex thread that never was a chat here: only its server knows where it belongs.
+    if let Some(id) = s("thread").strip_prefix("codex:") && !app.chats.sessions().contains(id) && let Some(x) = app.codex.named(&[id.to_owned()]).await.first() {
+        app.chats.create(&json!({"agent": "codex", "session": id, "cwd": x["cwd"], "title": x["title"], "updated": x["updated"], "open": false}))?;
+    }
+    app.chats.kit(by, v, app.sessions.projects(), &trees_dir()).await.map(Value::from)
 }

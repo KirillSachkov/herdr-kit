@@ -128,7 +128,7 @@ async fn listen(child: &mut Child, mut on: impl FnMut(Value)) {
 
 /// The agent must not think it runs inside the terminal or app that started the daemon.
 fn clean_env(c: &mut Command) {
-    const OWN: [&str; 5] = ["CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT", "CLAUDE_AGENT_SDK_VERSION", "CLAUDE_CODE_ENTRYPOINT"];
+    const OWN: [&str; 7] = ["HERDR_KIT_CHAT", "CODEX_THREAD_ID", "CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT", "CLAUDE_AGENT_SDK_VERSION", "CLAUDE_CODE_ENTRYPOINT"];
     const PREFIX: [&str; 9] = ["HC_", "ORCA_", "CLAUDE_CODE_SESSION", "CLAUDE_CODE_CHILD", "CLAUDE_CODE_MESSAGING", "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_STARTER", "CLAUDE_CODE_ARTIFACT", "CLAUDE_CODE_EMIT"];
     let ours: Vec<_> = c.as_std().get_envs().map(|(k, _)| k.to_owned()).collect();
     for (k, _) in std::env::vars_os().filter(|(k, _)| !ours.contains(k)) {

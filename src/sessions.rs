@@ -65,6 +65,11 @@ impl Sessions {
         self.last.lock().unwrap().clone()
     }
 
+    /// Folders of the projects in the list.
+    pub fn projects(&self) -> Vec<String> {
+        self.last.lock().unwrap().as_array().into_iter().flatten().filter_map(|x| x["project"].as_str().map(str::to_owned)).collect()
+    }
+
     fn watch(self: &Arc<Self>) -> notify::Result<notify::RecommendedWatcher> {
         let me = Arc::downgrade(self);
         let theirs = codex::dir();

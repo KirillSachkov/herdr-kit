@@ -13,6 +13,7 @@ mod git;
 mod history;
 mod hub;
 mod kin;
+mod kit;
 mod proc;
 mod server;
 mod sessions;
@@ -36,19 +37,31 @@ pub fn state_dir() -> PathBuf {
     std::env::var_os("HERDR_KIT_STATE").map(PathBuf::from).unwrap_or_else(|| home().join(".local/state/herdr-kit"))
 }
 
-/// What agents of this chat learn on top of their own skills: how to draw in it. Laid out as a Claude Code plugin; Codex reads its `skills`.
+/// What agents of this chat learn on top of their own skills: how to draw in it, and to work with its threads. Laid out as a Claude Code plugin; Codex reads its `skills`.
 /// Only agents started here get it: elsewhere nobody would see the drawings.
 pub fn agent_dir() -> PathBuf {
     let dir = state_dir().join("agent");
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        for (name, text) in [(".claude-plugin/plugin.json", include_str!("../herdr/agent/.claude-plugin/plugin.json")), ("skills/visual/SKILL.md", include_str!("../herdr/agent/skills/visual/SKILL.md"))] {
+        for (name, text) in [(".claude-plugin/plugin.json", include_str!("../herdr/agent/.claude-plugin/plugin.json")), ("skills/visual/SKILL.md", include_str!("../herdr/agent/skills/visual/SKILL.md")), ("skills/threads/SKILL.md", include_str!("../herdr/agent/skills/threads/SKILL.md"))] {
             let path = dir.join(name);
             if std::fs::read_to_string(&path).is_ok_and(|t| t == text) { continue }
             if let Err(e) = cache::write(&path, text) { eprintln!("agent dir: {e:#}"); }
         }
+        // `kit` is this same program: they never differ in what they know.
+        let (kit, me) = (dir.join("bin/kit"), std::env::current_exe().unwrap_or_default());
+        if std::fs::read_link(&kit).ok().as_ref() != Some(&me) {
+            let _ = std::fs::create_dir_all(dir.join("bin")).and_then(|_| std::fs::remove_file(&kit).or(Ok(()))).and_then(|_| std::os::unix::fs::symlink(&me, &kit)).inspect_err(|e| eprintln!("kit: {e}"));
+        }
     });
     dir
+}
+
+/// An agent of a chat finds `kit` on its PATH, and `kit` finds this daemon.
+pub fn give_kit(cmd: &mut tokio::process::Command) {
+    let rest = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths(std::iter::once(agent_dir().join("bin")).chain(std::env::split_paths(&rest))).unwrap_or(rest);
+    cmd.env("PATH", path).env("HERDR_KIT_STATE", state_dir());
 }
 
 fn address() -> Option<Value> {
@@ -100,6 +113,7 @@ fn ensure() -> Result<()> {
 }
 
 fn main() -> Result<()> {
+    if std::env::args_os().next().is_some_and(|a| std::path::Path::new(&a).file_name().is_some_and(|n| n == "kit")) { kit::main(std::env::args().skip(1).collect()) }
     match std::env::args().nth(1).as_deref() {
         Some("ensure") => ensure(),
         Some("stop") => {
@@ -108,9 +122,10 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        Some("kit") => kit::main(std::env::args().skip(2).collect()),
         Some("serve") => tokio::runtime::Builder::new_multi_thread().worker_threads(3).enable_all().build()?.block_on(serve()),
         _ => {
-            println!("herdr-kitd {}\n\nensure  print the daemon's address, starting it if needed\nserve   run in the foreground\nstop    end the daemon and its agents", env!("CARGO_PKG_VERSION"));
+            println!("herdr-kitd {}\n\nensure  print the daemon's address, starting it if needed\nserve   run in the foreground\nstop    end the daemon and its agents\nkit     what agents do with threads", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
     }

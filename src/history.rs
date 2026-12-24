@@ -122,11 +122,11 @@ fn claude_entry(path: &Path, at: u64) -> Option<Value> {
         }
     }
     let cwd = cwd?;
-    let first = first.map(|f| attach::split(&f)["text"].as_str().unwrap_or("").to_owned()).map(|f| if f.is_empty() { "Файлы".into() } else { f });
+    let first = first.map(|f| attach::split(crate::chat::plain(&f))["text"].as_str().unwrap_or("").to_owned()).map(|f| if f.is_empty() { "Файлы".into() } else { f });
     let tail = chunk(path, true, 512 * 1024).unwrap_or_default();
     // The branch it was on last; HEAD says there was none.
     let branch = tail.lines().rev().find_map(|l| l.split_once("\"gitBranch\":\"")?.1.split_once('"')).map(|x| x.0).filter(|b| !b.is_empty() && *b != "HEAD");
-    let title = title_in(&tail).or_else(|| first.map(|f| tools::clip(f.lines().next().unwrap_or(""), 80)))?;
+    let title = title_in(&tail).or_else(|| first.map(|f| tools::clip(f.lines().next().unwrap_or("").trim_start_matches(['#', ' ']), 80)))?;
     Some(json!({"agent": "claude", "session": path.file_stem()?.to_str()?, "title": title, "project": project_of(&cwd), "cwd": cwd, "updated": at, "entry": entry, "branch": branch}))
 }
 

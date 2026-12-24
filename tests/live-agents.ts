@@ -126,6 +126,27 @@ for (const agent of ["claude", "codex"]) all[`${agent} stop and settings`] = asy
   check(`${agent} keeps the turn through new settings`, /cherry/i.test(l.said) && !l.items.slice(-6).some(i => i.kind === "error" || i.tool?.st === "stopped"), l.items.slice(-6));
   check(`${agent} goes on with them`, /melon/i.test(await l.turn("Which of the two words came first? One word.")), l.items.slice(-4));
 };
+// In plain words, as the person says it: the skill has to do the rest.
+for (const [agent, other] of [["claude", "codex"], ["codex", "claude"]]) all[`${agent} threads`] = async () => {
+  const l = await Chat.open(agent, undefined, agent === "claude" ? { model: "sonnet" } : {}), threads = () => l.call("sub", { topic: "chats" }) as Promise<any[]>;
+  await l.send(`Пусть ${other === "codex" ? "Codex" : "Claude"} в отдельном треде посчитает файлы .txt в этой папке и вернётся с ответом сюда. Потом назови мне число.`);
+  await l.until("the answer comes back", () => l.users.some(u => u.text.startsWith('<thread kind="report"')), 150); await l.until("it's told", () => l.st.status === "idle", 60);
+  const kid = (await threads()).find(c => c.parent === l.id);
+  check(`${agent} gives a task to ${other}`, kid?.agent === other && kid.mode === "full" && !kid.owes, [kid, l.items.slice(-6)]);
+  check(`${agent} hears the answer and tells it`, /3|тр[ие]/i.test(l.said) && l.users.length === 2 && !l.items.some(i => /sleep/.test(i.tool?.detail ?? "")), l.items);
+  await l.turn(`Запомни слово: papaya. Мы решили назвать папку fruit.`);
+  await l.call("chat.handoff", { chat: l.id, agent: other }); await l.until("hands over", () => l.st.status === "working", 10); await l.idle("handed over");
+  const heir = (await threads()).find(c => c.handoff && c.from === l.id);
+  const h = heir && await Chat.open(other, heir.id); await h?.until("the heir answers", () => h.st.status === "idle" && h.items.length > 1, 120);
+  check(`${agent} hands over to ${other} with a brief`, heir?.agent === other && /papaya|fruit/i.test(h!.users[0].text), [heir, h?.users, l.items.slice(-5)]);
+};
+// To look at the threads needs no leave, whatever the access: a sandbox closes the way to the engine, and then the person is asked.
+for (const [agent, mode] of [["claude", "ask"], ["codex", "edits"]]) all[`${agent} threads with rights`] = async () => {
+  const l = await Chat.open(agent, undefined, { mode }); let asked = 0;
+  l.subs.add(() => { const a = l.st.asks?.[0]; if (a && !a.seen) { a.seen = true; asked++; l.call("chat.answer", { chat: l.id, ask: a.id, choice: "allow" }).catch(() => {}); } });
+  await l.turn("Run the command `kit threads` and tell me the id of this thread from its output, nothing else.");
+  check(`${agent} in «${mode}» sees the threads, asked ${asked} times`, l.said.includes(l.id) && (agent === "codex" || !asked), [asked, l.items.slice(-5)]);
+};
 const want = process.argv[2] ?? "";
 const t0 = performance.now();
 await Promise.all(Object.entries(all).filter(([n]) => new RegExp(want).test(n)).map(([n, f]) => f().catch(e => { bad++; console.log("FAIL", n, e.message); })));

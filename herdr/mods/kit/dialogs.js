@@ -45,7 +45,7 @@ export class Menu {
     }
   }
   items() {
-    const { project, thread: r, send, trees, file, scope: view } = props();
+    const { project, thread: r, handoff, send, trees, file, scope: view } = props();
     // `cx` is of the press: the one of the drawing is over by then.
     const item = (glyph, label, action) => ({ glyph, label, action: cx => { store.dismiss(); action(cx); } });
     const fresh = path => [
@@ -54,14 +54,18 @@ export class Menu {
       { ...item(null, "Codex в терминале", () => store.start(path, store.NEW.codex)), agent: "codex" },
       item("terminal", "Терминал", () => store.start(path, null)),
     ];
+    // What the new thread is told the old agent writes itself.
+    const hand = r => ["claude", "codex"].map((agent, i) => ({ ...item(null, `Передать ${NAMES[agent]}`, () => store.please("handoff", { ...r, to: agent })), agent, separated: i === 0 && !handoff }));
+    if (handoff) return hand(handoff);
     if (r) return [
       ...(r.session ? [item(r.pinned ? "pin-off" : "pin", r.pinned ? "Открепить" : "Закрепить", () => store.togglePinnedThread(r))] : []),
       ...(r.session ? [item("square-pen", "Переименовать", () => store.please("rename", r))] : r.kind !== "past" ? [item("square-pen", "Переименовать", () => run("tab.rename", { id: r.tab }))] : []),
       ...(r.kind === "agent" && r.session && !busy(r) ? [item("comment", "Открыть в чате", () => store.please("chat", r))] : []),
       ...(r.kind === "past" && r.session && !r.elsewhere && !busy(r) ? [item("terminal", "Продолжить в терминале", () => store.please("terminal", r))] : []),
       ...(r.session ? [item("git-branch", "Продолжить в копии", () => store.openCopy(r))] : []),
-      ...(r.status === "idle" && r.session ? [item("unread", "Отметить непрочитанным", () => store.markUnread(r))] : []),
+      ...(r.status === "idle" && r.session && !r.under ? [item("unread", "Отметить непрочитанным", () => store.markUnread(r))] : []),
       item("folder", "Скопировать путь", cx => cx.write_to_clipboard(r.cwd ?? r.project)),
+      ...(r.kind === "past" && r.chat && !r.blank && !r.elsewhere && !busy(r) ? hand(r) : []),
       ...(closable(r) ? [{ ...item("x", "Закрыть", () => store.please("away", r)), separated: true }] : []),
     ];
     if (send) {
@@ -112,7 +116,7 @@ export class Rename {
       // What failed keeps the window: the new name is still in it.
       try {
         if (title) {
-          const { chat } = row.chat ? row : await this.engine.call("chat.new", { agent: row.agent, session: row.session, cwd: row.cwd, title: row.title, updated: 0 });
+          const { chat } = row.chat ? row : await this.engine.call("chat.new", { agent: row.agent, session: row.session, cwd: row.cwd, title: row.title, updated: 0, open: false });
           await this.engine.call("chat.set", { chat, title });
         }
         store.dismiss();
@@ -158,7 +162,7 @@ export class Search {
   }
   results() {
     // What the engine has found fits by the name it had before it was renamed, too.
-    const have = new Set(this.sessions.map(s => s.session)), found = new Set(this.oldOf === this.query ? this.old.map(s => s.session) : []), threads = store.threads([...this.sessions, ...(this.old ?? []).filter(s => !have.has(s.session))], this.folders, this.chats.list);
+    const have = new Set(this.sessions.map(s => s.session)), found = new Set(this.oldOf === this.query ? this.old.map(s => s.session) : []), threads = store.threads([...this.sessions, ...(this.old ?? []).filter(s => !have.has(s.session))], this.folders, this.chats.list, true).sort((a, b) => b.at - a.at);
     const projects = buildProjects({ threads, pins: store.pinnedProjects(), extra: store.addedProjects(), now: Date.now() });
     const go = action => () => { store.dismiss(); action(); };
     return [

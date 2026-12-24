@@ -44,7 +44,7 @@ export class Fresh {
   projects(t, d) {
     const { chat } = this, m = chat.menus, label = [icon("folder", 13), div().min_w(0).truncate().child(d.project ? base(d.project) : "Выбрать проект"), down(t)];
     return m.menu(t, "project", label, { about: "Проект", width: 270, anchor: "top_left", items: () => {
-      const q = this.filter?.value().trim().toLowerCase() ?? "", list = buildProjects({ threads: chat.threads(), pins: store.pinnedProjects(), extra: store.addedProjects(), now: Date.now() }).filter(x => x.path.startsWith("/"));
+      const q = this.filter?.value().trim().toLowerCase() ?? "", list = buildProjects({ threads: chat.threads(), used: chat.sessions, pins: store.pinnedProjects(), extra: store.addedProjects(), now: Date.now() }).filter(x => x.path.startsWith("/"));
       return [
         ...(list.length > 8 ? [sift(t, this.filter), line(t)] : []),
         ...list.filter(x => x.name.toLowerCase().includes(q)).slice(0, 40).map(x => m.item(t, `kit-project-${x.path}`, x.path === d.project, x.hint ? `${x.name} · ${x.hint}` : x.name, null, () => this.choose(x.path))),

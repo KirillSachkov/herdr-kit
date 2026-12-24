@@ -5,7 +5,7 @@ const UUID = "[0-9a-f]{8}-[0-9a-f-]{27}";
 const RESUMED = new RegExp(`(?:--resume|-r|resume|--session-id)[ =](${UUID})`);
 /** What wants the person comes first. */
 const RANK = { blocked: 0, failed: 1, done: 2, working: 3 };
-const DAY = 86_400_000, SLACK = 15_000;
+const DAY = 86_400_000;
 // What Herdr itself calls a tab it opened for an agent: not a name somebody gave.
 const AUTO = new Set(["Claude Code", "Codex", "claude", "codex"]);
 /** An agent can ask something before its first status, like Codex about trusting the folder. */
@@ -39,21 +39,25 @@ export function sessionOf(term, sessions, taken) {
 /** In `visits.at`: the person wants to come back to it. */
 export const UNREAD = -1;
 /**
- * Every thread, in the order shown: pinned, then waiting, failed, finished, working, the rest by time.
+ * The threads in the order shown: the pinned ones, then the newest on top.
  *
  * What a thread is, the first that fits:
  *   blocked  it asks something, in a terminal or in a chat
  *   working  its agent is at it, here or in another program
- *   failed   its last turn broke off, and the person hasn't been there since
- *   done     it has answered, and the person hasn't been there since; or it's marked unread
+ *   failed   it's open, its last turn broke off, and the person hasn't been there since
+ *   done     it's open and has answered, and the person hasn't been there since; or it's marked unread
  *   idle     nothing of that
  * A terminal's own state is Herdr's to tell. What another program finished, that program tells about.
  *
+ * What is in the list is the person's to say: a thread stays in its place from the day it began until it's closed, whatever goes on in it.
+ * That are the terminals and the chats the engine has open; `sessions` only tell more about them. `every`: with all other sessions and the closed chats, for the search.
+ *
  * `visits`, { since, at }: when the person last had a thread on screen, by its key; what ended before `since` is no news.
- * `projectOf(folder)` names the repository a folder belongs to. `mine`: sessions once seen in a terminal here. `drafts`: chats with something written and not sent.
- * A row: `ours`: something was said in it from here; `said`: when; `blank`: a copy nobody has written in yet, it's there only while it's open or has a draft; `line`: its question, its trouble or its answer in a few words.
+ * `projectOf(folder)` names the repository a folder belongs to. `drafts`: chats with something written and not sent.
+ * A row: `order`: when it was put in the list; `blank`: a copy nobody has written in yet, it's there only while it's on screen or has a draft; `line`: its question, its trouble or its answer in a few words;
+ * `kids`: its children, the first one first; `under`: the row it's a child of. What a child has to tell goes to its parent: for the person only its question is news.
  */
-export function buildThreads({ sessions, agents, terminals, panes, spaces, pins, projectOf, chats = [], opened = null, now = Date.now(), mine = {}, visits = { since: 0, at: {} }, drafts = [] }) {
+export function buildThreads({ sessions, agents, terminals, panes, spaces, pins, projectOf, chats = [], opened = null, every = false, visits = { since: 0, at: {} }, drafts = [] }) {
   /** What a quiet thread is, that ended so at `t`. */
   const news = (key, end, t) => visits.at[key] === UNREAD ? "done" : end && t > Math.max(visits.since, visits.at[key] ?? 0) ? end : "idle";
   const chatOf = new Map(chats.filter(c => c.session).map(c => [c.session, c]));
@@ -80,73 +84,78 @@ export function buildThreads({ sessions, agents, terminals, panes, spaces, pins,
       // The name the person gave the thread stays with it wherever it goes on.
       const c = s && chatOf.get(s.session), name = c?.named && c.title || (tab.named && tab.name !== p.program?.name && !AUTO.has(tab.name) ? tab.name : null);
       rows.push({
-        ...common, kind: "agent", ours: true, key, id: p.pane, project: s?.project ?? project,
+        ...common, kind: "agent", key, id: p.pane, project: s?.project ?? project,
         title: name ?? (s?.title ? neat(s.title) : null) ?? telling(a?.title ?? p.title, p.program) ?? "Новый тред",
         program: p.program, agent: s?.agent ?? p.program?.key, session: s?.session ?? null, chat: c?.id, cwd: s?.cwd ?? p.cwd, branch: s?.branch ?? null,
-        status, at: a?.since ?? s?.updated ?? t?.created_ms ?? 0, begun: t?.created_ms ?? 0,
+        status, at: a?.since ?? s?.updated ?? t?.created_ms ?? 0, order: c?.open || t?.created_ms || 0, parent: c?.parent ?? null,
       });
     } else if (!withAgent.has(p.tab) && !shells.has(p.tab)) {
       // A tab without an agent still needs a way back to it: there is no tab strip.
       shells.add(p.tab);
       rows.push({
-        ...common, kind: "shell", ours: true, key: null, id: p.pane, project, program: p.program, cwd: p.cwd, status: "idle", at: term.get(p.terminal)?.created_ms ?? 0,
+        ...common, kind: "shell", key: null, id: p.pane, project, program: p.program, cwd: p.cwd, status: "idle", at: term.get(p.terminal)?.created_ms ?? 0, order: term.get(p.terminal)?.created_ms ?? 0,
         title: tab.named ? tab.name : p.mod ? p.title : p.program?.shell === false ? p.program.name : "Терминал",
       });
     }
   }
+  // The last words of one that gave its work over are no news either.
+  const gave = new Map(chats.filter(c => c.handoff && c.from).map(c => [c.from, c.open || c.closed]));
   const here = r => Boolean(opened && (opened.chat && opened.chat === r.chat || opened.session && opened.session === r.session));
   // `s`: a session on disk, or a chat that has none yet; `c`: the chat of it here, if there is one.
   const past = (s, c) => {
     const key = s.session ? `${s.agent}:${s.session}` : `chat:${c.id}`, said = c?.updated ?? 0, busy = Boolean(c) && c.status !== "idle", driven = busy || Boolean(c?.live);
     // One that the person stopped has nothing to tell.
-    const status = busy ? c.status : s.live?.busy && !driven ? "working" : news(key, said ? { ok: "done", error: "failed" }[c.end] : null, said);
+    const status = busy ? c.status : s.live?.busy && !driven ? "working" : c?.parent || gave.get(c?.id) > said - 120_000 ? "idle" : news(key, said && c.open ? { ok: "done", error: "failed" }[c.end] : null, said);
     const r = {
-      kind: "past", key, id: s === c ? `chat:${c.id}` : key, ours: Boolean(said || busy || mine[key]), said, line: said || busy ? c.line || null : null, project: s.project, title: c?.named && c.title || (s.title ? neat(s.title) : "Новый тред"), agent: s.agent, session: s.session ?? null, chat: c?.id,
-      cwd: s.cwd, status, elsewhere: driven ? null : s.live?.app ?? null, branch: s.branch ?? null, at: Math.max(s.updated, said),
+      kind: "past", key, id: s === c ? `chat:${c.id}` : key, line: said || busy ? c.line || null : null, project: s.project, title: c?.named && c.title || (s.title ? neat(s.title) : "Новый тред"), agent: s.agent, session: s.session ?? null, chat: c?.id,
+      cwd: s.cwd, status, elsewhere: driven ? null : s.live?.app ?? null, branch: s.branch ?? null, at: Math.max(s.updated ?? 0, said), order: c?.open || 0, parent: c?.parent ?? null,
     };
     return { ...r, active: here(r) };
   };
-  for (const s of sessions) if (!taken.has(s.session)) rows.push(past(s, chatOf.get(s.session)));
-  // A chat that has just begun isn't on disk yet.
-  const listed = new Set(sessions.map(s => s.session));
-  for (const c of chats) if (!(c.session && (listed.has(c.session) || taken.has(c.session)))) {
-    // Only looked at: an old thread from the search, or a copy without a word in it.
-    const r = past(c, c), silent = !c.updated && c.status === "idle", blank = silent && Boolean(c.fork);
-    if (r.active || (silent ? blank && drafts.includes(c.id) : c.status !== "idle" || now - c.updated < DAY)) rows.push(blank ? { ...r, blank, ours: true, at: now } : r);
+  const onDisk = new Map(sessions.map(s => [s.session, s]));
+  for (const c of chats) if (!(c.session && taken.has(c.session))) {
+    const r = past(onDisk.get(c.session) ?? c, c), blank = !c.updated && c.status === "idle" && Boolean(c.fork);
+    if (r.active || (blank ? c.open > 0 && drafts.includes(c.id) : c.open > 0 || every && c.updated)) rows.push(blank ? { ...r, blank, at: c.open } : r);
   }
-  // A pinned thread stays even once it's too old for the list.
-  const have = new Set(rows.map(r => r.key));
-  for (const p of pins) if (!have.has(`${p.agent}:${p.session}`)) rows.push(past(p, chatOf.get(p.session)));
+  const have = new Set(rows.map(r => r.key)), add = (s, more) => { const r = past(s, chatOf.get(s.session)); if (have.has(r.key)) return; have.add(r.key); rows.push({ ...r, ...more }); };
+  // Pressed in the search a moment ago: the engine hasn't told of it yet.
+  if (opened?.session && !rows.some(r => r.active)) add({ ...opened, ...onDisk.get(opened.session) }, { order: opened.at ?? 0 });
+  // Pinned from what was never open here.
+  for (const p of pins) add(onDisk.get(p.session) ?? p);
+  if (every) for (const s of sessions) add(s);
 
   const pinAt = new Map(pins.map((p, i) => [`${p.agent}:${p.session}`, i]));
   for (const r of rows) r.pinned = r.key !== null && pinAt.has(r.key);
-  // Open here comes before the past when nothing else tells them apart.
-  const rank = r => RANK[r.status] ?? (r.kind === "past" ? 5 : 4);
-  return rows.sort((a, b) => b.pinned - a.pinned || (a.pinned ? pinAt.get(a.key) - pinAt.get(b.key) : rank(a) - rank(b) || (a.status === "working" ? steady(a, b) : b.at - a.at)));
+  const byChat = new Map(rows.filter(r => r.chat).map(r => [r.chat, r]));
+  for (const r of [...rows].sort((a, b) => a.order - b.order)) {
+    const p = r.parent && !r.pinned ? byChat.get(r.parent) : null;
+    if (p && p !== r) { r.under = p.id; (p.kids ??= []).push(r); }
+  }
+  return rows.sort((a, b) => b.pinned - a.pinned || (a.pinned ? pinAt.get(a.key) - pinAt.get(b.key) : b.order - a.order || b.at - a.at));
 }
-/** They all write at once: by time they would keep changing places. */
-const steady = (a, b) => a.id < b.id ? -1 : 1;
-/** Without the threads of other programs, unless one is pinned or on screen. */
-export const ownOnly = threads => threads.filter(r => r.ours || r.pinned || r.active);
+/** What the mark of a thread with folded children tells: the most urgent of them all. */
+export const loudest = r => [r, ...r.kids ?? []].reduce((m, x) => (RANK[x.status] ?? 9) < (RANK[m] ?? 9) ? x.status : m, "idle");
 /** Statuses with how many of each, the most urgent first. */
 export const tally = marks => Object.keys(RANK).map(s => [s, marks.filter(m => m === s).length]).filter(([, n]) => n);
 /** The next thread that wants the person, after the one on screen. */
-export function nextUp(threads, closed) {
+export function nextUp(threads) {
   const wants = r => r.status in RANK && r.status !== "working";
-  const l = threads.filter(r => !away(r, closed) && (r.active || wants(r))).sort((a, b) => (RANK[a.status] ?? 9) - (RANK[b.status] ?? 9)), at = l.findIndex(r => r.active);
+  const l = threads.filter(r => r.active || wants(r)).sort((a, b) => (RANK[a.status] ?? 9) - (RANK[b.status] ?? 9)), at = l.findIndex(r => r.active);
   return [...l.slice(at + 1), ...l.slice(0, Math.max(0, at))].find(wants) ?? null;
 }
 
 /**
  * Pinned projects in their order, then the ones used in the last two weeks, by day and name.
+ * `used`: sessions of any program, closed ones too: they tell where the person works.
  * `mine`: only the pinned and the added ones (`extra`), as the person put them; `strays`: with those where something goes on now, at the end.
  */
-export function buildProjects({ threads, pins, extra = [], now, mine = false, strays = false }) {
+export function buildProjects({ threads, used = [], pins, extra = [], now, mine = false, strays = false }) {
   const all = new Map();
+  for (const s of used) if ((all.get(s.project)?.at ?? -1) < s.updated) all.set(s.project, { path: s.project, name: base(s.project), at: s.updated, open: false, marks: [] });
   for (const r of threads) {
     const p = all.get(r.project) ?? { path: r.project, name: base(r.project), at: 0, open: false, marks: [] };
     p.at = Math.max(p.at, r.at);
-    p.open ||= r.kind !== "past";
+    p.open ||= r.kind !== "past" || r.order > 0;
     if (r.status in RANK) p.marks.push(r.status);
     all.set(r.project, p);
   }
@@ -200,73 +209,64 @@ export function badges(own, rest) {
 }
 
 /**
- * The checkouts of a project that have something to show: the main one always, a worktree while a thread in it is open or asks for something.
+ * The checkouts of a project that have something to show: the main one always, a worktree while a thread in it is open.
  * `topOf(folder)`: the checkout a folder is in, null while nobody knows; `known`: { trees } of git, the main one first.
  */
 export function checkouts(path, rows, topOf, known) {
-  const live = rows.filter(r => r.kind !== "past" || r.status !== "idle" || r.pinned || r.active), all = new Map();
+  const all = new Map();
   const at = top => { if (!all.has(top)) all.set(top, { path: top, main: top === path, branch: known?.trees?.find(x => x.path === top)?.branch ?? null, rows: [] }); return all.get(top); };
   at(path);
-  for (const r of live) at(topOf(r.cwd) ?? r.cwd ?? path).rows.push(r);
+  for (const r of rows) at(topOf(r.cwd) ?? r.cwd ?? path).rows.push(r);
   for (const c of all.values()) c.branch ??= (c.rows.length ? c.rows : rows.filter(r => r.cwd === c.path)).find(r => r.branch)?.branch ?? null;
   return [...all.values()];
 }
 
 /** How the sidebar can look.
- *  `own`: only the threads of Herdr; `mine`: only the projects the person has put in the list.
+ *  `mine`: only the projects the person has put in the list.
  *  `list`: split (two parts, `first` is the upper one), both (projects pick what is listed), threads, projects.
- *  Threads – `row`: line | two | card; `calm`, the quiet ones: line | same; `rest`: how many quiet ones, 0 for all; `step`: its question or the beginning of its answer; `icon`: agent | project (its folder) | letters (of the project) | none; `group`: status | time | none; `branch`; `lower`, beside the projects: live | all.
+ *  Threads – `row`: line | two | card; `calm`, the quiet ones: line | same; `step`: its question or the beginning of its answer; `icon`: agent | project (its folder) | letters (of the project) | none; `group`: status | time | none; `branch`; `lower`, beside the projects: live | all.
  *  Projects – `mark`: folder | letters | none; `under`: what is under one – threads | trees (its checkouts with the open threads) | none (a press picks whose threads are listed); `nest`, a thread under its project: line | two; `few`: how many of them, 0 for all; `unfold`: one | many; `count`: how many threads it has.
- *  `high` and `scale`: height of the rows and size of everything; `keep`: how many days a quiet thread stays in the list, 0 for always; the search finds it later too. */
-const THREADS = { group: "status", row: "two", calm: "line", rest: 5, step: true, icon: "agent", branch: true };
+ *  `high` and `scale`: height of the rows and size of everything. */
+const THREADS = { group: "none", row: "two", calm: "same", step: true, icon: "agent", branch: true };
 const PROJECTS = { mark: "folder", under: "threads", nest: "line", few: 5, unfold: "many", count: false };
 /** Starting points to compare; what is listed, heights, size and how long stay as they are. */
 export const LOOKS = [
-  { id: "t3", name: "T3 Code", about: "Карточки: проект, тред и его ветка", list: "threads", ...THREADS, row: "card", icon: "letters", calm: "same" },
-  { id: "orca", name: "Orca", about: "Проекты с ветками сверху, все треды снизу", list: "split", first: "projects", lower: "all", ...THREADS, calm: "same", group: "none", ...PROJECTS, mark: "letters", under: "trees" },
-  { id: "herdr", name: "Herdr", about: "Сверху проекты, снизу агенты по срочности", list: "split", first: "projects", lower: "live", ...THREADS, row: "line", step: false, ...PROJECTS, mark: "letters", under: "none" },
-  { id: "focus", name: "Внимание", about: "Сверху то, что ждёт тебя, тихое – одной строкой", list: "threads", ...THREADS },
+  { id: "t3", name: "T3 Code", about: "Карточки: проект, тред и его ветка", list: "threads", ...THREADS, row: "card", icon: "letters" },
+  { id: "orca", name: "Orca", about: "Проекты с ветками сверху, все треды снизу", list: "split", first: "projects", lower: "all", ...THREADS, ...PROJECTS, mark: "letters", under: "trees" },
+  { id: "herdr", name: "Herdr", about: "Сверху проекты, снизу агенты по срочности", list: "split", first: "projects", lower: "live", ...THREADS, row: "line", step: false, group: "status", ...PROJECTS, mark: "letters", under: "none" },
+  { id: "focus", name: "Внимание", about: "Сверху то, что ждёт тебя, тихое – одной строкой", list: "threads", ...THREADS, group: "status", calm: "line" },
   { id: "desk", name: "Пульт", about: "Живые треды сверху, все проекты под ними", list: "split", first: "threads", lower: "live", ...THREADS, ...PROJECTS },
-  { id: "tree", name: "Проекты", about: "Одно дерево, у тредов видно, чем они заняты", list: "projects", icon: "agent", calm: "line", step: true, branch: true, ...PROJECTS, nest: "two" },
-  { id: "dense", name: "Плотно", about: "Строка на тред, помещается больше всего", list: "threads", ...THREADS, row: "line", step: false, branch: false, rest: 10 },
+  { id: "tree", name: "Проекты", about: "Одно дерево, у тредов видно, чем они заняты", list: "projects", icon: "agent", calm: "same", step: true, branch: true, ...PROJECTS, nest: "two" },
+  { id: "dense", name: "Плотно", about: "Строка на тред, помещается больше всего", list: "threads", ...THREADS, row: "line", step: false, branch: false },
 ];
-export const LOOK = { own: true, mine: false, first: "projects", lower: "live", ...THREADS, ...PROJECTS, list: "threads", high: 1, scale: 1, keep: 1 };
+export const LOOK = { mine: false, first: "projects", lower: "live", ...THREADS, ...PROJECTS, list: "threads", high: 1, scale: 1 };
 export const lookId = l => LOOKS.find(x => Object.entries(x).every(([k, v]) => ["id", "name", "about"].includes(k) || l[k] === v))?.id ?? null;
 
-/** Closed is out of every list until the person opens it again: from the search, or as the last closed one. What another program does in it changes nothing; the last seconds of our own agent neither. */
-const away = (r, closed) => r.kind === "past" && r.key in closed && !((r.said ?? 0) > closed[r.key] + SLACK);
 const NAMES = { pinned: "Закреплённые", waits: "Ждут тебя", check: "Готово", works: "Работают", recent: "Недавние", all: "Треды", today: "Сегодня", yesterday: "Вчера", week: "За неделю", older: "Раньше" };
 /** Which part by status a thread is in; the quiet ones are the recent. */
 const PART = { blocked: "waits", failed: "waits", done: "check", working: "works" };
 /**
- * The list in parts: [{ id, title, rows }], empty ones left out. By what it wants from the person, by time, or in one piece. What was closed, and what lay quiet for `keep` days, isn't in it.
+ * The list in parts: [{ id, title, rows }], empty ones left out. In one piece, by what a thread wants from the person, or by time. Children aren't in it: they stand under their parents.
  * `held`, { id, status }: a thread that was just opened and wants nothing any more: it stays where it was pressed, by the status it had.
  */
-export function sections(threads, closed, now, { group = "status", keep = 1, held } = {}) {
+export function sections(threads, now, { group = "none", held } = {}) {
   const all = Object.fromEntries(Object.keys(NAMES).map(k => [k, []])), today = new Date(now).setHours(0, 0, 0, 0);
   const time = r => r.at >= today ? "today" : r.at >= today - DAY ? "yesterday" : r.at >= today - 6 * DAY ? "week" : "older";
   const was = r => r.status === "idle" && r.id === held?.id ? held.status : r.status;
-  for (const r of threads) {
-    const old = keep > 0 && r.kind === "past" && r.status === "idle" && now - r.at > keep * DAY && !r.active && !r.pinned;
-    if (old || away(r, closed)) continue;
-    all[r.pinned ? "pinned" : group === "time" ? time(r) : group === "none" ? "all" : PART[was(r)] ?? "recent"].push(r);
-  }
-  // Only the parts by status keep what is urgent on top: that's what they are.
-  for (const id of ["recent", "all", "today", "yesterday", "week", "older"]) all[id].sort((a, b) => b.at - a.at);
+  for (const r of threads) if (!r.under) all[r.pinned ? "pinned" : group === "time" ? time(r) : group === "status" ? PART[was(r)] ?? "recent" : "all"].push(r);
+  // By time and by status the latest comes first; in one piece every thread keeps its place.
+  for (const id of ["recent", "today", "yesterday", "week", "older"]) all[id].sort((a, b) => b.at - a.at);
   for (const id of ["waits", "check"]) all[id].sort((a, b) => RANK[was(a)] - RANK[was(b)] || b.at - a.at);
-  all.works.sort(steady);
   return Object.entries(all).filter(([, rows]) => rows.length).map(([id, rows]) => ({ id, title: NAMES[id], rows }));
 }
-/** What goes on now: open in a terminal, at work, waiting, just finished, pinned or on screen. `held`: as in `sections`. */
-export const lively = (threads, closed, held) => threads.filter(r => !away(r, closed) && (r.kind !== "past" || r.status !== "idle" || r.pinned || r.active || r.id === held?.id));
+/** What goes on now: open in a terminal, at work, waiting, just finished, pinned or on screen, itself or a child. `held`: as in `sections`. */
+export const lively = (threads, held) => threads.filter(r => [r, ...r.kids ?? []].some(r => r.kind !== "past" || r.status !== "idle" || r.pinned || r.active || r.id === held?.id));
 /** Whether our agent is in the middle of something: to go on elsewhere it has to be stopped first. */
 export const busy = r => ["working", "blocked"].includes(r.status) && !r.elsewhere;
 /** Whether it can be closed now. An agent of ours at work would be cut off, so it's stopped first; what another program runs is only taken out of the list. */
-export const closable = r => r.status !== "working" || Boolean(r.elsewhere);
-/** The thread that was closed last. */
-export const lastAway = (threads, closed) => threads.filter(r => away(r, closed)).sort((a, b) => closed[b.key] - closed[a.key])[0] ?? null;
-/** What a project shows: everything but what was closed. */
-export const kept = (threads, closed) => threads.filter(r => !away(r, closed));
+export const closable = r => Boolean(r.elsewhere) || (r.kind === "past" ? !busy(r) : r.status !== "working");
+/** The chat that was closed last. */
+export const lastClosed = chats => chats.reduce((a, c) => c.closed > (a?.closed ?? 0) ? c : a, null);
 
 /** "сейчас", "4 мин", "2 ч", "вчера", "3 дн", "12 ноя" */
 export function ago(at, now) {

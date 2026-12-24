@@ -3,8 +3,8 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { codeFont, face } from "./font.js";
 import { prose } from "./prose.js";
-import { ago, stage, stuck } from "./talk.js";
-import { icon, iconButton, mark, spinner, tone } from "./ui.js";
+import { ago, letter, opening, stage, stuck } from "./talk.js";
+import { icon, iconButton, mark, programIcon, spinner, tone } from "./ui.js";
 
 const KIDS = 40, TAIL = 14;
 const spin = (t, size = 13) => spinner(size).text_color(tone(t, "working"));
@@ -37,6 +37,19 @@ export function agentRow(t, p, i, { open, width, flip, stop, go, glyphs, motion 
       !run && x.out && prose(t, `kit-report-${i.id}`, x.out, go, width - 26),
       !x.detail && !l.length && !x.out && dim(t, run ? "Ещё ничего не сделал" : "Без отчёта"),
     ].filter(Boolean))),
+  ].filter(Boolean));
+}
+
+/** What another thread said: who it was, and unfolded its words. `visit`: goes to that thread, null when it's gone. */
+export function letterRow(t, p, u, l, { open, width, flip, visit, go, motion }) {
+  return v_flex().w_full().rounded(11).border_1().border_color(t.border).children([
+    h_flex().id(`kit-letter-${u.id}`).w_full().h(36).pl(11).pr(7).gap(9).items_center().rounded(10).cursor_pointer().hover(s => s.bg(t.hover)).on_click((_e, cx) => { flip(); cx.notify(); })
+      .child(programIcon(t, l, 14)).child(div().flex_none().text_color(l.says === "Прервался" ? t.blocked : t.dim).child(l.says))
+      .child(div().id(`kit-letter-to-${u.id}`).flex_none().max_w(Math.round(width * 0.45)).truncate().child(l.title || "Новый тред")
+        .when(Boolean(visit), el => el.hover(s => s.text_color(t.accent)).tooltip("Открыть этот тред").on_click((_e, cx) => { cx.stop_propagation(); visit(); })))
+      .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.dim).child(open ? "" : opening(l.text)))
+      .child(icon(open ? "chevron-down" : "chevron-right", 12).text_color(t.dim)),
+    motion.fold(`l-${u.id}`, open, () => div().w_full().px(12).pt(9).pb(12).border_t(1).border_color(t.border).child(prose(t, `kit-letter-text-${u.id}`, l.text, go, width - 26))),
   ].filter(Boolean));
 }
 
@@ -76,18 +89,18 @@ function job(t, p, j, act, motion) {
     .children(shell ? [icon(peek ? "chevron-down" : "chevron-right", 12).text_color(t.dim).mr(4)] : []))
     .children(peek ? [motion.enter(`peek-${j.id}`, div().mx(13).mb(11).font_family(codeFont().family).text_size(12).line_height("18px").text_color(t.muted).child(peek.text ? peek.text.trimEnd().split("\n").slice(-TAIL).join("\n") : p.agent === "codex" ? "Codex отдаст вывод, когда команда закончится" : peek.text === "" ? "Пока ничего не вывела" : "Читаю…"), { rise: -4 })] : []);
 }
-const waiting = (t, q, n, act) => row(t, `kit-queue-${q.id}`)
-  .child(icon("clock", 13).text_color(t.dim)).child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(`${n ? "Затем" : "Дальше"}: ${q.text.split("\n")[0] || `файлы, ${q.files.length}`}`))
+const waiting = (t, q, n, act, l = letter(q.text)) => row(t, `kit-queue-${q.id}`)
+  .child(icon("clock", 13).text_color(t.dim)).child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(`${n ? "Затем" : "Дальше"}: ${l ? `${l.says.toLowerCase()} «${l.title}» – ${opening(l.text)}` : q.text.split("\n")[0] || `файлы, ${q.files.length}`}`))
   .child(iconButton(t, `kit-queue-now-${q.id}`, "arrow-up", "Отправить сейчас", (_e, cx) => act.now(cx, q), 14))
-  .child(iconButton(t, `kit-queue-edit-${q.id}`, "square-pen", "Изменить", (_e, cx) => act.edit(cx, q), 13))
+  .children(l ? [] : [iconButton(t, `kit-queue-edit-${q.id}`, "square-pen", "Изменить", (_e, cx) => act.edit(cx, q), 13)])
   .child(iconButton(t, `kit-queue-drop-${q.id}`, "x", "Убрать", (_e, cx) => act.drop(cx, q), 12));
 
-/** An error, in words a person can act on. `act`: { again, terminal } */
+/** An error, in words a person can act on. `act`: { again, terminal, hand } */
 export function trouble(t, p, i, last, act) {
   const idle = p.state?.status === "idle", back = i.until ? new Date(i.until) : null, two = n => String(n).padStart(2, "0");
   const when = back && i.until > Date.now() ? ` Вернётся ${back.toDateString() === new Date().toDateString() ? "" : `${two(back.getDate())}.${two(back.getMonth() + 1)} `}в ${two(back.getHours())}:${two(back.getMinutes())}.` : "";
   const button = (id, label, run) => h_flex().id(id).h(27).px(11).flex_none().items_center().rounded(8).bg(t.hover).cursor_pointer().text_size(12.5).hover(s => s.bg(t.selected)).on_click((_e, cx) => { run(cx); cx.notify(); }).child(label);
   return h_flex().w_full().pl(13).pr(8).py(7).gap(10).items_center().rounded(11).border_1().border_color(t.border).font_family(face())
     .child(mark(t, "failed")).child(div().flex_1().min_w(0).py(4).line_height("19px").child(`${i.text}${when && !/[.!?]$/.test(i.text) ? "." : ""}${when}`))
-    .children(!last || !idle ? [] : i.why === "login" ? [button("kit-login", "Открыть терминал", act.terminal)] : [button("kit-again", act.fresh ? "Повторить" : "Продолжить", act.again)]);
+    .children(!last || !idle ? [] : i.why === "login" ? [button("kit-login", "Открыть терминал", act.terminal)] : [...(act.hand ? [button("kit-hand", "Передать", act.hand)] : []), button("kit-again", act.fresh ? "Повторить" : "Продолжить", act.again)]);
 }

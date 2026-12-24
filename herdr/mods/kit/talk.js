@@ -1,6 +1,16 @@
 // A conversation as turns, and what a chat says about agents: no drawing here, tests/talk.test.ts runs it.
 
 export const ms = ts => typeof ts === "string" ? Date.parse(ts) || 0 : ts ?? 0;
+const LETTERS = { task: "Задача от", start: "Создан из", handoff: "Передано из", report: "Ответ", message: "Сообщение от" };
+/** A message another thread sent: { kind, id, agent, title, project, end, text, says }; null for the person's own words. src/chat/threads.rs writes them. */
+export function letter(text) {
+  const m = /^\s*<thread ([^>\n]*)>\n([\s\S]*?)(?:\n<note>[^\n]*<\/note>)?\n<\/thread>\s*$/.exec(text ?? "");
+  if (!m) return null;
+  const l = Object.fromEntries([...m[1].matchAll(/(\w+)="([^"]*)"/g)].map(x => [x[1], x[2]]));
+  return LETTERS[l.kind] ? { ...l, text: m[2], says: l.kind === "report" && l.end === "error" ? "Прервался" : LETTERS[l.kind] } : null;
+}
+/** The first words of a text, without its marks. */
+export const opening = text => (text.split("\n").find(l => /[\p{L}\p{N}]/u.test(l)) ?? "").replace(/^[\s#>*-]+/, "").replace(/\*\*|`/g, "").trim();
 /** The Russian form of a word for a number: plural(2, "файл", "файла", "файлов"). */
 export const plural = (n, one, few, many) => { const a = n % 100, b = n % 10; return a > 10 && a < 20 ? many : b === 1 ? one : b > 1 && b < 5 ? few : many; };
 

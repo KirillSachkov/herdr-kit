@@ -118,6 +118,7 @@ impl Codex {
         let mut cmd = Command::new("codex");
         // A thread let go of is free at once, not in a minute: a terminal goes on with it.
         cmd.args(["-c", "thread_unload_delay_secs=0", "app-server"]).current_dir(crate::home());
+        crate::give_kit(&mut cmd);
         let waiting = Arc::new(Waiting::default());
         let (me, last, answers, left) = (self.me.clone(), self.me.clone(), waiting.clone(), waiting.clone());
         let proc = Proc::start(cmd, move |v, reply| {
@@ -164,6 +165,10 @@ impl Codex {
     }
     fn chat(&self, thread: &str) -> Option<Arc<Chat>> {
         self.threads.lock().unwrap().get(thread).and_then(Weak::upgrade)
+    }
+    /// The chat a thread belongs to, a sub-agent's too.
+    pub fn owner(&self, thread: &str) -> Option<Arc<Chat>> {
+        self.chat(thread).or_else(|| self.kids.lock().unwrap().get(thread).map(|k| k.0.clone()))
     }
     fn drives(&self, thread: &str) -> bool {
         self.up().is_ok() && self.threads.lock().unwrap().contains_key(thread)
@@ -216,7 +221,7 @@ impl Codex {
     fn asked(&self, v: &Value, reply: &dyn Fn(Value)) {
         let no = |why: &str| reply(json!({"id": v["id"], "error": {"code": -32601, "message": why}}));
         // Nobody can answer for a thread without a chat: refuse, don't hang it.
-        let Some(c) = v["params"]["threadId"].as_str().and_then(|t| self.chat(t).or_else(|| self.kids.lock().unwrap().get(t).map(|k| k.0.clone()))) else { return no("no chat for this thread") };
+        let Some(c) = v["params"]["threadId"].as_str().and_then(|t| self.owner(t)) else { return no("no chat for this thread") };
         if !c.with(|t| question(t, v).map(|mut q| { q["from"] = v["params"]["threadId"].clone(); t.ask(q) }).is_some()) { no("not supported by herdr-kit") }
     }
 }
@@ -458,7 +463,7 @@ fn shape(i: &Value, cwd: &str) -> Option<Value> {
 fn listed(t: &Value) -> Option<Value> {
     let cwd = t["cwd"].as_str()?;
     let title = t["name"].as_str().or(t["preview"].as_str()).filter(|s| !s.trim().is_empty())?;
-    Some(json!({"agent": "codex", "session": t["id"], "title": tools::clip(title.trim().lines().next().unwrap_or(""), 80), "cwd": cwd, "project": crate::history::project_of(cwd), "branch": t["gitInfo"]["branch"], "created": t["createdAt"].as_u64().unwrap_or(0) * 1000, "updated": t["updatedAt"].as_u64()? * 1000}))
+    Some(json!({"agent": "codex", "session": t["id"], "title": tools::clip(crate::chat::plain(title).trim().lines().next().unwrap_or(""), 80), "cwd": cwd, "project": crate::history::project_of(cwd), "branch": t["gitInfo"]["branch"], "created": t["createdAt"].as_u64().unwrap_or(0) * 1000, "updated": t["updatedAt"].as_u64()? * 1000}))
 }
 
 /// The thread an item of a conversation gave to a new sub-agent.

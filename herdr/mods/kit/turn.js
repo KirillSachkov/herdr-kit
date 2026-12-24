@@ -12,10 +12,10 @@ import { codeFont, fontKey } from "./font.js";
 import { prose } from "./prose.js";
 import { measured, zoom } from "./size.js";
 import * as store from "./store.js";
-import { isAgent, parts, summary, took } from "./talk.js";
+import { isAgent, letter, parts, summary, took } from "./talk.js";
 import { blank, coming, copyButton, icon, iconButton, line, shot, shown, spinner, tone } from "./ui.js";
 import { Visual } from "./visual.js";
-import { agentRow, status, trouble } from "./work.js";
+import { agentRow, letterRow, status, trouble } from "./work.js";
 
 const GLYPH = { terminal: "terminal", file: "file-text", edit: "square-pen", search: "search", globe: "globe", agent: "agent", tool: "tool", list: "list", image: "image" };
 const clock = at => { const d = new Date(at); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
@@ -145,6 +145,12 @@ export class Turn extends View {
   }
   /** The person's words, on the right; a long message shows its beginning. */
   mine(t, p, u) {
+    const l = letter(u.text);
+    if (l) {
+      // A task is what the thread is about; an answer the agent tells in its own words.
+      const key = `l-${u.id}`, open = p.open.has(key) !== ["task", "start", "handoff"].includes(l.kind), to = this.chat.chats.list.find(c => c.id === l.id);
+      return letterRow(t, p, u, l, { open, width: this.chat.wide, motion: this.motion, go: url => this.chat.go(p, url), flip: () => this.unfold(p, key), visit: to ? () => store.goTo(to, this.chat.threads()) : null });
+    }
     const key = `m-${u.id}`, long = u.text.length > 900 || u.text.split("\n").length > 14, open = p.open.has(key);
     const shown = long && !open ? `${u.text.split("\n").slice(0, 12).join("\n").slice(0, 800).trimEnd()}…` : u.text;
     // One new line is a new line here, not a space.
@@ -174,6 +180,7 @@ export class Turn extends View {
     const x = p.turns.at(-1), last = p.items.at(-1) === i, fresh = Boolean(x?.user) && !x.user.mid && x.rest.every(r => r.kind === "error");
     return trouble(t, p, i, last, { fresh,
       again: cx => { p.stick = true; cx.spawn(cx => this.chat.guard(cx, () => this.chat.engine.call("chat.send", { chat: p.id, ...(fresh ? { text: x.user.text, files: (x.user.files ?? []).map(f => f.path), instead: x.user.id } : { text: "Продолжай с того места, где остановился", files: [] }) }))); },
+      hand: p.state?.session ? () => store.openHandoff({ kind: "past", chat: p.id, agent: p.agent, session: p.state.session, cwd: p.cwd, project: p.state.project, title: p.state.title }) : null,
       terminal: () => store.start(p.state.project ?? p.cwd, null, p.cwd) });
   }
   /** Actions in a row: a few are listed, of many only the last ones. */

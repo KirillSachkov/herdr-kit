@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Claude Code's protocol without a model, to try the chat in a window: put it on PATH as `claude`.
-// Words in a message choose what it does: ask, question, plan, edit, long, slow, fail, table, agent, back, tasks, picture, mermaid, visual (calc, charts, more, map, heavy, bad), tell <file>, retry, limit, squeeze, shell, stiff; `/clear` begins a new session.
+// Words in a message choose what it does: ask, question, plan, edit, long, slow, fail, table, agent, back, tasks, picture, mermaid, visual (calc, charts, more, map, heavy, bad), tell <file>, retry, limit, squeeze, shell, stiff; a line `$ command` is run; `/clear` begins a new session.
 import { appendFileSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { pages } from "./visuals.ts";
@@ -63,12 +63,16 @@ const tool = async (name: string, input: any, result: string, ms = 350, bad = fa
 const ask = (tool_name: string, input: any, more = {}) => new Promise<any>(done => { const id = `ask${++n}`; waiting.set(id, done); out({ type: "control_request", request_id: id, request: { subtype: "can_use_tool", tool_name, input, ...more } }); });
 async function turn({ content, uuid }: any) {
   busy = true; stop = false; life(uuid, "started"); state("running");
-  const text = content.filter(b => b.type === "text").map(b => b.text).join("\n"), has = (w: string) => text.includes(w);
+  const whole = content.filter(b => b.type === "text").map(b => b.text).join("\n"), run = [...whole.matchAll(/^\$ (.+)$/gm)].map(m => m[1]), brief = /`(kit new --handoff [^`]*)`/.exec(whole)?.[1];
+  // Of a message of another thread only its words count, and of all of them not the commands.
+  const text = brief ? "передаю" : whole.replace(/^<thread [^>]*>\n/, "").replace(/\n<note>.*<\/note>\n<\/thread>$/, "").replace(/^\$ .*\n?/gm, "").trim() || "команда", has = (w: string) => text.includes(w);
   if (text === "/clear") { session = crypto.randomUUID(); file = `${dir}/${session}.jsonl`; parent = null; out({ type: "conversation_reset" }); }
   else keep({ type: "user", uuid, message: { role: "user", content } });
   out({ type: "system", subtype: "init", session_id: session, model: "claude-opus-5-6[1m]" });
   let bad = false;
   await sleep(200);
+  if (brief) run.push(`printf '# Цель\\n\\nПочинить вход.\\n\\n## Осталось\\n\\n- прогнать тесты' | ${brief}`);
+  for (const command of run) { const p = Bun.spawn(["sh", "-c", command], { cwd, stderr: "pipe" }), [o, e] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]); await tool("Bash", { command, description: "" }, o + e, 100, await p.exited !== 0); if (/ (read|threads|find) /.test(`${command} `) || await p.exited) await say(o + e); }
   if (has("retry")) for (let i = 1; i < 4 && !stop; i++) { out({ type: "system", subtype: "api_retry", attempt: i, max_retries: 10, retry_delay_ms: 3000, error_status: 529 }); await sleep(3000); }
   if (has("squeeze")) { out({ type: "system", subtype: "status", status: "compacting" }); await sleep(3000); out({ type: "system", subtype: "compact_boundary", compact_metadata: { pre_tokens: 182_000, post_tokens: 21_000 } }); }
   if (has("agent")) { await say("Раздам проверку двум помощникам."); await Promise.all([helper("Проверка входа", 9), helper("Поиск устаревших страниц в документации проекта", 5)]); }

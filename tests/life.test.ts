@@ -10,23 +10,35 @@ mock.module("herdr", () => ({
   run: (command: string, args: any = {}) => { ran.push([command, args]); if (command === "layout.select" && args.stack === "center") centre = args.child; if (command === "tab.close" || command === "pane.close") { panes = []; tabs = []; agents = []; terminals = []; } },
   openOverlay: nothing, closeOverlay: nothing, notify: nothing, pickFolder: nothing, checking: () => false, window: () => ({ active: true }), settings: () => ({}), fonts: () => [],
 }));
-const store = await import("../herdr/mods/kit/store.js"), { kept, lastAway, ownOnly, sections, UNREAD } = await import("../herdr/mods/kit/model.js");
+const store = await import("../herdr/mods/kit/store.js"), { lastClosed, sections, UNREAD } = await import("../herdr/mods/kit/model.js");
 
 const id = (n: number) => `0000000${n}-0000-4000-8000-000000000000`, folders = { project: (f: string) => f };
 let sessions: any[], chats: any[], here: any;
-const engine = { calls: [] as any[], call(op: string, a: any) { this.calls.push([op, a]); return Promise.resolve({}); } };
+/** Keeps which threads are open, like the real one. */
+const engine = { calls: [] as any[], async call(op: string, a: any) {
+  this.calls.push([op, a]);
+  if (op !== "chat.close") return {};
+  let c = chats.find(c => a.chat ? c.id === a.chat : c.session === a.session);
+  if (c?.status === "working") throw new Error("Тред ещё работает");
+  if (!c) chats.push(c = { ...a, id: `x${a.session}`, status: "idle", updated: 0, end: "", project: a.cwd });
+  Object.assign(c, { open: 0, closed: Date.now() });
+} };
+/** A press on a row or on something found: the chat view opens it, the engine puts it among the open ones. */
+const press = (r: any) => { store.openThread(r); const c = chats.find(c => c.id === r.chat || c.session && c.session === r.session); if (c && r.kind === "past") c.open ||= Date.now(); else if (r.kind === "past" && r.session) chats.push(chat(Number(r.session[7]), { updated: 0, end: "", open: Date.now() })); };
 const session = (n: number, more = {}) => ({ agent: "claude", session: id(n), title: `t${n}`, project: "/w/app", cwd: "/w/app", created: 1, updated: Date.now() - 60_000, ...more });
-const chat = (n: number, more = {}) => ({ id: `c${n}`, agent: "claude", session: id(n), title: `t${n}`, status: "idle", fork: false, live: false, updated: Date.now(), end: "ok", line: "", project: "/w/app", cwd: "/w/app", ...more });
-const all = () => ownOnly(store.threads(sessions, folders, chats));
+const chat = (n: number, more = {}) => ({ id: `c${n}`, agent: "claude", session: id(n), title: `t${n}`, status: "idle", fork: false, live: false, updated: Date.now(), end: "ok", line: "", open: n, closed: 0, parent: null, project: "/w/app", cwd: "/w/app", ...more });
+const all = (every = false) => store.threads(sessions, folders, chats, every);
 /** What the bar does each time it's drawn. */
 const look = () => { const r = all().find((r: any) => r.active); store.sawThread(r, Boolean(r) && r.key !== here); here = r?.key; };
 /** The list as it's drawn: { part: titles }. */
-const list = () => { look(); return Object.fromEntries(sections(all(), store.closed(), Date.now(), {}).map((s: any) => [s.id, s.rows.map((r: any) => r.title)])); };
+const list = () => { look(); return Object.fromEntries(sections(all(), Date.now(), {}).map((s: any) => [s.id, s.rows.map((r: any) => r.title)])); };
 const row = (title: string) => all().find((r: any) => r.title === title);
 const terminal = (n: number, status: string) => { panes = [{ pane: "p1", terminal: "t1", tab: "tab1", title: "", cwd: "/w/app", program: { key: "claude", name: "Claude Code", agent: true }, focused: true }]; tabs = [{ id: "tab1", name: "1", named: false, active: true, settled: false }]; agents = [{ pane: "p1", status, since: Date.now(), title: "x" }]; terminals = [{ address: "t1", argv: ["claude", "--resume", id(n)], created_ms: Date.now() }]; };
 beforeEach(() => { values = { "kit.visits": { since: 0, at: {} } }; panes = []; tabs = []; agents = []; terminals = []; centre = "chat"; ran = []; sessions = []; chats = []; here = undefined; engine.calls = []; });
 
-test("a copy that was opened and closed without a word leaves nothing behind", () => {
+const found = (title: string) => all(true).find((r: any) => r.title === title);
+
+test("a copy that was opened and closed without a word leaves nothing behind", async () => {
   sessions = [session(1)]; chats = [chat(1)];
   store.openCopy(row("t1"));
   chats.push(chat(2, { session: null, title: "t1", fork: true, updated: 0 }));
@@ -34,78 +46,96 @@ test("a copy that was opened and closed without a word leaves nothing behind", (
   const copy = all().find((r: any) => r.blank);
   expect([copy.active, copy.chat]).toEqual([true, "c2"]);
   store.keepDraft("c2", { text: "начал", files: [] });
-  store.putAway(copy, engine);
+  await store.putAway(copy, engine);
   // Its agent gets its session a moment later: still the same closed copy.
   chats[1].session = id(2);
-  expect([list(), values["kit.drafts"], store.opened().new, engine.calls]).toEqual([{ check: ["t1"] }, {}, true, [["chat.release", { chat: "c2" }]]]);
+  expect([list(), values["kit.drafts"], store.opened().new, engine.calls]).toEqual([{ all: ["t1"] }, {}, true, [["chat.close", { chat: "c2" }]]]);
 });
 test("a copy left open and empty goes when another thread is opened, one with a draft stays", () => {
   sessions = [session(1)]; chats = [chat(1), chat(2, { session: null, title: "copy", fork: true, updated: 0 })];
   store.openChat({ chat: "c2", agent: "claude", project: "/w/app" });
-  expect(list().recent).toEqual(["copy"]);
-  store.openThread(row("t1"));
+  expect(list().all).toEqual(["copy", "t1"]);
+  press(row("t1"));
   expect(row("copy")).toBeUndefined();
   store.keepDraft("c2", { text: "x", files: [] });
-  expect(list().recent).toContain("copy");
+  expect(list().all).toContain("copy");
 });
-test("an answer: at work, finished, seen; closed for good; found and opened again", () => {
-  sessions = [session(1), session(2)]; chats = [chat(1, { status: "working", live: true })];
-  expect(list()).toEqual({ works: ["t1"] });
-  Object.assign(chats[0], { status: "idle", updated: Date.now() - 1 });
-  expect(list()).toEqual({ check: ["t1"] });
-  store.openThread(row("t1"));
-  expect([list(), list()]).toEqual([{ recent: ["t1"] }, { recent: ["t1"] }]);
-  store.putAway(row("t1"), engine);
-  // Another program writes in it, it works there and finishes: closed is closed.
+test("a thread keeps its place whatever goes on in it, for as long as it's open", () => {
+  const month = 30 * 86_400_000;
+  sessions = [session(1), session(2), session(3)]; chats = [chat(1, { open: 1, updated: Date.now() - 2 * month }), chat(2, { open: 2, updated: Date.now() - month }), chat(3, { open: 3 })];
+  const order = { all: ["t3", "t2", "t1"] };
+  expect(list()).toEqual(order);
+  for (const change of [{ status: "working" }, { status: "blocked" }, { status: "idle", updated: Date.now(), end: "error" }]) { Object.assign(chats[0], change); expect(list()).toEqual(order); }
+  press(row("t1"));
+  expect(list()).toEqual(order);
+});
+test("closed it is nowhere but in the search, and comes back on top", async () => {
+  sessions = [session(1), session(2)]; chats = [chat(1), chat(2)];
+  await store.putAway(row("t1"), engine);
+  // Another program writes in it, and works there: closed is closed.
   Object.assign(sessions[0], { updated: Date.now() + 90_000, live: { pid: 1, app: "orca", busy: true } });
-  expect([list(), lastAway(all(), store.closed())?.title]).toEqual([{}, "t1"]);
-  sessions[0].live = null;
-  store.openThread(row("t1"));
-  expect([list(), store.closed()]).toEqual([{ recent: ["t1"] }, {}]);
+  expect([list(), lastClosed(chats).title, found("t1").title]).toEqual([{ all: ["t2"] }, "t1", "t1"]);
+  store.goTo(lastClosed(chats)); press(found("t1"));
+  expect(list()).toEqual({ all: ["t1", "t2"] });
+});
+test("sessions of other programs are found and not listed, and one that is opened joins the list at once", () => {
+  sessions = [session(1), session(2, { live: { pid: 1, app: "orca", busy: true } })]; chats = [chat(1)];
+  expect(list()).toEqual({ all: ["t1"] });
+  // Before the engine has told of it, too.
+  store.openThread(found("t2"));
+  expect([list().all, row("t2").active]).toEqual([["t2", "t1"], true]);
+  press(found("t2"));
+  expect(list().all).toEqual(["t2", "t1"]);
+});
+test("one the engine doesn't close stays, with its pin", async () => {
+  sessions = [session(1)]; chats = [chat(1)];
+  store.togglePinnedThread(row("t1"));
+  chats[0].status = "working";
+  expect(await store.putAway(row("t1"), engine).catch((e: any) => e.message)).toBe("Тред ещё работает");
+  expect([list(), store.opened().new]).toEqual([{ pinned: ["t1"] }, true]);
 });
 test("what finishes under the person's eyes asks for nothing; what breaks elsewhere waits", () => {
   sessions = [session(1), session(2)]; chats = [chat(1, { status: "working" }), chat(2, { status: "working" })];
-  store.openThread(row("t1")); list();
+  press(row("t1")); list();
   Object.assign(chats[0], { status: "idle", updated: Date.now() - 1 }); Object.assign(chats[1], { status: "idle", end: "error", updated: Date.now() });
-  expect(list()).toEqual({ waits: ["t2"], recent: ["t1"] });
+  list();
+  expect([row("t1").status, row("t2").status]).toEqual(["idle", "failed"]);
 });
 test("marked unread it stays so on screen, and until it's opened anew or goes on", () => {
   sessions = [session(1), session(2)]; chats = [chat(1, { updated: Date.now() - 1 }), chat(2, { updated: Date.now() - 1 })];
-  store.openThread(row("t1")); list();
-  store.markUnread(row("t1"));
-  expect(list().check).toContain("t1");
-  store.openThread(row("t2")); list(); store.openThread(row("t1"));
-  expect(list().check).toBeUndefined();
+  press(row("t1")); list();
+  store.markUnread(row("t1")); list();
+  expect(row("t1").status).toBe("done");
+  press(row("t2")); list(); press(row("t1")); list();
+  expect(row("t1").status).toBe("idle");
   store.markUnread(row("t1")); chats[0].status = "working"; list(); chats[0].status = "idle";
   expect(Object.values(values["kit.visits"].at)).not.toContain(UNREAD);
 });
-test("a closed terminal takes its thread out of the list, and starting it again brings it back", () => {
+test("a closed terminal takes its thread out of the list, and ⌘⇧T finds it though it never was a chat", async () => {
   sessions = [session(1)]; terminal(1, "idle"); centre = "main";
-  store.remember(all());
-  expect([list(), row("t1").kind]).toEqual([{ recent: ["t1"] }, "agent"]);
-  store.putAway(row("t1"), engine);
-  expect([list(), row("t1").kind, ran.at(-1)]).toEqual([{}, "past", ["tab.close", { id: "tab1", confirmed: true }]]);
-  values["kit.closed"][`claude:${id(1)}`] -= 1000;
-  terminal(1, "idle"); store.remember(all());
-  panes = []; tabs = []; agents = []; terminals = []; centre = "chat";
-  expect(list()).toEqual({ recent: ["t1"] });
+  expect([list(), row("t1").kind]).toEqual([{ all: ["t1"] }, "agent"]);
+  await store.putAway(row("t1"), engine);
+  expect([ran.at(-1), engine.calls.at(-1)[1].session]).toEqual([["tab.close", { id: "tab1", confirmed: true }], id(1)]);
+  centre = "chat";
+  expect([list(), lastClosed(chats).session]).toEqual([{}, id(1)]);
+  // Started again in a terminal it's there again.
+  terminal(1, "idle"); centre = "main";
+  expect(list()).toEqual({ all: ["t1"] });
 });
-test("a thread of another program can be taken out while it works there", () => {
-  sessions = [session(1, { live: { pid: 1, app: "orca", busy: true } })];
-  const r = store.threads(sessions, folders, chats)[0];
-  store.putAway(r, engine);
-  expect([kept(store.threads(sessions, folders, chats), store.closed()), engine.calls]).toEqual([[], []]);
+test("a chat keeps its place when it goes on in a terminal", () => {
+  sessions = [session(1), session(2)]; chats = [chat(1), chat(2)]; terminal(1, "working");
+  expect([list().all, row("t1").kind]).toEqual([["t2", "t1"], "agent"]);
 });
-test("a pinned thread that is closed is not pinned any more", () => {
+test("a pinned thread that is closed is not pinned any more", async () => {
   sessions = [session(1)]; chats = [chat(1)];
-  store.togglePinnedThread(row("t1")); store.putAway(row("t1"), engine);
+  store.togglePinnedThread(row("t1")); await store.putAway(row("t1"), engine);
   expect([list(), values["kit.pins.threads"]]).toEqual([{}, []]);
 });
-test("⌘W in a terminal closes its thread like the cross does", () => {
-  sessions = [session(1)]; terminal(1, "idle"); centre = "main"; store.remember(all());
-  store.shut(row("t1"));
-  panes = []; tabs = []; agents = []; terminals = []; centre = "chat";
-  expect([list(), lastAway(all(), store.closed())?.title]).toEqual([{}, "t1"]);
+test("a look kept before threads had places gets one list and keeps the rest", () => {
+  values["kit.look"] = { list: "threads", row: "card", icon: "letters", group: "status", high: 0.85 };
+  expect(store.look()).toMatchObject({ row: "card", icon: "letters", group: "none", high: 0.85 });
+  store.setLook({ group: "status" });
+  expect(store.look()).toMatchObject({ row: "card", group: "status" });
 });
 test("what isn't saved is kept by file, until it's saved or dropped", () => {
   store.keepEdit("/w/app/a.js", { root: "/w/app", path: "a.js", text: "x", version: "1" });

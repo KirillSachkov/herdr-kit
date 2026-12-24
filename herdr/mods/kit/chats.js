@@ -1,7 +1,7 @@
 // The list of chats as the engine tells it: the whole of it, or one that changed. No drawing here, tests/chat.test.ts runs it.
 
 /** What the sidebar, the bar and the search show of a chat, all through `buildThreads`. The rest of it is told many times a second while an agent works. */
-const SHOWN = ["status", "title", "updated", "live", "session", "named", "fork", "project", "cwd", "agent", "end"];
+const SHOWN = ["status", "title", "updated", "live", "session", "named", "fork", "project", "cwd", "agent", "end", "open", "closed", "parent", "from", "handoff"];
 /** An answer may arrive after a newer change. Without numbers the last word counts. */
 const late = (was, now) => was?.rev > now.rev;
 

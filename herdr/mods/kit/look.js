@@ -15,14 +15,11 @@ const PARTS = [
   [null, [
     ["list", "Вид", [["threads", "Треды"], ["projects", "Проекты"], ["both", "Вместе"], ["split", "Две части"]]],
     ["high", "Высота", [[0.85, "Низкая"], [1, "Средняя"], [1.2, "Высокая"]]],
-    ["keep", "Тихие", [[1, "1 день"], [3, "3 дня"], [7, "Неделю"], [0, "Всегда"]], l => hasThreads(l) && !(split(l) && l.lower === "live")],
   ]],
   ["Треды", [
-    ["own", "Сессии", [[true, "Только Herdr"], [false, "Все"]]],
     ["row", "Строка", [["line", "Одна"], ["two", "Две"], ["card", "Карточка"]], hasThreads],
-    ["group", "Группы", [["status", "Статус"], ["time", "Время"], ["none", "Нет"]], hasThreads],
-    ["calm", "Недавние", [["line", "Одна строка"], ["same", "Как все"]], tall],
-    ["rest", "Сколько", [[3, "3"], [5, "5"], [10, "10"], [0, "Все"]], l => hasThreads(l) && l.group === "status"],
+    ["group", "Группы", [["none", "Нет"], ["status", "Статус"], ["time", "Время"]], hasThreads],
+    ["calm", "Тихие", [["same", "Как все"], ["line", "Одна строка"]], tall],
     ["lower", "Какие", [["live", "Активные"], ["all", "Все"]], split],
     // Under its project a thread needs no mark of it.
     ["icon", "Значок", [["agent", "Агент"], ["project", "Папка"], ["letters", "Буквы"], ["none", "Нет"]], hasThreads],

@@ -16,7 +16,7 @@ import { appName, base } from "./model.js";
 import { prose } from "./prose.js";
 import { measured, zoom } from "./size.js";
 import * as store from "./store.js";
-import { EFFORTS, modelName, MODES, NAMES, parts, place, resolve, unlinked, wrong } from "./talk.js";
+import { EFFORTS, letter, modelName, MODES, NAMES, parts, place, resolve, unlinked, wrong } from "./talk.js";
 import { FADE, GLIDE, Motion, pill } from "./motion.js";
 import { changes, drop, output, Turn } from "./turn.js";
 import { icon, iconButton, line, linked, mark, pictures, shot, shown, programIcon, spinner } from "./ui.js";
@@ -84,7 +84,7 @@ export class Chat {
       rows: id === "new" ? 2 : 1, placeholder: id === "new" ? "Напиши задачу. @ – файлы, / – команды" : "Сообщение",
       engine: this.engine, agent: () => p.agent, focused: on => { store.keyboard.chat = on; },
       send: (cx, later) => this.send(cx, p, later), long: (cx, text) => this.long(cx, p, text), changed: cx => this.keep(cx, p),
-      past: () => p.items.filter(i => i.kind === "user" && i.text).map(i => i.text).reverse(),
+      past: () => p.items.filter(i => i.kind === "user" && i.text && !letter(i.text)).map(i => i.text).reverse(),
       paste: cx => this.paste(cx, p), escape: cx => this.escape(cx, p),
       // As the agent will read it: from the folder it works in.
       find: q => this.engine.call("find", { root: p.cwd, q }),
@@ -116,7 +116,7 @@ export class Chat {
         const known = o.session && this.chats.list.find(c => c.session === o.session);
         // The page of a chat not known yet: its name is on the bar, the rest comes in a moment.
         if (!known) { this.leave(); this.at = null; cx.notify(); }
-        const r = known ? { chat: known.id } : await this.engine.call("chat.new", { agent: o.agent, cwd: o.cwd, session: o.session, fork: o.fork, before: o.before, title: o.title, updated: 0 });
+        const r = known ? { chat: known.id } : await this.engine.call("chat.new", { agent: o.agent, cwd: o.cwd, session: o.session, fork: o.fork, before: o.before, title: o.title, updated: 0, open: o.order });
         if (this.want !== o.at) return;
         id = r.chat;
         // What was written in it goes over to it.
@@ -130,7 +130,7 @@ export class Chat {
       p.from = null;
       this.home(p); p.limit = ITEMS;
       this.forget(p);
-      await this.engine.call("chat.open", { chat: id, limit: p.limit });
+      await this.engine.call("chat.open", { chat: id, limit: p.limit, show: true });
       this.branch(p);
     }
     // The press that opened it gives the keyboard to what's under it; take it once that's over.

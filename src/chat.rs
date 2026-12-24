@@ -3,9 +3,11 @@ use crate::{agent::{Agent, Message}, attach, catalog::Catalog, claude, history::
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+mod threads;
+pub use threads::plain;
 use std::{collections::{HashMap, HashSet}, path::PathBuf, sync::{Arc, Mutex, MutexGuard, atomic::{AtomicBool, AtomicU64, Ordering}}, time::{Duration, Instant}};
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Meta {
     pub id: String,
     pub agent: String,
@@ -46,6 +48,21 @@ pub struct Meta {
     /// Sessions it went on from: the person cleared it, and the agent began a new one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub past: Vec<String>,
+    /// When it was put among the open threads, 0 for one that isn't there; and when it was put away.
+    #[serde(default)]
+    pub open: u64,
+    #[serde(default)]
+    pub closed: u64,
+    /// The thread that gave it a task, and whether that one still waits for the answer.
+    #[serde(default)]
+    pub parent: Option<String>,
+    #[serde(default)]
+    pub owes: bool,
+    /// The thread whose agent made it, and whether it goes on with the work of that one.
+    #[serde(default)]
+    pub from: Option<String>,
+    #[serde(default)]
+    pub handoff: bool,
     /// What waits in `Talk`, as it was when this was written.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     queue: Vec<Value>,
@@ -133,6 +150,7 @@ impl Chat {
             tokio::task::spawn_blocking(move || a.save());
         }
         if news.next { self.next(); }
+        if (news.over || news.state) && self.due() { self.answer_back(); }
         r
     }
     /// Sent under the lock, so a snapshot and a patch can't pass each other.
@@ -152,7 +170,7 @@ impl Chat {
         static REV: std::sync::LazyLock<AtomicU64> = std::sync::LazyLock::new(|| AtomicU64::new(now() * 1000));
         let (m, mut v) = (&i.meta, i.talk.state());
         for (k, x) in [("id", json!(m.id)), ("agent", json!(m.agent)), ("cwd", json!(m.cwd)), ("project", json!(m.project)), ("session", json!(m.session)), ("title", json!(m.title)), ("model", json!(m.model)), ("effort", json!(m.effort)), ("mode", json!(m.mode)),
-            ("updated", json!(m.updated)), ("named", json!(m.named)), ("fork", json!(m.fork.is_some())), ("live", json!(self.agent.live(self))), ("end", json!(m.end)), ("line", if i.talk.idle() { json!(m.line) } else { json!(i.talk.line()) }), ("rev", json!(REV.fetch_add(1, Ordering::Relaxed)))] { v[k] = x; }
+            ("updated", json!(m.updated)), ("named", json!(m.named)), ("open", json!(m.open)), ("closed", json!(m.closed)), ("parent", json!(m.parent)), ("from", json!(m.from)), ("handoff", json!(m.handoff)), ("owes", json!(m.owes)), ("fork", json!(m.fork.is_some())), ("live", json!(self.agent.live(self))), ("end", json!(m.end)), ("line", if i.talk.idle() { json!(m.line) } else { json!(i.talk.line()) }), ("rev", json!(REV.fetch_add(1, Ordering::Relaxed)))] { v[k] = x; }
         v
     }
     /// A view opens it: everything at once, later changes come as patches on the same topic. `early`: what was said before the part that is here.
@@ -226,6 +244,8 @@ impl Chats {
         for mut m in metas {
             if m.made == 0 { m.made = now(); }
             if let Some(from) = m.copy() {
+                // Put away before anything was said in it.
+                if m.closed > 0 { continue }
                 // Its draft is kept by its id, for as long as there is something to copy.
                 if now().saturating_sub(m.made) > COPY || !all.agent(&m.agent).is_ok_and(|a| a.has(from)) { continue }
             // Opened and never spoken in: there is no session behind it, only a name.
@@ -234,6 +254,7 @@ impl Chats {
             if m.end == "working" { (m.end, m.line) = ("error".into(), "Прервано: движок перезапустился".into()); }
             if let Err(e) = all.make(m).map(|c| all.insert(c)) { eprintln!("chats.json: {e}"); }
         }
+        all.settle();
         let me = Arc::downgrade(&all);
         tokio::spawn(async move {
             let _ = tokio::task::spawn_blocking(attach::tidy).await;
@@ -342,10 +363,11 @@ impl Chats {
         self.agent(agent)?.commands(cwd).await
     }
 
-    /// A new chat, or the one that already has `session`.
+    /// A new chat, or the one that already has `session`. It joins the open threads unless `open` is false; a number there is its place among them.
     pub fn create(&self, a: &Value) -> Result<Arc<Chat>> {
         let session = a["session"].as_str().filter(|s| !s.is_empty());
         if let Some(c) = session.and_then(|s| self.each().into_iter().find(|c| c.lock().meta.session.as_deref() == Some(s))) {
+            if a["open"] != false { self.open_up(&c); }
             return Ok(c);
         }
         let meta = Self::meta(a)?;
@@ -356,7 +378,7 @@ impl Chats {
         // One still on its way comes too late.
         self.wanted.fetch_add(1, Ordering::Relaxed);
         let spare = { let mut s = self.spare.lock().unwrap(); if s.as_ref().is_some_and(|(k, _)| *k == key) { s.take() } else { None } };
-        let c = self.insert(match spare { Some((_, x)) => { x.lock().meta.title = c.lock().meta.title.clone(); x } None => c });
+        let c = self.insert(match spare { Some((_, x)) => { let m = c.lock().meta.clone(); let mut i = x.lock(); (i.meta.title, i.meta.open, i.meta.made, i.meta.updated) = (m.title, m.open, m.made, m.updated); drop(i); x } None => c });
         self.save();
         self.mention(&c.id);
         Ok(c)
@@ -365,8 +387,8 @@ impl Chats {
         let s = |k: &str| a[k].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
         let (agent, cwd) = (s("agent").context("agent")?, s("cwd").context("cwd")?);
         Ok(Meta {
-            id: some_id(), project: history::project_of(&cwd), agent, cwd, named: false, session: s("session"), title: s("title").unwrap_or_default(),
-            model: s("model"), effort: s("effort"), mode: s("mode"), fork: s("fork"), before: s("before"), end: String::new(), line: String::new(), asked: None, made: now(), past: vec![], queue: vec![], updated: a["updated"].as_u64().unwrap_or_else(now),
+            id: some_id(), project: history::project_of(&cwd), agent, cwd, session: s("session"), title: s("title").unwrap_or_default(),
+            model: s("model"), effort: s("effort"), mode: s("mode"), fork: s("fork"), before: s("before"), made: now(), open: if a["open"] == false { 0 } else { a["open"].as_u64().filter(|n| *n > 0).unwrap_or_else(now) }, updated: a["updated"].as_u64().unwrap_or_else(now), ..Default::default()
         })
     }
     /// A started agent fits another chat only if everything it was started with is the same.
@@ -451,11 +473,13 @@ impl Chats {
         // What is on the screen has to be all that the agent knows.
         self.fill(c).await?;
         self.ready(c).await?;
+        // Whatever is said in a thread, it's open.
+        self.open_up(c);
         {
             let mut i = c.lock();
             (i.loaded, i.used, i.meta.updated, i.meta.end) = (true, Instant::now(), now(), "working".into());
             if i.meta.title.is_empty() {
-                i.meta.title = tools::clip(text.trim().lines().next().filter(|l| !l.is_empty()).unwrap_or("Файлы"), 60);
+                i.meta.title = tools::clip(plain(text).trim().lines().next().filter(|l| !l.is_empty()).unwrap_or("Файлы"), 60);
             }
         }
         let (shown, id) = (attach::split(&attach::join(text, files)), uuid::Uuid::new_v4().to_string());
@@ -590,9 +614,9 @@ mod tests {
     use crate::agent::{Fut, Past};
     /// An agent that does as the test says.
     #[derive(Default)]
-    struct Script { said: Mutex<Vec<(String, bool)>>, broken: AtomicBool, live: Mutex<HashSet<String>>, left: AtomicU64, slow: AtomicU64,
+    pub(super) struct Script { pub said: Mutex<Vec<(String, bool)>>, pub broken: AtomicBool, live: Mutex<HashSet<String>>, left: AtomicU64, slow: AtomicU64,
         /// What is on the disk, and how much of it is too far from the end.
-        disk: Mutex<Vec<Value>>, far: AtomicU64 }
+        pub disk: Mutex<Vec<Value>>, far: AtomicU64 }
     impl Agent for Script {
         fn solo(&self) -> bool { true }
         fn live(&self, c: &Chat) -> bool { self.live.lock().unwrap().contains(&c.id) }
@@ -621,27 +645,27 @@ mod tests {
         fn commands<'a>(&'a self, _: &'a str) -> Fut<'a, Value> { Box::pin(async { Ok(json!([])) }) }
         fn close<'a>(&'a self, _: &'a [Arc<Chat>]) -> Fut<'a> { Box::pin(async { Ok(()) }) }
     }
-    struct Bench { all: Arc<Chats>, agent: Arc<Script>, hub: Arc<Hub>, _dir: tempfile::TempDir }
-    fn bench() -> Bench {
+    pub(super) struct Bench { pub all: Arc<Chats>, pub agent: Arc<Script>, hub: Arc<Hub>, _dir: tempfile::TempDir }
+    pub(super) fn bench() -> Bench {
         let (dir, hub, agent) = (tempfile::tempdir().unwrap(), Arc::new(Hub::default()), Arc::new(Script::default()));
         let catalog = Catalog::new(hub.clone(), dir.path().join("catalog.json"), vec![]);
         Bench { all: Chats::new(hub.clone(), dir.path().into(), catalog, vec![("claude", agent.clone())]), agent, hub, _dir: dir }
     }
     impl Bench {
-        fn chat(&self) -> Arc<Chat> { self.all.create(&json!({"agent": "claude", "cwd": "/"})).unwrap() }
-        fn said(&self) -> Vec<String> { self.agent.said.lock().unwrap().iter().map(|x| x.0.clone()).collect() }
+        pub fn chat(&self) -> Arc<Chat> { self.all.create(&json!({"agent": "claude", "cwd": "/"})).unwrap() }
+        pub fn said(&self) -> Vec<String> { self.agent.said.lock().unwrap().iter().map(|x| x.0.clone()).collect() }
     }
     impl Bench {
         /// The daemon again, on what the last one left.
-        fn again(&self) -> Arc<Chats> {
+        pub fn again(&self) -> Arc<Chats> {
             self.all.save();
             Chats::new(self.hub.clone(), self._dir.path().into(), Catalog::new(self.hub.clone(), self._dir.path().join("catalog.json"), vec![]), vec![("claude", self.agent.clone())])
         }
     }
     fn texts(c: &Chat) -> Vec<String> { c.lock().talk.items().iter().map(|i| i["text"].as_str().unwrap().to_owned()).collect() }
     fn old(n: usize) -> Vec<Value> { (0..n).map(|n| json!({"id": format!("o{n}"), "kind": if n % 2 == 0 { "user" } else { "text" }, "text": format!("старое {n}")})).collect() }
-    fn queue(c: &Chat) -> usize { c.lock().talk.queue.len() }
-    async fn soon(f: impl Fn() -> bool) { for _ in 0..200 { if f() { return } tokio::time::sleep(Duration::from_millis(10)).await; } panic!("not in 2 s"); }
+    pub(super) fn queue(c: &Chat) -> usize { c.lock().talk.queue.len() }
+    pub(super) async fn soon(f: impl Fn() -> bool) { for _ in 0..200 { if f() { return } tokio::time::sleep(Duration::from_millis(10)).await; } panic!("not in 2 s"); }
 
     #[tokio::test]
     async fn the_list_knows_how_a_chat_ended_over_a_restart() {

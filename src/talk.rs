@@ -175,10 +175,14 @@ impl Talk {
     /// A message for after this turn. False: there is no turn to wait for.
     pub fn wait(&mut self, message: Value) -> bool {
         if self.idle() { return false }
+        self.park(message);
+        true
+    }
+    /// It waits even with no turn to wait for: the person sends it on.
+    pub fn park(&mut self, message: Value) {
         self.queue.push(message);
         self.news.keep = true;
         self.changed();
-        true
     }
     pub fn waits(&self, id: &str) -> bool { self.queue.iter().any(|q| q["id"] == id) }
     pub fn unqueue(&mut self, id: &str) -> Option<Value> {

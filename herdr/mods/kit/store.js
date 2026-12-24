@@ -4,19 +4,21 @@ import { buildProjects, buildThreads, LOOK, UNREAD } from "./model.js";
 import { format } from "./code.js";
 import { mail } from "./mail.js";
 
-const PINNED_PROJECTS = "kit.pins.projects", PINNED_THREADS = "kit.pins.threads", ADDED = "kit.projects", CHOSEN = "kit.project", LOOKED = "kit.look", FOCUS = "kit.focus", SHARE = "kit.share", ONE = "kit.one", FOLDS = "kit.folds", AGENT = "kit.agent", CLOSED = "kit.closed", VISITS = "kit.visits", MINE = "kit.mine";
+const PINNED_PROJECTS = "kit.pins.projects", PINNED_THREADS = "kit.pins.threads", ADDED = "kit.projects", CHOSEN = "kit.project", LOOKED = "kit.look", FOCUS = "kit.focus", SHARE = "kit.share", ONE = "kit.one", FOLDS = "kit.folds", AGENT = "kit.agent", VISITS = "kit.visits";
 export const pinnedProjects = () => shared(PINNED_PROJECTS) ?? [];
 const pinnedThreads = () => shared(PINNED_THREADS) ?? [];
 export const addedProjects = () => shared(ADDED) ?? [];
 export const chosen = () => shared(CHOSEN) ?? null;
 export const choose = path => { if (path !== chosen()) setShared(CHOSEN, path); };
+/** One kept before threads had places of their own was sorted by status; the rest of it is still the person's choice. */
+const saved = () => { const l = shared(LOOKED); return !l || l.v === 2 ? l : { ...l, group: "none", calm: "same" }; };
 /** How the sidebar looks: model.js has what there is to choose from. */
 export const look = () => {
-  const l = { ...LOOK, ...shared(LOOKED) };
+  const l = { ...LOOK, ...saved() };
   // With no list of threads beside them, they have to be under their projects.
   return l.list === "projects" && l.under === "none" ? { ...l, under: "threads" } : l;
 };
-export const setLook = l => setShared(LOOKED, { ...shared(LOOKED), ...l });
+export const setLook = l => setShared(LOOKED, { ...saved(), ...l, v: 2 });
 /** The share of the sidebar its upper part takes at most. */
 export const share = () => shared(SHARE) ?? 0.5;
 export const setShare = n => setShared(SHARE, Math.round(n * 1000) / 1000);
@@ -46,21 +48,19 @@ export function end({ pane, tab }) {
   if (panes().some(p => p.tab === tab && p.pane !== pane)) run("pane.close", { pane });
   else run("tab.close", { id: tab, confirmed: true });
 }
-/** Threads the person closed, and when. The session stays on disk, and the search finds it; its agent, if one is ready, is let go. */
-export const closed = () => shared(CLOSED) ?? {};
-export function putAway(r, engine) {
+/** Closes a thread: it leaves the list and stays in the search. The engine keeps which ones are open; a chat at work it won't close. */
+export async function putAway(r, engine) {
   if (r.kind !== "past") end(r);
-  else if (r.chat && r.status !== "working") engine?.call("chat.release", { chat: r.chat }).catch(() => {});
+  await shut(r, engine);
   if (r.blank) keepDraft(r.chat, null);
-  shut(r);
   if (r.active && r.kind === "past") openNew();
 }
-/** Out of the lists, whatever has become of its terminal. */
-export function shut(r) {
-  if (r.key) setShared(CLOSED, Object.fromEntries([[r.key, Date.now()], ...Object.entries(closed()).filter(([k]) => k !== r.key).slice(0, 499)]));
+/** The same for one whose terminal goes by itself. */
+export async function shut(r, engine) {
+  if (r.chat) await engine.call("chat.close", { chat: r.chat });
+  else if (r.kind === "agent" && r.session) await engine.call("chat.close", { agent: r.agent, session: r.session, cwd: r.cwd, title: r.title, updated: 0 });
   if (r.pinned) togglePinnedThread(r);
 }
-export const bringBack = key => { if (key in closed()) { const { [key]: _, ...rest } = closed(); setShared(CLOSED, rest); } };
 /** When the person last had a thread on screen, by its key, written down only where that ends something: { since, at }. What ended before `since` is no news. */
 const visits = () => shared(VISITS) ?? { since: Infinity, at: {} };
 export const startVisits = () => { if (!shared(VISITS)) setShared(VISITS, { since: Date.now(), at: {} }); };
@@ -72,14 +72,6 @@ export function sawThread(r, came) {
   const unread = visits().at[r.key] === UNREAD;
   if (unread ? came || r.status === "working" : r.kind === "past" && ["done", "failed"].includes(r.status)) visit(r.key, Date.now());
 }
-/** Sessions once open in a terminal here: they are Herdr's after it's closed too. */
-const mine = () => shared(MINE) ?? {};
-export function remember(rows) {
-  const l = mine(), fresh = rows.filter(r => r.kind === "agent" && r.key && !l[r.key]);
-  // Closed before, and somebody has started it again in a terminal: it's wanted.
-  for (const r of rows) if (r.kind === "agent" && r.begun > closed()[r.key]) bringBack(r.key);
-  if (fresh.length) setShared(MINE, Object.fromEntries([...fresh.map(r => [r.key, 1]), ...Object.entries(l).slice(0, 999)]));
-}
 function addProject(path) {
   keepProject(path);
   choose(path);
@@ -90,7 +82,7 @@ export function removeProject(path) {
   if (pinnedProjects().includes(path)) togglePinnedProject(path);
 }
 /** The projects to show, by the person's choice. `strays`: see buildProjects. */
-export const projects = (threads, strays) => buildProjects({ threads, pins: pinnedProjects(), extra: addedProjects(), now: Date.now(), mine: look().mine, strays });
+export const projects = (threads, used, strays) => buildProjects({ threads, used, pins: pinnedProjects(), extra: addedProjects(), now: Date.now(), mine: look().mine, strays });
 
 /** Asks for a folder and adds the project it's in. Tells which one; null when the person thought better of it. */
 export async function askProject(folders) {
@@ -101,8 +93,9 @@ export async function askProject(folders) {
   return project;
 }
 
-export const threads = (sessions, folders, chats) =>
-  buildThreads({ sessions, chats, opened: chatShown() ? opened() : null, agents: agents(), terminals: terminals(), panes: panes(), spaces: spaces(), pins: pinnedThreads(), projectOf: folders.project, mine: mine(), visits: visits(), drafts: Object.keys(shared(DRAFTS) ?? {}) });
+/** `every`: with the closed ones and those of other programs, for the search. */
+export const threads = (sessions, folders, chats, every = false) =>
+  buildThreads({ sessions, chats, every, opened: chatShown() ? opened() : null, agents: agents(), terminals: terminals(), panes: panes(), spaces: spaces(), pins: pinnedThreads(), projectOf: folders.project, visits: visits(), drafts: Object.keys(shared(DRAFTS) ?? {}) });
 
 // The centre: the open terminals, or a chat in their place. One chat view shows any of them.
 const OPENED = "kit.open", DRAFT = "kit.draft", TASTE = "kit.taste";
@@ -110,7 +103,7 @@ const OPENED = "kit.open", DRAFT = "kit.draft", TASTE = "kit.taste";
 export const opened = () => shared(OPENED) ?? { new: true };
 export const chatShown = () => node("center")?.active === "chat";
 const centre = id => { if (node("center")?.active !== id) run("layout.select", { stack: "center", child: id }); };
-export function openChat(c) { bringBack(c.session ? `${c.agent}:${c.session}` : `chat:${c.chat}`); setShared(OPENED, { ...c, at: Date.now() }); if (c.project) choose(c.project); centre("chat"); }
+export function openChat(c) { setShared(OPENED, { ...c, at: Date.now() }); if (c.project) choose(c.project); centre("chat"); }
 /** The same chat, better known: its id came from the engine. */
 export const knowChat = c => setShared(OPENED, { ...opened(), ...c });
 export const showTerminals = () => centre("main");
@@ -154,10 +147,15 @@ export const NEW = { shell: null, claude: ["claude"], codex: ["codex", "--no-dae
 export const RESUME = { claude: id => ["claude", "--resume", id], codex: id => ["codex", "--no-daemon", "resume", id] };
 
 export function openThread(r) {
-  if (r.kind === "past") return openChat({ chat: r.chat, session: r.session, agent: r.agent, cwd: r.cwd, project: r.project, title: r.title });
+  if (r.kind === "past") return openChat({ chat: r.chat, session: r.session, agent: r.agent, cwd: r.cwd, project: r.project, title: r.title, order: r.order });
   showTerminals();
   run("pane.focus", { pane: r.pane });
 }
+/** One that is known by its chat: from a link in another thread, or the last closed one. `rows`: where it may stand in a terminal. */
+export function goTo(c, rows = []) { openThread(rows.find(r => r.chat === c.id) ?? { ...c, kind: "past", chat: c.id }); }
+/** Work given over to a new thread; it opens once it's there, if the person still looks at the old one: { from, at }. */
+export let handing = null;
+export const setHanding = h => { handing = h; };
 /** `before`: the copy ends before this message. */
 export const openCopy = r => openChat({ fork: r.session, before: r.before, agent: r.agent, cwd: r.cwd, project: r.project, title: r.title });
 
@@ -180,6 +178,7 @@ export const openSearch = () => open({ kind: "dialog", width: 560, height: 440, 
 export const openRename = row => open({ kind: "dialog", width: 420, height: 60, props: { view: "rename", row } });
 /** `tall`: the room below the button; there is more to choose from than a low window can show. */
 export const openLook = tall => open({ kind: "popup", width: 336, props: { view: "look", tall } });
+export const openHandoff = row => openMenu({ handoff: row }, 200);
 export const openMenu = (data, width = 230) => open({ kind: "popup", width, props: { view: "menu", ...data } });
 
 // The right panel. A list of names is narrow, code is wide; each keeps the width the person gave it.

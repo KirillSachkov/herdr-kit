@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ago, changed, flags, stuck, unlinked, wrong, modelName, parts, pasted, pick, place, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
+import { letter, opening, ago, changed, flags, stuck, unlinked, wrong, modelName, parts, pasted, pick, place, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
 const user = (id: string, ts = 1000) => ({ id, kind: "user", text: id, ts }), text = (id: string, more = {}) => ({ id, kind: "text", text: id, ts: 5000, ...more });
 const tool = (id: string, icon = "terminal", more = {}) => ({ id, kind: "tool", tool: { icon, title: id, st: "ok", ...more }, ts: 3000 });
 
@@ -78,4 +78,9 @@ test("what others say in their own words is only the detail of an error", () => 
   const e = wrong(new Error("ZBus Error: x"), "Файл не записался");
   expect([/ZBus/.test(e.text), e.text.startsWith("Файл не записался"), e.why]).toEqual([false, true, "ZBus Error: x"]);
   expect(["Движок перезапускается", "Движок ещё не готов", "Движок сломан", null].map(unlinked)).toEqual([true, true, false, false]);
+});
+test("a message of another thread is told from the person's own words", () => {
+  const text = `<thread kind="report" id="a1" agent="codex" title="Проверка входа" project="blog" end="ok">\n## Итог\n\nВсё **хорошо**\n<note>The answer.</note>\n</thread>`, l = letter(text);
+  expect([l.id, l.agent, l.title, l.text, l.says, opening(l.text)]).toEqual(["a1", "codex", "Проверка входа", "## Итог\n\nВсё **хорошо**", "Ответ", "Итог"]);
+  expect([letter(text.replace('"ok"', '"error"')).says, letter("просто <thread kind="), letter(`Смотри: ${text}`), letter(undefined)]).toEqual(["Прервался", null, null, null]);
 });

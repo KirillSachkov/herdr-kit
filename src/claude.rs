@@ -88,6 +88,9 @@ fn command(cwd: &str) -> Command {
     cmd.args(["-p", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose"]).arg("--plugin-dir").arg(crate::agent_dir());
     // A task list, and a word when the agent has nothing left to do.
     cmd.env("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1").env("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1");
+    // To look at other threads needs no leave; to begin or to end one does.
+    cmd.args(["--allowedTools", "Bash(kit threads),Bash(kit find:*),Bash(kit read:*),Bash(kit help)"]);
+    crate::give_kit(&mut cmd);
     cmd.current_dir(cwd);
     cmd
 }
@@ -133,6 +136,7 @@ impl Claude {
         self.leave(c).await?;
         let meta = c.lock().meta.clone();
         let mut cmd = command(&meta.cwd);
+        cmd.env("HERDR_KIT_CHAT", &c.id);
         cmd.args(["--include-partial-messages", "--permission-prompt-tool", "stdio", "--thinking-display", "summarized"]);
         if let Some(m) = &meta.model { cmd.args(["--model", m]); }
         if let Some(e) = &meta.effort { cmd.args(["--effort", e]); }

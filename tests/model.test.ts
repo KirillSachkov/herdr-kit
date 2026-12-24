@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ago, badges, busy, buildProjects, checkouts, buildThreads, limitsOf, matches, folderRows, near, sessionOf, unfolded, kept, neat, sections, hueOf, lastAway, lively, LOOK, LOOKS, lookId, nextUp, ownOnly, saying, tally, UNREAD } from "../herdr/mods/kit/model.js";
+import { ago, badges, busy, buildProjects, checkouts, buildThreads, limitsOf, matches, folderRows, near, sessionOf, unfolded, neat, sections, hueOf, lively, LOOK, LOOKS, lookId, loudest, nextUp, saying, tally, UNREAD } from "../herdr/mods/kit/model.js";
 const id = (n: number) => `0000000${n}-0000-4000-8000-000000000000`;
 const now = new Date(2026, 11, 23, 15, 0).getTime(), min = 60_000;
 const claude = { key: "claude", name: "Claude Code", agent: true }, zsh = { key: "shell", name: "zsh", shell: true };
@@ -14,7 +14,7 @@ test("an open session is one row, not a terminal and a past thread", () => {
     sessions: [session(1), session(2, { live: { pid: 20, app: "cli", busy: true } }), session(3)],
     terminals: [{ address: "t1", argv: ["claude", "--resume", id(1)] }, { address: "t2", argv: ["zsh"], pid: 9, foreground: { pid: 20, argv: ["claude"] } }],
     panes: [pane(1, claude), pane(2, claude)], spaces: [space([tab(1), tab(2)])],
-    agents: [{ pane: "p2", status: "blocked", since: now, title: "x" }],
+    agents: [{ pane: "p2", status: "blocked", since: now, title: "x" }], every: true,
   });
   expect(rows.map((r: any) => [r.key, r.kind, r.status])).toEqual([[`claude:${id(2)}`, "agent", "blocked"], [`claude:${id(1)}`, "agent", "idle"], [`claude:${id(3)}`, "past", "idle"]]);
 });
@@ -37,21 +37,21 @@ test("Codex asking to trust a folder is waiting, and its tab's own name is no ti
   expect([r.status, r.title]).toEqual(["blocked", "Новый тред"]);
 });
 test("pins lead in their order, and an old pinned thread doesn't vanish", () => {
-  const rows = build({ sessions: [session(1), session(2)], pins: [session(9), session(2)] });
+  const rows = build({ sessions: [session(1), session(2)], pins: [session(9), session(2)], every: true });
   expect(rows.map((r: any) => [r.title, r.pinned])).toEqual([["t9", true], ["t2", true], ["t1", false]]);
 });
 test("a thread running in Orca says so", () => {
-  const [r] = build({ sessions: [session(1, { live: { pid: 5, app: "orca", busy: true } })] });
+  const [r] = build({ sessions: [session(1, { live: { pid: 5, app: "orca", busy: true } })], every: true });
   expect([r.status, r.elsewhere, r.kind]).toEqual(["working", "orca", "past"]);
 });
 test("projects: pinned first, then recent, with the most urgent mark leading", () => {
-  const threads = build({ sessions: [session(1, { live: { pid: 1, app: "cli", busy: true } }), session(2, { project: "/w/old", updated: now - 30 * 86_400_000 }), session(3, { project: "/w/lib" })] });
+  const threads = build({ sessions: [session(1, { live: { pid: 1, app: "cli", busy: true } }), session(2, { project: "/w/old", updated: now - 30 * 86_400_000 }), session(3, { project: "/w/lib" })], every: true });
   const l = buildProjects({ threads, pins: ["/w/pin", "/w/lib"], now });
   expect(l.map((p: any) => [p.name, p.pinned, p.marks])).toEqual([["pin", true, []], ["lib", true, []], ["app", false, ["working"]]]);
 });
 test("the person's own list of projects keeps its order and leaves the rest out", () => {
-  const threads = build({ sessions: [session(1, { project: "/w/stray", live: { pid: 1, app: "cli", busy: true } }), session(2, { project: "/w/quiet" }), session(3, { project: "/w/b" })] });
-  const names = (o: any) => buildProjects({ threads, pins: ["/w/home"], extra: ["/w/home", "/w/z", "/w/b"], now, mine: true, ...o }).map((p: any) => p.name);
+  const threads = build({ sessions: [session(1, { project: "/w/stray", live: { pid: 1, app: "cli", busy: true } }), session(2, { project: "/w/quiet" }), session(3, { project: "/w/b" })], every: true }).filter((r: any) => r.project !== "/w/quiet");
+  const names = (o: any) => buildProjects({ threads, used: [session(2, { project: "/w/quiet" })], pins: ["/w/home"], extra: ["/w/home", "/w/z", "/w/b"], now, mine: true, ...o }).map((p: any) => p.name);
   expect([names({}), names({ strays: true })]).toEqual([["home", "z", "b"], ["home", "z", "b", "stray"]]);
   // Nothing in it yet: the recent ones.
   expect(names({ pins: [], extra: [] }).sort()).toEqual(["b", "quiet", "stray"]);
@@ -62,12 +62,12 @@ test("letters and colours tell projects apart", () => {
   expect(new Set(own.map(p => b.get(p).hue)).size).toBe(own.length);
   expect([...badges([], ["/a/home", "/b/home"]).values()].map((x: any) => x.text)).toEqual(["HO", "HO"]);
 });
-test("a project shows its main checkout and the worktrees with something going on", () => {
+test("a project shows its main checkout and the worktrees with open threads", () => {
   const r = (id: string, cwd: string, more = {}) => ({ id, cwd, kind: "past", status: "idle", ...more });
-  const rows = [r("busy", "/t/fix/src", { status: "working" }), r("old", "/t/gone", { branch: "gone" }), r("term", "/w/app", { kind: "agent" }), r("quiet", "/w/app", { branch: "dev" })];
+  const rows = [r("busy", "/t/fix/src", { status: "working" }), r("term", "/w/app", { kind: "agent" }), r("quiet", "/w/app", { branch: "dev" })];
   const show = (l: any[]) => l.map(c => [c.path, c.main, c.branch, c.rows.map((x: any) => x.id)]);
-  expect(show(checkouts("/w/app", rows, (d: string) => d === "/t/fix/src" ? "/t/fix" : null, { trees: [{ path: "/w/app", branch: "main" }, { path: "/t/fix", branch: "fix" }] }))).toEqual([["/w/app", true, "main", ["term"]], ["/t/fix", false, "fix", ["busy"]]]);
-  expect(show(checkouts("/w/app", [rows[3]], () => null, null))).toEqual([["/w/app", true, "dev", []]]);
+  expect(show(checkouts("/w/app", rows, (d: string) => d === "/t/fix/src" ? "/t/fix" : null, { trees: [{ path: "/w/app", branch: "main" }, { path: "/t/fix", branch: "fix" }] }))).toEqual([["/w/app", true, "main", ["term", "quiet"]], ["/t/fix", false, "fix", ["busy"]]]);
+  expect(show(checkouts("/w/app", [rows[2]], () => null, null))).toEqual([["/w/app", true, "dev", ["quiet"]]]);
 });
 test("projects with one name say where they are", () => {
   const l = buildProjects({ threads: [], pins: ["/a/x/home", "/a/y/home", "/a/app"], now });
@@ -101,54 +101,39 @@ test("changed files make a tree with folders first and single folders joined", (
   expect(show(folderRows(files, new Set(["src"])))).toEqual(["docs/", " z.md", "src/", "README.md"]);
 });
 
-test("the list is cut by what it wants from the person", () => {
-  const now = 1e12, H = 3_600_000, r = (id: string, more = {}) => ({ id, key: id, kind: "past", status: "idle", at: now - H, ...more });
-  const all = [r("pin", { pinned: true, status: "working" }), r("ask", { status: "blocked" }), r("broke", { status: "failed" }), r("ready", { status: "done" }), r("busy", { status: "working" }), r("new"), r("old", { at: now - 30 * H }), r("shell", { kind: "shell", key: null, at: now - 90 * H }), r("here", { at: now - 90 * H, active: true })];
-  const ids = (closed = {}, how = {}) => Object.fromEntries(sections(all, closed, now, how).map((s: any) => [s.id, s.rows.map((x: any) => x.id)]));
-  expect(ids()).toEqual({ pinned: ["pin"], waits: ["ask", "broke"], check: ["ready"], works: ["busy"], recent: ["new", "shell", "here"] });
-  // Closed: in no part at all, whatever its state.
-  expect(ids({ new: now, ready: now, busy: now })).toEqual({ pinned: ["pin"], waits: ["ask", "broke"], recent: ["shell", "here"] });
-  expect(kept(all, { new: now }).some((x: any) => x.id === "new")).toBe(false);
-  // Just opened, it has nothing more to say and stays where it was; at work it moves on.
-  expect(ids({}, { held: { id: "new", status: "failed" } }).waits).toEqual(["ask", "broke", "new"]);
-  const pair = [r("a", { status: "failed", at: now - 1 }), r("b", { at: now - 2 }), r("c", { status: "failed", at: now - 3 })];
-  expect(sections(pair, {}, now, { held: { id: "b", status: "failed" } })[0].rows.map((x: any) => x.id)).toEqual(["a", "b", "c"]);
-  expect(ids({}, { held: { id: "busy", status: "done" } }).works).toEqual(["busy"]);
-});
-test("only a word said from here brings a closed thread back", () => {
-  const r = (more = {}) => ({ id: "a", key: "a", kind: "past", status: "idle", at: 1e12, said: 1e12, ...more }), there = (x: any, at: number) => kept([x], { a: at }).length === 1;
-  // Another program wrote; our own agent was finishing its last words; the person wrote again.
-  expect([there(r({ at: 2e12 }), 1e12 + 1), there(r({ said: 1e12 + 9000 }), 1e12), there(r({ said: 1e12 + 60_000 }), 1e12), there(r({ kind: "agent" }), 2e12)]).toEqual([false, false, true, true]);
-});
-test("the list is cut by time or not at all, and quiet threads stay as long as asked", () => {
+test("the list is cut by what it wants from the person, by time or not at all", () => {
   const now = new Date(2026, 11, 23, 15).getTime(), H = 3_600_000, r = (id: string, h: number, more = {}) => ({ id, key: id, kind: "past", status: "idle", at: now - h * H, ...more });
-  const all = [r("ask", 50, { status: "blocked" }), r("noon", 3), r("eve", 20), r("mon", 60), r("old", 300)];
-  const ids = (how: any, closed = {}) => Object.fromEntries(sections(all, closed, now, how).map((s: any) => [s.id, s.rows.map((x: any) => x.id)]));
-  expect(ids({ group: "time", keep: 0 })).toEqual({ today: ["noon"], yesterday: ["eve"], week: ["ask", "mon"], older: ["old"] });
-  expect(ids({ group: "none", keep: 7 })).toEqual({ all: ["noon", "eve", "ask", "mon"] });
-  // The one closed last comes back first.
-  expect(lastAway(all, { eve: now - 5, mon: now })?.id).toBe("mon");
-  expect(lastAway(all, {})).toBe(null);
+  const all = [r("pin", 1, { pinned: true, status: "working" }), r("busy", 1, { status: "working" }), r("old", 300), r("ask", 50, { status: "blocked" }), r("broke", 1, { status: "failed" }), r("ready", 1, { status: "done" }), r("eve", 20), r("child", 1, { under: "old", status: "blocked" })];
+  const ids = (how: any) => Object.fromEntries(sections(all, now, how).map((s: any) => [s.id, s.rows.map((x: any) => x.id)]));
+  // In one piece each one stays where it is; a child is under its parent, wherever that one stands.
+  expect(ids({})).toEqual({ pinned: ["pin"], all: ["busy", "old", "ask", "broke", "ready", "eve"] });
+  expect(ids({ group: "status" })).toEqual({ pinned: ["pin"], waits: ["ask", "broke"], check: ["ready"], works: ["busy"], recent: ["eve", "old"] });
+  expect(ids({ group: "time" })).toEqual({ pinned: ["pin"], today: ["busy", "broke", "ready"], yesterday: ["eve"], week: ["ask"], older: ["old"] });
+  // Just opened, it has nothing more to say and stays where it was; at work it moves on.
+  expect(ids({ group: "status", held: { id: "eve", status: "failed" } }).waits).toEqual(["ask", "broke", "eve"]);
+  expect(ids({ group: "status", held: { id: "busy", status: "done" } }).works).toEqual(["busy"]);
 });
 test("every starting look is known by its choices", () => {
-  expect(LOOKS.map(({ id, name, about, ...x }) => lookId({ ...LOOK, scale: 1.2, keep: 7, ...x }))).toEqual(LOOKS.map(x => x.id));
-  expect([lookId(LOOK), lookId({ ...LOOK, icon: "none" })]).toEqual(["focus", null]);
+  expect(LOOKS.map(({ id, name, about, ...x }) => lookId({ ...LOOK, scale: 1.2, ...x }))).toEqual(LOOKS.map(x => x.id));
+  expect(lookId({ ...LOOK, icon: "none" })).toBe(null);
 });
 test("the lower part has only what goes on", () => {
   const r = (id: string, more = {}) => ({ id, key: id, kind: "past", status: "idle", at: 1e12, ...more });
-  const all = [r("old"), r("busy", { status: "working" }), r("ask", { status: "blocked" }), r("term", { kind: "agent" }), r("pin", { pinned: true }), r("here", { active: true }), r("seen"), r("gone", { pinned: true })];
-  expect(lively(all, { gone: 1e12 }, { id: "seen", status: "done" }).map((x: any) => x.id)).toEqual(["busy", "ask", "term", "pin", "here", "seen"]);
+  const all = [r("old"), r("busy", { status: "working" }), r("ask", { status: "blocked" }), r("term", { kind: "agent" }), r("pin", { pinned: true }), r("here", { active: true }), r("seen"), r("family", { kids: [r("kid", { status: "blocked" })] })];
+  expect(lively(all, { id: "seen", status: "done" }).map((x: any) => x.id)).toEqual(["busy", "ask", "term", "pin", "here", "seen", "family"]);
 });
 test("a project has its own colour and a title no noise", () => {
   expect(hueOf("/x/shop")).toBe(hueOf("/y/shop"));
   expect(["[Image #1] Какой-то", "https://t.me/data/1", "[Image #2]"].map(neat)).toEqual(["Какой-то", "t.me/data/1", "Картинка"]);
 });
 
-const chat = (n: number, more = {}) => ({ id: `c${n}`, agent: "claude", session: id(n), title: `t${n}`, status: "idle", fork: false, live: false, updated: now - n * min, end: "ok", line: "", project: "/w/app", cwd: "/w/app", ...more });
+const chat = (n: number, more = {}) => ({ id: `c${n}`, agent: "claude", session: id(n), title: `t${n}`, status: "idle", fork: false, live: false, updated: now - n * min, end: "ok", line: "", project: "/w/app", cwd: "/w/app", open: 100 - n, closed: 0, parent: null, ...more });
 test("a finished thread is news until the person has been there", () => {
   const sessions = [1, 2, 3, 4, 5, 6].map(n => session(n)), key = (n: number) => `claude:${id(n)}`;
   const chats = [chat(1), chat(2, { end: "stopped" }), chat(3, { end: "error", line: "Лимит" }), chat(4, { updated: 0 }), chat(5, { end: "" })];
-  const show = (at = {}, since = now - 60 * min) => Object.fromEntries(build({ sessions, chats, visits: { since, at } }).map((r: any) => [r.title, r.status]));
+  const show = (at = {}, since = now - 60 * min) => Object.fromEntries(build({ sessions, chats, every: true, visits: { since, at } }).map((r: any) => [r.title, r.status]));
+  // Closed: nobody waits for it.
+  expect(build({ chats: [chat(1, { open: 0 })], every: true, visits: { since: 0, at: {} } })[0].status).toBe("idle");
   // Stopped by hand, only looked at, never ended, or of another program: no news.
   expect(show()).toEqual({ t1: "done", t2: "idle", t3: "failed", t4: "idle", t5: "idle", t6: "idle" });
   expect(show({ [key(1)]: now, [key(3)]: now })).toMatchObject({ t1: "idle", t3: "idle" });
@@ -158,7 +143,7 @@ test("a finished thread is news until the person has been there", () => {
 test("a terminal's state is Herdr's to tell", () => {
   const o = (status: string, at = {}) => ({ sessions: [session(1)], terminals: [{ address: "t1", argv: ["claude", "--resume", id(1)], created_ms: 7 }], panes: [pane(1, claude)], spaces: [space([tab(1)])], chats: [chat(1)], visits: { since: 0, at }, agents: [{ pane: "p1", status, since: now, title: "x" }] });
   expect(["idle", "done", "working", "blocked"].map(s => build(o(s))[0].status)).toEqual(["idle", "done", "working", "blocked"]);
-  expect([build(o("idle", { [`claude:${id(1)}`]: UNREAD }))[0].status, build(o("idle"))[0].begun]).toEqual(["done", 7]);
+  expect([build(o("idle", { [`claude:${id(1)}`]: UNREAD }))[0].status, build(o("idle"))[0].order]).toEqual(["done", 99]);
 });
 test("a chat without a session on disk is one thread, and an empty one is there only while it's needed", () => {
   const one = (c: any, more = {}) => build({ chats: [c], ...more }).map((r: any) => [r.id, r.key, r.chat, Boolean(r.blank), r.active]);
@@ -170,14 +155,22 @@ test("a chat without a session on disk is one thread, and an empty one is there 
   expect(one({ ...copy, session: id(1) }, { opened: { chat: "c1" } })).toEqual([["chat:c1", `claude:${id(1)}`, "c1", true, true]]);
   expect(one({ ...copy, updated: now, status: "working" })).toEqual([["chat:c1", "chat:c1", "c1", false, false]]);
   // An old thread that was only opened is no copy.
-  expect([one(chat(1, { updated: 0 })), one(chat(1, { updated: 0 }), { opened: { chat: "c1" } })[0][3]]).toEqual([[], false]);
+  expect([one(chat(1, { updated: 0 }))[0][3], one(chat(1, { updated: 0, open: 0 })), one(chat(1, { open: 0 })), one(chat(1, { open: 0 }), { every: true }).length]).toEqual([false, [], [], 1]);
 });
-test("other programs' threads can be left out", () => {
-  const rows = build({ sessions: [session(1), session(2), session(3), session(4), session(5, { live: { pid: 1, app: "orca", busy: true } })], chats: [chat(1), chat(2, { updated: 0 })], mine: { [`claude:${id(3)}`]: 1 }, pins: [session(4)] });
-  expect(ownOnly(rows).map((r: any) => r.title).sort()).toEqual(["t1", "t3", "t4"]);
+test("children stand under their parent, the first one first, and only their question is news", () => {
+  const rows = build({ chats: [chat(1), chat(2, { parent: "c1", open: 5 }), chat(3, { parent: "c1", open: 4, status: "blocked" }), chat(4, { parent: "gone" }), chat(5, { parent: "c1", open: 0 })], visits: { since: 0, at: {} } }), of = (t: string) => rows.find((r: any) => r.title === t);
+  expect([of("t1").kids.map((r: any) => r.title), of("t2").under, of("t4").under, of("t5")]).toEqual([["t3", "t2"], of("t1").id, undefined, undefined]);
+  // It has answered: its parent knows, and tells the person.
+  expect([of("t2").status, of("t1").status, loudest(of("t1")), loudest(of("t4"))]).toEqual(["idle", "done", "blocked", "idle"]);
+  expect(nextUp(rows).title).toBe("t3");
+  // One that gave its work over has nothing more to say; asked again later it has.
+  const old = (updated: number) => build({ chats: [chat(1, { updated }), chat(2, { from: "c1", handoff: true, open: now })], visits: { since: 0, at: {} } }).find((r: any) => r.chat === "c1").status;
+  expect([old(now + 5000), old(now + 10 * min)]).toEqual(["idle", "done"]);
+  // Pinned it stands on its own.
+  expect(build({ chats: [chat(1), chat(2, { parent: "c1" })], pins: [session(2)] }).map((r: any) => [r.title, r.under])).toEqual([["t2", undefined], ["t1", undefined]]);
 });
 test("a row says what goes on, a folded project how many of each", () => {
-  const rows = build({ sessions: [session(1), session(2)], chats: [chat(1, { status: "working", live: true, line: "Чтение a.rs" }), chat(2, { status: "blocked", live: true })] });
+  const rows = build({ chats: [chat(1, { status: "working", live: true, line: "Чтение a.rs" }), chat(2, { status: "blocked", live: true })] });
   // That it works or waits the mark tells: words are the agent's own.
   expect(rows.map(saying)).toEqual([null, null]);
   expect([{ status: "blocked", line: "Какой?" }, { status: "done", line: "Готов отчёт" }, { status: "working", line: "x" }, { status: "idle", line: "x" }].map(saying)).toEqual(["Какой?", "Готов отчёт", null, null]);
@@ -185,13 +178,13 @@ test("a row says what goes on, a folded project how many of each", () => {
 });
 test("the next one that wants the person", () => {
   const r = (key: string, status: string, more = {}) => ({ id: key, key, kind: "past", status, at: 5, active: false, ...more });
-  const next = (...l: any[]) => nextUp(l, { gone: 1e12 })?.id ?? null;
+  const next = (...l: any[]) => nextUp(l)?.id ?? null;
   expect(next(r("w", "working"), r("new", "done"), r("ask", "blocked"), r("broke", "failed"))).toBe("ask");
   // Pressed again and again it comes to each of them.
   const seen: any[] = []; let on = "a";
   for (let i = 0; i < 4; i++) { on = next(...["a", "b", "c"].map(k => r(k, "blocked", { active: k === on })), r("w", "working")); seen.push(on); }
   expect(seen).toEqual(["b", "c", "a", "b"]);
-  expect([next(r("a", "idle", { active: true }), r("b", "done")), next(r("a", "done", { active: true })), next(r("gone", "blocked"))]).toEqual(["b", null, null]);
+  expect([next(r("a", "idle", { active: true }), r("b", "done")), next(r("a", "done", { active: true }))]).toEqual(["b", null]);
 });
 test("the name the person gave a thread stays when it goes on in a terminal", () => {
   const at = (named: boolean) => build({ sessions: [session(1)], chats: [{ id: "c1", session: id(1), agent: "claude", title: "Моё имя", named, status: "idle", updated: 1 }], terminals: [{ address: "t1", argv: ["claude", "--resume", id(1)] }], panes: [pane(1, claude)], spaces: [space([tab(1)])] })[0];

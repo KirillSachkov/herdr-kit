@@ -4,7 +4,7 @@ import { checking, nextCommand, panes, playSound, run, spaces, window } from "he
 import { Chats } from "./chats.js";
 import { Engine } from "./engine.js";
 import { Folders } from "./folders.js";
-import { ago, base, busy, closable, lastAway, limitsOf, lookId, LOOKS, nextUp, ownOnly } from "./model.js";
+import { ago, base, busy, closable, lastClosed, limitsOf, lookId, LOOKS, nextUp } from "./model.js";
 import { toggle as measure } from "./perf.js";
 import { measured, zoom } from "./size.js";
 import * as store from "./store.js";
@@ -24,14 +24,14 @@ export class Bar {
       const commands = {
         search: store.openSearch, new: () => store.openNew(), file: store.findFile,
         mode: () => { const { id, name, about, ...l } = LOOKS[(LOOKS.findIndex(x => x.id === lookId(store.look())) + 1) % LOOKS.length]; store.setLook(l); },
-        next: () => { const all = this.threads(), r = nextUp(store.look().own ? ownOnly(all) : all, store.closed()); if (r) store.openThread(r); },
-        archive: () => { const l = this.threads().filter(r => r.active), r = l.find(r => r.focused) ?? l[0]; if (r && closable(r)) store.putAway(r, this.engine); else if (r) store.say("Агент ещё работает", "Останови его, и тред можно будет закрыть"); },
+        next: () => { const r = nextUp(this.threads()); if (r) store.openThread(r); },
+        archive: async () => { const l = this.threads().filter(r => r.active), r = l.find(r => r.focused) ?? l[0]; if (r && closable(r)) await store.putAway(r, this.engine); else if (r) store.say("Агент ещё работает", "Останови его, и тред можно будет закрыть"); },
         // Like a tab of a browser: the last closed one comes back, open.
-        reopen: () => { const r = lastAway(this.threads(), store.closed()); if (r) store.openThread(r); },
+        reopen: () => { const c = lastClosed(this.chats.list); if (c) store.goTo(c); },
         perf: measure,
         // A chat on screen hides the terminals: a key must not end what can't be seen.
-        "end-tab": () => { const p = store.chatShown() ? null : panes().find(p => p.focused); if (!p) return; this.shut(r => r.tab === p.tab); run("tab.close", { confirmed: true }); },
-        "end-pane": () => { const p = store.chatShown() ? null : panes().find(p => p.focused); if (!p) return; this.shut(r => r.pane === p.pane); store.end(p); },
+        "end-tab": async () => { const p = store.chatShown() ? null : panes().find(p => p.focused); if (!p) return; run("tab.close", { confirmed: true }); await this.shut(l => l.tab === p.tab); },
+        "end-pane": async () => { const p = store.chatShown() ? null : panes().find(p => p.focused); if (!p) return; const gone = this.shut(r => r.pane === p.pane); store.end(p); await gone; },
         close: () => store.uncover(),
         files: () => this.toggle("files"), changes: () => this.toggle("changes"),
         do: async () => {
@@ -58,7 +58,7 @@ export class Bar {
   }
   threads() { return store.threads(this.sessions, this.folders, this.chats.list); }
   /** A thread that goes with its terminal is closed like any other: ⌘⇧T brings it back. */
-  shut(of) { for (const r of this.threads()) if (r.kind === "agent" && of(r)) store.shut(r); }
+  async shut(of) { for (const r of this.threads()) if (r.kind === "agent" && of(r)) await store.shut(r, this.engine); }
   /** What other parts ask for with `store.please`, by name. */
   acts = {
     rename: r => store.openRename(r),
@@ -68,9 +68,14 @@ export class Bar {
     terminal: async r => {
       // It may have begun to work since the menu was opened.
       if (["working", "blocked"].includes(this.chats.list.find(c => c.id === r.chat)?.status)) return store.say("Агент ещё работает", "Останови его, и тред можно будет продолжить в терминале");
-      store.bringBack(r.key);
       const session = (r.chat ? (await this.engine.call("chat.release", { chat: r.chat })).session : null) ?? r.session;
       await this.start(r.project, session ? store.RESUME[r.agent](session) : store.NEW[r.agent], r.cwd);
+    },
+    /** The agent writes the brief and starts the new thread itself; for one that broke off the engine does. */
+    handoff: async r => {
+      store.openThread(r);
+      store.setHanding({ from: r.chat, at: Date.now() });
+      try { await this.engine.call("chat.handoff", { chat: r.chat, agent: r.to }); } catch (e) { store.setHanding(null); throw e; }
     },
     start: async r => this.start(r.project, r.argv, r.tree ? (await this.engine.call("git.new_tree", { root: r.folder, title: "terminal", from: r.tree.from ?? undefined })).path : r.folder),
     /** A new chat with the comments of a folder waiting in it. */
@@ -91,10 +96,19 @@ export class Bar {
     store.choose(project);
     store.showTerminals();
   }
+  /** The thread that goes on with the work of another one opens, unless the person has gone elsewhere meanwhile. */
+  arrive(c) {
+    store.setHanding(null);
+    const o = store.opened();
+    if (store.chatShown() && !o.new && o.chat === c.from) store.goTo(c);
+  }
   /** A chat finished or waits while the person looks elsewhere: the same sounds Herdr has for terminals. */
   told(d) {
     const { shown, moved } = this.chats.hear(d), here = moved.length && store.chatShown() && window()?.active !== false ? store.opened().chat : null;
-    for (const { was, now } of moved) if (now.id !== here && (now.status === "blocked" || now.status === "idle" && was === "working")) playSound(now.status === "blocked" ? "blocked" : "done");
+    const h = store.handing, heir = h && this.chats.list.find(c => c.handoff && c.from === h.from && c.open >= h.at);
+    if (heir) this.arrive(heir);
+    // The answer of a child is its parent's to hear.
+    for (const { was, now } of moved) if (now.id !== here && !(now.parent && now.status === "idle") && (now.status === "blocked" || now.status === "idle" && was === "working")) playSound(now.status === "blocked" ? "blocked" : "done");
     return shown;
   }
   /** Something else brought a terminal up (a notification, a key): show it. Closing one changes nothing here. */
@@ -124,11 +138,11 @@ export class Bar {
   render(t) {
     const sidebar = store.node("sidebar"), w = window();
     this.follow();
-    const all = this.threads().filter(r => r.active);
+    const rows = this.threads(), all = rows.filter(r => r.active);
     this.visit(all);
     const o = store.chatShown() ? store.opened() : null;
     const r = o?.new ? { title: "Новый тред", project: store.draft().project } : all.find(r => r.focused) ?? all[0] ?? (o && { ...o, kind: "past", title: o.title || "Новый тред" });
-    const open = store.panelShown();
+    const open = store.panelShown(), up = r?.parent && this.chats.list.find(c => c.id === r.parent);
     const lights = sidebar?.hidden && w?.platform === "macos" && !w.fullscreen ? 76 / zoom() : 0;
     const toggle = (id, glyph, label) => h_flex().id(`kit-${id}`).h(28).px(9).gap(6).flex_none().items_center().rounded(7).text_size(12.5).cursor_pointer()
       .text_color(open === id ? t.foreground : t.muted).when(open === id, el => el.bg(t.selected)).hover(s => s.bg(t.hover).text_color(t.foreground))
@@ -145,10 +159,12 @@ export class Bar {
       .child(h_flex().flex_1().min_w(0).gap(8).items_center().text_size(13)
         .when(Boolean(r), el => el
           .children(r.project ? [div().flex_none().max_w(200).truncate().text_color(t.muted).child(base(r.project)), div().flex_none().text_color(t.dim).child("/")] : [])
+          .children(up ? [h_flex().id("kit-parent").flex_none().max_w(220).cursor_pointer().text_color(t.muted).hover(s => s.text_color(t.foreground)).tooltip("Открыть родительский тред").on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => store.goTo(up, rows)).child(div().min_w(0).truncate().child(up.title || "Новый тред")), div().flex_none().text_color(t.dim).child("/")] : [])
           .child(div().min_w(0).truncate().text_color(t.foreground).child(r.title))
           .children([
             o?.new && r.project && iconButton(t, "kit-in-terminal", "terminal", `${NAMES[store.lastAgent()]} в терминале`, () => this.inTerminal()),
             r.kind === "past" && r.session && !r.elsewhere && !busy(r) && iconButton(t, "kit-to-terminal", "terminal", "Продолжить в терминале", () => store.please("terminal", r)),
+            r.kind === "past" && r.chat && !r.blank && !r.elsewhere && !busy(r) && iconButton(t, "kit-handoff", "handoff", "Передать в новый тред", () => store.openHandoff(r)),
             r.kind === "agent" && r.session && !busy(r) && iconButton(t, "kit-to-chat", "comment", "Открыть в чате", () => store.please("chat", r)),
           ].filter(Boolean))))
       .child(toggle("files", "files", "Файлы"))

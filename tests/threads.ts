@@ -1,0 +1,74 @@
+// Agents that begin, answer and close threads with the real `kit`, over the real engine. No model: agents are tests/fake-claude.ts,
+// in a home of their own. `cargo build --release && bun tests/threads.ts`, about 15 seconds.
+import { mkdtempSync, mkdirSync, copyFileSync, chmodSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { execFileSync as x, spawn } from "node:child_process";
+const bin = join(import.meta.dir, "../target/release/herdr-kitd"), root = realpathSync(mkdtempSync(join(tmpdir(), "kit-threads-"))), home = join(root, "home"), path = join(root, "bin"), cwd = join(root, "shop"), other = join(root, "blog"), state = join(root, "state");
+for (const d of [path, cwd, other, join(home, ".claude/projects")]) mkdirSync(d, { recursive: true });
+copyFileSync(join(import.meta.dir, "visuals.ts"), join(path, "visuals.ts")); copyFileSync(join(import.meta.dir, "fake-claude.ts"), join(path, "claude")); chmodSync(join(path, "claude"), 0o755);
+for (const a of [["init", "-q", "-b", "main"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"]]) x("git", a, { cwd });
+const env = { ...process.env, HOME: home, HERDR_KIT_STATE: state, HERDR_KIT_WORKTREES: join(root, "trees"), PATH: `${path}:${dirname(process.execPath)}:/usr/bin:/bin` };
+let bad = 0; const check = (ok: boolean, name: string, more: any = "") => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${name}${more === "" ? "" : `: ${String(more).slice(0, 300)}`}`); };
+const until = async (f: () => unknown, ms = 8000) => { for (const t = Date.now(); Date.now() - t < ms; await Bun.sleep(20)) if (f()) return true; return false; };
+
+const daemon = spawn(bin, ["serve"], { env, stdio: ["ignore", "ignore", "inherit"] });
+let chats: any[] = [], n = 0; const wait = new Map<number, any>(), said = new Map<string, any[]>();
+try {
+  let a: any; await until(() => { try { return a = JSON.parse(readFileSync(join(state, "daemon.json"), "utf8")); } catch {} });
+  const ws = new WebSocket(`ws://127.0.0.1:${a.port}`); await new Promise(r => { ws.onopen = r; }); ws.send(JSON.stringify({ token: a.token }));
+  ws.onmessage = m => { ws.send('{"ack":1}'); for (const v of JSON.parse(m.data as string)) {
+    if (!v.ev) { wait.get(v.id)?.(v); continue; }
+    if (v.ev === "chats" && v.data.one) chats = [...chats.filter(c => c.id !== v.data.one.id), v.data.one];
+    if (v.data.snapshot) said.set(v.ev.slice(5), v.data.snapshot.items);
+  } };
+  const call = async (op: string, o = {}) => { const id = ++n, v = await new Promise<any>(r => { wait.set(id, r); ws.send(JSON.stringify({ id, op, ...o })); }); if (!v.ok) throw new Error(v.error); return v.data; };
+  const of = (id: string) => chats.find(c => c.id === id), rest = (id: string) => until(() => of(id)?.status === "idle");
+  const items = async (id: string) => { said.delete(id); await call("chat.open", { chat: id, limit: 200 }); await until(() => said.has(id)); return said.get(id)!; };
+  /** Through one whole turn: the list hears of it a moment later. */
+  const turn = async (id: string) => { await until(() => of(id)?.status === "working", 3000); await rest(id); };
+  const tell = async (id: string, text: string) => { await rest(id); await call("chat.send", { chat: id, text, files: [] }); await turn(id); };
+  /** What the last command of an agent printed. */
+  const out = async (id: string) => (await items(id)).filter(i => i.tool?.icon === "terminal").at(-1)?.tool.out ?? "";
+  await call("sub", { topic: "chats" });
+  const boss = (await call("chat.new", { agent: "claude", cwd, title: "Главный", mode: "edits" })).chat, mine = (await call("chat.new", { agent: "claude", cwd: other, title: "Мой" })).chat;
+  await tell(mine, "привет");
+
+  await tell(boss, "$ kit new --report --title 'Проверка входа' 'Проверь вход'");
+  const child = chats.find(c => c.parent === boss);
+  check(child?.title === "Проверка входа" && child.from === boss && child.mode === "edits", "an agent starts a child with its own rights", await out(boss));
+  check(await until(() => of(boss).status === "idle" && !of(child.id).owes && of(child.id).status === "idle"), "the child ends");
+  await turn(boss);
+  const heard = (await items(boss)).filter(i => i.kind === "user").at(-1).text;
+  check(heard.startsWith(`<thread kind="report" id="${child.id}"`) && heard.includes("Получил: «Проверь вход»"), "and its answer wakes the parent by itself", heard);
+
+  await tell(boss, `$ kit send ${child.id} Перепроверь`); await turn(boss);
+  check((await items(boss)).filter(i => i.kind === "user").at(-1).text.includes("Перепроверь"), "more words to it are answered the same way");
+
+  await tell(boss, `$ kit close ${mine}`);
+  check((await out(boss)).includes("--confirmed") && of(mine).open > 0, "a thread of the person needs their yes", await out(boss));
+  await tell(boss, `$ kit read ${mine} --turns 1`); check((await out(boss)).includes("привет"), "but may be read");
+  await tell(boss, "$ kit threads"); const list = await out(boss);
+  check(list.trim().split("\n").length === 3 && /this thread/.test(list) && /child of/.test(list), "the list has all that is open", list);
+  await tell(boss, "$ kit new --project nowhere x"); check((await out(boss)).includes("No project is called nowhere"), "an unknown project is told", await out(boss));
+  await tell(boss, "$ kit new --worktree --title 'Новый вход' 'Сделай'");
+  const apart = chats.find(c => c.title === "Новый вход"); check(apart && !apart.parent && apart.cwd.startsWith(join(root, "trees")), "an independent thread in a worktree of its own", apart?.cwd);
+  await tell(boss, `$ kit new --project ${other} 'Напиши пост'`); check(chats.some(c => c.from === boss && c.title === "Напиши пост" && c.cwd === other), "one in another project");
+
+  await rest(boss); await call("chat.handoff", { chat: boss, agent: "claude" }); await until(() => chats.some(c => c.handoff)); const heir = chats.find(c => c.handoff);
+  await rest(heir.id); const first = (await items(heir.id))[0].text;
+  check(heir.title === "Главный" && first.includes("Починить вход") && first.includes(`kit read ${boss}`), "the button hands the work over with a brief", first);
+  check(await until(() => of(child.id).parent === heir.id) && of(boss).open > 0, "with the children, and the old thread stays");
+  await tell(mine, "fail"); const { chat: next } = await call("chat.handoff", { chat: mine, agent: "claude" });
+  check((await items(next))[0].text.includes("привет"), "one that broke off is handed over by the engine");
+
+  await rest(heir.id); await call("chat.close", { chat: heir.id }); await until(() => !of(child.id).open);
+  check(!of(heir.id).open && !of(child.id).open, "a closed thread takes its finished child with it");
+  await call("chat.open", { chat: heir.id, limit: 1, show: true }); check(await until(() => of(child.id).open && of(heir.id).open), "and both come back");
+  const alone = Bun.spawnSync([join(state, "agent/bin/kit"), "threads"], { env }).stdout.toString(); check(alone.includes("Главный"), "a person may call it too");
+  const lost = Bun.spawnSync([join(state, "agent/bin/kit"), "new", "x"], { env: { ...env, HERDR_KIT_CHAT: "gone" } }); check(lost.exitCode === 1 && lost.stderr.toString().includes("no thread in Herdr"), "a stranger may not");
+} finally {
+  daemon.kill("SIGTERM"); await until(() => daemon.exitCode !== null); daemon.kill("SIGKILL");
+  rmSync(root, { recursive: true, force: true });
+}
+console.log(bad ? `${bad} failed` : "all good"); process.exit(bad ? 1 : 0);
