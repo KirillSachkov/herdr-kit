@@ -140,6 +140,21 @@ export const MODES = [
   { id: "full", name: "Полный доступ", about: "Работает без вопросов" },
 ];
 
+/** The same choice for an agent in a terminal: { model, effort, mode } as its own arguments. */
+export function flags(agent, { model, effort, mode } = {}) {
+  if (agent === "claude") return [...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(mode ? ["--permission-mode", { ask: "default", edits: "acceptEdits", plan: "plan", full: "bypassPermissions" }[mode]] : [])];
+  const [approval, sandbox] = { ask: ["untrusted", "workspace-write"], edits: ["on-request", "workspace-write"], plan: ["on-request", "read-only"], full: ["never", "danger-full-access"] }[mode] ?? [];
+  return [...(model ? ["-m", model] : []), ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : []), ...(mode ? ["-a", approval, "-s", sandbox] : [])];
+}
+
+/** What went wrong, for a person: { text, why }. The engine speaks in words; what others say is in English and for programmers, so it's only the detail. */
+export function wrong(e, text = "Не получилось") {
+  const said = String(e?.message ?? e).replace(/^Error: /, "");
+  return /[а-яё]/i.test(said) ? { text: said, why: said } : { text: `${text}. Подробности – под указателем`, why: said };
+}
+/** Only the link to the engine went: it comes back by itself, and what was asked for isn't wrong. */
+export const unlinked = text => /^Движок (ещё не готов|перезапускается)/.test(text ?? "");
+
 /** A path from a folder, without "." and ".."; one that starts with "/" needs no folder. */
 export function resolve(dir, path) {
   const to = [];

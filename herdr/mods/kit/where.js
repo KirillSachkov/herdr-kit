@@ -5,6 +5,9 @@ export const folderOf = d => d.tree && d.tree !== "new" ? d.tree : d.project;
 /** The same for the engine. */
 export const startOf = d => ({ cwd: folderOf(d), ...(d.tree === "new" ? { tree: "new", from: d.from ?? undefined } : {}) });
 
+/** The same draft, once its checkout isn't there any more: back in the project's own. `trees`: all there are now. */
+export const there = (d, trees) => d.tree && d.tree !== "new" && !trees.some(x => x.path === d.tree) ? { ...d, tree: null, from: null } : d;
+
 /** `git`: { trees, branches } of the project, the main checkout first.
  *  `fresh`: in a new worktree; `here`: the checkout it's in or goes from; `linked`: that isn't the main one; `branch`, and `names` of all there are, that one first.
  *  `tree(name)`: the checkout of a branch, if it has one of its own beside the main. `pick`, `stay` and `anew` tell what changes in the draft. */

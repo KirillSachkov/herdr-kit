@@ -101,3 +101,23 @@ test("a pinned thread that is closed is not pinned any more", () => {
   store.togglePinnedThread(row("t1")); store.putAway(row("t1"), engine);
   expect([list(), values["kit.pins.threads"]]).toEqual([{}, []]);
 });
+test("⌘W in a terminal closes its thread like the cross does", () => {
+  sessions = [session(1)]; terminal(1, "idle"); centre = "main"; store.remember(all());
+  store.shut(row("t1"));
+  panes = []; tabs = []; agents = []; terminals = []; centre = "chat";
+  expect([list(), lastAway(all(), store.closed())?.title]).toEqual([{}, "t1"]);
+});
+test("what isn't saved is kept by file, until it's saved or dropped", () => {
+  store.keepEdit("/w/app/a.js", { root: "/w/app", path: "a.js", text: "x", version: "1" });
+  store.keepHalf("/w/app", "a.js", { root: "/w/app", path: "a.js", a: 1, b: 1, text: "начал" });
+  expect([store.editOf("/w/app/a.js").text, store.edits().length, store.halfOf("/w/app", "a.js").text]).toEqual(["x", 1, "начал"]);
+  store.keepEdit("/w/app/a.js", null); store.keepHalf("/w/app", "a.js", null);
+  expect([store.edits(), store.halfOf("/w/app", "a.js")]).toEqual([[], null]);
+});
+test("a dialog takes ⌘W for itself, the panel under it doesn't hear of it", () => {
+  store.came("o1");
+  expect(store.covered()).toBe(true);
+  store.went("another"); expect(store.covered()).toBe(true);
+  // Closed by this very press: the others are still to hear it.
+  store.went("o1"); expect(store.covered()).toBe(true);
+});

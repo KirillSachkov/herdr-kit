@@ -5,7 +5,9 @@ import { inTurn } from "./mail.js";
 
 const BIN = `${home()}/.local/bin/herdr-kitd`;
 const LINKS = Symbol.for("herdr-kit.links");
-const BUILD = Symbol("build");
+/** The newest build of this mod that has a link: a hot reload leaves copies of the older ones behind until they are collected. */
+const NEWEST = Symbol.for("herdr-kit.newest");
+const BUILD = (globalThis[NEWEST] ?? 0) + 1;
 const ACK = '{"ack":1}';
 const sleep = (cx, ms) => new Promise(done => cx.timer.after(ms, done));
 
@@ -22,6 +24,8 @@ export class Engine {
 
   async stay(cx) {
     for (let wait = 300; ; wait = Math.min(wait * 2, 10_000)) {
+      // Nobody sees this copy any more. If it came back, it and its heir would take the link from each other.
+      if (globalThis[NEWEST] > BUILD) return;
       try {
         await this.serve(cx, () => { wait = 300; });
       } catch (e) {
@@ -39,12 +43,12 @@ export class Engine {
     const r = await exec(BIN, ["ensure"], { timeout: 10_000 });
     if (r.code !== 0) throw new Error(r.stderr.trim() || "herdr-kitd не запустился");
     const { port, token } = JSON.parse(r.stdout);
-    // Copies of an older build of this mod may linger until collected: end their sockets now.
     const links = (globalThis[LINKS] ??= new Set());
-    for (const l of links) if (l.build !== BUILD) { links.delete(l); l.ws.close().catch(() => {}); }
     const ws = await WebSocket.connect(`ws://127.0.0.1:${port}/`);
     const link = { build: BUILD, ws };
     links.add(link);
+    globalThis[NEWEST] = Math.max(BUILD, globalThis[NEWEST] ?? 0);
+    for (const l of links) if (l.build !== globalThis[NEWEST]) { links.delete(l); l.ws.close().catch(() => {}); }
     try {
       // Herdr holds a few writes at a time and refuses the rest: a burst of questions would lose some.
       this.send = inTurn(text => ws.write(text));

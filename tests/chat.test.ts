@@ -129,6 +129,10 @@ test("comments go with a message once, and only those the person didn't take off
   // One written later is another matter, and «Отправить» asks for all of them.
   all.push(note("5"));
   expect(ids()).toEqual(["5"]);
+  const more = [...all, { id: "later", root: "/r", text: "ещё" }] as any;
+  c.quiet(c.notes(more, ["/r"]));
+  // The ones taken off before don't come back with it.
+  expect(c.notes(more, ["/r"])).toEqual([]);
   c.quiet(null);
   expect(ids()).toEqual(["1", "2", "5"]);
   // Said with an answer to the first question, they aren't said again with the second.

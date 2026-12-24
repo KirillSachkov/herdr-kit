@@ -115,7 +115,7 @@ export class Turn extends View {
         .tooltip(summary(x.steps)).child(x.ms ? `Работал ${took(x.ms)}` : summary(x.steps)).child(icon(open ? "chevron-down" : "chevron-right", 12))),
       // Cut in two at a place a search found, it stays in pieces.
       ...(!x.steps.length ? [] : p.mark?.hit ? open ? way() : [] : open || this.motion.folds.has(x.id) ? [{ inner: way(), box: make => this.motion.fold(x.id, open, make, PAD.piece) }] : []),
-      !open && x.pics.length > 0 && row("pics", () => this.pics(t, p, x.id, x.pics, 420)),
+      !open && x.pics.length > 0 && row("pics", () => this.pics(t, p, x.id, x.pics, 420, x.at)),
       ...this.some(t, p, x.id, parts(x.answer), (y, end) => piece(y, x.live && end)),
       x.live && ["working", "blocked"].includes(p.state?.status) && row("status", () => status(t, p, x)),
       x.files.length > 0 && row("files", () => this.edited(t, p, x)),
@@ -133,13 +133,13 @@ export class Turn extends View {
       return skip === null ? measured(el.children([make()].filter(Boolean)), ({ h }) => { this.tall.set(key, h); }) : el.h(skip);
     }));
   }
-  /** Pictures of one step or message: one is shown whole, several stand side by side and open as a row. */
-  pics(t, p, id, list, max) {
+  /** Pictures of one step or message: one is shown whole, several stand side by side and open as a row. `at`: when they were made, the same file may hold another one later. */
+  pics(t, p, id, list, max, at = "") {
     const h = list.length > 1 ? Math.min(max, 190) : max;
     const all = list.flatMap((path, n) => {
-      const pic = shown(this.chat.engine, path), key = `pic-${p.id}-${id}-${n}`;
-      if (!pic) return coming(path) ? [blank(t, `${key}-wait`, Math.min(h * 1.5, 300), Math.min(h, 200))] : [];
-      return [this.motion.enter(key, shot(t, `kit-${key}`, pic, list.length > 1 ? this.chat.wide * 0.6 : this.chat.wide - 21, h, () => this.chat.show({ ...pic, path, list, n })), { rise: 0, place: x => x.flex_none() })];
+      const pic = shown(this.chat.engine, path, at), key = `pic-${p.id}-${id}-${n}`;
+      if (!pic) return coming(path, at) ? [blank(t, `${key}-wait`, Math.min(h * 1.5, 300), Math.min(h, 200))] : [];
+      return [this.motion.enter(key, shot(t, `kit-${key}`, pic, list.length > 1 ? this.chat.wide * 0.6 : this.chat.wide - 21, h, () => this.chat.show({ ...pic, path, list, n, at })), { rise: 0, place: x => x.flex_none() })];
     });
     return all.length ? h_flex().w_full().flex_wrap().gap(8).children(all) : null;
   }
@@ -166,7 +166,7 @@ export class Turn extends View {
     if (y.group) return this.group(t, p, y, live);
     const i = y.item;
     if (isAgent(i)) return agentRow(t, p, i, { open: p.open.has(i.id), width: this.chat.wide, motion: this.motion, glyphs: GLYPH, go: url => this.chat.go(p, url), flip: id => this.unfold(p, id), stop: (cx, j) => this.chat.acts(p).stop(cx, j) });
-    if (i.kind === "text") return prose(t, `kit-say-${i.id}`, i.text, url => this.chat.go(p, url), this.chat.wide, this.media ??= { ...this.chat.media(p), visual: (...a) => this.visual(p, ...a), say: text => this.chat.say(p, text) }, last ? this.motion : null);
+    if (i.kind === "text") return prose(t, `kit-say-${i.id}`, i.text, url => this.chat.go(p, url), this.chat.wide, Object.assign(this.media ??= { ...this.chat.media(p), visual: (...a) => this.visual(p, ...a), say: text => this.chat.say(p, text) }, { at: i.end ?? i.ts }), last ? this.motion : null);
     if (i.kind === "error") return this.fault(t, p, i);
     return h_flex().w_full().gap(10).items_center().text_size(12).text_color(t.dim).child(div().flex_1().h(1).bg(t.border)).child(i.text).child(div().flex_1().h(1).bg(t.border));
   }
@@ -199,7 +199,7 @@ export class Turn extends View {
       x.now && x.st === "run" && div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(x.now),
       x.back && div().flex_none().text_size(12).text_color(t.dim).child("в фоне"),
       bad && div().flex_none().text_size(12).text_color(t.blocked).child("ошибка"), x.st === "stopped" && div().flex_none().text_size(12).text_color(t.dim).child("остановлено"),
-    ].filter(Boolean), read && !x.pics ? () => this.chat.open(p, x.path) : flip, x.st === "run" && !x.back)), x.pics?.length > 0 && div().pl(21).pt(3).pb(7).children([this.pics(t, p, i.id, x.pics, x.icon === "image" || open ? 420 : 96)].filter(Boolean)), !(read && x.pics) && this.motion.fold(i.id, open, () => this.detail(t, p, i))].filter(Boolean);
+    ].filter(Boolean), read && !x.pics ? () => this.chat.open(p, x.path) : flip, x.st === "run" && !x.back)), x.pics?.length > 0 && div().pl(21).pt(3).pb(7).children([this.pics(t, p, i.id, x.pics, x.icon === "image" || open ? 420 : 96, i.end ?? i.ts)].filter(Boolean)), !(read && x.pics) && this.motion.fold(i.id, open, () => this.detail(t, p, i))].filter(Boolean);
   }
   detail(t, p, i) {
     const x = i.tool, rows = (x.diff ?? []).filter(r => r.k !== "h" || r.s);
@@ -215,7 +215,7 @@ export class Turn extends View {
   edited(t, p, x) {
     const key = `f-${x.id}`, all = p.open.has(key), shown = all ? x.files : x.files.slice(0, 4);
     return h_flex().w_full().flex_wrap().gap(6).children([...shown.map(f => h_flex().id(`kit-edited-${x.id}-${f.path}`).h(27).max_w(280).px(9).gap(7).items_center().rounded(8).border_1().border_color(t.border).cursor_pointer().text_size(12.5).hover(s => s.bg(t.hover)).tooltip(f.path)
-      .on_click(() => { const top = this.chat.top(p); if (f.path.startsWith(`${top}/`)) store.openChange(top, f.path.slice(top.length + 1)); else this.chat.open(p, f.path); })
+      .on_click(() => { const top = this.chat.beside(p); if (f.path.startsWith(`${top}/`)) store.openChange(top, f.path.slice(top.length + 1)); else this.chat.open(p, f.path); })
       .child(icon("file-text", 12).text_color(t.dim)).child(div().min_w(0).truncate().child(base(f.path)))
       .children([f.add > 0 && div().flex_none().text_color(t.ansi2).child(`+${f.add}`), f.del > 0 && div().flex_none().text_color(t.ansi1).child(`−${f.del}`)].filter(Boolean))),
       x.files.length > shown.length && h_flex().id(`kit-edited-more-${x.id}`).h(27).px(9).items_center().rounded(8).cursor_pointer().text_size(12.5).text_color(t.dim).hover(s => s.bg(t.hover)).on_click((_e, cx) => { p.open.add(key); cx.notify(); }).child(`Ещё ${x.files.length - shown.length}`)].filter(Boolean));

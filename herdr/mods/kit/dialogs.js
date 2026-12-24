@@ -2,12 +2,12 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState, ScrollHandle } from "gpui-base";
 import { checking, exec, props, run } from "herdr";
 import { Engine } from "./engine.js";
-import { ago, appName, base, buildProjects, closable, matches } from "./model.js";
+import { ago, appName, base, buildProjects, busy, closable, matches } from "./model.js";
 import { locate } from "./code.js";
 import { Chats } from "./chats.js";
 import { Folders } from "./folders.js";
 import * as store from "./store.js";
-import { NAMES } from "./talk.js";
+import { NAMES, wrong } from "./talk.js";
 import { icon, line, mark, programIcon, spinner } from "./ui.js";
 
 /** Arrow keys, Enter and Esc over a list of `{ action }`. */
@@ -56,13 +56,13 @@ export class Menu {
     ];
     if (r) return [
       ...(r.session ? [item(r.pinned ? "pin-off" : "pin", r.pinned ? "Открепить" : "Закрепить", () => store.togglePinnedThread(r))] : []),
-      ...(r.kind !== "past" ? [item("square-pen", "Переименовать", () => run("tab.rename", { id: r.tab }))] : r.session ? [item("square-pen", "Переименовать", () => store.please("rename", r))] : []),
-      ...(r.kind === "agent" && r.session && r.status !== "working" ? [item("comment", "Открыть в чате", () => store.please("chat", r))] : []),
-      ...(r.kind === "past" && r.session && !r.elsewhere ? [item("terminal", "Продолжить в терминале", () => store.please("terminal", r))] : []),
+      ...(r.session ? [item("square-pen", "Переименовать", () => store.please("rename", r))] : r.kind !== "past" ? [item("square-pen", "Переименовать", () => run("tab.rename", { id: r.tab }))] : []),
+      ...(r.kind === "agent" && r.session && !busy(r) ? [item("comment", "Открыть в чате", () => store.please("chat", r))] : []),
+      ...(r.kind === "past" && r.session && !r.elsewhere && !busy(r) ? [item("terminal", "Продолжить в терминале", () => store.please("terminal", r))] : []),
       ...(r.session ? [item("git-branch", "Продолжить в копии", () => store.openCopy(r))] : []),
       ...(r.status === "idle" && r.session ? [item("unread", "Отметить непрочитанным", () => store.markUnread(r))] : []),
       item("folder", "Скопировать путь", cx => cx.write_to_clipboard(r.cwd ?? r.project)),
-      ...(r.kind !== "past" || closable(r) ? [{ ...item("x", "Закрыть", () => store.please("away", r)), separated: true }] : []),
+      ...(closable(r) ? [{ ...item("x", "Закрыть", () => store.please("away", r)), separated: true }] : []),
     ];
     if (send) {
       const list = store.waiting(send.root).map(n => ({ ...n, ...this.moved?.get(n.id) }));
@@ -116,7 +116,7 @@ export class Rename {
           await this.engine.call("chat.set", { chat, title });
         }
         store.dismiss();
-      } catch (e) { store.say("Не переименовалось", String(e?.message ?? e)); }
+      } catch (e) { store.say("Не переименовалось", wrong(e).why); }
     }));
     if (checking()) return;
     this.input.focus();
@@ -151,18 +151,19 @@ export class Search {
     cx.spawn(async cx => {
       await cx.sleep(220);
       if (this.query !== q) return;
-      const l = await this.engine.call("sessions.find", { q }).catch(() => []);
+      const l = await this.engine.call("sessions.find", { q, also: this.chats.list.filter(c => c.named && c.session && matches(c, q)).map(c => `${c.agent}:${c.session}`) }).catch(() => []);
       if (this.query !== q) return;
-      this.old = l; this.folders.learn(l); this.digging = false; cx.notify();
+      this.old = l; this.oldOf = q; this.folders.learn(l); this.digging = false; cx.notify();
     });
   }
   results() {
-    const have = new Set(this.sessions.map(s => s.session)), threads = store.threads([...this.sessions, ...(this.old ?? []).filter(s => !have.has(s.session))], this.folders, this.chats.list);
+    // What the engine has found fits by the name it had before it was renamed, too.
+    const have = new Set(this.sessions.map(s => s.session)), found = new Set(this.oldOf === this.query ? this.old.map(s => s.session) : []), threads = store.threads([...this.sessions, ...(this.old ?? []).filter(s => !have.has(s.session))], this.folders, this.chats.list);
     const projects = buildProjects({ threads, pins: store.pinnedProjects(), extra: store.addedProjects(), now: Date.now() });
     const go = action => () => { store.dismiss(); action(); };
     return [
-      ...(this.query ? projects.filter(p => matches({ name: p.name, project: p.path }, this.query)).slice(0, 5).map(p => ({ id: `p-${p.path}`, project: p, action: go(() => store.choose(p.path)) })) : []),
-      ...threads.filter(r => !this.query || matches(r, this.query)).slice(0, 60).map(r => ({ id: `t-${r.id}`, thread: r, action: go(() => store.openThread(r)) })),
+      ...(this.query ? projects.filter(p => matches({ name: p.name, project: p.path }, this.query)).slice(0, 5).map(p => ({ id: `p-${p.path}`, project: p, action: go(() => store.openNew({ project: p.path, tree: null })) })) : []),
+      ...threads.filter(r => !this.query || matches(r, this.query) || found.has(r.session)).slice(0, 60).map(r => ({ id: `t-${r.id}`, thread: r, action: go(() => store.openThread(r)) })),
     ];
   }
   render(t) {
@@ -178,7 +179,7 @@ export class Search {
           .child(x.project ? icon("folder", 14).text_color(t.muted) : programIcon(t, x.thread))
           .child(div().flex_1().min_w(0).truncate().child(x.project ? x.project.name : x.thread.title))
           .child(div().flex_none().max_w(220).truncate().text_size(11.5).text_color(t.dim)
-            .child(x.project ? "проект" : [x.thread.elsewhere && `в ${appName(x.thread.elsewhere)}`, base(x.thread.project), ago(x.thread.at, now)].filter(Boolean).join(" · ")))
+            .child(x.project ? "новый тред в проекте" : [x.thread.elsewhere && `в ${appName(x.thread.elsewhere)}`, base(x.thread.project), ago(x.thread.at, now)].filter(Boolean).join(" · ")))
           .when(Boolean(x.thread) && x.thread.status !== "idle", el => el.child(mark(t, x.thread.status))))
           : this.digging ? [] : [div().p(12).text_color(t.dim).child(this.engine.error ?? "Ничего не нашлось")])
         .children(this.digging ? [h_flex().h(34).px(9).gap(9).flex_none().items_center().text_color(t.dim).child(spinner(13)).child("Ищу и в старых тредах")] : []));

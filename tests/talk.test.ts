@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ago, changed, stuck, modelName, parts, pasted, pick, place, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
+import { ago, changed, flags, stuck, unlinked, wrong, modelName, parts, pasted, pick, place, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
 const user = (id: string, ts = 1000) => ({ id, kind: "user", text: id, ts }), text = (id: string, more = {}) => ({ id, kind: "text", text: id, ts: 5000, ...more });
 const tool = (id: string, icon = "terminal", more = {}) => ({ id, kind: "tool", tool: { icon, title: id, st: "ok", ...more }, ts: 3000 });
 
@@ -67,4 +67,15 @@ test("words stand under a turn only when something keeps it from going on", () =
 test("work left in the background is known: its clock runs after the turn", () => {
   const back = tool("d", "agent", { title: "Субагент: x", st: "run", back: true });
   expect(turns([user("u"), back, text("готово"), user("v"), text("ок")]).map((t: any) => t.back)).toEqual([true, false]);
+});
+test("an agent in a terminal is started the way it was chosen for the chat", () => {
+  expect(flags("claude", { model: "opus", effort: "high", mode: "plan" })).toEqual(["--model", "opus", "--effort", "high", "--permission-mode", "plan"]);
+  expect(flags("codex", { model: "gpt-x", effort: "low", mode: "plan" })).toEqual(["-m", "gpt-x", "-c", 'model_reasoning_effort="low"', "-a", "on-request", "-s", "read-only"]);
+  expect([flags("claude", {}), flags("codex")]).toEqual([[], []]);
+});
+test("what others say in their own words is only the detail of an error", () => {
+  expect(wrong(new Error("Папки /a больше нет")).text).toBe("Папки /a больше нет");
+  const e = wrong(new Error("ZBus Error: x"), "Файл не записался");
+  expect([/ZBus/.test(e.text), e.text.startsWith("Файл не записался"), e.why]).toEqual([false, true, "ZBus Error: x"]);
+  expect(["Движок перезапускается", "Движок ещё не готов", "Движок сломан", null].map(unlinked)).toEqual([true, true, false, false]);
 });

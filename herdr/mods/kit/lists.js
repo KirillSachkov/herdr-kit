@@ -8,6 +8,7 @@ import { ago, appName, badges, base, checkouts, closable, kept, lively, ownOnly,
 import { measured, pointer, zoom } from "./size.js";
 import * as store from "./store.js";
 import { Motion } from "./motion.js";
+import { wrong } from "./talk.js";
 import { folder, icon, iconButton, mark, programIcon, tone } from "./ui.js";
 
 const PAGE = 40;
@@ -24,7 +25,7 @@ const SAMPLE = [{ agent: "claude", session: "a", title: "Пример", project:
 export class Top {
   render(t) {
     const w = window(), lights = w?.platform === "macos" && !w.fullscreen ? 76 / zoom() : 0;
-    return h_flex().size_full().pt(8).pl(8 + lights).pr(8).items_center()
+    return h_flex().size_full().pl(8 + lights).pr(8).items_center()
       .child(iconButton(t, "kit-sidebar-hide", "sidebar", "Скрыть боковую панель", () => { run("layout.hide", { id: "sidebar" }); run("layout.show", { id: "sheet-left-margin" }); }, 15).size(28).rounded(8))
       .child(div().flex_1())
       .child(iconButton(t, "kit-new", "square-pen", "Новый тред ⌘N", () => store.openNew(), 15).size(28).rounded(8).text_color(t.foreground));
@@ -76,7 +77,7 @@ export class Sidebar {
 
   add(cx) {
     cx.spawn(async cx => {
-      try { await store.askProject(this.folders); } catch (e) { store.say("Проект не добавлен", String(e?.message ?? e)); }
+      try { await store.askProject(this.folders); } catch (e) { store.say("Проект не добавлен", wrong(e).why); }
       cx.notify();
     });
   }

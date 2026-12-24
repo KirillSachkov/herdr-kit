@@ -4,11 +4,11 @@ import { checking, nextCommand, panes, playSound, run, spaces, window } from "he
 import { Chats } from "./chats.js";
 import { Engine } from "./engine.js";
 import { Folders } from "./folders.js";
-import { ago, base, closable, lastAway, limitsOf, lookId, LOOKS, nextUp, ownOnly } from "./model.js";
+import { ago, base, busy, closable, lastAway, limitsOf, lookId, LOOKS, nextUp, ownOnly } from "./model.js";
 import { toggle as measure } from "./perf.js";
 import { measured, zoom } from "./size.js";
 import * as store from "./store.js";
-import { NAMES, plural } from "./talk.js";
+import { flags, NAMES, plural, unlinked, wrong } from "./talk.js";
 import { icon, iconButton, programIcon, spinner } from "./ui.js";
 import { folderOf } from "./where.js";
 
@@ -25,13 +25,14 @@ export class Bar {
         search: store.openSearch, new: () => store.openNew(), file: store.findFile,
         mode: () => { const { id, name, about, ...l } = LOOKS[(LOOKS.findIndex(x => x.id === lookId(store.look())) + 1) % LOOKS.length]; store.setLook(l); },
         next: () => { const all = this.threads(), r = nextUp(store.look().own ? ownOnly(all) : all, store.closed()); if (r) store.openThread(r); },
-        archive: () => { const r = this.threads().find(r => r.active && r.kind === "past"); if (r && closable(r)) store.putAway(r, this.engine); },
+        archive: () => { const l = this.threads().filter(r => r.active), r = l.find(r => r.focused) ?? l[0]; if (r && closable(r)) store.putAway(r, this.engine); else if (r) store.say("Агент ещё работает", "Останови его, и тред можно будет закрыть"); },
         // Like a tab of a browser: the last closed one comes back, open.
         reopen: () => { const r = lastAway(this.threads(), store.closed()); if (r) store.openThread(r); },
         perf: measure,
         // A chat on screen hides the terminals: a key must not end what can't be seen.
-        "end-tab": () => { if (!store.chatShown() && panes().some(p => p.focused)) run("tab.close", { confirmed: true }); },
-        "end-pane": () => { const p = store.chatShown() ? null : panes().find(p => p.focused); if (p) store.end(p); },
+        "end-tab": () => { const p = store.chatShown() ? null : panes().find(p => p.focused); if (!p) return; this.shut(r => r.tab === p.tab); run("tab.close", { confirmed: true }); },
+        "end-pane": () => { const p = store.chatShown() ? null : panes().find(p => p.focused); if (!p) return; this.shut(r => r.pane === p.pane); store.end(p); },
+        close: () => store.uncover(),
         files: () => this.toggle("files"), changes: () => this.toggle("changes"),
         do: async () => {
           const w = this.wishes();
@@ -50,12 +51,14 @@ export class Bar {
       for (;;) {
         const c = await nextCommand();
         // One that fails must not take the keys of all others with it.
-        try { await commands[c]?.(); } catch (e) { store.say("Не получилось", String(e?.message ?? e)); }
+        try { await commands[c]?.(); } catch (e) { store.say("Не получилось", unlinked(wrong(e).text) ? "Движок перезапускается, попробуй ещё раз" : wrong(e).why); }
         cx.notify();
       }
     });
   }
   threads() { return store.threads(this.sessions, this.folders, this.chats.list); }
+  /** A thread that goes with its terminal is closed like any other: ⌘⇧T brings it back. */
+  shut(of) { for (const r of this.threads()) if (r.kind === "agent" && of(r)) store.shut(r); }
   /** What other parts ask for with `store.please`, by name. */
   acts = {
     rename: r => store.openRename(r),
@@ -63,11 +66,13 @@ export class Bar {
     chat: r => { store.openThread({ ...r, kind: "past" }); store.end(r); },
     /** The chat lets go of the conversation, and a terminal goes on with it. */
     terminal: async r => {
+      // It may have begun to work since the menu was opened.
+      if (["working", "blocked"].includes(this.chats.list.find(c => c.id === r.chat)?.status)) return store.say("Агент ещё работает", "Останови его, и тред можно будет продолжить в терминале");
       store.bringBack(r.key);
-      const session = r.chat ? (await this.engine.call("chat.release", { chat: r.chat })).session : r.session;
+      const session = (r.chat ? (await this.engine.call("chat.release", { chat: r.chat })).session : null) ?? r.session;
       await this.start(r.project, session ? store.RESUME[r.agent](session) : store.NEW[r.agent], r.cwd);
     },
-    start: r => this.start(r.project, r.argv, r.folder),
+    start: async r => this.start(r.project, r.argv, r.tree ? (await this.engine.call("git.new_tree", { root: r.folder, title: "terminal", from: r.tree.from ?? undefined })).path : r.folder),
     /** A new chat with the comments of a folder waiting in it. */
     notes: async ({ root, agent }) => {
       const project = await this.projectOf(root);
@@ -106,6 +111,12 @@ export class Bar {
     this.here = r?.key;
     store.sawThread(r, came);
   }
+  /** The new thread as it's set up on screen, only in a terminal. */
+  inTerminal() {
+    const d = store.draft(), a = store.lastAgent();
+    store.start(d.project, [...store.NEW[a], ...flags(a, store.taste(a))], folderOf(d), d.tree === "new" ? { from: d.from } : null);
+    if (d.tree === "new") store.setDraft({ tree: null, from: null });
+  }
   toggle(id) {
     if (store.panelShown() === id) store.hidePanel();
     else store.showPanel(id, id === "changes" || store.fileOpen());
@@ -124,7 +135,7 @@ export class Bar {
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click(() => this.toggle(id))
       .child(icon(glyph, 14)).child(label);
-    return measured(h_flex().id("kit-bar").size_full().pt(4).pl(12 + lights).pr(8).gap(6).items_center(),
+    return measured(h_flex().id("kit-bar").size_full().pl(12 + lights).pr(8).gap(6).items_center(),
       // Every part of the window hears of it: told once the edge stands still.
       (s, cx) => { const w = this.room = Math.round(s.w); cx.timer.after(120, () => { if (this.room === w) store.setRoom(w); }); })
       .when(Boolean(sidebar?.hidden), el => el.child(iconButton(t, "kit-sidebar", "sidebar", "Показать боковую панель", () => {
@@ -136,9 +147,9 @@ export class Bar {
           .children(r.project ? [div().flex_none().max_w(200).truncate().text_color(t.muted).child(base(r.project)), div().flex_none().text_color(t.dim).child("/")] : [])
           .child(div().min_w(0).truncate().text_color(t.foreground).child(r.title))
           .children([
-            o?.new && r.project && iconButton(t, "kit-in-terminal", "terminal", `${NAMES[store.lastAgent()]} в терминале`, () => { const d = store.draft(); store.start(d.project, store.NEW[store.lastAgent()], folderOf(d)); }),
-            r.kind === "past" && r.session && !r.elsewhere && iconButton(t, "kit-to-terminal", "terminal", "Продолжить в терминале", () => store.please("terminal", r)),
-            r.kind === "agent" && r.session && r.status !== "working" && iconButton(t, "kit-to-chat", "comment", "Открыть в чате", () => store.please("chat", r)),
+            o?.new && r.project && iconButton(t, "kit-in-terminal", "terminal", `${NAMES[store.lastAgent()]} в терминале`, () => this.inTerminal()),
+            r.kind === "past" && r.session && !r.elsewhere && !busy(r) && iconButton(t, "kit-to-terminal", "terminal", "Продолжить в терминале", () => store.please("terminal", r)),
+            r.kind === "agent" && r.session && !busy(r) && iconButton(t, "kit-to-chat", "comment", "Открыть в чате", () => store.please("chat", r)),
           ].filter(Boolean))))
       .child(toggle("files", "files", "Файлы"))
       .child(toggle("changes", "git-compare", "Изменения"));

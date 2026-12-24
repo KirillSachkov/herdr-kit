@@ -3,7 +3,7 @@ import { build, keyOf, names, noteHeight } from "../herdr/mods/kit/diff.js";
 import { Folders } from "../herdr/mods/kit/folders.js";
 import { inTurn, mail } from "../herdr/mods/kit/mail.js";
 import { target } from "../herdr/mods/kit/markdown.js";
-import { folderOf, startOf, where } from "../herdr/mods/kit/where.js";
+import { folderOf, startOf, there, where } from "../herdr/mods/kit/where.js";
 
 // The link
 
@@ -158,4 +158,13 @@ test("a link on a page leads to a file, a program or nowhere", () => {
   // A sign that isn't one, and a place on the same page.
   expect(go("100%.md")).toEqual({ path: "docs/100%.md" });
   expect(go("#part")).toBeNull();
+});
+test("a chat doesn't start in a worktree that is gone", () => {
+  const d = { project: "/r", tree: "/t/x", from: null }, trees = [{ path: "/r" }, { path: "/t/x" }];
+  expect([startOf(there(d, trees)).cwd, startOf(there(d, trees.slice(0, 1))).cwd, there({ ...d, tree: "new" }, [])]).toEqual(["/t/x", "/r", { ...d, tree: "new" }]);
+});
+test("a changed picture is shown, one of an old commit or a removed one isn't", () => {
+  const f = { path: "a.png", m: "M" }, of = (id: string, f: any) => build({ sections: [{ id, files: [f] }], diffs: new Map([[keyOf(id, f), { rows: [], binary: true }]]), folds: new Map(), notes: [], all: false, active: null, cols: 80, line: 20, room: 428, pic: () => ({ w: 800, h: 400 }) } as any).at(-1) as any;
+  expect([of("work", f).k, of("work", f).h, of("branch", f).k]).toEqual(["pic", 224, "pic"]);
+  expect([of("abc123", f).text, of("work", { ...f, m: "D" }).text, of("work", { path: "a.bin", m: "M" }).text]).toEqual(["Это не текст", "Это не текст", "Это не текст"]);
 });

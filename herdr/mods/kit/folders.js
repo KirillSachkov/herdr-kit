@@ -39,6 +39,8 @@ export class Folders {
     }
     return c?.now ?? null;
   }
+  /** All checkouts of a project as they are this moment; outside git none. */
+  trees(project) { return this.engine.call("git.trees", { root: project }).then(r => { this.#trees.set(project, { at: Date.now(), now: r }); return r.trees ?? []; }, () => []); }
   /** A new worktree has come: the list is old. */
   forget(project) { this.#trees.delete(project); }
   /** The project a list puts a folder under; one nobody knows yet stands for itself. */

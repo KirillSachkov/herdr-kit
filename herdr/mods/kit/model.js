@@ -77,11 +77,12 @@ export function buildThreads({ sessions, agents, terminals, panes, spaces, pins,
       const s = space.machine ? null : sessionOf(t, sessions, taken);
       if (s) taken.add(s.session);
       const key = s ? `${s.agent}:${s.session}` : null, own = a?.status ?? (asks(t) ? "blocked" : "idle"), status = own === "idle" ? news(key) : own;
-      const name = tab.named && tab.name !== p.program?.name && !AUTO.has(tab.name) ? tab.name : null;
+      // The name the person gave the thread stays with it wherever it goes on.
+      const c = s && chatOf.get(s.session), name = c?.named && c.title || (tab.named && tab.name !== p.program?.name && !AUTO.has(tab.name) ? tab.name : null);
       rows.push({
         ...common, kind: "agent", ours: true, key, id: p.pane, project: s?.project ?? project,
         title: name ?? (s?.title ? neat(s.title) : null) ?? telling(a?.title ?? p.title, p.program) ?? "Новый тред",
-        program: p.program, agent: s?.agent ?? p.program?.key, session: s?.session ?? null, cwd: s?.cwd ?? p.cwd, branch: s?.branch ?? null,
+        program: p.program, agent: s?.agent ?? p.program?.key, session: s?.session ?? null, chat: c?.id, cwd: s?.cwd ?? p.cwd, branch: s?.branch ?? null,
         status, at: a?.since ?? s?.updated ?? t?.created_ms ?? 0, begun: t?.created_ms ?? 0,
       });
     } else if (!withAgent.has(p.tab) && !shells.has(p.tab)) {
@@ -258,6 +259,8 @@ export function sections(threads, closed, now, { group = "status", keep = 1, hel
 }
 /** What goes on now: open in a terminal, at work, waiting, just finished, pinned or on screen. `held`: as in `sections`. */
 export const lively = (threads, closed, held) => threads.filter(r => !away(r, closed) && (r.kind !== "past" || r.status !== "idle" || r.pinned || r.active || r.id === held?.id));
+/** Whether our agent is in the middle of something: to go on elsewhere it has to be stopped first. */
+export const busy = r => ["working", "blocked"].includes(r.status) && !r.elsewhere;
 /** Whether it can be closed now. An agent of ours at work would be cut off, so it's stopped first; what another program runs is only taken out of the list. */
 export const closable = r => r.status !== "working" || Boolean(r.elsewhere);
 /** The thread that was closed last. */

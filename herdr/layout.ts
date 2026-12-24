@@ -20,9 +20,9 @@ Object.assign(need("sidebar-footer"), { size: { px: 36 }, content: kit("foot") }
 need("tabs").content = kit("bar");
 need("files").content = kit("files");
 need("changes").content = kit("changes");
-// The chat takes the terminals' place in the middle; which of them is up is a click like any other.
+// The chat is an island like the panel beside it, and takes the terminals' place in the middle; which of them is up is a click like any other.
 const sheet = need("sheet"), main = need("main");
-sheet.children.splice(sheet.children.indexOf(main), 1, { id: "center", type: "stack", active: "main", children: [main, { id: "chat", type: "block", content: kit("chat") }] });
+sheet.children.splice(sheet.children.indexOf(main), 1, { id: "center", type: "stack", active: "main", children: [main, { id: "chat", type: "column", corners: { radii: [11, 11, 11, 11], outside: "chrome" }, children: [{ id: "chat-view", type: "block", content: kit("chat") }] }] });
 delete root.preview;
 
 // A second install keeps the sizes and panels the person set.

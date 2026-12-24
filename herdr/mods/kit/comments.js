@@ -12,10 +12,10 @@ export const action = (t, id, label, primary, run) => h_flex().id(id).h(26).px(1
 
 const LINE = ROOM.note;
 
-/** Writing one, in a field as tall as its text: Enter adds it, Shift+Enter is a new line, Esc drops it. */
+/** Writing one, in a field as tall as its text: Enter adds it, Shift+Enter is a new line, Esc drops it. Left by a press elsewhere, it waits in its file. */
 export class Draft {
   /** `target`: { root, path, a, b, quote, old? }, or a saved comment to change. */
-  constructor(cx, target, done) {
+  constructor(cx, target, done, quiet = false) {
     this.target = target;
     this.done = done;
     const at = linesLabel(target);
@@ -27,8 +27,8 @@ export class Draft {
       this.save(unbroken(this.input.value(), this.input.selected_range().start));
       cx.notify();
     });
-    // The press that opened it gives the keyboard to what's under it; take it once that's over.
-    cx.timer.after(30, cx => { if (!this.closed) { this.input.focus(); cx.notify(); } });
+    // The press that opened it gives the keyboard to what's under it; take it once that's over. `quiet`: it came back by itself, the person may be typing elsewhere.
+    if (!quiet) cx.timer.after(30, cx => { if (!this.closed) { this.input.focus(); cx.notify(); } });
   }
   save(text = this.input.value()) {
     text = text.trim();
@@ -36,7 +36,15 @@ export class Draft {
     else if (text) store.addNote({ ...this.target, text });
     this.close();
   }
-  close() { if (this.closed) return; this.closed = true; this.input.blur(); this.input.release(); this.done(); }
+  /** The words so far. One that is already kept has its change kept; a new one waits. */
+  leave() {
+    if (this.closed) return;
+    const text = this.input.value().trim(), { id } = this.target;
+    if (id && text) { if (text !== this.target.text) store.editNote(id, text); } else if (text) store.keepHalf(this.target.root, this.target.path, { ...this.target, text });
+    this.close(true);
+  }
+  /** `left`: by a press elsewhere, which has the keyboard now. */
+  close(left = false) { if (this.closed) return; this.closed = true; this.input.blur(); this.input.release(); this.done(left); }
   height(width) { return draftHeight(this.input.value(), width); }
   render(t) {
     const full = Boolean(this.input.value().trim());

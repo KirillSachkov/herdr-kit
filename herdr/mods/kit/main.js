@@ -9,6 +9,7 @@ import { Files } from "./files.js";
 import { Look } from "./look.js";
 import { Chat } from "./chat.js";
 import { face } from "./font.js";
+import * as store from "./store.js";
 import { measuring, Meter } from "./perf.js";
 import { Menu, Rename, Search } from "./dialogs.js";
 
@@ -19,6 +20,7 @@ export default class Kit extends View {
     // `mod.open kit`, from the command palette, comes without a part.
     askStill();
     this.name = props()?.view ?? "search";
+    if (this.overlay = props()?.overlay) store.came(this.overlay);
     this.part = new (PARTS[this.name] ?? Search)(cx);
     this.meter = new Meter(this.name);
   }
@@ -29,5 +31,10 @@ export default class Kit extends View {
     return this.meter.time("draw", () => this.draw(cx));
   }
   draw(cx) { return this.part.render(theme(), cx).font_family(face()); }
-  async close() { this.part.engine?.close(); }
+  async close() {
+    if (this.overlay) store.went(this.overlay);
+    // What a timer was still going to write down.
+    this.part.flush?.();
+    this.part.engine?.close();
+  }
 }

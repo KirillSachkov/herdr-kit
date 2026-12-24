@@ -57,8 +57,8 @@ const page = (t, kids) => v_flex().w_full().gap(10).font_family(face()).text_siz
 function piece(t, key, p, go, width, look) {
   if (p.kind === "table") return grid(t, key, p.source, go);
   if (p.kind === "image" && look) {
-    const [, , path] = IMAGE.exec(p.source), full = path.startsWith("/") ? path : `${look.cwd}/${path.replace(/^\.\//, "")}`, pic = shown(look.engine, full);
-    return pic ? shot(t, key, pic, width, 420, () => look.show({ ...pic, path: full })) : coming(full) ? blank(t, key, Math.min(width, 320), 200) : md(key, `[${path}](${path})`, go);
+    const [, , path] = IMAGE.exec(p.source), full = path.startsWith("/") ? path : `${look.cwd}/${path.replace(/^\.\//, "")}`, pic = shown(look.engine, full, look.at);
+    return pic ? shot(t, key, pic, width, 420, () => look.show({ ...pic, path: full })) : coming(full, look.at) ? blank(t, key, Math.min(width, 320), 200) : md(key, `[${path}](${path})`, go);
   }
   if (p.kind === "code" && look && /^\s*(`{3,}|~{3,})\s*mermaid\b/.test(p.source)) return diagram(t, key, p.source, width, look);
   if (p.kind === "code" && look?.visual && VISUAL.test(p.source)) return visual(t, key, p.source, width, look);

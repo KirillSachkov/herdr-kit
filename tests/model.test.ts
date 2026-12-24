@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ago, badges, buildProjects, checkouts, buildThreads, limitsOf, matches, folderRows, near, sessionOf, unfolded, kept, neat, sections, hueOf, lastAway, lively, LOOK, LOOKS, lookId, nextUp, ownOnly, saying, tally, UNREAD } from "../herdr/mods/kit/model.js";
+import { ago, badges, busy, buildProjects, checkouts, buildThreads, limitsOf, matches, folderRows, near, sessionOf, unfolded, kept, neat, sections, hueOf, lastAway, lively, LOOK, LOOKS, lookId, nextUp, ownOnly, saying, tally, UNREAD } from "../herdr/mods/kit/model.js";
 const id = (n: number) => `0000000${n}-0000-4000-8000-000000000000`;
 const now = new Date(2026, 11, 23, 15, 0).getTime(), min = 60_000;
 const claude = { key: "claude", name: "Claude Code", agent: true }, zsh = { key: "shell", name: "zsh", shell: true };
@@ -192,4 +192,11 @@ test("the next one that wants the person", () => {
   for (let i = 0; i < 4; i++) { on = next(...["a", "b", "c"].map(k => r(k, "blocked", { active: k === on })), r("w", "working")); seen.push(on); }
   expect(seen).toEqual(["b", "c", "a", "b"]);
   expect([next(r("a", "idle", { active: true }), r("b", "done")), next(r("a", "done", { active: true })), next(r("gone", "blocked"))]).toEqual(["b", null, null]);
+});
+test("the name the person gave a thread stays when it goes on in a terminal", () => {
+  const at = (named: boolean) => build({ sessions: [session(1)], chats: [{ id: "c1", session: id(1), agent: "claude", title: "Моё имя", named, status: "idle", updated: 1 }], terminals: [{ address: "t1", argv: ["claude", "--resume", id(1)] }], panes: [pane(1, claude)], spaces: [space([tab(1)])] })[0];
+  expect([at(true).title, at(false).title, at(true).chat]).toEqual(["Моё имя", "t1", "c1"]);
+});
+test("an agent of ours in the middle of something is stopped before it goes on elsewhere", () => {
+  expect([busy({ status: "working" }), busy({ status: "blocked" }), busy({ status: "done" }), busy({ status: "working", elsewhere: "orca" })]).toEqual([true, true, false, false]);
 });

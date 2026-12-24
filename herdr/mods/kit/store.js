@@ -52,9 +52,13 @@ export function putAway(r, engine) {
   if (r.kind !== "past") end(r);
   else if (r.chat && r.status !== "working") engine?.call("chat.release", { chat: r.chat }).catch(() => {});
   if (r.blank) keepDraft(r.chat, null);
+  shut(r);
+  if (r.active && r.kind === "past") openNew();
+}
+/** Out of the lists, whatever has become of its terminal. */
+export function shut(r) {
   if (r.key) setShared(CLOSED, Object.fromEntries([[r.key, Date.now()], ...Object.entries(closed()).filter(([k]) => k !== r.key).slice(0, 499)]));
   if (r.pinned) togglePinnedThread(r);
-  if (r.active && r.kind === "past") openNew();
 }
 export const bringBack = key => { if (key in closed()) { const { [key]: _, ...rest } = closed(); setShared(CLOSED, rest); } };
 /** When the person last had a thread on screen, by its key, written down only where that ends something: { since, at }. What ended before `since` is no news. */
@@ -133,16 +137,16 @@ export function keepDraft(id, d) {
   const l = Object.entries(rest).sort((a, b) => b[1].at - a[1].at).slice(0, 29);
   setShared(DRAFTS, Object.fromEntries(full ? [[id, { ...d, at: Date.now() }], ...l] : l));
 }
-/** Which part has the keyboard, for ⌘W: every copy of the mod hears a command. */
-export const keyboard = { chat: false, feed: null };
-export const inChat = () => keyboard.chat || Boolean(keyboard.feed?.is_focused());
+/** Which part has the keyboard, for ⌘W: every copy of the mod hears a command. `find`: the search in the conversation. */
+export const keyboard = { chat: false, find: false, feed: null };
+export const inChat = () => keyboard.chat || keyboard.find || Boolean(keyboard.feed?.is_focused());
 
 const box = (key, fresh) => mail(() => shared(key), v => setShared(key, v), fresh);
 /** Work the bar does: a menu closes, and its link with it, before anything is done. { what, row }, `what` is one of Bar's `acts`. */
 export const wishes = box("kit.do");
 export function please(what, row) { wishes.post({ what, row }); run("kit.do"); }
-/** A tab in the project's space. `argv`: null for a shell. */
-export const start = (project, argv, folder = project) => please("start", { project, argv, folder });
+/** A tab in the project's space. `argv`: null for a shell. `tree`: { from }, to make a new worktree of `folder` for it. */
+export const start = (project, argv, folder = project, tree = null) => please("start", { project, argv, folder, tree });
 /** Comments of a folder go to the chat on screen: { root }. */
 export const said = box("kit.say");
 
@@ -161,7 +165,13 @@ export const dismiss = () => closeOverlay(props().overlay);
 export const say = (title, body) => notify({ title, body, level: "warning" });
 
 /** One dialog or menu of ours at a time: a second click replaces the first. */
-let overlay = null;
+let overlay = null, left = 0;
+/** ⌘W closes what is on top, and only that. One that has just gone took this press with it. */
+export const covered = () => overlay !== null || Date.now() - left < 150;
+export const uncover = () => { try { if (overlay) closeOverlay(overlay); } catch { overlay = null; } };
+/** What a dialog tells of itself: Esc and a press beside it close it, too. */
+export const came = id => { overlay = id; };
+export const went = id => { if (overlay === id) { overlay = null; left = Date.now(); } };
 function open(spec) {
   try { if (overlay) closeOverlay(overlay); } catch {}
   overlay = openOverlay({ mod: "kit", ...spec });
@@ -211,7 +221,7 @@ export function findFile() {
 
 /** Which checkout of a repository to show when it has several. */
 export const treeOf = home => shared(TREES)?.[home] ?? home;
-export const setTree = (home, path) => { const { [home]: _, ...rest } = shared(TREES) ?? {}; setShared(TREES, path === home ? rest : { ...rest, [home]: path }); };
+export const setTree = (home, path) => { if (path === treeOf(home)) return; const { [home]: _, ...rest } = shared(TREES) ?? {}; setShared(TREES, path === home ? rest : { ...rest, [home]: path }); };
 /** What the changes view shows of a checkout: "all", "work" or one commit { id, title, at }. */
 export const scopeOf = root => { const s = shared(SCOPE); return s?.root === root ? s : { id: "all" }; };
 export const setScope = (root, s) => setShared(SCOPE, { root, ...s });
@@ -230,6 +240,19 @@ export function openChange(root, path) {
 }
 export const preview = () => shared(PREVIEW) !== false;
 export const setPreview = on => setShared(PREVIEW, on);
+
+// What is written and not kept yet: it outlives a press elsewhere, a restart and an update.
+const EDITS = "kit.edits", HALVES = "kit.halves";
+const one = (key, id, v) => { const { [id]: was, ...rest } = shared(key) ?? {}; if (v || was) setShared(key, v ? { ...rest, [id]: v } : rest); };
+/** Unsaved edits of files, by full path: { text, version, root, path }. */
+export const editOf = full => shared(EDITS)?.[full] ?? null;
+export const edits = () => Object.values(shared(EDITS) ?? {});
+export const keepEdit = (full, v) => one(EDITS, full, v);
+/** A comment begun and left, one for a file: its target and `text`. */
+// No NUL between them: Herdr cuts a key there.
+const half = (root, path) => `${root}\n${path}`;
+export const halfOf = (root, path) => shared(HALVES)?.[half(root, path)] ?? null;
+export const keepHalf = (root, path, v) => one(HALVES, half(root, path), v);
 
 // Comments. One is waiting until it's sent; a sent one stays for a few days as a reminder.
 const KEEP = 3 * 86_400_000;

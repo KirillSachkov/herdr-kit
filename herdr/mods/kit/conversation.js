@@ -77,6 +77,6 @@ export class Conversation {
     const said = this.asked?.notes ?? [];
     return all.filter(n => !n.sent && roots.includes(n.root) && !this.#quiet.has(n.id) && !said.some(s => s.id === n.id));
   }
-  /** Takes these comments off; null puts all of them back. */
-  quiet(notes) { this.#quiet = new Set(notes?.map(n => n.id)); }
+  /** Takes these comments off, too; null puts all of them back. */
+  quiet(notes) { if (notes) for (const n of notes) this.#quiet.add(n.id); else this.#quiet.clear(); }
 }

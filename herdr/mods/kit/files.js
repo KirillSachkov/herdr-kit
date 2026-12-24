@@ -13,6 +13,7 @@ import { empty, MARK, markColor, Place, Repo, Rows, treeName } from "./panel.js"
 import { codeFont, face } from "./font.js";
 import { inside, measured } from "./size.js";
 import * as store from "./store.js";
+import { unlinked, wrong } from "./talk.js";
 import { icon, iconButton, picture, plus, segments } from "./ui.js";
 
 const ROW = 27;
@@ -47,6 +48,7 @@ export class Files {
     cx.timer.every(200, cx => {
       if ((this.late || this.repo.late) && !this.repo.away) cx.notify();
       const d = this.doc;
+      this.resume(cx, d);
       if (!d?.editor || this.draft || window()?.active === false || store.panelShown() !== "files") return;
       const s = d.editor.selected_range();
       if (s.start === d.at?.start && s.end === d.at?.end) return;
@@ -55,7 +57,7 @@ export class Files {
       cx.notify();
     });
     cx.spawn(async cx => {
-      for (;;) if (await nextCommand() === "close" && !store.inChat()) { if (this.doc) this.back(); else store.hidePanel(); cx.notify(); }
+      for (;;) if (await nextCommand() === "close" && !store.inChat() && !store.covered()) { if (this.doc) this.back(); else store.hidePanel(); cx.notify(); }
     });
   }
 
@@ -71,8 +73,8 @@ export class Files {
       const got = await this.engine.call("tree", { root, dirs });
       if (root !== this.root) return;
       for (const d of dirs) this.entries.set(d, got[d] ?? []);
-      this.listed = true;
-    } catch (e) { this.error = String(e.message ?? e); }
+      this.listed = true; this.error = null;
+    } catch (e) { this.error = wrong(e, "Папка не прочиталась").text; }
   }
   reread() {
     if (this.repo.away) { this.late = true; return; }
@@ -115,7 +117,7 @@ export class Files {
       if (!same()) return;
       const text = q.length > 2 ? await this.engine.call("grep", { root, q }) : [];
       if (same()) this.found = { names: names.slice(0, 40), text: text.slice(0, 200) };
-    } catch (e) { if (same()) this.error = String(e.message ?? e); }
+    } catch (e) { if (same()) this.error = wrong(e, "Поиск не сработал").text; }
   }
   pick(r) {
     if (!r) return;
@@ -127,7 +129,7 @@ export class Files {
 
   async show(path, more = {}) {
     const root = this.root, full = `${root}/${path}`;
-    this.draft?.close();
+    this.draft?.leave();
     this.leave();
     store.fit("code");
     let d = this.docs.get(full);
@@ -150,20 +152,41 @@ export class Files {
   /** Reads the file again; unsaved edits stay and the newer version waits for a decision. */
   async sync(d) {
     let r;
+    const left = d.kind === "loading" ? store.editOf(d.full) : null;
     try { r = await this.engine.call("read", { path: d.full }); }
     catch (e) {
-      if (!String(e.message).startsWith("Движок")) { d.gone = true; if (d.kind === "loading") d.kind = "gone"; }
+      if (unlinked(e.message)) return;
+      d.gone = true;
+      // Edits outlive the file: they can still be put back on the disk.
+      if (left) this.recover(d, left); else if (d.kind === "loading") d.kind = "gone";
       return;
     }
     if (this.docs.get(d.full) !== d) return;
     d.gone = false;
-    if (r.kind !== "text") { d.kind = r.kind; return; }
+    if (r.kind !== "text") { d.kind = r.kind; d.version = r.version; return; }
+    if (left && left.text !== r.text) { d.saved = r.text; this.recover(d, left); if (r.version !== left.version) d.newer = r; return; }
+    if (left) store.keepEdit(d.full, null);
     if (d.kind === "text" && r.version === d.version) return;
     if (d.dirty) { d.newer = r; return; }
     d.version = r.version; d.saved = d.text = r.text; d.range = null;
     if (d.editor) { const at = d.editor.selected_range(); d.editor.set_value(r.text); if (this.doc === d && at.start) d.editor.set_selected_range({ start: Math.min(at.start, r.text.length), end: Math.min(at.end, r.text.length) }); }
     else this.edit(d);
     d.kind = "text";
+  }
+  /** Edits that weren't saved when the app or this view went. */
+  recover(d, left) { d.version = left.version; d.text = left.text; d.dirty = true; d.range = null; this.edit(d); d.kind = "text"; }
+  /** Written down as it's typed, a moment later. */
+  keep(cx, d) {
+    const n = d.kept = (d.kept ?? 0) + 1;
+    cx.timer.after(700, () => { if (d.kept === n) this.jot(d); });
+  }
+  jot(d) { store.keepEdit(d.full, d.dirty ? { root: d.root, path: d.path, text: d.text, version: d.version } : null); }
+  flush() { this.draft?.leave(); for (const d of this.docs.values()) if (d.kind === "text" && d.dirty) this.jot(d); }
+  /** A comment begun here before comes back with its file. */
+  resume(cx, d) {
+    if (d?.kind !== "text" || this.draft || store.panelShown() !== "files" || window()?.visible === false) return;
+    const h = store.halfOf(d.root, d.path);
+    if (h && !h.old) { this.write(cx, d, h, true); store.keepHalf(d.root, d.path, null); cx.notify(); }
   }
   edit(d) {
     const t = theme(), f = codeFont();
@@ -176,11 +199,12 @@ export class Files {
       if (d.editor.value() === d.text) return;
       d.text = d.editor.value(); d.dirty = d.text !== d.saved; d.range = d.spot = null;
       if (!d.dirty) d.newer = null;
+      this.keep(cx, d);
       cx.notify();
     });
   }
   showAs(d, page) {
-    this.draft?.close();
+    this.draft?.leave();
     d.source = false; d.range = d.spot = this.hover = this.over = null;
     store.setPreview(page);
   }
@@ -190,16 +214,19 @@ export class Files {
     d.at = d.editor.selected_range();
     d.goto = null;
   }
-  async save(d) {
-    if (!d?.dirty || d.saving) return;
+  /** `anew`: the file is gone, make it again. */
+  async save(d, anew = false) {
+    if (!d || !d.dirty && !anew || d.saving) return;
     d.saving = true;
     const text = d.text;
     try {
-      const r = await this.engine.call("write", { path: d.full, text, version: d.version });
-      d.version = r.version; d.saved = text; d.dirty = d.text !== text; d.newer = null; d.failed = null;
+      const r = await this.engine.call("write", { path: d.full, text, version: anew ? null : d.version });
+      d.version = r.version; d.saved = text; d.dirty = d.text !== text; d.newer = null; d.failed = null; d.gone = false;
+      this.jot(d);
     } catch (e) {
-      if (String(e.message).includes("conflict")) await this.sync(d);
-      else d.failed = String(e.message ?? e);
+      // Somebody wrote it meanwhile, or took it away: the bar over the text asks what to do.
+      if (/^(conflict|gone)$/.test(e.message)) { d.failed = null; await this.sync(d); }
+      else d.failed = wrong(e, "Файл не записался").text;
     } finally { d.saving = false; }
   }
   take(d, mine) {
@@ -208,6 +235,7 @@ export class Files {
     if (mine) return this.save(d);
     d.saved = d.text = r.text; d.dirty = false; d.range = null;
     d.editor.set_value(r.text);
+    this.jot(d);
   }
   /** A file with nothing to lose is dropped; one with edits waits to be opened again. */
   leave() {
@@ -220,7 +248,7 @@ export class Files {
   }
   back() {
     const from = this.doc?.from;
-    this.draft?.close();
+    this.draft?.leave();
     this.leave();
     store.setFileOpen(false);
     if (from) store.showPanel(from, true);
@@ -238,10 +266,13 @@ export class Files {
   comment(cx, d, s = this.selection(d)) {
     if (s) this.write(cx, d, { root: d.root, path: d.path, a: s.a, b: s.b, quote: s.quote });
   }
-  write(cx, d, target) {
-    this.draft?.close();
+  /** `back`: it came back by itself. */
+  write(cx, d, target, back = false) {
+    // Words of a comment not added yet go over to the new place.
+    const text = !target.id && !this.draft?.target.id && this.draft?.input.value().trim();
+    if (text) this.draft.close(); else this.draft?.leave();
     this.cards = false;
-    this.draft = new Draft(cx, target, () => { this.draft = null; d.range = d.spot = null; this.focus.focus(); });
+    this.draft = new Draft(cx, text ? { ...target, text } : target, left => { this.draft = null; d.range = d.spot = null; if (!left) this.focus.focus(); }, back);
   }
   reading(d) { return isMarkdown(d.path) && !d.source && store.preview(); }
 
@@ -253,7 +284,7 @@ export class Files {
     if (!place || place.away) return empty(t, place ? "Файлы с другой машины здесь не показываю" : this.engine.error ?? "Открой тред, и здесь будут его файлы");
     this.now = place;
     if (this.repo.follow(place)) {
-      this.draft?.close();
+      this.draft?.leave();
       this.entries = new Map(); this.listed = false; this.error = null; this.found = null; this.at = 0;
       if (this.query) this.search.set_value("");
       store.setFileOpen(Boolean(this.doc));
@@ -263,14 +294,14 @@ export class Files {
     if (this.late && !this.repo.away) this.reread();
     const r = this.asks(r => r.find || r.root === place.root);
     // A drawing can't make an editor or a scroll, and a spawned task starts at once: wait till it's over.
-    if (r?.find) cx.spawn(async cx => { await cx.sleep(1); if (this.doc) { this.draft?.close(); this.leave(); store.setFileOpen(false); } this.search.set_value(""); this.found = null; this.search.focus(); cx.notify(); });
+    if (r?.find) cx.spawn(async cx => { await cx.sleep(1); if (this.doc) { this.draft?.leave(); this.leave(); store.setFileOpen(false); } this.search.set_value(""); this.found = null; this.search.focus(); cx.notify(); });
     else if (r) cx.spawn(async cx => { await cx.sleep(1); await this.show(r.path, r); cx.notify(); });
     const d = this.doc, wide = d && this.width >= WIDE;
     return measured(v_flex().id("kit-files").size_full().min_h(0).text_size(13).text_color(t.foreground)
       // An open file takes the keyboard for its shortcuts; browsing the tree leaves it in the thread.
       .when(Boolean(d), el => el.track_focus(this.focus))
       .on_key_down((e, cx) => {
-        if (e.keystroke === "cmd-s" && d) this.save(d);
+        if (e.keystroke === "cmd-s" && d) this.save(d, Boolean(d.gone));
         else if (e.keystroke === "cmd-shift-m" && d) this.comment(cx, d);
         else if (e.key === "escape" && this.cards) this.cards = false;
         else return;
@@ -284,7 +315,7 @@ export class Files {
   browser(t, place) {
     const marks = new Map((this.repo.data?.work ?? []).map(f => [f.path, f.m])), dirs = new Set();
     for (const p of marks.keys()) for (let d = parent(p); d; d = parent(d)) dirs.add(d);
-    const unsaved = new Set([...this.docs.values()].filter(d => d.dirty && d.root === this.root).map(d => d.path));
+    const unsaved = new Set([...[...this.docs.values()].filter(d => d.dirty), ...store.edits().filter(e => !this.docs.has(`${e.root}/${e.path}`))].filter(d => d.root === this.root).map(d => d.path));
     const rows = this.rows = this.query && this.found
       ? [...this.found.names.map(path => ({ path, name: base(path), about: parent(path) })), ...this.found.text.map(([path, line, text]) => ({ path, line, text }))]
       : this.tree();
@@ -349,12 +380,12 @@ export class Files {
             .tooltip("Комментарии к файлу").on_click((_e, cx) => { this.cards = !this.cards; cx.notify(); }).child(icon("comment", 13)).child(String(placed.length)),
           !cards && s && !this.draft && iconButton(t, "kit-comment", "comment", `Комментарий: ${linesLabel(s).toLowerCase()} ⌘⇧M`, (_e, cx) => { this.comment(cx, d); cx.notify(); }),
           views.length > 1 && segments(t, "kit-view", reading ? "page" : "text", views),
-          d.dirty && action(t, "kit-save", "Сохранить", !d.newer, () => { this.save(d); }),
+          d.dirty && !d.gone && action(t, "kit-save", "Сохранить", !d.newer, () => { this.save(d); }),
           sendButton(t, place),
         ].filter(Boolean)),
       ...(d.newer ? [bar("Файл изменился на диске, пока ты его правил", action(t, "kit-theirs", "Взять с диска", false, () => this.take(d, false)), action(t, "kit-mine", "Оставить мой", true, () => this.take(d, true)))] : []),
-      ...(d.gone && text ? [bar("Файла больше нет на диске")] : []),
-      ...(d.failed ? [bar(`Не сохранилось: ${d.failed}`)] : []),
+      ...(d.gone && text ? [bar("Файла больше нет на диске", ...(d.dirty ? [action(t, "kit-drop", "Выбросить правки", false, () => { d.dirty = false; this.jot(d); this.back(); })] : []), action(t, "kit-again", "Создать заново", true, () => { this.save(d, true); }))] : []),
+      ...(d.failed ? [bar(d.failed)] : []),
       text ? this.motion.enter(`${reading ? "page" : "text"}-${d.full}`, reading ? this.page(t, d, placed, card) : this.source(t, d, cards && this.cards ? placed.map(p => card(p, true)) : []), { rise: 0, how: FADE, place: x => x.flex_1().min_h(0).w_full().flex().flex_col() })
         : d.kind === "image" ? h_flex().flex_1().min_h(0).p(14).items_center().justify_center().children([picture(this.engine, d.full, d.version)?.max_w_full().max_h_full()].filter(Boolean))
           : v_flex().flex_1().child(empty(t, { loading: "Загружаю…", gone: "Такого файла нет", large: "Файл больше 2 МБ, здесь его не открыть", binary: "Это не текст" }[d.kind]))

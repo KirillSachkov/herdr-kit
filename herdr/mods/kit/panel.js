@@ -5,6 +5,7 @@ import { checking, panes, spaces, window } from "herdr";
 import { Folders } from "./folders.js";
 import { base, near } from "./model.js";
 import * as store from "./store.js";
+import { unlinked, wrong } from "./talk.js";
 import { icon } from "./ui.js";
 import { folderOf } from "./where.js";
 
@@ -39,20 +40,20 @@ export class Repo {
   /** `part`: whose tab of the panel it feeds. While that isn't on screen nothing is read. */
   constructor(engine, part, moved) { this.engine = engine; this.part = part; this.moved = moved; }
   get away() { return window()?.visible === false || store.panelShown() !== this.part; }
-  get topic() { return `repo:${this.root}`; }
+  get topic() { return `${this.git ? "repo" : "dir"}:${this.root}`; }
   follow(place) {
-    if (place.root === this.root) return false;
-    if (this.live) this.engine.leave(this.topic);
-    this.root = place.root; this.home = place.home;
-    this.data = null; this.error = null;
-    // Outside git there's nothing to compare, and a watch over a home folder would never rest.
-    if (this.live = place.git) this.engine.follow(this.topic);
+    if (place.root === this.root && place.git === this.git) return false;
+    if (this.root) this.engine.leave(this.topic);
+    this.root = place.root; this.home = place.home; this.git = place.git;
+    this.data = null; this.error = null; this.late = false;
+    // Outside git there's nothing to compare, only files that come and go.
+    this.engine.follow(this.topic);
     return true;
   }
   /** Runs for every event of the engine; true when it was about this folder. */
   event(topic) {
     if (topic !== this.topic) return false;
-    this.load();
+    if (this.git) this.load();
     return true;
   }
   async load() {
@@ -67,9 +68,9 @@ export class Repo {
       }
     } catch (e) {
       if (root === this.root) {
-        this.error = String(e.message ?? e);
+        this.error = wrong(e, "Изменения не прочитались").text;
         // The checkout was removed: back to the thread's own.
-        if (root !== this.home && !this.error.startsWith("Движок")) store.setTree(this.home, this.home);
+        if (root !== this.home && !unlinked(this.error)) store.setTree(this.home, this.home);
       }
     } finally { this.busy = false; }
     if (this.late || root !== this.root) this.load();
