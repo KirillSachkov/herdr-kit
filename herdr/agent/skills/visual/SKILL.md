@@ -1,6 +1,6 @@
 ---
 name: visual
-description: Draw interactive visuals inside your reply in the Herdr chat – charts, what-if calculators with sliders, maps of a system, timelines, steps, sortable tables, options to choose from. Use when the user asks to show, visualize, compare or explore something, and when an answer rests on numbers over time, parts of a whole, how pieces connect, or a choice between options. This chat shows only this format; HTML pages, artifacts and other inline-visual formats stay invisible here.
+description: Draw interactive visuals inside your reply in the Herdr chat – charts, what-if calculators with sliders, maps of a system, timelines, steps, sortable tables, options to choose from. Use when the user asks to show, visualize, compare or explore something, and when an answer rests on numbers over time, parts of a whole, how pieces connect, or a choice between options. Inside a reply this chat draws only this format; an HTML page you save opens beside it by its link.
 ---
 
 # Visuals in a Herdr chat

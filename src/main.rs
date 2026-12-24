@@ -46,15 +46,18 @@ pub fn agent_dir() -> PathBuf {
     let dir = state_dir().join("agent");
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        for (name, text) in [(".claude-plugin/plugin.json", include_str!("../herdr/agent/.claude-plugin/plugin.json")), ("skills/visual/SKILL.md", include_str!("../herdr/agent/skills/visual/SKILL.md")), ("skills/threads/SKILL.md", include_str!("../herdr/agent/skills/threads/SKILL.md"))] {
+        for (name, text) in [(".claude-plugin/plugin.json", include_str!("../herdr/agent/.claude-plugin/plugin.json")), ("skills/visual/SKILL.md", include_str!("../herdr/agent/skills/visual/SKILL.md")), ("skills/threads/SKILL.md", include_str!("../herdr/agent/skills/threads/SKILL.md")), ("skills/show/SKILL.md", include_str!("../herdr/agent/skills/show/SKILL.md"))] {
             let path = dir.join(name);
             if std::fs::read_to_string(&path).is_ok_and(|t| t == text) { continue }
             if let Err(e) = cache::write(&path, text) { eprintln!("agent dir: {e:#}"); }
         }
-        // `kit` is this same program: they never differ in what they know.
-        let (kit, me) = (dir.join("bin/kit"), std::env::current_exe().unwrap_or_default());
-        if std::fs::read_link(&kit).ok().as_ref() != Some(&me) {
-            let _ = std::fs::create_dir_all(dir.join("bin")).and_then(|_| std::fs::remove_file(&kit).or(Ok(()))).and_then(|_| std::os::unix::fs::symlink(&me, &kit)).inspect_err(|e| eprintln!("kit: {e}"));
+        // `kit` is this same program: they never differ in what they know. So is what opens files for a person: see `kit::instead`.
+        let (bin, me) = (dir.join("bin"), std::env::current_exe().unwrap_or_default());
+        let _ = std::fs::create_dir_all(&bin);
+        for name in ["kit"].into_iter().chain(kit::VIEWERS) {
+            let to = bin.join(name);
+            if std::fs::read_link(&to).ok().as_ref() == Some(&me) { continue }
+            let _ = std::fs::remove_file(&to).or(Ok(())).and_then(|_| std::os::unix::fs::symlink(&me, &to)).inspect_err(|e| eprintln!("{name}: {e}"));
         }
     });
     dir
@@ -64,7 +67,8 @@ pub fn agent_dir() -> PathBuf {
 pub fn give_kit(cmd: &mut tokio::process::Command) {
     let rest = std::env::var_os("PATH").unwrap_or_default();
     let path = std::env::join_paths(std::iter::once(agent_dir().join("bin")).chain(std::env::split_paths(&rest))).unwrap_or(rest);
-    cmd.env("PATH", path).env("HERDR_KIT_STATE", state_dir());
+    // Many programs ask BROWSER first.
+    cmd.env("PATH", path).env("HERDR_KIT_STATE", state_dir()).env("BROWSER", agent_dir().join(if cfg!(target_os = "macos") { "bin/open" } else { "bin/xdg-open" }));
 }
 
 fn address() -> Option<Value> {
@@ -116,7 +120,11 @@ fn ensure() -> Result<()> {
 }
 
 fn main() -> Result<()> {
-    if std::env::args_os().next().is_some_and(|a| std::path::Path::new(&a).file_name().is_some_and(|n| n == "kit")) { kit::main(std::env::args().skip(1).collect()) }
+    // An agent calls it by other names, see `agent_dir`.
+    let name = std::env::args_os().next().and_then(|a| Some(std::path::Path::new(&a).file_name()?.to_string_lossy().into_owned())).unwrap_or_default();
+    let args = || std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+    if name == "kit" { kit::main(args()) }
+    if kit::VIEWERS.contains(&name.as_str()) { kit::instead(&name, args()) }
     match std::env::args().nth(1).as_deref() {
         Some("ensure") => ensure(),
         Some("stop") => {
@@ -176,7 +184,7 @@ async fn serve() -> Result<()> {
         _ = term.recv() => {}
         _ = tokio::signal::ctrl_c() => {}
     }
-    app.chats.shutdown().await;
+    tokio::join!(app.chats.shutdown(), app.web.shutdown());
     let _ = std::fs::remove_file(state_dir().join("daemon.json"));
     drop(lock);
     Ok(())

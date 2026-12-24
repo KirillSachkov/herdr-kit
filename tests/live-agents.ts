@@ -61,6 +61,13 @@ for (const agent of ["claude", "codex"]) {
     await l.until("stopped", () => !l.st.jobs.length && l.items.find(i => i.id === j.item)?.tool.st !== "run", 15);
     check(`${agent} command stops`, l.items.find(i => i.id === j.item).tool.st === "stopped", l.items);
   };
+  all[`${agent} shows`] = async () => {
+    const l = await Chat.open(agent, undefined, agent === "claude" ? { model: "sonnet" } : {}), seen: any[] = [], on = l.ws.onmessage!;
+    l.ws.onmessage = m => { for (const v of JSON.parse(m.data as string)) if (v.data?.show) seen.push(v.data.show); on.call(l.ws, m); };
+    await l.turn("Открой мне a.txt");
+    check(`${agent} opens a file in the window`, seen.at(-1)?.path?.endsWith("/a.txt"), [seen, l.items]);
+    if (agent === "claude") { seen.length = 0; await l.turn("Run exactly `open b.txt` in the shell."); check("claude's own open leads there too", seen.at(-1)?.path?.endsWith("/b.txt"), [seen, l.items]); }
+  };
   all[`${agent} tasks`] = async () => {
     const l = await Chat.open(agent, undefined, agent === "claude" ? { model: "sonnet" } : {}); const seen: string[] = []; l.subs.add(() => { const s = (l.st.plan ?? []).map((p: any) => p.st).join(); if (seen.at(-1) !== s) seen.push(s); });
     await l.turn("Make a task list of exactly two tasks with your task or plan tool: 'read a.txt' and 'read b.txt'. Do them one after another, marking each in progress and then done as you go. Then answer: done.");

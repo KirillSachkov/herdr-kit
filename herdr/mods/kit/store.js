@@ -1,8 +1,9 @@
 // Pins, the chosen project and the way from a click to an open thread.
-import { closeOverlay, openOverlay, agents, home, layout, notify, panes, pickFolder, props, run, setShared, shared, spaces, terminals } from "herdr";
+import { closeOverlay, openOverlay, agents, exec, home, layout, notify, panes, pickFolder, props, run, setShared, shared, spaces, terminals } from "herdr";
 import { buildProjects, buildThreads, LOOK, UNREAD } from "./model.js";
 import { format } from "./code.js";
 import { mail } from "./mail.js";
+import { leads } from "./talk.js";
 import { folderOf } from "./where.js";
 
 const PINNED_PROJECTS = "kit.pins.projects", PINNED_THREADS = "kit.pins.threads", ADDED = "kit.projects", CHOSEN = "kit.project", LOOKED = "kit.look", FOCUS = "kit.focus", SHARE = "kit.share", ONE = "kit.one", FOLDS = "kit.folds", AGENT = "kit.agent", VISITS = "kit.visits";
@@ -266,6 +267,19 @@ export const files = box("kit.file");
 export function openFile(root, path, more = {}) {
   files.post({ root, path, ...more });
   showPanel("files", true);
+}
+// The page of the web in the panel, see web.js: { url, title } while one is open, and a request to open one, { url }.
+const PAGE = "kit.web";
+export const page = () => shared(PAGE) ?? null;
+export const setPage = p => { const was = page(); if (was?.url !== p?.url || was?.title !== p?.title) setShared(PAGE, p); };
+export const pages = box("kit.web.ask");
+export function openPage(url) { setPage({ url, title: "" }); pages.post({ url }); showPanel("web", true); }
+/** Whatever an agent refers to opens here; another program is started only for what is its own, such as a letter. */
+export function openLink(url) {
+  const to = leads(url);
+  if (to?.page) openPage(to.page);
+  else if (to?.out) exec("open", [to.out]).catch(() => {});
+  else if (to) openFile(null, to.path, to.line ? { a: to.line } : {});
 }
 // The terminals of the panel, see side.js: which one each folder shows, and a request to open one there, { fresh } for one more.
 const SIDE = "kit.side";

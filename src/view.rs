@@ -21,7 +21,7 @@ pub fn kind(p: &Path) -> Option<&'static str> {
         "pdf" => "pdf",
         "xlsx" | "xlsm" | "xlsb" | "xls" | "ods" => "sheet",
         "docx" | "docm" | "pptx" | "pptm" | "doc" | "rtf" | "odt" => "page",
-        "mp4" | "m4v" | "mov" | "webm" | "mkv" | "avi" => "video",
+        "mp4" | "m4v" | "mov" | "webm" | "mkv" | "avi" | "mpg" | "mpeg" | "ogv" | "wmv" | "flv" | "3gp" => "video",
         "mp3" | "wav" | "m4a" | "aac" | "flac" | "ogg" | "opus" | "aif" | "aiff" => "audio",
         "ttf" | "otf" | "ttc" => "font",
         "zip" | "jar" | "tar" | "tgz" | "gz" | "bz2" | "xz" => "archive",
@@ -52,9 +52,9 @@ pub fn parts(p: &Path) -> Result<PathBuf> {
     Ok(to)
 }
 
-/// `how`: a word of `kind`, or "web" for a page and "sheet" or "page" for a text that has such a look.
-/// Told: {tables}, {page}, {pages}, {shots} or {seconds}. `dir`: Herdr's own folder for pictures; `width`: the room there is, in points.
-pub async fn show(path: PathBuf, how: &str, dir: PathBuf, width: f64, dark: bool) -> Result<Value> {
+/// `how`: a word of `kind`, or "player" for a video and "sheet" or "page" for a text that has such a look.
+/// Told: {tables}, {page}, {pages}, {shots}, {player} or {seconds}. `dir`: Herdr's own folder for pictures.
+pub async fn show(path: PathBuf, how: &str, dir: PathBuf) -> Result<Value> {
     async fn off(f: impl FnOnce() -> Result<Value> + Send + 'static) -> Result<Value> { tokio::task::spawn_blocking(f).await.context("Файл не разобрался")? }
     match (how, ext(&path).as_str()) {
         ("sheet", "csv" | "tsv") => off(move || text_table(&path)).await,
@@ -69,10 +69,8 @@ pub async fn show(path: PathBuf, how: &str, dir: PathBuf, width: f64, dark: bool
         ("page", "ipynb") => off(move || office::notebook(&path)).await,
         ("page", _) => off(move || office::document(&path)).await,
         ("pdf", _) => off(move || pdf(&path)).await,
-        ("web", _) => {
-            let name = stamp(&path, (width as u32, dark))?;
-            Ok(json!({"shots": web::shoot(&path, &name, &dir, width, dark).await?}))
-        }
+        // One that a browser can play is played; the pictures are for the rest.
+        ("player", _) => off(move || Ok(json!({"player": web::player(&path, &dir)?}))).await,
         ("video", _) => video(&path, &dir).await,
         ("audio", _) => Ok(json!({"seconds": seconds(&path).await})),
         ("font", _) => off(move || font(&path, &dir)).await,
@@ -356,7 +354,7 @@ mod tests {
         std::fs::write(d.path().join("in/a.txt"), "привет").unwrap();
         let to = d.path().join("a.tar.gz");
         assert!(std::process::Command::new("tar").arg("-czf").arg(&to).arg("-C").arg(d.path()).arg("in").status().unwrap().success());
-        let v = show(to, "archive", d.path().into(), 500.0, false).await.unwrap();
+        let v = show(to, "archive", d.path().into()).await.unwrap();
         assert!(v["tables"][0]["rows"].to_string().contains("in/a.txt"));
     }
 }

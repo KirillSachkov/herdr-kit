@@ -177,6 +177,32 @@ export function resolve(dir, path) {
 /** Files are known by their folder's root and the path in it; one from elsewhere, by its whole path. */
 export const fullOf = (root, path) => path.startsWith("/") ? path : `${root}/${path}`;
 export const within = (root, full) => full.startsWith(`${root}/`) ? full.slice(root.length + 1) : full;
+const EDITORS = /^(?:vscode|vscode-insiders|vscodium|cursor|windsurf|zed|antigravity|trae|kiro):\/\/file\/?(\/.*)$/i;
+/** Where a link leads, whoever wrote it: { page } to a site, { path, line } to a file of this disk, { out } to another program, a letter for example; null: nowhere. */
+export function leads(url) {
+  const s = url.trim();
+  if (/^https?:\/\//i.test(s)) return { page: s };
+  if (/^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)?(?:[/?#]|$)/i.test(s)) return { page: `http://${s}` };
+  if (/^www\.[^/\s]+\.[a-z]/i.test(s)) return { page: `https://${s}` };
+  // A link made for an editor is a link to the file.
+  const file = EDITORS.exec(s)?.[1] ?? /^(?:idea|webstorm|pycharm|txmt|subl|mvim):\/\/open\/?\?(.*)$/i.exec(s)?.[1];
+  if (file?.startsWith("/")) return place(file);
+  if (file) { const q = k => decodeURIComponent(new RegExp(`(?:^|&)(?:${k})=([^&]*)`).exec(file)?.[1] ?? ""), p = q("file|url"); return p ? { ...place(p), ...(q("line") ? { line: Number(q("line")) || null } : {}) } : null; }
+  if (/^(?!file:)[a-z][a-z+.-]*:(?!\d+(?:[:-]\d+)?$)/i.test(s)) return /^(?:javascript|data|about|blob|chrome|view-source):/i.test(s) ? null : { out: s };
+  const to = place(s);
+  return to.path ? to : null;
+}
+/** What a person writes where the address is: an address, also without its beginning, or words to look for. */
+export function typed(s) {
+  const text = s.trim(), to = text && leads(text);
+  if (!text) return null;
+  if (to?.page) return to.page;
+  if (/^[^\s/]+\.[a-zа-яё]{2,}(?::\d+)?(?:[/?#]\S*)?$/i.test(text)) return `https://${text}`;
+  if (/^[\w-]+:\d+(?:[/?#]\S*)?$/.test(text)) return `http://${text}`;
+  return `https://www.google.com/search?q=${encodeURIComponent(text)}`;
+}
+/** An address as it's read: without what every one has. */
+export const plain = url => { try { return decodeURI(url).replace(/^https?:\/\/(?:www\.)?/, "").replace(/\/$/, ""); } catch { return url; } };
 /** "/a/b.js:12", "b.js#L12-L20", "b.md#part" → { path, line } */
 export function place(url) {
   let s = url.replace(/^file:\/\/(?:localhost)?/, "").replace(/#(?!L\d)[^#/]*$/, "");

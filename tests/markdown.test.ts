@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { cited, blocks, definitions, table, linkPaths, paths, pictures, spaceUnder } from "../herdr/mods/kit/markdown.js";
+import { cited, blocks, definitions, table, linkPaths, placedLinks, paths, pictures, spaceUnder } from "../herdr/mods/kit/markdown.js";
 
 const text = `---
 title: x
@@ -82,4 +82,15 @@ test("a path written as code becomes a link once the file is there", () => {
   expect(paths(src)).toEqual(["docs/a.md:12-20", "~/out/b.pdf", "nope.md"]);
   expect(linkPaths(src, s => s.startsWith("nope") ? null : `/r/100%/${s.replace(/:.*|^~\//g, "")}`)).toBe("Готово: [`docs/a.md:12-20`](</r/100%25/docs/a.md:12>), [`~/out/b.pdf`](</r/100%25/out/b.pdf>), `npm test`, `x = 1`, `nope.md` и [`c.js`](c.js).");
   expect(paths("`https://a.b/c` `--flag` `..` `/` `v1.2.3` `a.b.c` `/tmp/x`")).toEqual(["a.b.c", "/tmp/x"]);
+});
+
+test("a link made of a word keeps the places of the source", () => {
+  const src = "см. `a.md` и `https://x.y/z`, всё", r = placedLinks(src, s => s === "a.md" ? "/r/a.md" : null);
+  expect(r.text).toBe("см. [`a.md`](</r/a.md>) и [`https://x.y/z`](<https://x.y/z>), всё");
+  for (const word of ["см", "a.md", " и ", "https://x.y/z", "всё"]) {
+    const at = src.indexOf(word), to = at + word.length;
+    expect(r.text.slice(r.there(at), r.there(to, true))).toBe(word);
+    expect([r.back(r.there(at)), r.back(r.there(to, true))]).toEqual([at, to]);
+  }
+  expect([r.back(0), r.back(r.text.length)]).toEqual([0, src.length]);
 });

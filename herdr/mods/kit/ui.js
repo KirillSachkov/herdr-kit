@@ -6,7 +6,7 @@ import { HUES, hueOf, initials } from "./model.js";
 import { pill } from "./motion.js";
 import { place, resolve } from "./talk.js";
 
-const OURS = new Set(["code", "list", "tree", "comment", "arrow-up", "arrow-down", "open", "shield", "copy", "globe", "tool", "agent", "think", "stop", "play", "image", "worktree", "comet", "undo", "sliders", "unread", "handoff", "is-done", "is-blocked", "is-failed"]);
+const OURS = new Set(["code", "list", "tree", "comment", "arrow-up", "arrow-down", "open", "shield", "copy", "globe", "tool", "agent", "think", "stop", "play", "image", "worktree", "comet", "undo", "reload", "sliders", "unread", "handoff", "is-done", "is-blocked", "is-failed"]);
 export const icon = (name, size = 14) => svg(`mods/${OURS.has(name) ? "kit" : "workspace-chrome"}/${name}.svg`).size(size).flex_none();
 
 export const iconButton = (t, id, glyph, label, action, size = 14) => h_flex().id(id).size(24).flex_none().items_center().justify_center().rounded(6)
@@ -109,10 +109,12 @@ export function standsAt(engine, path) {
   return null;
 }
 /** Paths an agent wrote as code, made links to what stands there: looked for from each of `dirs`. */
-export const linked = (engine, dirs, text) => linkPaths(text, s => {
+export const linked = (engine, dirs, text) => linkPaths(text, s => stood(engine, dirs, s));
+/** Where a path written there stands, looked for from each of `dirs`. */
+export function stood(engine, dirs, s) {
   const { path } = place(s);
   return (path.startsWith("~/") ? [home() + path.slice(1)] : dirs.map(d => resolve(d, path))).find(p => standsAt(engine, p));
-});
+}
 /** Whether it's still being made ready. */
 export const coming = (path, version = "") => made.get(`${path}\0${version}`) === null;
 export function picture(engine, path, version) { const p = shown(engine, path, version); return p && image(`cache/kit/${p.name}`); }

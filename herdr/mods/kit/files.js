@@ -1,13 +1,13 @@
 // Files of the thread on screen: a tree with search, and in its place the open file.
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Editor, EditorState, Input, InputState, ScrollHandle, Scrollbar, TextView } from "gpui-base";
-import { checking, exec, nextCommand, theme, window } from "herdr";
+import { checking, nextCommand, theme, window } from "herdr";
 import { Engine } from "./engine.js";
 import { base } from "./model.js";
 import { isMarkdown, langOf, linesLabel, linesOf, locate, spanOf } from "./code.js";
 import { action, bubble, Draft, noteCard, sendButton } from "./comments.js";
 import { SIDE, WIDE } from "./changes.js";
-import { blocks, definitions, pictures, table, target } from "./markdown.js";
+import { blocks, definitions, pictures, placedLinks, table, target } from "./markdown.js";
 import { keep } from "./known.js";
 import { Motion } from "./motion.js";
 import { empty, MARK, markColor, Place, Repo, Rows, treeName } from "./panel.js";
@@ -16,7 +16,7 @@ import { diagram, mixed, shares } from "./prose.js";
 import { inside, measured } from "./size.js";
 import * as store from "./store.js";
 import { fullOf, unlinked, within, wrong } from "./talk.js";
-import { icon, iconButton, plus, segments } from "./ui.js";
+import { icon, iconButton, plus, segments, stood } from "./ui.js";
 import { formOf, opener, openOut, Viewer, viewOf } from "./viewer.js";
 
 const ROW = 27;
@@ -49,7 +49,7 @@ export class Files {
     this.docs = new Map();
     this.at = 0;
     this.view = new Rows(cx, "kit-tree");
-    this.engine = new Engine(cx, [], topic => { if (this.repo.event(topic)) this.reread(); });
+    this.engine = new Engine(cx, [], (topic, d) => { if (topic === this.viewer.live.topic) return this.viewer.live.hear(d); if (this.repo.event(topic)) this.reread(); });
     this.place = new Place(this.engine);
     this.repo = new Repo(this.engine, "files");
     this.viewer = new Viewer(cx, this.engine, { show: full => this.visit(cx, full), go: d => (url, cx) => this.go(d, url, cx) });
@@ -64,6 +64,7 @@ export class Files {
       if ((this.late || this.repo.late || !this.listed && this.root) && !this.repo.away) cx.notify();
       const d = this.doc;
       this.resume(cx, d);
+      this.viewer.watch(d && this.form(d), !this.repo.away && window()?.visible !== false);
       // What lies outside of the folder, or is ignored by Git, changes without a word.
       if (d && d.kind !== "loading" && !this.repo.away && window()?.active !== false && Date.now() - (d.seenAt ?? 0) > FRESH) { d.seenAt = Date.now(); this.sync(d); }
       if (!d?.editor || this.draft || window()?.active === false || store.panelShown() !== "files") return;
@@ -74,7 +75,7 @@ export class Files {
       cx.notify();
     });
     cx.spawn(async cx => {
-      for (;;) if (await nextCommand() === "close" && !store.inChat() && !store.covered()) { if (this.doc) this.back(); else store.hidePanel(); cx.notify(); }
+      for (;;) if (await nextCommand() === "close" && store.panelShown() === "files" && !store.inChat() && !store.covered()) { if (this.doc) this.back(); else store.hidePanel(); cx.notify(); }
     });
   }
 
@@ -171,8 +172,8 @@ export class Files {
     this.viewer.hush();
     store.fit("code");
     store.setFileOpen(true);
-    // The file takes the keyboard, not the text: ⌘W closes it and not the thread, and a stray key changes nothing.
-    this.focus.focus();
+    // The file takes the keyboard, not the text: ⌘W closes it and not the thread, and a stray key changes nothing. `quiet`: it came by itself, and the person may be writing.
+    if (!more.quiet) this.focus.focus();
     this.reveal(d);
     this.cx.notify();
   }
@@ -180,7 +181,7 @@ export class Files {
   async whole(d) {
     // The panel is about to take the width it has for files.
     const w = Math.floor(store.roomFor("code")), until = Date.now() + PATIENCE;
-    while (Date.now() < until && this.docs.get(d.full) === d && !this.viewer.ready(theme(), this.cx, d, this.form(d) ?? (this.reading(d) ? "md" : null), w >= WIDE ? w - SIDE : w)) await this.cx.sleep(8);
+    while (Date.now() < until && this.docs.get(d.full) === d && !this.viewer.ready(theme(), this.cx, d, this.form(d) ?? (this.reading(d) ? "md" : null), w >= WIDE ? w - SIDE : w, (this.height ?? 700) - 42)) await this.cx.sleep(8);
   }
   /** Reads the file again; unsaved edits stay and the newer version waits for a decision. True when there is something new in it. */
   async sync(d) { const news = await this.renew(d); if (news) this.cx.notify(); return news; }
@@ -461,7 +462,7 @@ export class Files {
       ...(d.gone && text ? [bar("Файла больше нет на диске", ...(d.dirty ? [action(t, "kit-drop", "Выбросить правки", false, () => { d.dirty = false; this.jot(d); this.back(); })] : []), action(t, "kit-again", "Создать заново", true, () => { this.save(d, true); }))] : []),
       ...(d.failed ? [bar(d.failed)] : []),
       ...(text && !form && d.part ? [bar(`Это начало файла: первый мегабайт из ${Math.round(d.size / 1048576)} МБ`)] : text && !form && d.letters ? [bar(`Файл записан в ${d.letters}, здесь его можно только читать`)] : []),
-      form ? this.motion.box(`${form}-${d.full}`, this.viewer.render(t, cx, d, form, (wide ? this.width - SIDE : this.width) || 500, (this.height ?? 700) - 42), x => x.flex_1().min_h(0).w_full().flex().flex_col())
+      form ? this.motion.box(`${form}-${d.full}`, this.viewer.render(t, cx, d, form, (wide ? this.width - SIDE : this.width) || 500, (this.height ?? 700) - 42 - (d.newer || d.gone && text ? 44 : 0)), x => x.flex_1().min_h(0).w_full().flex().flex_col())
         : text ? this.motion.box(`${reading ? "page" : "text"}-${d.full}`, reading ? this.page(t, d, placed, card) : this.source(t, d, cards && this.cards ? placed.map(p => card(p, true)) : []), x => x.flex_1().min_h(0).w_full().flex().flex_col())
           : v_flex().flex_1().child(empty(t, { loading: "Открываю…", gone: `Такого файла нет: ${d.full}`, binary: "Этот формат здесь не показать" }[d.kind]))
             .children(d.kind === "binary" ? [h_flex().px(14).child(action(t, "kit-open", opener(d), false, () => { openOut(d); }))] : []),
@@ -560,12 +561,14 @@ export class Files {
   }
   /** Drawn Markdown whose source starts at `start` of the file. */
   text(t, d, id, start, source, placed) {
-    const { links } = d.parts, end = start + source.length;
-    let view = TextView.markdown(`kit-md-${d.full}-${id}`, links && !source.startsWith("```") && source.includes("[") ? `${source}\n\n${links}` : source).selectable(true)
+    const { links } = d.parts, end = start + source.length, code = /^\s*(`{3,}|~{3,}| {4}|\t)/.test(source);
+    // Paths and addresses written as code are links here too; places in the text are still counted by the file.
+    const { text, there, back } = placedLinks(source, code ? null : s => stood(this.engine, [parent(d.full), d.root], s));
+    let view = TextView.markdown(`kit-md-${d.full}-${id}`, links && !code && source.includes("[") ? `${text}\n\n${links}` : text).selectable(true)
       .on_selection_change((s, cx) => {
         // Every block reports its own part. Clearing is ours: a press on the bubble clears Herdr's selection too.
         if (!s) return;
-        const at = source.indexOf(s.text), from = s.range ? s.range.start : Math.max(0, at), to = s.range ? s.range.end : at < 0 ? source.length : at + s.text.length;
+        const at = source.indexOf(s.text), from = s.range ? back(s.range.start) : Math.max(0, at), to = s.range ? back(s.range.end) : at < 0 ? source.length : at + s.text.length;
         const a = start + Math.min(from, source.length), b = start + Math.min(to, source.length);
         d.range = d.range ? { start: Math.min(d.range.start, a), end: Math.max(d.range.end, b) } : { start: a, end: b };
         cx.notify();
@@ -576,7 +579,7 @@ export class Files {
       // Whole lines are marked only while the comment is written: later its card shows where it belongs.
       if (n.id && (k < 0 || n.quote.length === whole.end - whole.start)) continue;
       const from = Math.max(start, k < 0 ? whole.start : whole.start + k), to = Math.min(end, k < 0 ? whole.end : whole.start + k + n.quote.length);
-      if (from < to) view = view.highlight_range(from - start, to - start, `${t.accent}2e`);
+      if (from < to) view = view.highlight_range(there(from - start), there(to - start, true), `${t.accent}2e`);
     }
     return view.w_full();
   }
@@ -595,7 +598,7 @@ export class Files {
   }
   go(d, url, cx) {
     const to = target(d.root, parent(d.path), url);
-    if (to?.open) exec("open", [to.open]).catch(() => {});
+    if (to?.open) store.openLink(to.open);
     else if (to) this.visit(cx, to.path, { or: to.or, ...(to.line ? { a: to.line } : {}) });
   }
 }

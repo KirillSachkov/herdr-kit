@@ -22,7 +22,9 @@ kit new [options] <text | ->       a new thread; - takes the text from stdin
 kit send <id> <text | ->
 kit stop <id>
 kit close <id>
-    --confirmed        the user agreed: for send, stop and close of a thread you didn't make";
+    --confirmed        the user agreed: for send, stop and close of a thread you didn't make
+kit show <file[:line] | folder | address>
+                       opens it beside this conversation, when the user has it on screen";
 
 /// The words of a command as the daemon takes them.
 fn parse(args: &[String]) -> Result<Value> {
@@ -33,6 +35,7 @@ fn parse(args: &[String]) -> Result<Value> {
         "read" => (&["all", "answer"], &["turns"]),
         "new" => (&["report", "handoff", "worktree"], &["project", "agent", "model", "effort", "from", "title"]),
         "send" | "stop" | "close" => (&["confirmed"], &[]),
+        "show" => (&[], &[]),
         _ => bail!("There is no command {name}\n\n{HELP}"),
     };
     let (mut v, mut words, mut rest) = (json!({"do": name}), vec![], rest.iter());
@@ -53,11 +56,85 @@ fn parse(args: &[String]) -> Result<Value> {
         if words.is_empty() { bail!("kit {name} needs the id of a thread: see `kit threads`") }
         v["thread"] = words.remove(0).into();
     }
+    if name == "show" {
+        if words.is_empty() { bail!("kit show needs a file, a folder or an address") }
+        let l = words.drain(..).map(|w| what(&w).with_context(|| format!("There is no file {w}"))).collect::<Result<Vec<_>>>()?;
+        v["what"] = l.into();
+    }
     if matches!(name.as_str(), "new" | "send" | "find") {
         if words.is_empty() { bail!("kit {name} needs a text") }
         v["text"] = words.join(" ").into();
     } else if !words.is_empty() { bail!("kit {name}: what is «{}»?", words.join(" ")) }
     Ok(v)
+}
+
+/// What a word names: {url} of a page, {path, line} of something on this disk.
+fn what(w: &str) -> Option<Value> {
+    if w.starts_with("http://") || w.starts_with("https://") { return Some(json!({"url": w})) }
+    let local = w.strip_prefix("file://").map(|p| p.strip_prefix("localhost").unwrap_or(p).split(['?', '#']).next().unwrap_or("").replace("%20", " "));
+    let w = local.as_deref().unwrap_or(w);
+    let full = |p: &str| std::path::absolute(p).ok().filter(|_| !p.is_empty()).and_then(|p| p.exists().then(|| p.components().collect::<std::path::PathBuf>()));
+    if let Some(p) = full(w) { return Some(json!({"path": p})) }
+    // path:line and path:line:column
+    let mut p = w;
+    for _ in 0..2 {
+        let Some((rest, n)) = p.rsplit_once(':').and_then(|(r, n)| Some((r, n.parse::<u64>().ok()?))) else { break };
+        p = rest;
+        if let Some(p) = full(p) { return Some(json!({"path": p, "line": n})) }
+    }
+    None
+}
+
+/// Programs that show a file to a person. An agent that calls one means the window it talks in.
+pub const VIEWERS: [&str; 11] = ["open", "xdg-open", "code", "code-insiders", "codium", "cursor", "windsurf", "zed", "subl", "webstorm", "idea"];
+/// Apps that only show what is open here as well; any other is asked for by its own name.
+const APPS: [&str; 24] = ["visual studio code", "visual studio code - insiders", "code", "vscodium", "cursor", "windsurf", "zed", "sublime text", "webstorm", "intellij idea", "textedit", "preview", "quicktime player", "safari", "google chrome", "google chrome canary", "chromium", "firefox", "arc", "brave browser", "microsoft edge", "opera", "dia", "finder"];
+/// Files that are programs or are made for one: `open` starts them.
+const OWN: [&str; 14] = ["app", "dmg", "pkg", "mpkg", "xcodeproj", "xcworkspace", "playground", "workflow", "prefpane", "command", "terminal", "webloc", "mobileconfig", "scpt"];
+/// What such a call shows; None: it wants the program itself.
+fn shows(name: &str, args: &[String]) -> Option<Vec<Value>> {
+    let (mut l, mut rest) = (vec![], args.iter());
+    while let Some(a) = rest.next() {
+        match (name, a.as_str()) {
+            ("open", "-a") => { let app = rest.next()?.to_lowercase(); let app = app.rsplit('/').next()?.trim_end_matches(".app").to_owned(); if !APPS.contains(&app.as_str()) { return None } }
+            ("open", "-R" | "-n" | "-g" | "-F" | "-e" | "-t") => {}
+            ("open" | "xdg-open", _) if a.starts_with('-') => return None,
+            (_, "-g" | "--goto" | "-r" | "--reuse-window" | "-n" | "--new-window" | "-a" | "--add") => {}
+            // Also `--wait`: whoever says it waits for an editor to close.
+            _ if a.starts_with('-') => return None,
+            _ => {
+                let x = what(a)?;
+                if x["path"].as_str().is_some_and(|p| std::path::Path::new(p).extension().is_some_and(|e| OWN.iter().any(|o| e.eq_ignore_ascii_case(o)))) { return None }
+                l.push(x);
+            }
+        }
+    }
+    (!l.is_empty()).then_some(l)
+}
+
+/// Called by the name of such a program: shows it in Herdr, or gives way to the real one.
+pub fn instead(name: &str, args: Vec<String>) -> ! {
+    let mine = std::env::var("HERDR_KIT_CHAT").or(std::env::var("CODEX_THREAD_ID")).is_ok_and(|x| !x.is_empty());
+    if mine && let Some(l) = shows(name, &args) {
+        match send(json!({"do": "show", "what": l})) {
+            Ok(s) => { println!("{s}"); std::process::exit(0) }
+            Err(e) => eprintln!("Herdr didn't show it, {name} does: {e:#}"),
+        }
+    }
+    let me = crate::state_dir().join("agent/bin");
+    let real = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).filter(|d| *d != me).map(|d| d.join(name)).find(|p| p.is_file());
+    let Some(real) = real else { eprintln!("{name}: command not found"); std::process::exit(127) };
+    let e = std::os::unix::process::CommandExt::exec(std::process::Command::new(&real).args(&args));
+    eprintln!("{}: {e}", real.display());
+    std::process::exit(126)
+}
+
+/// The question of this agent, from the folder it's in.
+fn send(mut v: Value) -> Result<String> {
+    let env = |k: &str| std::env::var(k).unwrap_or_default();
+    (v["id"], v["op"], v["chat"], v["codex"]) = (1.into(), "kit".into(), env("HERDR_KIT_CHAT").into(), env("CODEX_THREAD_ID").into());
+    v["cwd"] = std::env::current_dir()?.to_string_lossy().into();
+    tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(ask(v))
 }
 
 async fn ask(v: Value) -> Result<String> {
@@ -90,10 +167,7 @@ pub fn main(args: Vec<String>) -> ! {
             std::io::stdin().read_to_string(&mut s)?;
             v["text"] = s.into();
         }
-        let env = |k: &str| std::env::var(k).unwrap_or_default();
-        (v["id"], v["op"], v["chat"], v["codex"]) = (1.into(), "kit".into(), env("HERDR_KIT_CHAT").into(), env("CODEX_THREAD_ID").into());
-        v["cwd"] = std::env::current_dir()?.to_string_lossy().into();
-        tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(ask(v))
+        send(v)
     };
     match run() {
         Ok(s) => { println!("{s}"); std::process::exit(0) }
@@ -113,5 +187,24 @@ mod tests {
         assert_eq!(p("send abc -").unwrap()["text"], "-");
         assert_eq!(p("new --help").unwrap()["do"], "help");
         for bad in ["fly", "read", "send abc", "new", "new --sudo x", "stop a b", "new --from main x", "read a --turns много", "new x --title"] { assert!(p(bad).is_err(), "{bad}"); }
+    }
+    #[test]
+    fn knows_what_is_to_be_shown() {
+        let d = tempfile::tempdir().unwrap();
+        let f = |n: &str| d.path().join(n).to_string_lossy().into_owned();
+        for n in ["a b.md", "x:1", "Tool.app"] { std::fs::write(f(n), "").unwrap(); }
+        let s = |name: &str, a: &[&str]| shows(name, &a.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>()).map(Value::from);
+        let (md, link) = (f("a b.md"), format!("file://{}", f("a%20b.md")));
+        assert_eq!(what(&format!("{md}:12:3")), Some(json!({"path": md, "line": 12})));
+        assert_eq!(what(&f("x:1")), Some(json!({"path": f("x:1")})));
+        assert_eq!(what(&link), Some(json!({"path": md})));
+        assert_eq!(what(&f("none.md")), None);
+        assert_eq!(s("open", &["http://localhost:3000/a?b"]), Some(json!([{"url": "http://localhost:3000/a?b"}])));
+        assert_eq!(s("open", &["-a", "Google Chrome", &md]), Some(json!([{"path": md}])));
+        assert_eq!(s("cursor", &["-r", "-g", &format!("{md}:7")]), Some(json!([{"path": md, "line": 7}])));
+        // The program itself is wanted.
+        for (name, a) in [("open", vec!["-a", "Docker"]), ("open", vec!["-a", "Figma", &md]), ("open", vec!["mailto:a@b.c"]), ("open", vec![&f("Tool.app")]), ("open", vec!["-b", "com.x", &md]), ("code", vec!["--wait", &md]), ("code", vec!["--install-extension", "x"]), ("code", vec![]), ("open", vec!["none.md"])] {
+            assert_eq!(s(name, &a), None, "{name} {a:?}");
+        }
     }
 }

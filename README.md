@@ -16,7 +16,8 @@ The texts of the window are in Russian so far.
 - **A plain terminal.** ⌘T opens one where you are, the button at the top left in any project or folder. It stands in the list beside the threads. ⌘J opens one to the right of the conversation, in the folder of the thread; there can be several, and they go on when the panel is closed.
 - **Handoff.** The agent writes a short brief and a fresh one goes on from it, even when the first has hit its limit.
 - **Files and changes** with comments that go to the agent.
-- **Any file an agent makes opens on the right**, wherever it lies: Markdown with pictures and diagrams, HTML pages, PDF, images, CSV and Excel with sorting, Word, PowerPoint, notebooks, SQLite, archives, audio, frames of a video. A path in an answer or in the terminal is a link.
+- **Any file an agent makes opens on the right**, wherever it lies: Markdown with pictures and diagrams, live HTML pages, PDF, images, CSV and Excel with sorting, Word, PowerPoint, notebooks, SQLite, archives, audio, video. A path in an answer or in the terminal is a link.
+- **Sites and localhost open in a tab beside the chat**, to scroll, press and fill in. What an agent starts with `open`, `code` or `cursor` opens here too.
 - **Drawings in answers:** charts, sliders with formulas, diagrams, tables.
 
 ![An answer with sliders and a chart, dark theme](docs/images/chat-dark.png)
@@ -25,7 +26,7 @@ The texts of the window are in Russian so far.
 
 You need the Herdr desktop app opened at least once (tested with 0.1.21), [Rust](https://rustup.rs) 1.92+, [Bun](https://bun.sh), and `claude` or `codex` with your login. It is made on macOS and also runs on Linux.
 
-HTML pages are drawn by the Chrome, Edge, Brave or Chromium you have; video frames and some sound need `ffmpeg`. Old Word files, RTF and Apple's own formats open on macOS only.
+Pages and videos are shown by the Chrome, Edge, Brave or Chromium you have, in a profile of its own; some sound and rare videos need `ffmpeg`. Old Word files, RTF and Apple's own formats open on macOS only.
 
 ```sh
 git clone https://github.com/KirillSachkov/herdr-kit && cd herdr-kit

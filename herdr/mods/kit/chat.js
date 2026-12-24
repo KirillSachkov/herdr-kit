@@ -1,7 +1,7 @@
 // The chat in the middle: a new one, or a conversation with Claude or Codex.
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState, ScrollHandle, Scrollbar } from "gpui-base";
-import { checking, exec, home, nextCommand, pickFiles, window } from "herdr";
+import { checking, home, nextCommand, pickFiles, window } from "herdr";
 import { Chats } from "./chats.js";
 import { action } from "./comments.js";
 import { bindKeys, chip, Composer } from "./composer.js";
@@ -19,7 +19,7 @@ import { prose } from "./prose.js";
 import { known } from "./known.js";
 import { measured, zoom } from "./size.js";
 import * as store from "./store.js";
-import { EFFORTS, letter, modelName, MODES, NAMES, parts, place, resolve, unlinked, within, wrong } from "./talk.js";
+import { EFFORTS, letter, modelName, MODES, leads, NAMES, parts, resolve, unlinked, within, wrong } from "./talk.js";
 import { FADE, GLIDE, MOVE, Motion, pill } from "./motion.js";
 import { changes, drop, output, Turn } from "./turn.js";
 import { icon, iconButton, line, linked, mark, pictures, relinked, shot, shown, programIcon, spinner } from "./ui.js";
@@ -237,6 +237,8 @@ export class Chat {
       const p = this.pages.get(topic.slice(5));
       // One we left before it was opened: the request to follow it came last.
       if (!p || p !== this.now && p.id !== this.next) { this.unfollow(topic.slice(5)); return false; }
+      // The agent shows something: beside its own conversation only, and the keyboard stays where it is.
+      if (d.show) { if (p === this.now && store.chatShown()) this.present(p, d.show); return false; }
       const { first, done } = p.hear(d);
       // The way there folds itself when the answer is ready.
       if (done && !p.open.has(done)) p.seats.get(done)?.motion.flip(done);
@@ -247,6 +249,12 @@ export class Chat {
       if (d.snapshot) { p.landed?.(); p.landed = null; }
       return Boolean(!d.item || first || moved);
     }
+  }
+  present(p, { url, path, line }) {
+    const writes = store.keyboard.chat;
+    if (url) store.openLink(url); else store.openFile(null, path, { quiet: true, ...(line ? { a: line } : {}) });
+    // A terminal that leaves the panel takes the keyboard from everybody.
+    if (writes) for (const ms of [40, 250]) this.cx.timer.after(ms, () => { if (this.now === p && store.chatShown() && !store.inChat()) p.composer.focus(); });
   }
   /** Brings what the children of the threads here ask in line with the list; true when it's something else than before. */
   ofKids() {
@@ -574,9 +582,8 @@ export class Chat {
     store.openFile(top, first, { or, ...(line ? { a: line } : {}) });
   }
   go(p, url) {
-    if (/^(?!file:)[a-z][a-z+.-]*:(?!\d)/i.test(url)) return exec("open", [url]).catch(() => {});
-    const { path, line } = place(url);
-    if (path) this.open(p, path, line);
+    const to = leads(url);
+    if (to?.path) this.open(p, to.path, to.line); else if (to) store.openLink(url);
   }
 
   // Drawing

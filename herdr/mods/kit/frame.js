@@ -158,7 +158,7 @@ export class Bar {
   toggle(id) {
     if (store.panelShown() === id) { const had = typing(); store.hidePanel(); if (had) store.backToThread(); }
     else if (id === "side") store.askSide();
-    else store.showPanel(id, id === "changes" || store.fileOpen());
+    else store.showPanel(id, id !== "files" || store.fileOpen());
   }
   render(t, cx) {
     const sidebar = store.node("sidebar"), w = window();
@@ -190,6 +190,7 @@ export class Bar {
             r.kind === "past" && r.chat && !r.blank && !r.elsewhere && !busy(r) && iconButton(t, "kit-handoff", "handoff", "Передать в новый тред", () => store.openHandoff(r)),
             r.kind === "agent" && r.session && !busy(r) && iconButton(t, "kit-to-chat", "comment", "Открыть в чате", () => store.please("chat", r)),
           ].filter(Boolean))))
+      .when(Boolean(store.page()), el => el.child(toggle("web", "globe", "Страница")))
       .child(toggle("files", "files", "Файлы"))
       .child(toggle("changes", "git-compare", "Изменения"))
       .child(toggle("side", "terminal", "Терминал"));

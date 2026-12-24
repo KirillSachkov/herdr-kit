@@ -1,5 +1,5 @@
 // A Markdown source as blocks that are drawn and commented on one at a time. Pure: tests/markdown.test.ts runs it.
-import { fullOf, place, resolve, within } from "./talk.js";
+import { fullOf, leads, place, resolve, within } from "./talk.js";
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/, LIST = /^ {0,3}([-*+]|\d+[.)])(\s|$)/, HEAD = /^ {0,3}(#{1,6})(\s|$)/, RULE = /^ {0,3}([-*_])(\s*\1){2,}\s*$/, TABLE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 const blank = l => !l.trim();
@@ -86,10 +86,13 @@ export function table(source) {
 /** Codex names its sources with a mark of its own app: here it's a link to the file. */
 export const cited = text => text.includes(":codex-file-citation{") ? text.replace(/:codex-file-citation\{([^{}\n]*)\}/g, (all, a) => { const path = /path="([^"]+)"/.exec(a)?.[1]; return path ? `[${path.split("/").at(-1)}](<${path}>)` : ""; }) : text;
 
-/** Where a link on a page leads: { path, line, or } in `root` or elsewhere on the disk, `or`: where else it may be; { open } for another program, null for a place on the same page. `dir`: the folder of the page. */
+/** Where a link on a page leads: { path, line, or } in `root` or elsewhere on the disk, `or`: where else it may be; { open } for a page of the web or another program, null for a place on the same page. `dir`: the folder of the page. */
 export function target(root, dir, url) {
   const file = /^file:/i.test(url);
-  if (!file && /^[a-z][a-z+.-]*:(?!\d+(?:[:-]\d+)?$)/i.test(url)) return { open: url };
+  const to = file ? null : leads(url);
+  if (!file && !to?.path) return to && { open: url };
+  // Made for an editor: the whole path is in it.
+  if (!file && /^[a-z-]+:\/\//i.test(url)) return { path: within(root, to.path), ...(to.line ? { line: to.line } : {}) };
   const { path, line } = place(url), more = line ? { line } : {};
   if (!path) return null;
   if (!path.startsWith("/")) return { path: within(root, resolve(fullOf(root, dir), path)), ...more };
@@ -125,11 +128,28 @@ const PATH = /^(?:~\/|\.{0,2}\/)?[^\s`'"<>|*?(){}[\]$;,=\\:]+(?::\d+(?:[:-]\d+)?
 const pathy = s => s.length < 400 && !/^(?:\.{1,2}|-.*|\/+)$/.test(s) && PATH.test(s) && (s.includes("/") || /\.[a-z][a-z0-9]{0,8}(?::\d+(?:[:-]\d+)?)?$/i.test(s));
 /** Words written as code that may be the path of a file. */
 export const paths = source => source.includes("`") ? [...source.matchAll(CODE)].map(m => m[3].trim()).filter(pathy) : [];
-/** The same words as links: `to` tells the whole path of one, or nothing. */
-export const linkPaths = (source, to) => source.includes("`") ? source.replace(CODE, (all, before, q, code) => {
-  const s = code.trim(), full = pathy(s) && to(s);
-  return full ? `${before}[${q}${code}${q}](<${full.replaceAll("%", "%25")}${/:\d+/.exec(s)?.[0] ?? ""}>)` : all;
-}) : source;
+/** What makes links of them: [{ at, add }] to put in, in their order. `to` tells the whole path of one, or nothing; without `to` there are none. */
+export function linkMarks(source, to) {
+  const out = [];
+  if (to && source.includes("`")) for (const m of source.matchAll(CODE)) {
+    const s = m[3].trim(), full = pathy(s) && to(s), at = m.index + m[1].length, end = m.index + m[0].length;
+    const url = /^https?:\/\/[^\s<>]+$/i.test(s) ? s : full ? `${full.replaceAll("%", "%25")}${/:\d+/.exec(s)?.[0] ?? ""}` : null;
+    if (url) out.push({ at, add: "[" }, { at: end, add: `](<${url}>)` });
+  }
+  return out;
+}
+const put = (source, marks) => { let s = "", from = 0; for (const { at, add } of marks) { s += source.slice(from, at) + add; from = at; } return s + source.slice(from); };
+/** The same words as links. */
+export const linkPaths = (source, to) => put(source, linkMarks(source, to));
+/** The same, with the way between the places of both: in the new text, where a part begins at `there(n)` and ends at `there(n, true)`; `back(n)` in the source. */
+export function placedLinks(source, to) {
+  const marks = linkMarks(source, to);
+  return {
+    text: put(source, marks),
+    there: (n, end = false) => marks.reduce((k, m) => k + (m.at < n || m.at === n && !end ? m.add.length : 0), n),
+    back: n => { let more = 0; for (const m of marks) { const at = m.at + more; if (n <= at) break; more += Math.min(m.add.length, n - at); } return n - more; },
+  };
+}
 
 /** The space Herdr's Markdown leaves around a heading of each level, measured at the size of the chat's text: over it after other text, over it after another heading, and under it. */
 const OVER = [28, 30, 22.7, 20, 18.7, 18.7], STACKED = [6, 4.7, 4, 3.3, 3.3, 3.3], UNDER = [8.7, 6.7, 5.3, 4.7, 4.7, 4.7], PLAIN = 10;

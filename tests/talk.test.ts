@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { letter, opening, ago, changed, flags, stuck, unlinked, wrong, modelName, parts, pasted, pick, place, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
+import { leads, plain, typed, letter, opening, ago, changed, flags, stuck, unlinked, wrong, modelName, parts, pasted, pick, place, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
 const user = (id: string, ts = 1000) => ({ id, kind: "user", text: id, ts }), text = (id: string, more = {}) => ({ id, kind: "text", text: id, ts: 5000, ...more });
 const tool = (id: string, icon = "terminal", more = {}) => ({ id, kind: "tool", tool: { icon, title: id, st: "ok", ...more }, ts: 3000 });
 
@@ -84,4 +84,17 @@ test("a message of another thread is told from the person's own words", () => {
   const text = `<thread kind="report" id="a1" agent="codex" title="Проверка входа" project="blog" end="ok">\n## Итог\n\nВсё **хорошо**\n<note>The answer.</note>\n</thread>`, l = letter(text);
   expect([l.id, l.agent, l.title, l.text, l.says, opening(l.text)]).toEqual(["a1", "codex", "Проверка входа", "## Итог\n\nВсё **хорошо**", "Ответ", "Итог"]);
   expect([letter(text.replace('"ok"', '"error"')).says, letter("просто <thread kind="), letter(`Смотри: ${text}`), letter(undefined)]).toEqual(["Прервался", null, null, null]);
+});
+
+test("every link leads into the window, but for what belongs to another program", () => {
+  const page = (url: string) => ({ page: url });
+  expect(leads("https://x.y/a")).toEqual(page("https://x.y/a"));
+  expect(leads("localhost:3000/a?b")).toEqual(page("http://localhost:3000/a?b"));
+  expect(leads("www.x.com")).toEqual(page("https://www.x.com"));
+  for (const url of ["vscode://file/w/shop/a.ts:12:3", "cursor://file//w/shop/a.ts:12", "/w/shop/a.ts:12", "file:///w/shop/a.ts#L12", "idea://open?file=/w/shop/a.ts&line=12"]) expect(leads(url)).toEqual({ path: "/w/shop/a.ts", line: 12 });
+  expect([leads("server.ts:3")?.path, leads("mailto:a@b.c"), leads("javascript:alert(1)"), leads("#part")]).toEqual(["server.ts", { out: "mailto:a@b.c" }, null, null]);
+});
+test("an address may be written without its beginning; anything else is looked for", () => {
+  expect([typed("localhost:3000"), typed("shop:8080/a"), typed(" x.com/a b "), typed("x.com/a"), typed("")]).toEqual(["http://localhost:3000", "http://shop:8080/a", "https://www.google.com/search?q=x.com%2Fa%20b", "https://x.com/a", null]);
+  expect([plain("https://www.x.com/"), plain("http://localhost:3000/%D0%B0"), plain("http://x/%")]).toEqual(["x.com", "localhost:3000/а", "http://x/%"]);
 });

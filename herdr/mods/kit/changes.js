@@ -84,7 +84,7 @@ export class Changes {
     this.focus = cx.focus_handle();
     this.asks = store.diffs.reader();
     if (checking()) return;
-    cx.spawn(async cx => { for (;;) if (await nextCommand() === "close" && !store.inChat() && !store.covered()) { if (this.scope.id !== "all") store.setScope(this.repo.root, { id: "all" }); else store.hidePanel(); cx.notify(); } });
+    cx.spawn(async cx => { for (;;) if (await nextCommand() === "close" && store.panelShown() === "changes" && !store.inChat() && !store.covered()) { if (this.scope.id !== "all") store.setScope(this.repo.root, { id: "all" }); else store.hidePanel(); cx.notify(); } });
     // A file asked for from elsewhere waits here for its diff.
     cx.timer.every(100, cx => {
       if ((this.repo.late || !this.ready && this.at) && !this.repo.away) cx.notify();

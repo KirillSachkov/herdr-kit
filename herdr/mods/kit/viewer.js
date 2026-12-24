@@ -5,19 +5,20 @@ import { appHome, exec } from "herdr";
 import { isMarkdown } from "./code.js";
 import { action } from "./comments.js";
 import { codeFont } from "./font.js";
+import { Live } from "./live.js";
 import { blocks, pictures } from "./markdown.js";
 import { empty, Rows } from "./panel.js";
 import { dark } from "./plot.js";
 import { prose } from "./prose.js";
 import { columns, order, turn } from "./sheet.js";
 import { plural, resolve, unlinked, wrong } from "./talk.js";
-import { blank, copyButton, icon, iconButton, leaf, lost, shown } from "./ui.js";
+import { blank, copyButton, icon, iconButton, leaf, linked, lost, shown } from "./ui.js";
 
 const PAD = 14, HEAD = 30, ROW = 28, PORTION = 200;
 /** What each kind of a file is called on the button that shows it so. */
 const VIEWS = {
   md: ["file-text", "Страница"], page: ["file-text", "Документ"], web: ["globe", "Страница"], sheet: ["list", "Таблица"], diagram: ["layers", "Схема"], image: ["image", "Картинка"],
-  pdf: ["file-text", "PDF"], video: ["image", "Кадры"], audio: ["file-text", "Звук"], font: ["file-text", "Шрифт"], archive: ["archive", "Что внутри"], base: ["list", "Таблицы"], other: ["file-text", "Документ"], dir: ["folder", "Папка"],
+  pdf: ["file-text", "PDF"], video: ["play", "Видео"], audio: ["file-text", "Звук"], font: ["file-text", "Шрифт"], archive: ["archive", "Что внутри"], base: ["list", "Таблицы"], other: ["file-text", "Документ"], dir: ["folder", "Папка"],
 };
 /** How a file can be shown besides its text; null: only as text. */
 export const formOf = d => d.kind === "text" ? isMarkdown(d.path) ? "md" : /\.(mmd|mermaid)$/i.test(d.path) ? "diagram" : d.look ?? null : VIEWS[d.kind] ? d.kind : null;
@@ -34,23 +35,30 @@ export class Viewer {
     this.leaves = new Rows(cx, "kit-leaves", 0);
     this.cells = new Rows(cx, "kit-cells", 40, false);
     this.across = ScrollHandle.new();
+    // Pages and videos are alive: the engine's browser shows them.
+    this.live = new Live(cx, engine, "file", { alone: true, go: url => { if (this.at) this.go(this.now)(url, cx); } });
+  }
+  /** Which file is open, `form`: as what; and whether anybody sees it. */
+  watch(form, seen) {
+    const here = form === "web" || form === "video";
+    // One that is being got ready isn't open yet.
+    if (this.live.on && !here && Date.now() - this.live.began > 1500) this.live.close(); else if (this.live.on && here && !seen) this.live.hide(true);
   }
 
   /** What the engine made of the file: { v, error }. The last stays until the next is ready. */
-  ask(cx, d, how, width = 0, night = false) {
-    const s = d.seen ??= {}, key = `${how} ${d.version} ${width} ${night}`;
+  ask(cx, d, how) {
+    const s = d.seen ??= {}, key = `${how} ${d.version}`;
+    // What was made for another look is none of this one.
+    if (s.how && s.how !== how) Object.assign(s, { key: null, how, v: null, error: null });
     if (s.key === key || s.asked === key || !this.engine.ws) return s;
-    // The panel is being pulled: a page of the web is drawn once it stands.
-    if (s.v && s.how === how && s.version === d.version && s.want !== key) { s.want = key; cx.timer.after(600, cx => { if (s.want === key) { s.still = key; cx.notify(); } }); return s; }
-    if (s.want === key && s.still !== key) return s;
     s.asked = key;
-    this.engine.call("view", { path: d.full, how, width, dark: night, dir: `${appHome()}/cache/kit` }, true).then(v => ({ v, error: null }), e => unlinked(e.message) ? null : { v: null, error: wrong(e, "Файл не показать").text })
-      .then(r => { if (s.asked !== key) return; s.asked = null; if (r) Object.assign(s, r, { key, how, version: d.version, order: null }); if (this.at === d.full) cx.notify(); });
+    this.engine.call("view", { path: d.full, how, dir: `${appHome()}/cache/kit` }, true).then(v => ({ v, error: null }), e => unlinked(e.message) ? null : { v: null, error: wrong(e, "Файл не показать").text })
+      .then(r => { if (s.asked !== key) return; s.asked = null; if (r) Object.assign(s, r, { key, how, version: d.version, order: null }); if (this.at === d.full || !this.at) cx.notify(); });
     return s;
   }
 
   /** Whether everything the first screen of a file needs is here; asks for what isn't. `w`: the room it will have. */
-  ready(t, cx, d, form, w) {
+  ready(t, cx, d, form, w, h) {
     const pics = text => {
       const dir = d.full.slice(0, d.full.lastIndexOf("/")) || "/";
       return blocks(text.slice(0, 20_000)).slice(0, 30).filter(b => b.kind !== "code").flatMap(b => pictures(text.slice(b.start, b.end)) ?? []).filter(x => x.pic).map(x => resolve(dir, x.pic)).filter(f => !shown(this.engine, f, d.version) && !lost(f, d.version)).length === 0;
@@ -58,14 +66,23 @@ export class Viewer {
     if (!form || form === "md") return !form || pics(d.text);
     if (form === "dir" || form === "diagram") return true;
     if (form === "image") return Boolean(shown(this.engine, d.full, d.version) || lost(d.full, d.version));
-    const s = this.look(t, cx, d, form, w), v = s.v;
+    if (this.lives(d, form)) return this.alive(t, cx, d, form, w, h) || this.live.ready;
+    const s = this.ask(cx, d, form), v = s.v;
     if (s.error) return true;
     if (!v) return false;
     if (v.page !== undefined) return pics(v.page);
     return !v.pages || Boolean(leaf(this.engine, d.full, d.version, 0, sharp(w)));
   }
-  // As wide as the panel, to a step: a pixel more isn't another page.
-  look(t, cx, d, form, w) { return form === "web" ? this.ask(cx, d, "web", Math.max(480, Math.round((w - 2) / 40) * 40), dark(t)) : this.ask(cx, d, form); }
+  /** A video the browser can't play, and any where there is none, is shown in pictures. */
+  lives(d, form) { return form === "web" || form === "video" && d.pictures !== d.version; }
+  /** Brings the page up in the browser; told what went wrong before that. */
+  alive(t, cx, d, form, w, h) {
+    const s = form === "video" ? this.ask(cx, d, "player") : null, url = s ? s.v?.player : d.full;
+    this.now = d;
+    if (url) this.live.show(url, d.version, w, h, dark(t));
+    if (form === "video" && (s.error || this.live.url === url && (this.live.failed || this.live.error))) { d.pictures = d.version; cx.timer.after(1, cx => { this.live.close(); cx.notify(); }); }
+    return s?.error ?? null;
+  }
 
   render(t, cx, d, form, w, h) {
     // Another file starts at its top.
@@ -73,20 +90,21 @@ export class Viewer {
     if (form === "dir") return this.folder(t, cx, d);
     if (form === "image") return this.picture(t, d, w, h);
     if (form === "diagram") return this.page(t, d, `\`\`\`mermaid\n${d.text.trimEnd()}\n\`\`\``, w);
-    const s = this.look(t, cx, d, form, w), v = s.v;
+    if (this.lives(d, form)) { this.alive(t, cx, d, form, w, h); return this.live.ready ? this.live.render(t, w, h, { url: d.full }) : this.wait(t, cx, d, form); }
+    const s = this.ask(cx, d, form), v = s.v;
     if (s.error) return v_flex().flex_1().child(empty(t, s.error)).child(h_flex().px(PAD).child(action(t, "kit-open", opener(d), false, () => { openOut(d); })));
     if (!v) return this.wait(t, cx, d, form);
     if (v.tables) return this.table(t, d, s, w);
     if (v.page !== undefined) return this.page(t, d, v.page, w);
     if (v.pages) return this.pdf(t, d, v.pages, w);
-    if (v.shots) return this.shots(t, d, v, form, w);
+    if (v.shots) return this.shots(t, d, v, w);
     return this.sound(t, cx, d, v);
   }
   /** What comes in a moment needs no word about waiting. */
   wait(t, cx, d, form) {
     d.since ??= Date.now();
     if (Date.now() - d.since < 350) { cx.timer.after(360, cx => cx.notify()); return div().flex_1(); }
-    return h_flex().flex_1().items_center().justify_center().gap(8).text_color(t.dim).child(icon("comet", 13).spin(1300)).child(form === "web" ? "Рисую страницу…" : "Открываю…");
+    return h_flex().flex_1().items_center().justify_center().gap(8).text_color(t.dim).child(icon("comet", 13).spin(1300)).child("Открываю…");
   }
   foot(t, ...said) { return h_flex().h(30).flex_none().px(PAD).gap(10).items_center().border_t(1).border_color(t.border).text_size(11.5).text_color(t.dim).children(said.filter(Boolean)); }
 
@@ -107,11 +125,10 @@ export class Viewer {
       .child(this.foot(t, count(pages.length, "страница", "страницы", "страниц")));
   }
   sheet(t, id, p, w, h) { return p ? div().id(id).w(w).h(h).flex_none().rounded(4).border_1().border_color(t.border).overflow_hidden().child(image(`cache/kit/${p.name}`).size_full()) : blank(t, id, w, h); }
-  shots(t, d, v, form, w) {
-    const web = form === "web", room = web ? w : w - PAD * 2, gap = web ? 0 : 12;
-    const all = v.shots.map(s => { const k = web ? room / s.w : Math.min(1, room / s.w); return { ...s, w: Math.round(s.w * k), h: Math.round(s.h * k) }; });
+  shots(t, d, v, w) {
+    const room = w - PAD * 2, gap = 12, all = v.shots.map(s => { const k = Math.min(1, room / s.w); return { ...s, w: Math.round(s.w * k), h: Math.round(s.h * k) }; });
     return v_flex().flex_1().min_h(0).child(this.leaves.render(all.map(s => s.h + gap), i => h_flex().w_full().h(all[i].h + gap).flex_none().justify_center().items_start().child(image(`cache/kit/${all[i].name}`).w(all[i].w).h(all[i].h))))
-      .children(form === "video" ? [this.foot(t, v.seconds != null && clock(v.seconds), div().flex_1().child("Кадры из видео"), action(t, "kit-watch", "Смотреть в программе", true, () => { openOut(d); }).h(22))] : []);
+      .child(this.foot(t, v.seconds != null && clock(v.seconds), div().flex_1().child("Кадры из видео"), action(t, "kit-watch", "Смотреть в программе", true, () => { openOut(d); }).h(22)));
   }
 
   /** A folder from elsewhere: what is in it, to press on. */
@@ -146,7 +163,7 @@ export class Viewer {
   page(t, d, text, w) {
     if (d.told?.text !== text) { const l = blocks(text); d.told = { text, list: l, limit: PORTION }; }
     const { list, limit } = d.told, more = list.length - limit, part = more > 0 ? text.slice(0, list[limit - 1].end) : text;
-    const look = { engine: this.engine, cwd: d.full.slice(0, d.full.lastIndexOf("/")) || "/", at: d.version, show: p => this.show(p.path) };
+    const look = { engine: this.engine, cwd: d.full.slice(0, d.full.lastIndexOf("/")) || "/", at: d.version, show: p => this.show(p.path), link: s => linked(this.engine, [d.full.slice(0, d.full.lastIndexOf("/")) || "/"], s) };
     return div().flex_1().min_h(0).w_full().relative()
       .child(v_flex().id(`kit-told-${d.full}`).absolute().inset_0().overflow_y_scroll().track_scroll(d.scroll).px(20).pt(6).pb(40).gap(12)
         .child(prose(t, `kit-told-${d.full}`, part, this.go(d), Math.max(100, w - 40), look))

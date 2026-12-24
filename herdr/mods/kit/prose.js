@@ -3,7 +3,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, TextView } from "gpui-base";
 import { action } from "./comments.js";
 import { langOf, layers } from "./code.js";
-import { blocks, cited, definitions, pictures, spaceUnder, table } from "./markdown.js";
+import { blocks, cited, definitions, linkPaths, pictures, spaceUnder, table } from "./markdown.js";
 import { codeFont, face } from "./font.js";
 import { kindColor } from "./panel.js";
 import { VISUAL, read } from "./spec.js";
@@ -30,7 +30,7 @@ function pieces(id, text) {
 }
 
 /** Markdown with the paths in it as links. The words stay the same, so views and their places are counted by the source. */
-const said = look => (id, source, go) => md(id, look?.link ? look.link(source) : source, go);
+const said = look => (id, source, go) => md(id, look?.link ? look.link(source) : linkPaths(source, () => null), go);
 const md = (id, source, go) => TextView.markdown(id, source).raw_html(false).selectable(true).on_link_click(go).w_full();
 
 /** Text that is written before the person's eyes, by its place: `done` letters of it stand in one view, `front`, what comes after them in a view for each paragraph. */

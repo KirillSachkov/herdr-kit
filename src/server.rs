@@ -1,5 +1,5 @@
 //! The WebSocket door: a token first, then `{id, op, …}` requests and topic events.
-use crate::{agent::Agent, attach, catalog::Catalog, chat::Chats, claude::{self, Claude}, codex::{self, Codex}, files, git, history, hub::{Client, Hub}, sessions::Sessions, state_dir, usage::Usage, view, watch::Watches};
+use crate::{agent::Agent, attach, catalog::Catalog, chat::Chats, claude::{self, Claude}, codex::{self, Codex}, files, git, history, hub::{Client, Hub}, sessions::Sessions, state_dir, usage::Usage, view, watch::Watches, web::{Look, Web}};
 use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -15,6 +15,7 @@ pub struct App {
     watches: Watches,
     usage: Usage,
     sessions: Arc<Sessions>,
+    pub web: Arc<Web>,
     ids: AtomicU64,
 }
 
@@ -24,12 +25,13 @@ impl App {
         let catalog = Catalog::new(hub.clone(), state_dir().join("catalog.json"), vec![("claude", claude::settings), ("codex", codex::settings)]);
         let codex = Codex::new(catalog.clone());
         let agents: Vec<(&str, Arc<dyn Agent>)> = vec![("claude", Arc::new(Claude::new(catalog.clone()))), ("codex", codex.clone())];
-        Arc::new(Self { token, chats: Chats::new(hub.clone(), state_dir(), catalog, agents), codex, watches: Watches::new(hub.clone()), usage: Usage::new(), sessions: Arc::new(Sessions::new(hub.clone())), hub, ids: AtomicU64::new(1) })
+        Arc::new(Self { token, chats: Chats::new(hub.clone(), state_dir(), catalog, agents), codex, watches: Watches::new(hub.clone()), usage: Usage::new(), sessions: Arc::new(Sessions::new(hub.clone())), web: Web::new(hub.clone(), state_dir().join("browser")), hub, ids: AtomicU64::new(1) })
     }
 }
 
 pub async fn run(app: Arc<App>, l: TcpListener) -> Result<()> {
     tokio::spawn(app.sessions.clone().run(app.chats.clone(), app.codex.clone()));
+    tokio::spawn(app.web.clone().rest());
     let a = app.clone();
     tokio::spawn(async move {
         loop {
@@ -105,6 +107,7 @@ async fn client(app: Arc<App>, s: TcpStream) -> Result<()> {
     }
     app.hub.remove(id);
     app.watches.tidy();
+    app.web.tidy().await;
     Ok(())
 }
 
@@ -122,6 +125,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
     async fn off<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
         tokio::task::spawn_blocking(f).await?
     }
+    let look = || { let n = |k: &str| v[k].as_u64().unwrap_or(600).clamp(100, 4000) as u32; Look { w: n("width"), h: n("height"), dark: v["dark"] == true, scale: v["scale"].as_f64().unwrap_or(2.0).clamp(1.0, 4.0) } };
     let chats = &app.chats;
     match s("op") {
         "sub" => {
@@ -131,6 +135,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
                 "sessions" => app.sessions.open(),
                 "chats" => chats.list(),
                 "catalog" => chats.catalog(),
+                t if t.starts_with("web:") => { app.web.tidy().await; app.web.snapshot(&t[4..]) }
                 "usage" => {
                     let a = app.clone();
                     tokio::spawn(async move { a.usage.read(&a.codex, &a.hub, 4 * 60_000).await });
@@ -139,7 +144,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
                 _ => Value::Null,
             })
         }
-        "unsub" => { client.subscribe(s("topic"), false); app.watches.tidy(); Ok(Value::Null) }
+        "unsub" => { client.subscribe(s("topic"), false); app.watches.tidy(); app.web.tidy().await; Ok(Value::Null) }
         "usage" => Ok(app.usage.read(&app.codex, &app.hub, 15_000).await),
         "root" => { let d = s("dir").to_owned(); Ok(json!({"top": git::top(Path::new(&d)).await, "project": history::project_of(&d)})) }
         "tree" => { let d = list("dirs"); off(move || files::tree(&root, &d)).await.context("Не удалось прочитать папку") }
@@ -151,7 +156,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
             // Big files are read whole, and some with programs of others.
             static FEW: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
             let _turn = FEW.acquire().await?;
-            view::show(PathBuf::from(s("path")), s("how"), PathBuf::from(s("dir")), v["width"].as_f64().unwrap_or(900.0).clamp(200.0, 3000.0), v["dark"] == true).await
+            view::show(PathBuf::from(s("path")), s("how"), PathBuf::from(s("dir"))).await
         }
         "leaf" => {
             let (p, d, n, w) = (PathBuf::from(s("path")), PathBuf::from(s("dir")), v["n"].as_u64().unwrap_or(0) as usize, v["width"].as_f64().unwrap_or(900.0).clamp(100.0, 3000.0));
@@ -159,6 +164,11 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
             let turn = FEW.acquire().await?;
             off(move || { let _turn = turn; view::leaf(&p, n, w, &d) }).await.context("Страница не нарисовалась")
         }
+        "web.open" => app.web.open(s("tab"), s("url"), look(), Path::new(s("dir")), v["alone"] == true, v["again"] == true).await,
+        "web.size" => { app.web.size(s("tab"), look()).await; Ok(Value::Null) }
+        "web.input" => { app.web.input(s("tab"), v["l"].as_array().map_or(&[][..], |l| l)).await; Ok(Value::Null) }
+        "web.do" => app.web.act(s("tab"), s("do"), &v).await,
+        "web.close" => { app.web.close(s("tab")).await; Ok(Value::Null) }
         "play" => view::play(Path::new(s("path"))).await,
         "hush" => { view::hush(); Ok(Value::Null) }
         "picture" => { let (p, d) = (view::familiar(Path::new(s("path"))).await?, PathBuf::from(s("dir"))); off(move || files::picture(&p, &d)).await.context("Не удалось показать картинку") }
@@ -248,6 +258,16 @@ async fn kit(app: &Arc<App>, v: &Value) -> Result<Value> {
             format!("{}:{}  {}  «{}»", w("agent"), w("session"), Path::new(w("project")).file_name().unwrap_or_default().to_string_lossy(), w("title"))
         }).collect();
         return Ok(if l.is_empty() { "Nothing found".into() } else { l.join("\n") }.into());
+    }
+    if s("do") == "show" {
+        let (Some(c), Some(x)) = (by, v["what"].get(0)) else { bail!("This agent has no thread in Herdr") };
+        let name = x["url"].as_str().or(x["path"].as_str()).unwrap_or("");
+        let topic = format!("chat:{}", c.id);
+        // Only the conversation on screen is followed. Over another one it would come out of nowhere.
+        if !app.hub.watched(&topic) { return Ok(format!("The user has another thread on screen, so nothing was opened. Link to it in your answer, a press opens it in Herdr: {name}").into()) }
+        app.hub.publish(&topic, Some("show"), json!({"show": x}));
+        let more = v["what"].as_array().map_or(0, |l| l.len() - 1);
+        return Ok(format!("Opened in Herdr beside the conversation: {name}{}", if more > 0 { format!("\nOne thing at a time is shown; {more} more: link to them in your answer") } else { String::new() }).into());
     }
     // A Codex thread that never was a chat here: only its server knows where it belongs.
     if let Some(id) = s("thread").strip_prefix("codex:") && !app.chats.sessions().contains(id) && let Some(x) = app.codex.named(&[id.to_owned()]).await.first() {
