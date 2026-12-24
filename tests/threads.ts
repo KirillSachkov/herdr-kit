@@ -45,6 +45,13 @@ try {
   await tell(boss, `$ kit send ${child.id} Перепроверь`); await turn(boss);
   check((await items(boss)).filter(i => i.kind === "user").at(-1).text.includes("Перепроверь"), "more words to it are answered the same way");
 
+  await tell(boss, `$ kit send ${child.id} fail`); await turn(boss);
+  const broke = (await items(boss)).filter(i => i.kind === "user").at(-1).text;
+  check(broke.includes('end="error"') && of(child.id).owes, "a child that broke off tells of it and still owes the answer", broke);
+  await tell(child.id, "продолжай"); await turn(boss);
+  check((await items(boss)).filter(i => i.kind === "user").at(-1).text.includes("продолжай") && !of(child.id).owes, "helped on by the person, it answers the parent");
+  await tell(boss, `$ kit read ${child.id} --answer`); check((await out(boss)).includes("продолжай"), "the last answer is read alone", await out(boss));
+
   await tell(boss, `$ kit close ${mine}`);
   check((await out(boss)).includes("--confirmed") && of(mine).open > 0, "a thread of the person needs their yes", await out(boss));
   await tell(boss, `$ kit read ${mine} --turns 1`); check((await out(boss)).includes("привет"), "but may be read");

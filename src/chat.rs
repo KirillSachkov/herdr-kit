@@ -58,6 +58,12 @@ pub struct Meta {
     pub parent: Option<String>,
     #[serde(default)]
     pub owes: bool,
+    /// The parent knows how the last turn ended: it broke off, so the answer is still to come. Or there is nothing to tell of it.
+    #[serde(default)]
+    pub told: bool,
+    /// The parent has the answer, but a command goes on here: the turn it wakes the agent for belongs to the answer.
+    #[serde(default)]
+    pub more: bool,
     /// The thread whose agent made it, and whether it goes on with the work of that one.
     #[serde(default)]
     pub from: Option<String>,
@@ -93,6 +99,8 @@ pub struct Inner {
     used: Instant,
     /// How much of it a view asked for last.
     limit: usize,
+    /// The last item the parent was told of.
+    told: Option<String>,
     /// Changed items are on their way to the views.
     scheduled: bool,
 }
@@ -120,9 +128,16 @@ impl Chat {
         let mut i = self.lock();
         let r = f(&mut i.talk);
         let news = i.talk.news();
+        if !i.talk.idle() { i.meta.told = false; }
+        if news.alone {
+            // Cut off by the end of the daemon, it has to look like that.
+            i.meta.end = "working".into();
+            if std::mem::take(&mut i.meta.more) && i.meta.parent.is_some() { i.meta.owes = true; }
+        }
         if news.over {
             (i.used, i.meta.updated) = (Instant::now(), now());
             (i.meta.end, i.meta.line) = (i.talk.end().into(), i.talk.line());
+            i.meta.told = i.talk.only_shrunk();
         }
         if news.whole {
             i.talk.changes();
@@ -146,7 +161,7 @@ impl Chat {
                 if let Some(t) = me.agent.title(&meta) { me.name(&t); }
                 if let Some(a) = me.all.upgrade() { a.save(); }
             });
-        } else if news.keep && let Some(a) = self.all.upgrade() {
+        } else if (news.keep || news.alone) && let Some(a) = self.all.upgrade() {
             tokio::task::spawn_blocking(move || a.save());
         }
         if news.next { self.next(); }
@@ -303,7 +318,7 @@ impl Chats {
         let loaded = meta.session.is_none() && meta.fork.is_none();
         Ok(Arc::new(Chat {
             id: meta.id.clone(), agent: self.agent(&meta.agent)?, claude: Default::default(), op: Default::default(), hub: self.hub.clone(), all: self.me.clone(),
-            inner: Mutex::new(Inner { talk, meta, loaded, cut: false, used: Instant::now(), limit: 200, scheduled: false }),
+            inner: Mutex::new(Inner { talk, meta, loaded, cut: false, used: Instant::now(), limit: 200, told: None, scheduled: false }),
         }))
     }
     fn each(&self) -> Vec<Arc<Chat>> {
@@ -486,7 +501,8 @@ impl Chats {
         let mid = c.with(|t| { if let Some(q) = waited { t.unqueue(q); } t.said(&id, &shown) });
         if !mid { c.lock().meta.asked = Some(id.clone()); }
         if let Err(e) = c.agent.send(c, Message { id: &id, text, files, mid }).await {
-            c.with(|t| { t.taken(&id); t.done(Some(problem(format!("Не отправлено: {e}")))) });
+            let back = waited.map(|q| json!({"id": q, "text": text, "files": files}));
+            c.with(|t| { match back { Some(q) => t.unsaid(&id, q), None => t.taken(&id) } t.done(Some(problem(format!("Не отправлено: {e}")))) });
             return Err(e);
         }
         self.save();
@@ -523,6 +539,7 @@ impl Chats {
     /// A waiting message: sent now, or taken out to edit it or to drop it.
     pub async fn queued(&self, c: &Arc<Chat>, id: &str, now: bool) -> Result<Value> {
         if !now { return c.with(|t| t.unqueue(id)).context("Уже отправлено") }
+        self.open()?;
         let _one = c.op.lock().await;
         let q = c.lock().talk.queue.iter().find(|q| q["id"] == id).cloned().context("Уже отправлено")?;
         self.sending(c, q["text"].as_str().unwrap_or(""), &strings(&q["files"]), Some(id)).await?;
@@ -658,7 +675,10 @@ mod tests {
     impl Bench {
         /// The daemon again, on what the last one left.
         pub fn again(&self) -> Arc<Chats> {
-            self.all.save();
+            self.again_from(&self.all)
+        }
+        pub fn again_from(&self, last: &Chats) -> Arc<Chats> {
+            last.save();
             Chats::new(self.hub.clone(), self._dir.path().into(), Catalog::new(self.hub.clone(), self._dir.path().join("catalog.json"), vec![]), vec![("claude", self.agent.clone())])
         }
     }

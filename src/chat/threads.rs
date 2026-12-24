@@ -11,8 +11,10 @@ const BRIEF: usize = 16_000;
 const READ: usize = 24_000;
 /// A turn may be followed by another at once: the agent hears of its sub-agent's end.
 const SETTLE: Duration = Duration::from_millis(if cfg!(test) { 30 } else { 1000 });
+/// When words for a thread whose agent didn't start are tried again.
+const AGAIN: [Duration; 3] = if cfg!(test) { [Duration::from_millis(100); 3] } else { [Duration::from_secs(15), Duration::from_secs(60), Duration::from_secs(300)] };
 
-/// A message of one thread to another: the agent sees who speaks, the views draw a card.
+/// A message of one thread to another: the agent sees who speaks, the views draw a card. `note` is one line: the views leave it out by that.
 fn wrap(kind: &str, of: &Meta, end: &str, text: &str, note: &str) -> String {
     let clean = |s: &str| s.replace('"', "'").replace(['<', '>', '\n'], " ");
     let name = Path::new(&of.project).file_name().unwrap_or_default().to_string_lossy();
@@ -99,31 +101,27 @@ impl Chat {
     pub(super) fn due(&self) -> bool {
         let i = self.lock();
         let (m, t) = (&i.meta, &i.talk);
-        m.owes && t.idle() && (m.end == "error" || m.end == "ok" && t.queue.is_empty()) && !t.jobs().iter().any(|j| j["kind"] == "agent")
+        m.owes && !m.told && t.idle() && (m.end == "error" || m.end == "ok" && t.queue.is_empty()) && !t.jobs().iter().any(|j| j["kind"] == "agent")
     }
     pub(super) fn answer_back(self: &Arc<Self>) {
         let me = self.clone();
         tokio::spawn(async move {
             tokio::time::sleep(SETTLE).await;
             let Some(all) = me.all.upgrade() else { return };
-            // On its way out the daemon ends every turn: that isn't an answer.
-            if all.open().is_err() || !me.due() { return }
-            let (meta, text) = {
-                let mut i = me.lock();
-                if !std::mem::take(&mut i.meta.owes) { return }
-                me.tell(&mut i);
-                (i.meta.clone(), answer(i.talk.items()))
-            };
-            let Some(parent) = meta.parent.as_deref().and_then(|p| all.get(p).ok()) else { return };
-            all.pass(&parent, report(&meta, &text)).await;
+            let Some((parent, id)) = all.hand_in(&me) else { return };
+            all.go(&parent, &id).await;
         });
     }
 }
-fn report(m: &Meta, text: &str) -> String {
+/// `runs`: commands that go on there after the answer.
+fn report(m: &Meta, text: &str, runs: &[String]) -> String {
     let text = if text.is_empty() { "(no words)" } else { text };
-    let note = format!("The answer to your task. `kit read {0}` shows the thread, `kit send {0}` goes on with it, `kit close {0}` puts it away once you need no more of it.", m.id);
-    wrap("report", m, &m.end, &cut_end(text, REPORT, &format!("(cut here: `kit read {}` has all of it)", m.id)), &note)
+    let mut note = if m.end == "error" { format!("It broke off, so this is no whole answer. The user sees it too. Once the thread goes on, by the user or by `kit send {0} <text>`, its answer comes here by itself. A used-up limit comes back only with time: then do without it, or ask the user. `kit read {0}` shows what it did.", m.id) }
+        else { format!("The answer to your task. `kit read {0}` shows the thread, `kit send {0}` goes on with it, `kit close {0}` puts it away once you need no more of it.", m.id) };
+    if !runs.is_empty() { note += &format!(" Still running there: {}. If its end wakes the agent, what it says then comes here too.", runs.join(", ").replace(['<', '>', '\n'], " ")); }
+    wrap("report", m, &m.end, &cut_end(text, REPORT, &format!("(cut here: `kit read {} --answer` has all of it)", m.id)), &note)
 }
+fn is_report(q: &Value) -> bool { q["text"].as_str().is_some_and(|s| s.starts_with("<thread kind=\"report\"")) }
 fn waiting(text: &str) -> Value {
     json!({"id": uuid::Uuid::new_v4().to_string(), "text": text, "files": []})
 }
@@ -135,21 +133,83 @@ impl Chats {
     /// The last daemon went before these answers came to those who wait for them. Nothing starts by itself after that: they wait in the queue.
     pub(super) fn settle(&self) {
         for c in self.each() {
-            let m = { let mut i = c.lock(); if !i.meta.owes || !matches!(i.meta.end.as_str(), "ok" | "error") { continue } i.meta.owes = false; i.meta.clone() };
-            if let Some(p) = m.parent.as_deref().and_then(|p| self.get(p).ok()) { p.lock().talk.queue.push(waiting(&report(&m, &m.line))); }
+            let m = {
+                let mut i = c.lock();
+                let m = &mut i.meta;
+                // What ran there is gone with the daemon.
+                m.more = false;
+                if !m.owes || m.told || !matches!(m.end.as_str(), "ok" | "error") { continue }
+                (m.owes, m.told) = (m.end == "error", true);
+                m.clone()
+            };
+            if let Some(p) = m.parent.as_deref().and_then(|p| self.get(p).ok()) { p.lock().talk.queue.push(waiting(&report(&m, &m.line, &[]))); }
         }
     }
-    /// Words of another thread: they wake an idle one and join a turn that goes on. One that waits for the person, or was stopped, or broke, keeps them in its queue.
-    async fn pass(&self, to: &Arc<Chat>, text: String) {
-        let held = { let i = to.lock(); !i.talk.asks.is_empty() || i.talk.idle() && matches!(i.meta.end.as_str(), "error" | "stopped") };
-        if !held {
-            let Err(e) = self.send(to, &text, &[], None).await else { return };
-            // It's in the feed as one that wasn't sent.
-            if to.lock().meta.end == "error" { return }
-            to.with(|t| t.note("error", &format!("{e:#}")));
-        }
-        to.with(|t| t.park(waiting(&text)));
+    /// Takes the answer of a child to the queue of its parent. For the disk both happen at once: whenever the daemon ends, the answer is with one of them.
+    /// One that broke off tells of it and still owes the answer.
+    fn hand_in(&self, c: &Arc<Chat>) -> Option<(Arc<Chat>, String)> {
+        let over = self.saving.lock().unwrap();
+        // On its way out the daemon ends every turn: that isn't an answer.
+        if *over || !c.due() { return None }
+        let (meta, text, runs, again) = {
+            let mut i = c.lock();
+            let all = i.talk.items();
+            // The parent has what was said before.
+            let new = &all[i.told.as_deref().and_then(|id| i.talk.place(id)).map_or(0, |n| n + 1)..];
+            let (text, again) = (answer(new), i.told.is_some() && !new.iter().any(|x| x["kind"] == "user" && x["mid"] != true));
+            let last = all.last().and_then(|x| x["id"].as_str()).map(str::to_owned);
+            let ok = i.meta.end == "ok";
+            let runs: Vec<String> = if ok { i.talk.jobs().iter().map(|j| tools::clip(j["title"].as_str().unwrap_or("a command"), 120)).collect() } else { vec![] };
+            i.told = last;
+            (i.meta.owes, i.meta.told, i.meta.more) = (!ok, true, !runs.is_empty());
+            c.tell(&mut i);
+            (i.meta.clone(), text, runs, again)
+        };
+        let q = waiting(&report(&meta, &text, &runs));
+        let id = q["id"].as_str().unwrap_or("").to_owned();
+        // Woken by its command, the agent had nothing to add.
+        let parent = if again && text.is_empty() { None } else { meta.parent.as_deref().and_then(|p| self.get(p).ok()) };
+        if let Some(p) = &parent { p.with(|t| t.park(q)); }
+        drop(over);
         self.save();
+        Some((parent?, id))
+    }
+    /// Words of another thread: they wake an idle one and join a turn that goes on. One that waits for the person, or was stopped, or broke, keeps them in its queue.
+    /// True: they are there.
+    async fn pass(&self, to: &Arc<Chat>, text: &str) -> Result<bool> {
+        self.open()?;
+        let q = waiting(text);
+        to.with(|t| t.park(q.clone()));
+        self.save();
+        Ok(self.go(to, q["id"].as_str().unwrap_or("")).await)
+    }
+    /// Sends on what waits in the queue. An agent that doesn't start is tried a few times more; then the person sees it.
+    async fn go(&self, to: &Arc<Chat>, id: &str) -> bool {
+        if let Ok(there) = self.wake(to, id).await { return there }
+        let (all, to, id) = (self.me.clone(), to.clone(), id.to_owned());
+        tokio::spawn(async move {
+            let mut last = None;
+            for wait in AGAIN {
+                tokio::time::sleep(wait).await;
+                let Some(all) = all.upgrade() else { return };
+                match all.wake(&to, &id).await { Ok(_) => return, Err(e) => last = Some(e) }
+            }
+            if let Some(e) = last { to.with(|t| if t.idle() && t.waits(&id) { t.done(Some(problem(format!("Не отправлено: {e:#}")))) }); }
+        });
+        false
+    }
+    /// Ok(false): it waits for the person. Err: the agent didn't start.
+    async fn wake(&self, to: &Arc<Chat>, id: &str) -> Result<bool> {
+        let held = || { let i = to.lock(); !i.talk.asks.is_empty() || i.talk.idle() && matches!(i.meta.end.as_str(), "error" | "stopped") };
+        // The end of a turn may have sent it on already.
+        if !to.lock().talk.waits(id) { return Ok(true) }
+        if held() { return Ok(false) }
+        match self.queued(to, id, true).await {
+            Ok(_) => Ok(true),
+            Err(_) if !to.lock().talk.waits(id) => Ok(true),
+            Err(_) if held() => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 
     /// Puts it among the open ones, on top, with the children that were put away together with it.
@@ -212,7 +272,7 @@ impl Chats {
         if child && handoff { bail!("--report and --handoff exclude each other: a handoff goes on by itself") }
         if (child || handoff) && b.is_none() { bail!("Only an agent of a Herdr chat can do this: there is no thread here to answer to") }
         if let Some(b) = &b && b.parent.is_some() && !handoff { bail!("This thread has a task of another one, so it starts none. Do the work here or with sub-agents, or say in the answer what is worth a thread") }
-        if child && self.kids(&b.as_ref().unwrap().id).iter().filter(|k| k.lock().meta.owes).count() >= AT_WORK { bail!("{AT_WORK} threads already work for this one. Wait for an answer: it comes by itself") }
+        if child && self.kids(&b.as_ref().unwrap().id).iter().filter(|k| { let i = k.lock(); i.meta.owes && !i.meta.told && i.meta.end != "stopped" }).count() >= AT_WORK { bail!("{AT_WORK} threads already work for this one. Wait for an answer: it comes by itself") }
         let agent = s("agent").map(str::to_owned).or(b.as_ref().map(|b| b.agent.clone())).unwrap_or_else(|| "claude".into());
         self.agent(&agent)?;
         let mut cwd = match s("project") { Some(p) => resolve(p, known)?, None => b.as_ref().map(|b| b.cwd.clone()).or(s("cwd").map(str::to_owned)).context("Name the project")? };
@@ -222,11 +282,15 @@ impl Chats {
         // The same access as here, whichever the agent. The model only means something to the same one.
         let same = b.as_ref().filter(|b| b.agent == agent);
         let mode = b.as_ref().and_then(|b| b.mode.clone().or_else(|| if same.is_some() { None } else { self.catalog.read()[&b.agent]["now"]["mode"].as_str().map(str::to_owned) }));
+        let kids = by.filter(|_| handoff).map(|b| self.kids(&b.id)).unwrap_or_default();
         let c = self.create(&json!({"agent": agent, "cwd": cwd, "title": title, "mode": mode, "model": s("model").or(same.and_then(|b| b.model.as_deref())), "effort": s("effort").or(same.and_then(|b| b.effort.as_deref()))}))?;
         let text = match &b {
             Some(b) => {
                 let (kind, note) = if child { ("task", "Your last message goes back to that thread by itself: put the whole result into it. What only the user can decide, ask the user here.".into()) }
-                    else if handoff { ("handoff", format!("You go on with the work of that thread. What is missing here, `kit read {}` has.", b.id)) }
+                    else if handoff {
+                        let of = if kids.is_empty() { String::new() } else { format!(" These threads work for you now, their answers come here by themselves: {}.", kids.iter().map(|k| self.row(k, None).replace(['<', '>', '\n'], " ")).collect::<Vec<_>>().join("; ")) };
+                        ("handoff", format!("You go on with the work of that thread. What is missing here, `kit read {}` has.{of}", b.id))
+                    }
                     else { ("start", format!("The agent of that thread made this one for the user; it expects no answer. Its conversation: `kit read {}`.", b.id)) };
                 wrap(kind, b, "", text, &note)
             }
@@ -243,7 +307,11 @@ impl Chats {
             if handoff && let Some(b) = &b { (i.meta.parent, i.meta.owes) = (b.parent.clone(), b.owes); }
             i.meta.end = "working".into();
         }
+        // An answer that comes meanwhile is for the new one already.
+        let give = |to: &str| for k in &kids { let mut i = k.lock(); i.meta.parent = Some(to.into()); k.tell(&mut i); };
+        give(&c.id);
         if let Err(e) = self.send(&c, &text, &[], None).await {
+            if let Some(b) = by { give(&b.id); }
             // Nobody saw it yet, and there is nothing in it.
             let mut i = c.lock();
             (i.meta.open, i.meta.owes, i.meta.parent) = (0, false, None);
@@ -254,11 +322,9 @@ impl Chats {
         }
         if handoff && let Some(by) = by {
             by.lock().meta.owes = false;
-            for k in self.kids(&by.id).into_iter().filter(|k| k.id != c.id) {
-                let mut i = k.lock();
-                i.meta.parent = Some(c.id.clone());
-                k.tell(&mut i);
-            }
+            // Answers the old one hasn't read go with the work.
+            let wait: Vec<Value> = by.lock().talk.queue.iter().filter(|q| is_report(q)).cloned().collect();
+            for q in wait { if let Some(q) = by.with(|t| t.unqueue(q["id"].as_str().unwrap_or(""))) { c.with(|t| t.park(q)); } }
         }
         self.save();
         self.mention(&c.id);
@@ -331,6 +397,10 @@ impl Chats {
             "read" => {
                 let c = of()?;
                 self.load(&c).await?;
+                if a["answer"] == true {
+                    let s = answer(c.lock().talk.items());
+                    return Ok(format!("{}\n\n{}", self.row(&c, by), if s.is_empty() { "It said nothing in its last turn" } else { &s }));
+                }
                 let whole = a["all"] == true;
                 let mut items = if whole && c.lock().cut { self.early(&c).await? } else { vec![] };
                 items.extend(c.lock().talk.items().iter().cloned());
@@ -353,11 +423,11 @@ impl Chats {
                 if me.as_ref().is_none_or(|m| m.parent.as_deref() != Some(&c.id)) { self.allowed(by, &c, a)?; }
                 let Some(me) = me else { self.later(&c, text, &[]).await?; return Ok("Sent".into()) };
                 let child = c.lock().meta.parent.as_deref() == Some(&me.id);
-                let text = if child { wrap("task", &me, "", text, "Your last message goes back to that thread by itself.") } else { wrap("message", &me, "", text, &format!("To answer: `kit send {} <text>`.", me.id)) };
+                let text = if child { wrap("task", &me, "", text, "Your last message goes back to that thread by itself.") } else { wrap("message", &me, "", text, &format!("It needs no reply unless it asks for something; then `kit send {} <text>`.", me.id)) };
                 if child {
                     {
                         let mut i = c.lock();
-                        i.meta.owes = true;
+                        (i.meta.owes, i.meta.told) = (true, false);
                         // The end of its last turn isn't the answer to this.
                         if i.talk.idle() { i.meta.end = "working".into(); }
                     }
@@ -369,9 +439,7 @@ impl Chats {
                     }
                     "Sent. The answer will come here as a message by itself.".into()
                 } else {
-                    self.pass(&c, text).await;
-                    let i = c.lock();
-                    if i.talk.queue.is_empty() { "Sent".into() } else { "It waits in the queue of that thread: the user has to answer or go on there first".into() }
+                    if self.pass(&c, &text).await? { "Sent".into() } else { "It waits in the queue of that thread and goes by itself once the agent there is free or the user went on. Don't send it again".into() }
                 }
             }
             "stop" => {
@@ -499,8 +567,16 @@ mod tests {
         *b.agent.disk.lock().unwrap() = vec![json!({"id": "1", "kind": "user", "text": "раз"})];
         let again = b.again();
         let p = again.get(&p.id).unwrap();
-        assert!(queue(&p) == 1 && p.lock().talk.queue[0]["text"].as_str().unwrap().contains("Прервано") && !again.get(&c.id).unwrap().lock().meta.owes);
+        assert!(queue(&p) == 1 && p.lock().talk.queue[0]["text"].as_str().unwrap().contains("Прервано") && again.get(&c.id).unwrap().lock().meta.owes);
         assert_eq!(parent(&again.get(&c.id).unwrap()), Some(p.id.clone()));
+        // Told once, however often the daemon starts; the answer still comes when the person helps the child on.
+        again.save();
+        let third = b.again_from(&again);
+        assert_eq!(queue(&third.get(&p.id).unwrap()), 1);
+        let c = third.get(&c.id).unwrap();
+        third.send(&c, "продолжай", &[], None).await.unwrap();
+        says(&c, "доделал");
+        soon(|| b.said().last().unwrap().contains("доделал") || queue(&third.get(&p.id).unwrap()) == 2).await;
     }
     #[tokio::test]
     async fn a_closed_thread_takes_its_finished_children_and_brings_them_back() {
@@ -605,5 +681,122 @@ mod tests {
         let s = b.kit(None, json!({"do": "read", "thread": "claude:there", "turns": 1})).await.unwrap();
         assert!(s.contains("## User\n\nслово 4") && s.contains("## Agent\n\nслово 5") && !s.contains("слово 3") && s.contains("closed"), "{s}");
         assert!(b.kit(None, json!({"do": "read", "thread": c.id, "all": true})).await.unwrap().contains("слово 0") && !open(&c));
+    }
+    #[tokio::test]
+    async fn a_broken_child_tells_of_it_once_and_still_owes_the_answer() {
+        let b = bench();
+        let p = b.done().await;
+        let c = b.child(&p, &[&p]).await;
+        c.with(|t| t.done(Some(problem("Лимит исчерпан"))));
+        soon(|| b.said().len() == 3).await;
+        assert!(b.said()[2].contains("end=\"error\"") && b.said()[2].contains("Лимит исчерпан"));
+        // Changes of its state are no news of it.
+        c.with(|t| t.changed());
+        while_().await;
+        assert_eq!((b.said().len(), queue(&p), c.lock().meta.owes), (3, 0, true));
+        // The person helps it on: that is the answer the parent waits for.
+        b.all.send(&c, "продолжай", &[], None).await.unwrap();
+        says(&c, "доделал");
+        soon(|| b.said().len() == 5).await;
+        assert!(b.said()[4].contains("end=\"ok\"") && b.said()[4].contains("доделал") && !c.lock().meta.owes);
+    }
+    #[tokio::test]
+    async fn one_that_takes_over_after_a_break_answers_the_parent() {
+        let b = bench();
+        let p = b.done().await;
+        let c = b.child(&p, &[&p]).await;
+        c.with(|t| t.done(Some(problem("Лимит исчерпан"))));
+        soon(|| b.said().len() == 3).await;
+        let next = b.all.get(&b.all.hand_off(&c, "claude").await.unwrap().unwrap()).unwrap();
+        assert!(parent(&next).as_deref() == Some(&p.id) && next.lock().meta.owes && !c.lock().meta.owes);
+        says(&next, "доделал за него");
+        soon(|| b.said().len() == 5).await;
+        assert!(b.said()[4].contains("доделал за него"));
+    }
+    #[tokio::test]
+    async fn the_heir_knows_the_children_and_gets_the_answers_that_wait() {
+        let b = bench();
+        let p = b.done().await;
+        let c = b.child(&p, &[&p]).await;
+        let busy = b.child(&p, &[&p, &c]).await;
+        b.all.send(&p, "два", &[], None).await.unwrap();
+        p.with(|t| t.done(Some(problem("Лимит исчерпан"))));
+        says(&c, "итог первого");
+        soon(|| queue(&p) == 1).await;
+        let heir = b.all.get(&b.all.hand_off(&p, "claude").await.unwrap().unwrap()).unwrap();
+        let brief = b.said().last().unwrap().clone();
+        assert!([&c, &busy].iter().all(|k| brief.lines().any(|l| l.starts_with("<note>") && l.ends_with("</note>") && l.contains(&k.id))), "{brief}");
+        assert_eq!((queue(&p), queue(&heir)), (0, 1));
+        heir.with(|t| { t.done(None); t.next() });
+        soon(|| b.said().last().unwrap().contains("итог первого")).await;
+    }
+    #[tokio::test]
+    async fn a_command_left_running_brings_the_rest_of_the_answer() {
+        let b = bench();
+        let p = b.done().await;
+        let c = b.child(&p, &[&p]).await;
+        c.with(|t| t.job(json!({"id": "s", "item": "x", "kind": "shell", "title": "сборка", "back": true})));
+        says(&c, "сборка идёт");
+        soon(|| b.said().len() == 3).await;
+        assert!(b.said()[2].contains("сборка идёт") && b.said()[2].contains("Still running there: сборка"), "{}", b.said()[2]);
+        // Its end wakes the agent by itself.
+        c.with(|t| { t.job_end("s"); t.begin() });
+        says(&c, "сборка прошла");
+        soon(|| b.said().len() == 4).await;
+        assert!(b.said()[3].contains("сборка прошла") && !b.said()[3].contains("сборка идёт"));
+        // After that it's over.
+        c.with(|t| t.begin());
+        says(&c, "мелочь");
+        while_().await;
+        assert_eq!(b.said().len(), 4);
+    }
+    #[tokio::test]
+    async fn a_turn_that_only_made_room_is_no_answer() {
+        let b = bench();
+        let p = b.done().await;
+        let c = b.child(&p, &[&p]).await;
+        b.all.stop(&c).await.unwrap();
+        c.with(|t| { t.begin(); t.doing(json!({"k": "compact"})); t.note("note", "Контекст сжат"); t.done(None) });
+        while_().await;
+        assert_eq!((b.said().len(), c.lock().meta.owes), (2, true));
+        assert!(b.again().get(&c.id).unwrap().lock().meta.owes);
+        b.all.send(&c, "дальше", &[], None).await.unwrap();
+        says(&c, "итог");
+        soon(|| b.said().len() == 4).await;
+        assert!(b.said()[3].contains("итог"));
+    }
+    #[tokio::test]
+    async fn an_answer_is_never_between_two_threads() {
+        let b = bench();
+        let p = b.done().await;
+        let c = b.child(&p, &[&p]).await;
+        // The parent's agent doesn't start: the answer waits with the parent, also after the daemon went.
+        b.agent.broken.store(true, Ordering::Relaxed);
+        says(&c, "итог");
+        soon(|| queue(&p) == 1).await;
+        let again = b.again();
+        assert!(queue(&again.get(&p.id).unwrap()) == 1 && !again.get(&c.id).unwrap().lock().meta.owes);
+        // It's tried again until it does.
+        b.agent.broken.store(false, Ordering::Relaxed);
+        soon(|| b.said().len() == 3 && queue(&p) == 0).await;
+        // The daemon is on its way out: the answer stays with the child, and the next one hands it on.
+        let c = b.child(&p, &[&p, &c]).await;
+        c.with(|t| { t.put(json!({"id": "z", "kind": "text", "text": "поздний итог"})); t.done(None) });
+        b.all.save();
+        b.all.shutdown().await;
+        while_().await;
+        let again = b.again();
+        assert_eq!((queue(&again.get(&p.id).unwrap()), again.get(&c.id).unwrap().lock().meta.owes), (1, false));
+    }
+    #[tokio::test]
+    async fn the_whole_answer_is_read_at_once() {
+        let b = bench();
+        let p = b.done().await;
+        let c = b.child(&p, &[&p]).await;
+        let long = "слово ".repeat(5000);
+        says(&c, &long);
+        soon(|| b.said().len() == 3).await;
+        assert!(b.said()[2].contains(&format!("kit read {} --answer", c.id)));
+        assert!(b.kit(Some(&p), json!({"do": "read", "thread": c.id, "answer": true})).await.unwrap().contains(long.trim()));
     }
 }

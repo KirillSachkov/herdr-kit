@@ -34,6 +34,9 @@ pub struct Talk {
     sent: Vec<String>,
     /// Blocked with no turn going: a sub-agent that outlived its own asks something.
     between: bool,
+    /// Where the items of this turn begin, and whether the conversation was made shorter in it.
+    from: usize,
+    shrunk: bool,
     dirty: BTreeSet<usize>,
     news: News,
 }
@@ -50,6 +53,8 @@ pub struct News {
     pub whole: bool,
     /// Something changed that has to outlive the daemon.
     pub keep: bool,
+    /// The agent began a turn by itself.
+    pub alone: bool,
 }
 
 pub fn problem(text: impl Into<String>) -> Value {
@@ -64,7 +69,7 @@ fn places(items: &[Value]) -> HashMap<String, usize> {
 
 impl Talk {
     pub fn new(since: u64) -> Self {
-        Self { status: "idle", since, items: vec![], at: HashMap::new(), asks: vec![], ctx: None, model: None, turn: None, jobs: vec![], plan: vec![], doing: Value::Null, queue: vec![], turns: 0, stopped: false, sent: vec![], between: false, dirty: BTreeSet::new(), news: News::default() }
+        Self { status: "idle", since, items: vec![], at: HashMap::new(), asks: vec![], ctx: None, model: None, turn: None, jobs: vec![], plan: vec![], doing: Value::Null, queue: vec![], turns: 0, stopped: false, sent: vec![], between: false, from: 0, shrunk: false, dirty: BTreeSet::new(), news: News::default() }
     }
     #[cfg(test)]
     pub fn status(&self) -> &'static str { self.status }
@@ -104,6 +109,11 @@ impl Talk {
     /// How the last turn ended: ok | error | stopped.
     pub fn end(&self) -> &'static str {
         if self.stopped { "stopped" } else if self.items.last().is_some_and(|i| i["kind"] == "error") { "error" } else { "ok" }
+    }
+
+    /// All that the last turn did was to make the conversation shorter.
+    pub fn only_shrunk(&self) -> bool {
+        self.shrunk && self.end() == "ok" && !self.items.iter().skip(self.from).any(|i| i["kind"] == "text" || i["kind"] == "tool")
     }
 
     /// Items changed since they were last asked for.
@@ -147,6 +157,7 @@ impl Talk {
     }
     /// A turn goes on. A question of a sub-agent may wait meanwhile.
     pub fn begin(&mut self) {
+        if self.idle() || self.between { (self.from, self.shrunk, self.news.alone) = (self.items.len(), false, true); }
         self.between = false;
         self.set_status(if self.asks.is_empty() { "working" } else { "blocked" });
     }
@@ -157,6 +168,7 @@ impl Talk {
         self.put(json!({"id": id, "kind": "user", "text": message["text"], "files": message["files"], "mid": mid}));
         self.sent.push(id.into());
         self.begin();
+        self.news.alone = false;
         mid
     }
     /// The agent has taken a message: it's in the conversation for good.
@@ -169,6 +181,16 @@ impl Talk {
         self.items.retain(|i| !back.iter().any(|b| b["id"] == i["id"]));
         self.at = places(&self.items);
         self.queue.splice(0..0, back.iter().map(|b| json!({"id": b["id"], "text": b["text"], "files": b["files"].as_array().into_iter().flatten().map(|f| &f["path"]).collect::<Vec<_>>()})));
+        (self.news.whole, self.news.keep) = (true, true);
+        self.changed();
+    }
+    /// A message of the queue that didn't get to the agent is the first in it again.
+    pub fn unsaid(&mut self, id: &str, message: Value) {
+        self.taken(id);
+        self.items.retain(|i| i["id"] != id);
+        self.at = places(&self.items);
+        self.dirty.clear();
+        self.queue.insert(0, message);
         (self.news.whole, self.news.keep) = (true, true);
         self.changed();
     }
@@ -219,6 +241,7 @@ impl Talk {
         for id in l { self.unask(&id); }
     }
     pub fn doing(&mut self, v: Value) {
+        self.shrunk |= v["k"] == "compact";
         if self.doing == v { return }
         self.doing = v;
         self.changed();

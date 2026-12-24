@@ -11,6 +11,7 @@ const HELP: &str = "kit – threads of the Herdr app
 kit threads                        open threads: id, agent, state, project, title
 kit find <words>                   any thread by its title or project, closed ones too
 kit read <id> [--turns N | --all]  what was said, the last 5 turns
+    --answer           only the last answer, whole
 kit new [options] <text | ->       a new thread; - takes the text from stdin
     --report           its answer comes back here as a message
     --handoff          it goes on with the work of this thread
@@ -29,7 +30,7 @@ fn parse(args: &[String]) -> Result<Value> {
     let (flags, values): (&[&str], &[&str]) = match name.as_str() {
         "help" | "-h" | "--help" => return Ok(json!({"do": "help"})),
         "threads" | "find" => (&[], &[]),
-        "read" => (&["all"], &["turns"]),
+        "read" => (&["all", "answer"], &["turns"]),
         "new" => (&["report", "handoff", "worktree"], &["project", "agent", "model", "effort", "from", "title"]),
         "send" | "stop" | "close" => (&["confirmed"], &[]),
         _ => bail!("There is no command {name}\n\n{HELP}"),
@@ -76,8 +77,8 @@ async fn ask(v: Value) -> Result<String> {
                 bail!("{}", x["error"].as_str().unwrap_or("Herdr refused"));
             }
         }
-        bail!("Herdr closed the connection: its engine restarts. Try again in a few seconds")
-    }).await.context("Herdr didn't answer in two minutes")?
+        bail!("Herdr closed the connection: its engine restarts. In a few seconds look in `kit threads` what came of it before you repeat the command")
+    }).await.context("Herdr didn't answer in two minutes. It may still do it: look in `kit threads` before you repeat the command")?
 }
 
 pub fn main(args: Vec<String>) -> ! {

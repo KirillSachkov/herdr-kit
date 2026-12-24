@@ -140,6 +140,28 @@ for (const [agent, other] of [["claude", "codex"], ["codex", "claude"]]) all[`${
   const h = heir && await Chat.open(other, heir.id); await h?.until("the heir answers", () => h.st.status === "idle" && h.items.length > 1, 120);
   check(`${agent} hands over to ${other} with a brief`, heir?.agent === other && /papaya|fruit/i.test(h!.users[0].text), [heir, h?.users, l.items.slice(-5)]);
 };
+// When a child's turn is an answer to its parent and when it isn't: it hangs on what the agents tell of their turns.
+const child = async (l: Chat, agent: string, text: string) => {
+  x(join(state, "agent/bin/kit"), ["new", "--report", "--agent", agent, ...(agent === "claude" ? ["--model", "haiku"] : ["--effort", "low"]), "--", text], { env: { ...env, HERDR_KIT_CHAT: l.id }, cwd: repo });
+  return Chat.open(agent, (await l.call("sub", { topic: "chats" }) as any[]).find(c => c.parent === l.id).id);
+};
+const body = (report: string) => report.split("\n<note>")[0].split(">\n")[1];
+const reports = (l: Chat) => l.users.filter(u => u.text.startsWith('<thread kind="report"')).map(u => u.text as string);
+all["claude late answer"] = async () => {
+  const l = await Chat.open("claude"); await l.turn("Other threads will report to you. To each report answer with one word: ok.");
+  await child(l, "claude", "Run `sleep 8; echo papaya` with the Bash tool with run_in_background true, say «started» and end your turn at once. When you hear that the command is over, say what it printed.");
+  await l.until("both answers", () => reports(l).length > 1, 90); const [first, then] = reports(l);
+  check("a command left running is told with the answer, and what comes of it follows", first.includes("Still running there") && !/papaya/.test(body(first)) && /papaya/.test(body(then)), reports(l));
+};
+for (const agent of ["claude", "codex"]) all[`${agent} squeezed child`] = async () => {
+  const l = await Chat.open("claude"); await l.turn("Other threads will report to you. To each report answer with one word: ok.");
+  const c = await child(l, agent, "Count from 1 to 400, one number a line."); await c.until("counts", () => c.said.length > 20, 60);
+  await c.call("chat.stop", { chat: c.id }); await c.idle("stops"); const n = c.items.length;
+  await c.call("chat.compact", { chat: c.id }); await c.until("squeezed", () => c.st.status === "idle" && c.items.slice(n).some(i => i.kind === "note"), 90); await Bun.sleep(2500);
+  check(`${agent} made shorter owes its answer still`, !reports(l).length && c.st.owes, [reports(l), c.st, c.items.slice(-4)]);
+  await c.turn("Forget the numbers. Say only: melon."); await l.until("the answer", () => reports(l).length > 0, 30);
+  check(`${agent} answers after it`, /melon/i.test(reports(l)[0]) && !c.st.owes, reports(l));
+};
 // To look at the threads needs no leave, whatever the access: a sandbox closes the way to the engine, and then the person is asked.
 for (const [agent, mode] of [["claude", "ask"], ["codex", "edits"]]) all[`${agent} threads with rights`] = async () => {
   const l = await Chat.open(agent, undefined, { mode }); let asked = 0;
