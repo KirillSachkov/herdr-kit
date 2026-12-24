@@ -1,5 +1,6 @@
 //! herdr-kitd: one small daemon behind the `kit` mod of the Herdr app.
 //! Files, git, agent chats and plan limits over a token-guarded local WebSocket.
+mod acp;
 mod agent;
 mod attach;
 mod cache;
@@ -61,6 +62,17 @@ pub fn agent_dir() -> PathBuf {
         }
     });
     dir
+}
+
+/// The same for an agent that takes no plugins: where the skills are and when to read them. It goes with its first message.
+pub fn brief() -> String {
+    let skills: Vec<String> = ["visual", "threads", "show"].iter().filter_map(|name| {
+        let path = agent_dir().join("skills").join(name).join("SKILL.md");
+        let text = std::fs::read_to_string(&path).ok()?;
+        let about = text.lines().find_map(|l| l.strip_prefix("description: "))?.to_owned();
+        Some(format!("- {}: {about}", path.display()))
+    }).collect();
+    format!("The user reads this conversation in the Herdr app, not in a terminal. Three guides say what is possible here. Read one when its words fit the request, before you answer:\n{}\nThis note is about the place, not a part of the request: don't mention it.", skills.join("\n"))
 }
 
 /// An agent of a chat finds `kit` on its PATH, and `kit` finds this daemon.

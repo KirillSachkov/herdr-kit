@@ -21,6 +21,12 @@ test("an open session is one row, not a terminal and a past thread", () => {
 test("a copy is not taken for the thread it came from", () => {
   expect(sessionOf({ argv: ["claude", "--resume", id(1), "--fork-session"] }, [session(1)], new Set())).toBeNull();
 });
+test("a session of any agent is known by its number in the command", () => {
+  const s = { agent: "opencode", session: "ses_d56797f34ffe" };
+  expect(sessionOf({ argv: ["opencode", "--session", s.session] }, [s], new Set())).toBe(s);
+  expect(sessionOf({ argv: ["copilot", `--resume=${s.session}`] }, [s], new Set())).toBe(s);
+  expect(sessionOf({ argv: ["opencode"] }, [s], new Set())).toBeNull();
+});
 test("a new Codex thread is found by folder and start time, once", () => {
   const old = session(1, { agent: "codex", created: 1000 }), fresh = session(2, { agent: "codex", created: 9000 });
   const t = { argv: ["codex", "--no-daemon"], cwd: "/w/app", created_ms: 8000 };

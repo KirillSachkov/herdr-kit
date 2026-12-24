@@ -1,6 +1,6 @@
 # herdr-kit
 
-A layout for the desktop app Herdr: a list of open threads, one chat for Claude Code and Codex, files and changes with comments for the agent. A Rust engine and a JS mod. Herdr itself, its plugins and the settings of the agents belong elsewhere.
+A layout for the desktop app Herdr: a list of open threads, one chat for Claude Code, Codex and the agents that speak ACP, files and changes with comments for the agent. A Rust engine and a JS mod. Herdr itself, its plugins and the settings of the agents belong elsewhere.
 
 ## Language
 
@@ -23,7 +23,7 @@ Open work and ideas are the [GitHub issues](https://github.com/KirillSachkov/her
 
 - This repository is public. Code, tests, pictures, issues and commits use invented names: `shop`, `site`. Paths, project names and talks of the owner's computer stay out.
 - The engine changes a chat only through `Chat::with`. The lock of a chat is taken before the lock of an agent.
-- The names of agents are known to `claude.rs`, `codex.rs` and `server.rs`; everything else goes through `agent.rs`.
+- The names of agents are known to `claude.rs`, `codex.rs`, `acp/known.rs` and `server.rs`; everything else goes through `agent.rs`, and the window asks `agents.js`.
 - Session files of Claude and Codex are read only.
 - Logic that can be tested stands apart from drawing: a pure module in `herdr/mods/kit/` with a test in `tests/`.
 - A status, a limit or a rule has one home; look for it in `model.js` and `chat/threads.rs` before adding another.

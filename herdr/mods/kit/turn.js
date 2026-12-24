@@ -12,7 +12,8 @@ import { codeFont, fontKey } from "./font.js";
 import { prose } from "./prose.js";
 import { measured, zoom } from "./size.js";
 import * as store from "./store.js";
-import { agentsOf, isAgent, letter, NAMES, parts, summary, took } from "./talk.js";
+import { loginOf, nameOf, other } from "./agents.js";
+import { agentsOf, isAgent, letter, parts, summary, took } from "./talk.js";
 import { blank, coming, copyButton, icon, iconButton, line, programIcon, shot, shown, spinner, tone } from "./ui.js";
 import { Visual } from "./visual.js";
 import { agentRow, letterRow, status, trouble } from "./work.js";
@@ -118,7 +119,7 @@ export class Turn extends View {
     const steps = done && row("steps", () => h_flex().id(`kit-steps-${x.id}`).h(26).ml(-6).px(6).gap(6).self_start().items_center().rounded(7).cursor_pointer().text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).on_click(flip)
       .tooltip(summary(x.steps)).child(x.ms ? `Работал ${took(x.ms)}` : summary(x.steps)).child(icon(open ? "chevron-down" : "chevron-right", 12)));
     return [
-      x.after !== null && x.user && row("swap", () => this.born(p, `swap-${x.user.id}`, this.swap(t, p, x))),
+      x.after !== null && x.user && agentsOf(p.state)[x.after] !== agentsOf(p.state)[x.leg] && row("swap", () => this.born(p, `swap-${x.user.id}`, this.swap(t, p, x))),
       x.user && row(`m-${x.user.id}`, () => this.born(p, x.user.id, this.mine(t, p, x.user))),
       this.motion.folds.has(head) ? { inner: [steps], box: make => this.motion.fold(head, true, make, PAD.piece) } : steps,
       // Cut in two at a place a search found, it stays in pieces.
@@ -135,7 +136,7 @@ export class Turn extends View {
   }
   /** From here on another agent answers. */
   swap(t, p, x) {
-    const all = agentsOf(p.state), who = a => h_flex().flex_none().gap(6).items_center().child(programIcon(t, { agent: a }, 12)).child(NAMES[a] ?? a ?? ""), edge = () => div().flex_1().h(1).bg(t.border);
+    const all = agentsOf(p.state), who = a => h_flex().flex_none().gap(6).items_center().child(programIcon(t, { agent: a }, 12)).child(nameOf(a)), edge = () => div().flex_1().h(1).bg(t.border);
     return h_flex().id(`kit-swap-${x.user.id}`).w_full().pb(8).gap(10).items_center().text_size(12).text_color(t.dim).child(edge()).child(who(all[x.after])).child(icon("chevron-right", 11)).child(who(all[x.leg])).child(edge());
   }
   /** Far from the screen a piece is an empty box as tall as it was: Herdr lays out everything there is on every frame. */
@@ -194,10 +195,10 @@ export class Turn extends View {
   fault(t, p, i) {
     const x = p.turns.at(-1), last = p.items.at(-1) === i, fresh = Boolean(x?.user) && !x.user.mid && x.rest.every(r => r.kind === "error");
     const words = fresh ? { text: x.user.text, files: (x.user.files ?? []).map(f => f.path), instead: x.user.id } : { text: "Продолжай с того места, где остановился", files: [] };
-    const other = ["claude", "codex"].find(a => a !== p.agent), go = (cx, before) => { p.stick = true; cx.spawn(cx => this.chat.guard(cx, async () => { await before?.(); await this.chat.engine.call("chat.send", { chat: p.id, ...words }); })); };
+    const next = other(p.agent), go = (cx, before) => { p.stick = true; cx.spawn(cx => this.chat.guard(cx, async () => { await before?.(); await this.chat.engine.call("chat.send", { chat: p.id, ...words }); })); };
     return trouble(t, p, i, last, { fresh, again: cx => go(cx),
-      swap: { name: NAMES[other], run: cx => go(cx, () => this.chat.hire(p, other)) },
-      terminal: () => store.start(p.state.project ?? p.cwd, null, p.cwd) });
+      swap: next && { name: nameOf(next), run: cx => go(cx, () => this.chat.hire(p, next)) },
+      terminal: () => store.start(p.state.project ?? p.cwd, loginOf(p.agent), p.cwd) });
   }
   /** Actions in a row: a few are listed, of many only the last two while it goes on. One that leaves folds away. */
   group(t, p, y, live) {

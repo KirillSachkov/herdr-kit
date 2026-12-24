@@ -83,6 +83,8 @@ impl Talk {
     pub fn turns(&self) -> u64 { self.turns }
     pub fn items(&self) -> &[Value] { &self.items }
     pub fn jobs(&self) -> &[Value] { &self.jobs }
+    /// What this turn has brought so far, or the last one: all after the message that began it.
+    pub fn latest(&self) -> &[Value] { self.items.get(self.from..).unwrap_or_default() }
     pub fn place(&self, id: &str) -> Option<usize> { self.at.get(id).copied() }
     pub fn item(&self, id: &str) -> Option<&Value> { self.at.get(id).map(|n| &self.items[*n]) }
     /// Nothing goes on and nothing waits: the agent may rest.

@@ -8,7 +8,8 @@ import { Chats } from "./chats.js";
 import { Folders } from "./folders.js";
 import { known } from "./known.js";
 import * as store from "./store.js";
-import { NAMES, wrong } from "./talk.js";
+import { here, resumeOf, startOf } from "./agents.js";
+import { wrong } from "./talk.js";
 import { icon, line, mark, programIcon, spinner } from "./ui.js";
 
 /** Arrow keys, Enter and Esc over a list of `{ action }`. */
@@ -52,11 +53,10 @@ export class Menu {
     const fresh = path => [
       item("comment", "Новый чат", () => store.openNew({ project: path, tree: null })),
       item("terminal", "Терминал", () => store.start(path, null)),
-      { ...item(null, "Claude в терминале", () => store.start(path, store.NEW.claude)), agent: "claude", separated: true },
-      { ...item(null, "Codex в терминале", () => store.start(path, store.NEW.codex)), agent: "codex" },
+      ...here().map((a, i) => ({ ...item(null, `${a.name} в терминале`, () => store.start(path, startOf(a.id))), agent: a.id, separated: i === 0 })),
     ];
     // What the new thread is told the old agent writes itself.
-    const hand = r => ["claude", "codex"].map((agent, i) => ({ ...item(null, `Передать ${NAMES[agent]}`, () => store.please("handoff", { ...r, to: agent })), agent, separated: i === 0 && !handoff }));
+    const hand = r => here().map(({ id: agent, name }, i) => ({ ...item(null, `Передать ${name}`, () => store.please("handoff", { ...r, to: agent })), agent, separated: i === 0 && !handoff }));
     if (handoff) return hand(handoff);
     if (places) {
       const at = store.here(), others = this.projects.filter(p => p.path.startsWith("/") && ![at.project ?? at.folder, home()].includes(p.path)).slice(0, 7);
@@ -71,7 +71,7 @@ export class Menu {
       ...(r.session ? [item(r.pinned ? "pin-off" : "pin", r.pinned ? "Открепить" : "Закрепить", () => store.togglePinnedThread(r))] : []),
       ...(r.session ? [item("square-pen", "Переименовать", () => store.please("rename", r))] : r.kind !== "past" ? [item("square-pen", "Переименовать", () => run("tab.rename", { id: r.tab }))] : []),
       ...(r.kind === "agent" && r.session && !busy(r) ? [item("comment", "Открыть в чате", () => store.please("chat", r))] : []),
-      ...(r.kind === "past" && r.session && !r.elsewhere && !busy(r) ? [item("terminal", "Продолжить в терминале", () => store.please("terminal", r))] : []),
+      ...(r.kind === "past" && r.session && !r.elsewhere && !busy(r) && resumeOf(r.agent, r.session) ? [item("terminal", "Продолжить в терминале", () => store.please("terminal", r))] : []),
       ...(r.session ? [item("git-branch", "Продолжить в копии", () => store.openCopy(r))] : []),
       ...(r.status === "idle" && r.session && !r.under ? [item("unread", "Отметить непрочитанным", () => store.markUnread(r))] : []),
       ...(r.project?.startsWith("/") ? [item("terminal", "Терминал в этой папке", () => store.start(null, null, r.cwd ?? r.project))] : []),
@@ -83,7 +83,7 @@ export class Menu {
       const list = store.waiting(send.root).map(n => ({ ...n, ...this.moved?.get(n.id) }));
       return [
         ...(send.pane ? [item("chevron-right", "В открытый тред", cx => store.sendHere(cx, list, send.home, send.pane))] : []),
-        ...["claude", "codex"].map(agent => ({ ...item(null, `Новый чат ${NAMES[agent]}`, () => store.please("notes", { root: send.root, agent })), agent })),
+        ...here().map(({ id: agent, name }) => ({ ...item(null, `Новый чат ${name}`, () => store.please("notes", { root: send.root, agent })), agent })),
         { ...item("files", "Скопировать текстом", cx => store.copyNotes(cx, list, send.home)), separated: true },
       ];
     }

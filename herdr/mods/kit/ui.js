@@ -49,8 +49,11 @@ export function mark(t, status, size = 14) {
   return tone(t, status) ? cell.rounded(size / 2).bg(tone(t, status)).child(icon(`is-${status}`, Math.round(size * 0.66)).text_color(t.background)) : cell;
 }
 
+/** Herdr's own pictures of the agents: under another name, one-coloured ones drawn in the colour of the text, and those it has none of. */
+const ICON = { dsh: "dsh-tui" }, TINT = new Set(["opencode", "dsh", "gemini", "cursor", "grok", "copilot", "goose", "omp", "kimi"]), BARE = new Set(["qwen", "kilo", "droid", "auggie", "cline"]);
 export function programIcon(t, r, size = 14) {
-  const p = r.program ?? { icon: `icons/${r.agent}.svg`, tint: false };
+  if (!r.program && BARE.has(r.agent)) return h_flex().size(size).flex_none().items_center().justify_center().rounded(Math.round(size / 3.5)).bg(t.muted).text_color(t.background).text_size(Math.round(size * 0.68)).line_height(`${size}px`).font_semibold().child(r.agent[0].toUpperCase());
+  const p = r.program ?? { icon: `icons/${ICON[r.agent] ?? r.agent}.svg`, tint: TINT.has(r.agent) };
   if (!p.icon) return icon("terminal", size).text_color(t.muted);
   return p.tint ? svg(p.icon).size(size).flex_none().text_color(t.muted) : image(p.icon).size(size).flex_none();
 }

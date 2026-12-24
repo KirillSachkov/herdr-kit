@@ -175,8 +175,6 @@ export function startHere(argv = null) {
 /** Comments of a folder go to the chat on screen: { root }. */
 export const said = box("kit.say");
 
-export const NEW = { shell: null, claude: ["claude"], codex: ["codex", "--no-daemon"] };
-export const RESUME = { claude: id => ["claude", "--resume", id], codex: id => ["codex", "--no-daemon", "resume", id] };
 
 export function openThread(r) {
   if (r.kind === "past") return openChat({ chat: r.chat, session: r.session, agent: r.agent, cwd: r.cwd, project: r.project, title: r.title, order: r.order });

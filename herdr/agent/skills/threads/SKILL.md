@@ -1,6 +1,6 @@
 ---
 name: threads
-description: Work with other threads of the Herdr app through the `kit` command. Use when the user asks to start another thread or agent, to give a task to Codex or Claude and get the answer back («пусть Codex проверит», «дай задачу другому агенту»), to hand this work off («передай», «handoff», «продолжи в новом треде»), or to see, read, message, stop or close threads («что в других тредах»), and when a message arrives in a `<thread …>` tag.
+description: Work with other threads of the Herdr app through the `kit` command. Use when the user asks to start another thread or agent, to give a task to Codex, Claude or another agent and get the answer back («пусть Codex проверит», «дай задачу другому агенту»), to hand this work off («передай», «handoff», «продолжи в новом треде»), or to see, read, message, stop or close threads («что в других тредах»), and when a message arrives in a `<thread …>` tag.
 ---
 
 # Threads
@@ -17,7 +17,7 @@ A thread is for work the user wants to see on its own. Start one when the user o
 | Work that lives on its own | `kit new` | An independent thread; nothing comes back |
 | This same work continued by a fresh agent | `kit new --handoff` | The new thread takes over, also the children and the answer you owe |
 
-Add `--agent codex` or `--agent claude` when the user names one, `--project <name>` for another project, `--worktree` when the thread changes files that you or another thread are changing too. The new thread has your access rights.
+Add `--agent <name>` when the user names one (`claude`, `codex`, `opencode`, `kimi`; `kit help` has them all), `--project <name>` for another project, `--worktree` when the thread changes files that you or another thread are changing too. The new thread has your access rights.
 
 ## Write the task
 

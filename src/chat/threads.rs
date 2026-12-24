@@ -346,7 +346,8 @@ impl Chats {
         if broke {
             return Ok(Some(self.begin(Some(c), &json!({"text": brief, "handoff": true, "agent": agent}), &[], Path::new("")).await?.id.clone()));
         }
-        let who = if agent == "codex" { "Codex" } else { "Claude" };
+        let known = self.catalog.read();
+        let who = known[agent]["name"].as_str().unwrap_or(agent);
         self.send(c, &format!("Передай эту работу в новый тред, его агент – {who}. Напиши короткий бриф: цель, что сделано, что осталось, какие решения приняты и почему. Запусти его командой `kit new --handoff --agent {agent} -`, бриф – на стандартный ввод."), &[], None).await?;
         Ok(None)
     }

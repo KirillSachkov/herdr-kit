@@ -47,8 +47,19 @@ pub fn split(text: &str) -> Value {
 const EARLIER: &str = "<earlier-conversation>\n";
 const AND_NOW: &str = "\n</earlier-conversation>";
 pub fn earlier(text: &str) -> String { format!("{EARLIER}{}{AND_NOW}", text.trim().replace("earlier-conversation>", "earlier_conversation>")) }
-/// The message without it.
-fn after(s: &str) -> &str { s.strip_prefix(EARLIER).and_then(|s| s.split_once(AND_NOW)).map_or(s, |x| x.1.trim_start_matches('\n')) }
+/// What an agent has to know of the place it's in, for one that can't be told in any other way. It comes after the words of the person: a conversation gets its name by its first ones.
+const PLACE: &str = "<about-this-chat>\n";
+pub fn aside(text: &str) -> String { format!("\n{PLACE}{}\n</about-this-chat>", text.trim()) }
+/// A name an agent made of its first message, without ours in it. It may be cut in the middle of them.
+pub fn titled(s: &str) -> &str {
+    if s.starts_with(EARLIER.trim_end()) { return "" }
+    s.split_once(&PLACE[..6]).map_or(s, |x| x.0).trim()
+}
+/// The message without them.
+fn after(s: &str) -> &str {
+    let s = s.strip_prefix(EARLIER).and_then(|s| s.split_once(AND_NOW)).map_or(s, |x| x.1.trim_start_matches('\n'));
+    s.split_once(PLACE).map_or(s, |x| x.0.trim_end())
+}
 
 /// The person's words in a message as an agent keeps it: a string or blocks. None: neither words nor pictures. Cheap: no picture is touched.
 pub fn words(content: &Value) -> Option<String> {
@@ -164,6 +175,11 @@ pub async fn clipboard(board: &str) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_name_made_of_a_message_has_nothing_of_ours() {
+        let m = format!("Почини вход {}", aside("The user reads").replace('\n', " "));
+        assert_eq!([titled(&m), titled(&m[..m.find("this").unwrap()]), titled("Вход"), titled(&earlier("x"))], ["Почини вход", "Почини вход", "Вход", ""]);
+    }
     #[test]
     fn a_message_comes_back_as_it_was_sent() {
         let sent = join("Смотри\nсюда ", &["/a/b c.png".into(), "/a/x.rs".into()]);

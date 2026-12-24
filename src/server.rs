@@ -1,5 +1,5 @@
 //! The WebSocket door: a token first, then `{id, op, …}` requests and topic events.
-use crate::{agent::Agent, attach, catalog::Catalog, chat::Chats, claude::{self, Claude}, codex::{self, Codex}, files, git, history, hub::{Client, Hub}, sessions::Sessions, state_dir, usage::Usage, view, watch::Watches, web::{Look, Web}};
+use crate::{acp::{self, Acp}, agent::Agent, attach, catalog::{About, Catalog}, chat::Chats, claude::{self, Claude}, codex::{self, Codex}, files, git, history, hub::{Client, Hub}, sessions::Sessions, state_dir, usage::Usage, view, watch::Watches, web::{Look, Web}};
 use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -22,11 +22,19 @@ pub struct App {
 impl App {
     pub fn new(token: String) -> Arc<Self> {
         let hub = Arc::new(Hub::default());
-        let catalog = Catalog::new(hub.clone(), state_dir().join("catalog.json"), vec![("claude", claude::settings), ("codex", codex::settings)]);
+        let catalog = Catalog::new(hub.clone(), state_dir().join("catalog.json"), about());
         let codex = Codex::new(catalog.clone());
-        let agents: Vec<(&str, Arc<dyn Agent>)> = vec![("claude", Arc::new(Claude::new(catalog.clone()))), ("codex", codex.clone())];
+        let mut agents: Vec<(&str, Arc<dyn Agent>)> = vec![("claude", Arc::new(Claude::new(catalog.clone()))), ("codex", codex.clone())];
+        for r in acp::known::ROWS { agents.push((r.id, Arc::new(Acp::new(r, catalog.clone())))); }
         Arc::new(Self { token, chats: Chats::new(hub.clone(), state_dir(), catalog, agents), codex, watches: Watches::new(hub.clone()), usage: Usage::new(), sessions: Arc::new(Sessions::new(hub.clone())), web: Web::new(hub.clone(), state_dir().join("browser")), hub, ids: AtomicU64::new(1) })
     }
+}
+
+/// The agents in the order the window lists them.
+fn about() -> Vec<(&'static str, About)> {
+    let two: [(&str, &str, fn() -> Value); 2] = [("claude", "Claude", claude::settings), ("codex", "Codex", codex::settings)];
+    let ours = two.map(|(id, name, now)| (id, Box::new(move || json!({"name": name, "installed": acp::known::program(id, &["~/.local/bin"]).is_some(), "now": now()})) as About));
+    ours.into_iter().chain(acp::known::ROWS.iter().map(|r| (r.id, Box::new(|| r.about()) as About))).collect()
 }
 
 pub async fn run(app: Arc<App>, l: TcpListener) -> Result<()> {
@@ -188,6 +196,8 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
         "text" => attach::text(s("text")).context("Не удалось сохранить вставленный текст"),
         "clipboard" => attach::clipboard(s("board")).await.context("Не удалось взять из буфера обмена"),
         "commands" => chats.commands(s("agent"), s("cwd")).await.context("Не удалось узнать команды агента"),
+        "catalog" => Ok(chats.catalog()),
+        "catalog.look" => chats.look(s("agent"), v["model"].as_str()).await.map(|_| Value::Null),
         "git.changes" => git::changes(&root).await.context("Не удалось прочитать изменения"),
         "git.commit" => git::commit(&root, s("commit")).await.context("Не удалось прочитать коммит"),
         "git.diffs" => {
@@ -268,6 +278,10 @@ async fn kit(app: &Arc<App>, v: &Value) -> Result<Value> {
         app.hub.publish(&topic, Some("show"), json!({"show": x}));
         let more = v["what"].as_array().map_or(0, |l| l.len() - 1);
         return Ok(format!("Opened in Herdr beside the conversation: {name}{}", if more > 0 { format!("\nOne thing at a time is shown; {more} more: link to them in your answer") } else { String::new() }).into());
+    }
+    // The same of an agent that keeps its own list.
+    if let Some((agent, id)) = s("thread").split_once(':') && acp::known::row(agent).is_some() && !app.chats.sessions().contains(id) && let Some(x) = app.chats.found().await.iter().find(|x| x["agent"] == agent && x["session"] == id) {
+        app.chats.create(&json!({"agent": agent, "session": id, "cwd": x["cwd"], "title": x["title"], "updated": x["updated"], "open": false}))?;
     }
     // A Codex thread that never was a chat here: only its server knows where it belongs.
     if let Some(id) = s("thread").strip_prefix("codex:") && !app.chats.sessions().contains(id) && let Some(x) = app.codex.named(&[id.to_owned()]).await.first() {

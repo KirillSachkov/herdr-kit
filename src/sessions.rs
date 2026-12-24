@@ -129,11 +129,12 @@ impl Sessions {
         let Some(long) = words.iter().max_by_key(|w| w.len()).cloned() else { return Ok(json!([])) };
         let of = |agent: &str| -> Vec<String> { also.iter().filter_map(|x| x.split_once(':')).filter(|x| x.0 == agent && !x.1.contains('/')).map(|x| x.1.to_owned()).collect() };
         let (theirs, own) = (of("codex"), of("claude"));
+        let wanted: HashSet<&String> = also.iter().collect();
         let has = move |x: &Value| {
             let t = format!("{} {}", x["title"].as_str().unwrap_or(""), Path::new(x["project"].as_str().unwrap_or("")).file_name().unwrap_or_default().to_string_lossy()).to_lowercase();
             words.iter().all(|w| t.contains(w))
         };
-        let (codex, named, claude) = tokio::join!(codex.sessions(60, Some(&long)), codex.named(&theirs), {
+        let (codex, named, others, claude) = tokio::join!(codex.sessions(60, Some(&long)), codex.named(&theirs), chats.found(), {
             let (has, ours) = (has.clone(), chats.sessions());
             tokio::task::spawn_blocking(move || {
                 let mut l = history::claude_sessions(60, |x| talked(x, &ours) && has(x));
@@ -144,6 +145,8 @@ impl Sessions {
         let mut all = claude?;
         all.extend(codex.unwrap_or_default().into_iter().filter(|x| has(x)));
         all.extend(named);
+        // Our own word on a chat is newer than its agent's.
+        all.extend(chats.rows().into_iter().chain(others).filter(|x| has(x) || wanted.contains(&format!("{}:{}", x["agent"].as_str().unwrap_or(""), x["session"].as_str().unwrap_or("")))));
         let mut seen = HashSet::new();
         all.retain(|x| seen.insert(format!("{}:{}", x["agent"], x["session"])));
         let all_of_them = all.len();

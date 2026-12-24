@@ -2,7 +2,7 @@
 
 English · [Русский](README.ru.md)
 
-**A calmer [Herdr](https://herdr.dev) for people who work with several coding agents at once.** Open threads on the left, one chat for Claude Code and Codex in the middle, files and changes on the right. It is a separate layout: Herdr's own window stays as it is, one command away.
+**A calmer [Herdr](https://herdr.dev) for people who work with several coding agents at once.** Open threads on the left, one chat for Claude Code, Codex, OpenCode, Kimi and others in the middle, files and changes on the right. It is a separate layout: Herdr's own window stays as it is, one command away.
 
 ![A thread with a child under it, the chat and the changes](docs/images/changes-light.png)
 
@@ -25,7 +25,7 @@ The texts of the window are in Russian so far.
 
 ## Install
 
-You need the Herdr desktop app opened at least once (tested with 0.1.21), [Rust](https://rustup.rs) 1.92+, [Bun](https://bun.sh), and `claude` or `codex` with your login. It is made on macOS and also runs on Linux.
+You need the Herdr desktop app opened at least once (tested with 0.1.21), [Rust](https://rustup.rs) 1.92+, [Bun](https://bun.sh), and at least one [agent](#agents) with your login. It is made on macOS and also runs on Linux.
 
 Pages and videos are shown by the Chrome, Edge, Brave or Chromium you have, in a profile of its own; some sound and rare videos need `ffmpeg`. Old Word files, RTF and Apple's own formats open on macOS only.
 
@@ -47,14 +47,34 @@ To update: `git pull && ./install.sh`.
 | ⌘J | Terminal on the right |
 | ⌘F | Search the chat |
 
+## Agents
+
+Every agent is a program of its own that you install and log in to; the chat shows those it finds. “+” beside them in the model menu installs another one in a terminal.
+
+| Agent | Checked with its own program |
+| --- | --- |
+| Claude Code, Codex | in daily use |
+| OpenCode 1.19 and 2.6, Kimi, DeepSeek Harness, Qwen Code, Gemini, Copilot, Grok, Goose, Kilo, Oh My Pi | whole conversations on a stand-in model |
+| Cline, Auggie, Droid | only that they start and answer |
+| Cursor | not yet |
+
+They all get the same chat: models and effort, access rights, permission cards with the diff, tasks, images, stop, the queue, history, search and handoff. Where an agent can't do something, the chat says so:
+
+- DeepSeek never asks: instead of questions it has a sandbox. Oh My Pi has no mode that asks about everything.
+- Only Claude, Codex, OpenCode 2, Kimi, Copilot and Oh My Pi hear a message in the middle of a turn; for the rest it waits for the end.
+- Editing an earlier message starts a new session that is told what was said before. Only Claude Code and Codex go back in their own.
+- Gemini doesn't open a session by its number in a terminal.
+- Gemini runs with the project folder trusted, so it also reads the project's own Gemini settings.
+- The bar with limits is for Claude Code and Codex.
+
 ## What it touches
 
 - Puts the engine at `~/.local/bin/herdr-kitd`, the mod `kit`, the layout `kit` and its keys in `~/.config/herdr-app`. Keys you have set yourself stay.
-- Keeps its state in `~/.local/state/herdr-kit`. Reads the session files of Claude Code and Codex and never changes them.
+- Keeps its state in `~/.local/state/herdr-kit`. Reads the session files of Claude Code and Codex and never changes them. For the other agents it keeps its own copy of what was said in its chats.
 - Has no account, server or telemetry. The agents run through their own programs, with your login and settings. The engine listens on `127.0.0.1` only and asks for a token.
-- A new chat takes its rights from your Claude Code or Codex settings. Look at the rights under the field before you send: with full access an agent runs commands without asking.
+- A new chat takes its rights from the settings of the agent. Look at the rights under the field before you send: with full access an agent runs commands without asking.
 
-To remove it: `herdr-app do layout.switch --name main`, `~/.local/bin/herdr-kitd stop`, then delete `~/.local/bin/herdr-kitd`, `mods/kit` and `layouts/kit.json` in `~/.config/herdr-app`, the sections `layout:kit` and `mod:kit` in `keys.json` there, and `~/.local/state/herdr-kit`. Your sessions stay with Claude Code and Codex.
+To remove it: `herdr-app do layout.switch --name main`, `~/.local/bin/herdr-kitd stop`, then delete `~/.local/bin/herdr-kitd`, `mods/kit` and `layouts/kit.json` in `~/.config/herdr-app`, the sections `layout:kit` and `mod:kit` in `keys.json` there, and `~/.local/state/herdr-kit`. Your sessions stay with the agents.
 
 ## Good to know
 

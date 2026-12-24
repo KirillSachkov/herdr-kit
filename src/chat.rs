@@ -1,5 +1,5 @@
 //! The chats: who drives each one, what reaches the views, and the order in which messages go.
-use crate::{agent::{Agent, Message, Past}, attach, catalog::Catalog, claude, history::{self, now}, hub::{Client, Hub}, talk::{Talk, problem}, tools};
+use crate::{acp, agent::{Agent, Message, Past}, attach, catalog::Catalog, claude, history::{self, now}, hub::{Client, Hub}, talk::{Talk, problem}, tools};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -119,6 +119,11 @@ pub struct Inner {
     scheduled: bool,
 }
 
+impl Inner {
+    /// There is more of it than is here.
+    pub fn cut(&self) -> bool { self.cut }
+}
+
 pub struct Chat {
     pub id: String,
     inner: Mutex<Inner>,
@@ -128,6 +133,8 @@ pub struct Chat {
     agent: RwLock<Arc<dyn Agent>>,
     /// Claude Code's own: a process for each chat.
     pub claude: claude::Hold,
+    /// The same of an agent that speaks ACP.
+    pub acp: acp::Hold,
     hub: Arc<Hub>,
     all: std::sync::Weak<Chats>,
 }
@@ -351,7 +358,7 @@ impl Chats {
         // One that is new has no past to read.
         let loaded = meta.session.is_none() && meta.fork.is_none() && meta.legs.is_empty();
         Ok(Arc::new(Chat {
-            id: meta.id.clone(), agent: RwLock::new(self.agent(&meta.agent)?), claude: Default::default(), op: Default::default(), hub: self.hub.clone(), all: self.me.clone(),
+            id: meta.id.clone(), agent: RwLock::new(self.agent(&meta.agent)?), claude: Default::default(), acp: Default::default(), op: Default::default(), hub: self.hub.clone(), all: self.me.clone(),
             inner: Mutex::new(Inner { talk, meta, loaded, cut: false, used: Instant::now(), limit: 200, told: None, undone: None, scheduled: false }),
         }))
     }
@@ -401,11 +408,21 @@ impl Chats {
     pub fn catalog(&self) -> Value {
         // The list of models changes with the CLI: asked once in a run of the daemon. A server tells it by itself.
         if !self.asked.swap(true, Ordering::Relaxed) {
-            for (name, a) in self.agents.iter().filter(|a| a.1.solo()).cloned() {
+            for (name, a) in self.agents.iter().filter(|a| a.1.solo() && !a.1.heavy()).cloned() {
                 tokio::spawn(async move { if let Err(e) = a.commands(&crate::home().to_string_lossy()).await { eprintln!("{name}: {e:#}") } });
             }
         }
         self.catalog.read()
+    }
+    /// A person chose an agent, or a model of it: what it offers may have changed since.
+    pub async fn look(&self, agent: &str, model: Option<&str>) -> Result<()> { self.agent(agent)?.look(model).await }
+    /// The sessions the agents themselves remember, each asked at the same time.
+    pub async fn found(&self) -> Vec<Value> {
+        futures_util::future::join_all(self.agents.iter().map(|a| a.1.found())).await.into_iter().flat_map(|l| l.unwrap_or_default()).collect()
+    }
+    /// The chats of agents that keep no list of their own on the disk, as the list of threads has them.
+    pub fn rows(&self) -> Vec<Value> {
+        self.each().iter().filter(|c| c.agent().heavy()).filter_map(|c| { let i = c.lock(); let m = &i.meta; Some(json!({"agent": m.agent, "session": m.session.as_ref()?, "cwd": m.cwd, "project": m.project, "title": m.title, "updated": m.updated})) }).collect()
     }
     /// Slash commands of Claude or skills of Codex in a folder.
     pub async fn commands(&self, agent: &str, cwd: &str) -> Result<Value> {

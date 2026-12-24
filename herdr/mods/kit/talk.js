@@ -1,4 +1,5 @@
 // A conversation as turns, and what a chat says about agents: no drawing here, tests/talk.test.ts runs it.
+import { nameOf } from "./agents.js";
 
 export const ms = ts => typeof ts === "string" ? Date.parse(ts) || 0 : ts ?? 0;
 const LETTERS = { task: "Задача от", start: "Создан из", handoff: "Передано из", report: "Ответ", message: "Сообщение от" };
@@ -161,20 +162,14 @@ export function handover(s, items) {
   const legs = s.legs ?? [], said = items.findLast(i => i.kind === "user"), taken = !s.to && said && (said.leg ?? 0) < legs.length;
   if (!s.to && !taken) return null;
   const agent = upNext(s), back = taken ? legs.at(-1).agent : s.agent, knows = legs.some(l => l.agent === agent && !l.theirs), jobs = s.jobs?.length > 0;
-  return { name: NAMES[agent], back, waits: !taken && (s.status !== "idle" || jobs), how: !taken && s.status === "blocked" ? `когда ${NAMES[back]} получит ответ и закончит` : !taken && s.status !== "idle" ? `когда ${NAMES[back]} закончит` : !taken && jobs ? `когда закончится фоновая работа ${NAMES[back]}` : knows ? "узнает, что было без него" : "получит краткий пересказ разговора" };
+  return { name: nameOf(agent), back, waits: !taken && (s.status !== "idle" || jobs), how: !taken && s.status === "blocked" ? `когда ${nameOf(back)} получит ответ и закончит` : !taken && s.status !== "idle" ? `когда ${nameOf(back)} закончит` : !taken && jobs ? `когда закончится фоновая работа ${nameOf(back)}` : knows ? "узнает, что было без него" : "получит краткий пересказ разговора" };
 }
-export const NAMES = { claude: "Claude", codex: "Codex" };
-export const EFFORTS = { low: "Low", medium: "Medium", high: "High", xhigh: "XHigh", max: "Max", ultra: "Ultra", persistent: "Persistent" };
-export const MODES = [
-  { id: "ask", name: "Спрашивать", about: "Разрешение на каждую правку и команду" },
-  { id: "edits", name: "Правки сразу", about: "Файлы правит сам, об остальном спрашивает" },
-  { id: "plan", name: "Только план", about: "Читает и предлагает, ничего не меняет" },
-  { id: "full", name: "Полный доступ", about: "Работает без вопросов" },
-];
+export const EFFORTS = { none: "None", off: "Off", on: "On", auto: "Auto", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "XHigh", max: "Max", ultra: "Ultra", persistent: "Persistent", default: "Default" };
 
 /** The same choice for an agent in a terminal: { model, effort, mode } as its own arguments. */
 export function flags(agent, { model, effort, mode } = {}) {
   if (agent === "claude") return [...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(mode ? ["--permission-mode", { ask: "default", edits: "acceptEdits", plan: "plan", full: "bypassPermissions" }[mode]] : [])];
+  if (agent !== "codex") return [];
   const [approval, sandbox] = { ask: ["untrusted", "workspace-write"], edits: ["on-request", "workspace-write"], plan: ["on-request", "read-only"], full: ["never", "danger-full-access"] }[mode] ?? [];
   return [...(model ? ["-m", model] : []), ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : []), ...(mode ? ["-a", approval, "-s", sandbox] : [])];
 }

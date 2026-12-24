@@ -9,11 +9,11 @@ export class Menus {
   constructor(motion, back) { this.motion = motion; this.back = back; this.now = null; }
   close() { this.now = null; this.back(); }
 
-  /** A quiet button with a menu that opens from it. `items` are drawn only while it's open. */
-  menu(t, id, label, { width = 250, anchor = "bottom_left", about, items }) {
+  /** A quiet button with a menu that opens from it. `items` are drawn only while it's open, `opened` runs once then. */
+  menu(t, id, label, { width = 250, anchor = "bottom_left", about, items, opened }) {
     const on = this.now === id;
     return Popover.new(`kit-pop-${id}`).anchor(anchor).open(on)
-      .on_open_change((open, cx) => { this.now = open ? id : this.now === id ? null : this.now; if (!open) this.back(); cx.notify(); })
+      .on_open_change((open, cx) => { this.now = open ? id : this.now === id ? null : this.now; if (!open) this.back(); else opened?.(cx); cx.notify(); })
       .trigger(h_flex().id(`kit-${id}`).h(28).max_w(260).px(8).gap(6).flex_none().items_center().rounded(8).cursor_pointer().text_size(12.5).text_color(on ? t.foreground : t.muted).when(on, el => el.bg(t.hover))
         .hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip(about).accessibility_label(about).children(label))
       .content(!on ? div() : this.motion.enter(`menu-${id}`, v_flex().id(`kit-menu-${id}`).w(width).max_h(420).p(5).my(6).rounded(12).border_1().border_color(t.border).bg(t.popover).shadow_lg().text_size(13).text_color(t.foreground).overflow_y_scroll().children(items()), { rise: anchor.startsWith("top") ? -5 : 5, how: FADE, place: x => x }));

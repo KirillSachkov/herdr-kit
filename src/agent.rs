@@ -1,4 +1,4 @@
-//! What a chat asks of its agent, whichever it is. Two answer: Claude Code, a program for each chat, and Codex, one server for all.
+//! What a chat asks of its agent, whichever it is. Claude Code, a program for each chat, Codex, one server for all, and those that speak ACP answer, each in its own module.
 use crate::chat::{Chat, Meta};
 use anyhow::Result;
 use serde_json::Value;
@@ -42,6 +42,8 @@ impl std::error::Error for NotNow {}
 pub trait Agent: Send + Sync {
     /// Runs a program of its own for each chat: worth starting while the person still writes, and ending when nobody needs it.
     fn solo(&self) -> bool { false }
+    /// To ask what it offers is to start a program the person may never use: done only when they choose it.
+    fn heavy(&self) -> bool { false }
     /// Its program for this chat runs.
     fn live(&self, _: &Chat) -> bool { false }
     /// Ready for a message: started, with the chat's settings and its past. A turn that goes on is left alone.
@@ -75,6 +77,10 @@ pub trait Agent: Send + Sync {
     fn title(&self, _: &Meta) -> Option<String> { None }
     /// Slash commands or skills in a folder.
     fn commands<'a>(&'a self, cwd: &'a str) -> Fut<'a, Value>;
+    /// Asks anew what it offers, for a `heavy` one; with a model, how hard that one thinks. The answer goes to the catalog.
+    fn look<'a>(&'a self, _: Option<&'a str>) -> Fut<'a> { Box::pin(async { Ok(()) }) }
+    /// The sessions it remembers, for the search. Those of Claude and Codex are read from the disk by `sessions`.
+    fn found<'a>(&'a self) -> Fut<'a, Vec<Value>> { Box::pin(async { Ok(vec![]) }) }
     /// The daemon ends.
     fn close<'a>(&'a self, chats: &'a [Arc<Chat>]) -> Fut<'a>;
 }

@@ -394,7 +394,7 @@ pub async fn limits() -> Result<Value> {
 }
 
 /// The mode a chat goes on in after its plan is accepted: as the chat keeps it (None: nothing chosen), and the word for it.
-fn after_plan(m: &Meta, usual: Option<&str>) -> (Option<String>, String) {
+pub fn after_plan(m: &Meta, usual: Option<&str>) -> (Option<String>, String) {
     let to = if m.mode.as_deref() == Some("plan") { m.unplanned.clone() } else { m.mode.clone() }.filter(|x| x != "plan");
     match (to, usual) {
         (Some(x), _) => (Some(x.clone()), x),

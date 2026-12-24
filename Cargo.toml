@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT"
-description = "Threads, one chat for Claude Code and Codex, files and changes for the Herdr desktop app"
+description = "Threads, one chat for Claude Code, Codex, OpenCode and other agents, files and changes for the Herdr desktop app"
 repository = "https://github.com/KirillSachkov/herdr-kit"
 publish = false
 

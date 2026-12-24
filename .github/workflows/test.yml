@@ -29,4 +29,5 @@ jobs:
       - run: cargo build --release --locked
       # Stand-in agents, no accounts and no model.
       - run: bun tests/threads.ts
+      - run: bun tests/acp.ts
       - run: bun tests/load.ts

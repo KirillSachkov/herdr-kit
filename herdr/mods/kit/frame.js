@@ -10,7 +10,8 @@ import { measured, zoom } from "./size.js";
 import { all as sides, end as endSide, seen, typing } from "./side.js";
 import { left } from "./slots.js";
 import * as store from "./store.js";
-import { flags, NAMES, plural, unlinked, wrong } from "./talk.js";
+import { flags, plural, unlinked, wrong } from "./talk.js";
+import { nameOf, resumeOf, startOf } from "./agents.js";
 import { icon, iconButton, programIcon, spinner } from "./ui.js";
 
 /** The thread on screen and the two panels beside it, in place of a tab strip. */
@@ -74,7 +75,7 @@ export class Bar {
       // It may have begun to work since the menu was opened.
       if (["working", "blocked"].includes(this.chats.list.find(c => c.id === r.chat)?.status)) return store.say("Агент ещё работает", "Останови его, и тред можно будет продолжить в терминале");
       const session = (r.chat ? (await this.engine.call("chat.release", { chat: r.chat })).session : null) ?? r.session;
-      await this.start(r.project, session ? store.RESUME[r.agent](session) : store.NEW[r.agent], r.cwd);
+      await this.start(r.project, session ? resumeOf(r.agent, session) : startOf(r.agent), r.cwd);
     },
     /** The agent writes the brief and starts the new thread itself; for one that broke off the engine does. */
     handoff: async r => {
@@ -154,7 +155,7 @@ export class Bar {
     store.sawThread(r, came);
   }
   /** The new thread as it's set up on screen, only in a terminal. */
-  inTerminal() { const a = store.lastAgent(); store.startHere([...store.NEW[a], ...flags(a, store.taste(a))]); }
+  inTerminal() { const a = store.lastAgent(); store.startHere([...startOf(a), ...flags(a, store.taste(a))]); }
   toggle(id) {
     if (store.panelShown() === id) { const had = typing(); store.hidePanel(); if (had) store.backToThread(); }
     else if (id === "side") store.askSide();
@@ -185,7 +186,7 @@ export class Bar {
           .children(up ? [h_flex().id("kit-parent").flex_none().max_w(220).cursor_pointer().text_color(t.muted).hover(s => s.text_color(t.foreground)).tooltip("Открыть родительский тред").on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => store.goTo(up, rows)).child(div().min_w(0).truncate().child(up.title || "Новый тред")), div().flex_none().text_color(t.dim).child("/")] : [])
           .child(div().min_w(0).truncate().text_color(t.foreground).child(r.title))
           .children([
-            o?.new && r.project && iconButton(t, "kit-in-terminal", "terminal", `${NAMES[store.lastAgent()]} в терминале`, () => this.inTerminal()),
+            o?.new && r.project && iconButton(t, "kit-in-terminal", "terminal", `${nameOf(store.lastAgent())} в терминале`, () => this.inTerminal()),
             r.kind === "past" && r.session && !r.elsewhere && !busy(r) && iconButton(t, "kit-to-terminal", "terminal", "Продолжить в терминале", () => store.please("terminal", r)),
             r.kind === "past" && r.chat && !r.blank && !r.elsewhere && !busy(r) && iconButton(t, "kit-handoff", "handoff", "Передать в новый тред", () => store.openHandoff(r)),
             r.kind === "agent" && r.session && !busy(r) && iconButton(t, "kit-to-chat", "comment", "Открыть в чате", () => store.please("chat", r)),
@@ -225,7 +226,7 @@ export class Foot {
     const now = Date.now();
     const item = id => {
       const l = limitsOf(this.data?.[id]);
-      const about = [NAMES[id], ...l.all.map(w => `${w.name}: осталось ${Math.max(0, Math.round(100 - w.percent))}%${until(w.resets, now) && `, сброс ${until(w.resets, now)}`}`)];
+      const about = [nameOf(id), ...l.all.map(w => `${w.name}: осталось ${Math.max(0, Math.round(100 - w.percent))}%${until(w.resets, now) && `, сброс ${until(w.resets, now)}`}`)];
       if (l.error) about.push(`Не обновилось: ${l.error}`);
       if (this.data?.[id]?.at) about.push(`Обновлено: ${ago(this.data[id].at, now)}`);
       const color = l.left === null || l.error ? t.dim : l.left <= 10 ? t.blocked : l.left <= 25 ? t.working : t.muted;

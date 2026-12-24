@@ -3,7 +3,8 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { codeFont, face } from "./font.js";
 import { prose } from "./prose.js";
-import { ago, letter, NAMES, opening, stage, stuck } from "./talk.js";
+import { nameOf } from "./agents.js";
+import { ago, letter, opening, stage, stuck } from "./talk.js";
 import { icon, iconButton, mark, programIcon, spinner, tone } from "./ui.js";
 
 const KIDS = 40, TAIL = 14;
@@ -67,7 +68,7 @@ const row = (t, id) => h_flex().id(id).w_full().h(34).pl(13).pr(7).gap(9).items_
 export function tray(t, p, act, motion) {
   const s = p.state ?? {}, working = s.status && s.status !== "idle", key = JSON.stringify((s.plan ?? []).map(x => x.text));
   const plan = (s.plan ?? []).length && p.unplan !== key && (working || s.plan.some(x => x.st !== "done")) ? s.plan : null, jobs = (s.jobs ?? []).filter(j => j.back), queue = s.queue ?? [];
-  const rows = [plan && ["plan", () => tasks(t, p, plan, key, working, act, motion)], ...jobs.map(j => [j.id, () => job(t, p, j, act, motion)]), ...queue.map((q, n) => [q.id, () => waiting(t, q, n, act, s.to && NAMES[s.to.agent])])].filter(Boolean);
+  const rows = [plan && ["plan", () => tasks(t, p, plan, key, working, act, motion)], ...jobs.map(j => [j.id, () => job(t, p, j, act, motion)]), ...queue.map((q, n) => [q.id, () => waiting(t, q, n, act, s.to && nameOf(s.to.agent))])].filter(Boolean);
   return motion.slot(`tray-${p.id}`, rows.length && rows, rows => v_flex().id("kit-tray").w_full().max_h(330).overflow_y_scroll().rounded(14).border_1().border_color(t.border)
     .children(motion.rows(`tray-${p.id}`, rows.map(([id, make]) => [id, n => div().w_full().when(n > 0, el => el.border_t(1).border_color(t.border)).child(make())]))), 8);
 }
@@ -104,5 +105,5 @@ export function trouble(t, p, i, last, act) {
   const button = (id, label, run) => h_flex().id(id).h(27).px(11).flex_none().items_center().rounded(8).bg(t.hover).cursor_pointer().text_size(12.5).hover(s => s.bg(t.selected)).on_click((_e, cx) => { run(cx); cx.notify(); }).child(label);
   return h_flex().w_full().pl(13).pr(8).py(7).gap(10).items_center().rounded(11).border_1().border_color(t.border).font_family(face())
     .child(mark(t, "failed")).child(div().flex_1().min_w(0).py(4).line_height("19px").child(`${i.text}${when && !/[.!?]$/.test(i.text) ? "." : ""}${when}`))
-    .children(!last || !idle ? [] : [button("kit-swap", `Продолжить с ${act.swap.name}`, act.swap.run), i.why === "login" ? button("kit-login", "Открыть терминал", act.terminal) : button("kit-again", act.fresh ? "Повторить" : "Продолжить", act.again)]);
+    .children(!last || !idle ? [] : [...(act.swap ? [button("kit-swap", `Продолжить с ${act.swap.name}`, act.swap.run)] : []), i.why === "login" ? button("kit-login", "Войти", act.terminal) : button("kit-again", act.fresh ? "Повторить" : "Продолжить", act.again)]);
 }

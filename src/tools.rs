@@ -192,6 +192,120 @@ pub fn codex(i: &Value, cwd: &str) -> Option<Value> {
     Some(v)
 }
 
+/// What a call of an agent that speaks ACP does, whatever the agent named it: by the name of its tool, or by the kind it gave.
+fn work(name: &str, kind: &str) -> &'static str {
+    let n: String = name.to_lowercase().chars().filter(char::is_ascii_alphanumeric).collect();
+    let has = |l: &[&str]| l.iter().any(|w| n.contains(w));
+    if has(&["todo", "updateplan"]) { return "todo" }
+    if has(&["exitplanmode", "exitplan", "submitplan"]) { return "plan" }
+    if has(&["askuser", "askquestion", "requestuserinput"]) || n == "question" || n == "ask" { return "question" }
+    if has(&["subagent"]) || matches!(n.as_str(), "task" | "agent" | "delegate" | "spawnagent") { return "agent" }
+    match kind {
+        "execute" => return "run", "edit" | "delete" | "move" => return "edit", "read" => return "read", "search" => return "search", "fetch" => return "fetch", "switch_mode" => return "plan",
+        _ => {}
+    }
+    if has(&["bash", "shell", "terminal", "runcommand", "exec"]) { return "run" }
+    if has(&["websearch", "webfetch", "fetchurl"]) { return "fetch" }
+    if has(&["write", "edit", "patch", "strreplace", "createfile"]) { return "edit" }
+    if has(&["readfile", "readmanyfiles", "viewfile", "readimage"]) || matches!(n.as_str(), "read" | "view") { return "read" }
+    if has(&["grep", "glob", "search", "listdir", "listfiles"]) || n == "ls" { return "search" }
+    "other"
+}
+/// The first of these that is a text and not empty.
+fn first<'a>(v: &'a Value, keys: &[&str]) -> &'a str { keys.iter().find_map(|k| v[k].as_str().filter(|s| !s.is_empty())).unwrap_or("") }
+/// The task list in the arguments of a call, for an agent that doesn't tell it in any other way.
+pub fn plan_acp(name: &str, i: &Value) -> Option<Vec<Value>> {
+    if work(name, "") != "todo" { return None }
+    let l = ["todos", "items", "plan", "tasks", "entries"].iter().find_map(|k| i[k].as_array())?;
+    plan_entries(l)
+}
+/// None: there are no words in it, so it's of another kind.
+pub fn plan_entries(l: &[Value]) -> Option<Vec<Value>> {
+    l.iter().enumerate().map(|(n, t)| {
+        let words = first(t, &["content", "title", "step", "text", "description"]);
+        let st = match t["status"].as_str().unwrap_or("") { "done" => "completed", "active" => "in_progress", s => s };
+        (!words.is_empty()).then(|| json!({"id": n.to_string(), "text": words, "st": mark(st)}))
+    }).collect()
+}
+/// A tool call over ACP, all that was said of it put together: {toolCallId, name, title, kind, status, content, locations, rawInput, rawOutput}.
+pub fn acp(c: &Value, cwd: &str) -> Value {
+    let (i, o) = (&c["rawInput"], &c["rawOutput"]);
+    let (name, title) = (c["name"].as_str().unwrap_or(""), c["title"].as_str().unwrap_or("").trim());
+    let blocks = || c["content"].as_array().into_iter().flatten();
+    let what = work(name, c["kind"].as_str().unwrap_or(""));
+    let path = Some(first(i, &["file_path", "filePath", "filepath", "path", "absolute_path", "fileName", "notebook_path"])).filter(|p| !p.is_empty()).or_else(|| c["locations"][0]["path"].as_str()).unwrap_or("");
+    let p = short(path, cwd);
+    let command = Some(first(i, &["command", "cmd", "script"])).filter(|s| !s.is_empty()).map(str::to_owned).or_else(|| i["commands"].as_array().map(|l| l.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n"))).unwrap_or_default();
+    let st = match c["status"].as_str().unwrap_or("") { "completed" => "ok", "failed" => "error", _ => "run" };
+    let mut diffs: Vec<(String, git::Rows)> = blocks().filter(|b| b["type"] == "diff").map(|b| {
+        let (old, new) = (b["oldText"].as_str().unwrap_or(""), b["newText"].as_str().unwrap_or(""));
+        // Cursor writes the beginning of a patch in there for a new file.
+        let (old, new) = if old == "-- /dev/null" { ("", new.strip_prefix("++ b/").and_then(|n| n.split_once('\n')).map_or(new, |n| n.1)) } else { (old, new) };
+        (b["path"].as_str().unwrap_or(path).to_owned(), git::text_rows(old, new))
+    }).collect();
+    if diffs.is_empty() && what == "edit" {
+        // What really changed is worth more than what was asked for.
+        let patch = [&o["metadata"]["diff"], &i["diff"], &i["patch"]].into_iter().find_map(|d| d.as_str().filter(|d| d.contains("@@ -")));
+        let (old, new) = (first(i, &["old_string", "oldString", "old_str", "old_text"]), first(i, &["new_string", "newString", "new_str", "new_text", "content", "file_text"]));
+        if let Some(d) = patch { diffs.push((path.into(), git::rows(d))); } else if !old.is_empty() || !new.is_empty() { diffs.push((path.into(), git::text_rows(old, new))); }
+    }
+    let mut t = match what {
+        "run" => json!({"icon": "terminal", "title": clip([first(i, &["description"]), command.lines().next().unwrap_or(""), title, "Команда"].into_iter().find(|t| !t.is_empty()).unwrap_or(""), 120), "detail": clip(&command, 4000)}),
+        _ if !diffs.is_empty() => {
+            let mut e = Edit { rows: vec![], files: vec![] };
+            let title = match diffs.as_slice() { [(one, r)] => format!("{} {}", if r.del == 0 && first(i, &["old_string", "oldString", "old_str"]).is_empty() { "Запись" } else { "Правка" }, short(one, cwd)), l => format!("Правка файлов: {}", l.len()) };
+            let (many, at) = (diffs.len() > 1, diffs[0].0.clone());
+            for (path, rows) in diffs {
+                if many { e.rows.push(json!({"k": "h", "s": short(&path, cwd)})); }
+                let one = Edit::of(&path, [rows]);
+                e.rows.extend(one.rows);
+                e.files.extend(one.files);
+            }
+            e.with(title, &at)
+        }
+        "edit" => json!({"icon": "edit", "title": if p.is_empty() { clip(title, 160) } else { format!("Правка {p}") }, "path": path}),
+        "read" => json!({"icon": "file", "title": if p.is_empty() { clip(title, 160) } else { format!("Чтение {p}") }, "path": path}),
+        "search" => {
+            let q = first(i, &["pattern", "query", "regex", "glob"]);
+            json!({"icon": "search", "title": clip(&if q.is_empty() { title.to_owned() } else { format!("Поиск {q}") }, 120), "detail": p})
+        }
+        "fetch" => {
+            let (url, q) = (first(i, &["url"]), first(i, &["query", "q", "prompt"]));
+            json!({"icon": "globe", "title": clip(&if !url.is_empty() { url.to_owned() } else if !q.is_empty() { format!("Поиск в сети: {q}") } else { title.to_owned() }, 160)})
+        }
+        "todo" => json!({"icon": "list", "quiet": true, "title": "План"}),
+        "plan" => json!({"icon": "list", "title": "План", "md": true, "detail": clip(first(i, &["plan", "content"]), 40_000)}),
+        "question" => {
+            let qs: Vec<&str> = i["questions"].as_array().into_iter().flatten().map(|q| first(q, &["question", "prompt"])).filter(|q| !q.is_empty()).chain(Some(first(i, &["question"])).filter(|q| !q.is_empty())).collect();
+            json!({"icon": "list", "title": clip(&match qs.as_slice() { [] => "Вопрос".into(), [one] => format!("Вопрос: {one}"), _ => format!("Вопросы: {}", qs.len()) }, 160), "detail": qs.join("\n")})
+        }
+        "agent" => json!({"icon": "agent", "title": clip(&format!("Субагент: {}", [first(i, &["description", "title", "name"]), first(i, &["prompt", "task", "message"]).lines().next().unwrap_or(""), title].into_iter().find(|s| !s.is_empty()).unwrap_or("")), 160), "detail": clip(first(i, &["prompt", "task", "message"]), 4000)}),
+        _ => json!({"icon": "tool", "title": clip(if title.is_empty() { name } else { title }, 160), "detail": if i.as_object().is_some_and(|o| !o.is_empty()) { clip(&serde_json::to_string_pretty(i).unwrap_or_default(), 2000) } else { String::new() }}),
+    };
+    let inner: Value = blocks().filter(|b| b["type"] == "content").map(|b| b["content"].clone()).collect();
+    if what != "todo" && what != "plan" {
+        let said: Vec<&str> = inner.as_array().into_iter().flatten().filter_map(|b| b["text"].as_str())
+            // Its own arguments told once more: Kimi's while they are written, others under the title.
+            .filter(|s| !(st == "run" && s.trim_start().starts_with('{')) && s.trim().trim_start_matches("$ ") != command.trim() && !s.starts_with("[current working directory")).collect();
+        let raw = || match o { Value::String(s) => s.as_str(), _ => first(o, &["output", "stdout", "text", "error"]) };
+        // Qwen puts a frame for the model around it, and has the bare one beside.
+        let bare = Some(&o["output"]).filter(|_| o["type"] == "shell_result").and_then(Value::as_str);
+        let out = bare.map(str::to_owned).unwrap_or_else(|| if said.is_empty() { raw().into() } else { said.join("\n") });
+        // What is in the rows needn't be said, unless it went wrong.
+        if st == "error" || t["icon"] != "edit" { t["out"] = clip_middle(unmarked(&out).trim_end()).into(); }
+    }
+    let pics = if what == "read" && attach::is_image(path) { vec![path.to_owned()] } else { pictures(&inner) };
+    if !pics.is_empty() { t["pics"] = pics.into(); }
+    t["st"] = st.into();
+    t
+}
+/// What a command printed, without the ends of lines filled up to the width of a terminal (Gemini) and the mark of the shell it ran in (Copilot).
+fn unmarked(s: &str) -> String {
+    let s = s.trim_end();
+    let s = s.rsplit_once('\n').filter(|x| x.1.starts_with("<shellId: ")).map_or(s, |x| x.0);
+    s.lines().map(str::trim_end).collect::<Vec<_>>().join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -245,5 +359,32 @@ mod tests {
         answered(&mut q, &json!({"content": "User has answered"}), &json!({"answers": {"Какой?": "Второй"}}));
         assert_eq!((q["title"].as_str(), q["detail"].as_str(), q["out"].as_str()), (Some("Вопрос: Какой?"), Some("Какой?\n→ Второй"), Some("")));
         assert_eq!(claude("ExitPlanMode", &json!({"plan": "# Раз"}), "/r")["detail"], "# Раз");
+    }
+    #[test]
+    fn a_call_looks_the_same_whoever_made_it() {
+        let run = |v: Value| { let mut c = json!({"status": "completed"}); for (k, x) in v.as_object().unwrap() { c[k] = x.clone(); } let t = acp(&c, "/r"); (t["icon"].as_str().unwrap().to_owned(), t["title"].as_str().unwrap().to_owned(), t["out"].as_str().unwrap_or("").to_owned()) };
+        let said = |s: &str| json!([{"type": "content", "content": {"type": "text", "text": s}}]);
+        let ls = ("terminal".to_owned(), "ls".to_owned(), "a\nb".to_owned());
+        // OpenCode, DeepSeek, Copilot, Gemini, Qwen Code, Oh My Pi.
+        for c in [json!({"name": "shell", "kind": "execute", "rawInput": {"command": "ls"}, "content": said("a\nb\n")}),
+            json!({"name": "bash", "kind": "other", "rawInput": {"command": "ls"}, "content": said("a\nb\n")}),
+            json!({"kind": "execute", "rawInput": {"command": "ls"}, "content": said("a\nb\n<shellId: 0 completed with exit code 0>")}),
+            json!({"kind": "execute", "title": "ls", "content": said("a      \nb   ")}),
+            json!({"kind": "execute", "rawInput": {"command": "ls"}, "content": said("Directory: (root)\nOutput: a"), "rawOutput": {"type": "shell_result", "output": "a\nb"}}),
+            json!({"kind": "execute", "rawInput": {"command": "ls"}, "content": [said("$ ls")[0], said("a\nb")[0]]})] { assert_eq!(run(c.clone()), ls, "{c}"); }
+        // Kimi tells the arguments while they are written.
+        assert_eq!(acp(&json!({"name": "Bash", "kind": "execute", "status": "in_progress", "rawInput": {"command": "ls"}, "content": said("{\"command\":\"ls\"}")}), "/r")["out"], "");
+    }
+    #[test]
+    fn an_edit_over_acp_shows_what_changed_however_it_was_told() {
+        let of = |c: Value| { let t = acp(&c, "/r"); (t["title"].as_str().unwrap().to_owned(), t["files"][0].clone()) };
+        let file = |add: u64, del: u64| json!({"path": "/r/a.rs", "add": add, "del": del});
+        assert_eq!(of(json!({"kind": "edit", "content": [{"type": "diff", "path": "/r/a.rs", "oldText": "a\nb\n", "newText": "a\nc\n"}]})), ("Правка a.rs".into(), file(1, 1)));
+        assert_eq!(of(json!({"name": "write", "kind": "other", "rawInput": {"file_path": "/r/a.rs", "content": "1\n2\n"}})), ("Запись a.rs".into(), file(2, 0)));
+        assert_eq!(of(json!({"kind": "edit", "rawInput": {"filePath": "/r/a.rs", "content": "1\n2\n"}, "rawOutput": {"metadata": {"diff": "@@ -1,2 +1,2 @@\n 1\n-x\n+2\n"}}})), ("Правка a.rs".into(), file(1, 1)));
+        assert_eq!(of(json!({"kind": "edit", "content": [{"type": "diff", "path": "/r/a.rs", "oldText": "-- /dev/null", "newText": "++ b/a.rs\n1\n"}]})), ("Запись a.rs".into(), file(1, 0)));
+        assert_eq!(acp(&json!({"name": "read", "kind": "read", "rawInput": {"path": "/r/a.png"}}), "/r")["pics"], json!(["/r/a.png"]));
+        assert_eq!(plan_acp("todo_write", &json!({"todos": [{"content": "Раз", "status": "completed"}, {"title": "Два", "status": "in_progress"}]})).unwrap()[1], json!({"id": "1", "text": "Два", "st": "now"}));
+        assert!(plan_acp("todo", &json!({"items": [1]})).is_none() && plan_acp("bash", &json!({"items": []})).is_none());
     }
 }

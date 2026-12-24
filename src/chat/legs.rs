@@ -243,10 +243,12 @@ fn excerpt(m: &Meta, items: &[Value], plan: &[Value], back: bool) -> String {
     else if from > 0 { add(&Piece { who: "…".into(), text: format!("({from} steps are left out here)"), user: false }); }
     for p in &l[from..] { add(p); }
     let others: Vec<&str> = { let mut l: Vec<&str> = m.legs.iter().map(|l| l.agent.as_str()).filter(|a| *a != m.agent).collect(); l.dedup(); l };
-    let head = if back { format!("You are back in this conversation. Since your last answer the user went on in the same chat with another agent ({}). This is what was said without you.", others.last().unwrap_or(&"another")) }
+    // The same one, in a new session: the person went back, or the last session is lost.
+    let anew = others.is_empty() && !back;
+    let head = if anew { "This conversation goes on in a new session of yours. This is what was said in it before.".to_owned() } else if back { format!("You are back in this conversation. Since your last answer the user went on in the same chat with another agent ({}). This is what was said without you.", others.last().unwrap_or(&"another")) }
         else { format!("Until now the user had this conversation with another agent ({}). From here on you go on with it, in the same chat and the same folder. This is what was said before you.", others.join(", ")) };
     let tasks = if plan.is_empty() { String::new() } else { format!("\n## Task list\n\n{}\n", plan.iter().map(|p| format!("[{}] {}", match p["st"].as_str() { Some("done") => "x", Some("now") => ">", _ => " " }, p["text"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("\n")) };
-    let body = format!("{head} It is background, not a request: what the user wants now comes after it. The files are as that agent left them; where the text and the files disagree, the files are right. What is left out here, `kit read {} --all` prints.\n{tasks}{out}", m.id);
+    let body = format!("{head} It is background, not a request: what the user wants now comes after it. The files are as they were left; where the text and the files disagree, the files are right. What is left out here, `kit read {} --all` prints.\n{tasks}{out}", m.id);
     attach::earlier(&body)
 }
 

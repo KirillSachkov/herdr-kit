@@ -35,7 +35,9 @@ export function sessionOf(term, sessions, taken) {
   const line = [...(term.foreground?.argv ?? []), ...(term.argv ?? [])].join(" ");
   const id = line.includes("--fork-session") ? null : RESUMED.exec(line)?.[1];
   if (id) return sessions.find(s => s.session === id) ?? null;
-  if (!/(^|[/ ])codex( |$)/.test(line)) return null;
+  // Other agents name their sessions each in its own way.
+  const args = line.split(/[ =]/), named = !line.includes("--fork-session") && sessions.find(s => s.session?.length > 7 && args.includes(s.session));
+  if (named || !/(^|[/ ])codex( |$)/.test(line)) return named || null;
   const cwd = term.foreground?.cwd ?? term.cwd;
   return sessions
     .filter(s => s.agent === "codex" && s.cwd === cwd && s.created >= term.created_ms - 3000 && !taken.has(s.session))
@@ -75,6 +77,8 @@ export function buildThreads({ sessions, agents, terminals, panes, spaces, pins,
   const isAgent = p => agentAt.has(p.pane) || p.program?.agent || ["claude", "codex"].includes(p.program?.key);
   const withAgent = new Set(panes.filter(isAgent).map(p => p.tab));
   const taken = new Set(), shells = new Set(), rows = [];
+  // Not every agent has its sessions on the disk where the engine could read them: those of our chats are known all the same.
+  const listed = new Set(sessions.map(s => s.session)), all = [...sessions, ...chats.filter(c => c.session && !listed.has(c.session)).map(({ session, agent, cwd, project, title }) => ({ session, agent, cwd, project, title }))];
 
   for (const p of panes) {
     const at = place.get(p.tab);
@@ -85,7 +89,7 @@ export function buildThreads({ sessions, agents, terminals, panes, spaces, pins,
     const project = where ?? `${space.machine ?? ""}/${space.name}`;
     if (isAgent(p)) {
       const a = agentAt.get(p.pane), t = term.get(p.terminal);
-      const s = space.machine ? null : sessionOf(t, sessions, taken);
+      const s = space.machine ? null : sessionOf(t, all, taken);
       if (s) taken.add(s.session);
       const key = (s && chatOf.get(s.session)?.root) ?? (s ? `${s.agent}:${s.session}` : null), own = a?.status ?? (asks(t) ? "blocked" : "idle"), status = own === "idle" ? news(key) : own;
       // The name the person gave the thread stays with it wherever it goes on.

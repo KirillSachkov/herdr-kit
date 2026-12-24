@@ -16,9 +16,10 @@ kit new [options] <text | ->       a new thread; - takes the text from stdin
     --report           its answer comes back here as a message
     --handoff          it goes on with the work of this thread
     --project <name | path>        this one's folder without it
-    --agent <claude | codex>       --model <id>   --effort <level>
+    --agent <name>                 --model <id>   --effort <level>
     --worktree [--from <branch>]   a new git worktree of the project, from its current branch, another or origin/<branch>
     --title <text>
+    agents: claude, codex, opencode, kimi, dsh (DeepSeek), qwen, gemini, copilot, cursor, grok, goose, kilo, omp (Oh My Pi), droid, auggie, cline
 kit send <id> <text | ->
 kit stop <id>
 kit close <id>
@@ -179,6 +180,11 @@ pub fn main(args: Vec<String>) -> ! {
 mod tests {
     use super::*;
     fn p(s: &str) -> Result<Value> { parse(&s.split(' ').map(str::to_owned).collect::<Vec<_>>()) }
+    #[test]
+    fn the_help_has_every_agent() {
+        let l = HELP.lines().find(|l| l.contains("agents: ")).unwrap();
+        for r in crate::acp::known::ROWS { assert!(l.split([' ', ',']).any(|w| w == r.id), "{}", r.id); }
+    }
     #[test]
     fn reads_the_words_of_a_command() {
         assert_eq!(p("new --report --agent codex --project=blog проверь вход").unwrap(), json!({"do": "new", "report": true, "agent": "codex", "project": "blog", "text": "проверь вход"}));
