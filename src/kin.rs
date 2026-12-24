@@ -27,11 +27,17 @@ fn pids() -> Vec<i32> {
     l.truncate(n.max(0) as usize);
     l
 }
-/// Elsewhere only the agent's own group is ended.
 #[cfg(not(target_os = "macos"))]
-fn look(_: i32) -> Option<(Who, i32)> { None }
+fn look(pid: i32) -> Option<(Who, i32)> {
+    let s = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The name comes in brackets and may hold anything, also brackets: what follows the last one is the state, the parent, and 18th after it the start.
+    let l: Vec<&str> = s[s.rfind(')')? + 1..].split_whitespace().collect();
+    (!["Z", "X"].contains(l.first()?)).then_some((Who { pid, start: l.get(19)?.parse().ok()? }, l[1].parse().ok()?))
+}
 #[cfg(not(target_os = "macos"))]
-fn pids() -> Vec<i32> { vec![] }
+fn pids() -> Vec<i32> {
+    std::fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|e| e.file_name().to_str()?.parse().ok()).collect()
+}
 
 /// Everything started by these, however deep. Never this daemon: an agent may have started it.
 fn under(roots: &[i32]) -> Vec<Who> {
