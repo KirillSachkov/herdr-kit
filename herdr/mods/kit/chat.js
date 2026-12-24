@@ -16,6 +16,7 @@ import { Fresh } from "./fresh.js";
 import { down, Menus } from "./menus.js";
 import { appName, base } from "./model.js";
 import { prose } from "./prose.js";
+import { known } from "./known.js";
 import { measured, zoom } from "./size.js";
 import * as store from "./store.js";
 import { EFFORTS, letter, modelName, MODES, NAMES, parts, place, resolve, unlinked, within, wrong } from "./talk.js";
@@ -90,7 +91,7 @@ export class Chat {
     p = Object.assign(new Conversation(), { id, agent, cwd, limit: ITEMS, shown: TURNS, tail: 0, seats: new Map(), gone: [], ticks: 0, open: new Open(), set: new Map(), stick: true, scroll: ScrollHandle.new() });
     p.composer = new Composer(cx, {
       rows: id === "new" ? 2 : 1, placeholder: id === "new" ? "Напиши задачу. @ – файлы, / – команды" : "Сообщение",
-      engine: this.engine, agent: () => p.agent, focused: on => { store.keyboard.chat = on; this.light(on); },
+      engine: this.engine, agent: () => p.agent, focused: on => { store.keyboard.chat = on; if (on) known().typing = null; this.light(on); },
       send: (cx, later) => this.send(cx, p, later), long: (cx, text) => this.long(cx, p, text), changed: cx => this.keep(cx, p),
       past: () => p.items.filter(i => i.kind === "user" && i.text && !letter(i.text)).map(i => i.text).reverse(),
       paste: cx => this.paste(cx, p), escape: cx => this.escape(cx, p),

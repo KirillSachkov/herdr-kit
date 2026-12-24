@@ -1,8 +1,11 @@
 import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { build, keyOf, names, noteHeight } from "../herdr/mods/kit/diff.js";
 import { Folders } from "../herdr/mods/kit/folders.js";
 import { inTurn, mail } from "../herdr/mods/kit/mail.js";
 import { target } from "../herdr/mods/kit/markdown.js";
+import { blockOf, left, next, pick, room, runs, sides, SLOTS } from "../herdr/mods/kit/slots.js";
 import { folderOf, startOf, there, where } from "../herdr/mods/kit/where.js";
 
 // The link
@@ -170,4 +173,39 @@ test("a changed picture is shown, one of an old commit or a removed one isn't", 
   const f = { path: "a.png", m: "M" }, of = (id: string, f: any) => build({ sections: [{ id, files: [f] }], diffs: new Map([[keyOf(id, f), { rows: [], binary: true }]]), folds: new Map(), notes: [], all: false, active: null, cols: 80, line: 20, room: 428, pic: () => ({ w: 800, h: 400 }) } as any).at(-1) as any;
   expect([of("work", f).k, of("work", f).h, of("branch", f).k]).toEqual(["pic", 224, "pic"]);
   expect([of("abc123", f).text, of("work", { ...f, m: "D" }).text, of("work", { path: "a.bin", m: "M" }).text]).toEqual(["Это не текст", "Это не текст", "Это не текст"]);
+});
+
+// Terminals of the panel
+
+const term = (slot: number, root: string, more: any = {}) => ({ name: `kit-side-${slot}`, address: `t${slot}`, labels: { "kit.side": root }, state: "live", created_ms: slot, cwd: root, foreground: { name: "zsh", cwd: root }, ...more });
+const run = { foreground: { name: "node", cwd: "/r" } };
+test("only its own terminals stand in the panel, with what goes on in them", () => {
+  const l = sides([term(2, "/r", run), term(1, "/r"), term(3, "/r", { title: "kit:over", foreground: { name: "sleep" } }), term(4, "/r", { state: "finished" }), { name: "api", address: "t9", labels: {} }, { address: "t8" }] as any);
+  expect(l.map(x => [x.slot, x.busy, x.over, x.program])).toEqual([[1, false, false, "zsh"], [2, true, false, "node"], [3, false, true, "sleep"]]);
+});
+test("a folder shows the terminal chosen last, then the newest, never one that has ended", () => {
+  const l = sides([term(1, "/r"), term(2, "/r"), term(3, "/r", { title: "kit:over" }), term(4, "/x")] as any);
+  expect([pick(l, "/r", "kit-side-1")?.slot, pick(l, "/r", null)?.slot, pick(l, "/r", "kit-side-3")?.slot, pick(l, "/none", null)]).toEqual([1, 2, 2, null]);
+  expect([next(l, l[0])?.slot, next(l, l[1])?.slot, next(l, l[2])?.slot, next(l, l[3])]).toEqual([2, 1, 2, null]);
+});
+test("a new terminal takes a free place, then that of a quiet one nobody looks at; work is never cut off", () => {
+  const two = [1, 2];
+  expect(room([], two, 0)).toEqual({ slot: 1 });
+  expect(room(sides([term(1, "/r")] as any), two, 1)).toEqual({ slot: 2 });
+  const l = sides([term(1, "/r"), term(2, "/x")] as any);
+  expect(room(l, two, 1)).toMatchObject({ slot: 2, gone: { root: "/x" } });
+  expect(room(sides([term(1, "/r"), term(2, "/x", run)] as any), two, 1)).toBeNull();
+});
+test("with the last thread of a folder go its quiet terminals", () => {
+  const l = sides([term(1, "/r"), term(2, "/r", run), term(3, "/r2"), term(4, "/x")] as any), slots = (closed: string[], open: string[], seen = 0) => left(l, closed, open, seen).map(x => x.slot);
+  expect([slots(["/r/web"], []), slots(["/r"], ["/r/api"]), slots(["/r"], [], 1), slots(["/r", "/x"], ["/r2"])]).toEqual([[1], [], [], [1, 4]]);
+});
+test("the layout has a block for each place, waiting for the name its terminal is started with", async () => {
+  const dir = await mkdtemp(`${tmpdir()}/kit-layout-`), block = (id: string) => ({ id, type: "block" });
+  await Bun.write(`${dir}/main.json`, JSON.stringify({ id: "root", type: "row", options: { sidebar_button: {}, pane_gaps: {} }, children: [{ id: "sidebar", type: "column", children: [block("sidebar-top"), block("sidebar-lists"), block("sidebar-footer")] }, block("tabs"), { id: "sheet", type: "row", children: [block("main"), { id: "panel", type: "column", children: [{ id: "panel-body", type: "stack", children: [block("files"), block("changes")] }] }] }] }));
+  await Bun.$`bun ${import.meta.dir}/../herdr/layout.ts ${dir}/main.json ${dir}/kit.json`.quiet();
+  const find = (n: any, id: string): any => n.id === id ? n : (n.children ?? []).map((c: any) => find(c, id)).find(Boolean), kit = await Bun.file(`${dir}/kit.json`).json();
+  const names = Array.from({ length: SLOTS }, (_, i) => { const l = runs(i + 1, "/r", "/r/web"); return [blockOf(i + 1), l[l.indexOf("--name") + 1]]; });
+  expect(find(kit, "side-view").children.slice(1).map((c: any) => [c.id, c.content.terminal])).toEqual(names);
+  await rm(dir, { recursive: true });
 });

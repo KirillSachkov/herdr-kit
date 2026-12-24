@@ -1,5 +1,7 @@
 // The `kit` layout: Herdr's own main one with our sidebar and bar. Made from the installed
 // main.json, so what we don't touch stays as Herdr ships it. bun herdr/layout.ts <main.json> <kit.json>
+import { blockOf, nameOf, SLOTS } from "./mods/kit/slots.js";
+
 const [from, to] = process.argv.slice(2);
 const root = await Bun.file(from).json();
 const find = (n: any, id: string): any => (n?.id === id ? n : (n?.children ?? []).map((c: any) => find(c, id)).find(Boolean));
@@ -20,6 +22,12 @@ Object.assign(need("sidebar-footer"), { size: { px: 36 }, content: kit("foot") }
 need("tabs").content = kit("bar");
 need("files").content = kit("files");
 need("changes").content = kit("changes");
+// Our terminals stand below their tabs. Changing the layout redraws the window, so there is a block for each from the start (slots.js).
+need("panel-body").children.push({ id: "side", type: "column", children: [
+  { id: "side-top", type: "block", size: { px: 42 }, content: kit("side") },
+  { id: "side-view", type: "stack", active: "side-none", terminal_padding: [6, 12], children: [{ id: "side-none", type: "block", content: kit("side-none") },
+    ...Array.from({ length: SLOTS }, (_, i) => ({ id: blockOf(i + 1), type: "block", content: { terminal: nameOf(i + 1) } }))] },
+] });
 // The chat is an island like the panel beside it, and takes the terminals' place in the middle; which of them is up is a click like any other.
 const sheet = need("sheet"), main = need("main");
 sheet.children.splice(sheet.children.indexOf(main), 1, { id: "center", type: "stack", active: "main", children: [main, { id: "chat", type: "column", corners: { radii: [11, 11, 11, 11], outside: "chrome" }, children: [{ id: "chat-view", type: "block", content: kit("chat") }] }] });

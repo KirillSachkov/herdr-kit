@@ -7,6 +7,8 @@ import { Folders } from "./folders.js";
 import { ago, base, busy, closable, lastClosed, limitsOf, lookId, LOOKS, nextUp } from "./model.js";
 import { toggle as measure } from "./perf.js";
 import { measured, zoom } from "./size.js";
+import { all as sides, end as endSide, seen, typing } from "./side.js";
+import { left } from "./slots.js";
 import * as store from "./store.js";
 import { flags, NAMES, plural, unlinked, wrong } from "./talk.js";
 import { icon, iconButton, programIcon, spinner } from "./ui.js";
@@ -31,10 +33,12 @@ export class Bar {
         reopen: () => { const c = lastClosed(this.chats.list); if (c) store.goTo(c); },
         perf: measure,
         // A chat on screen hides the terminals: a key must not end what can't be seen.
-        "end-tab": async () => { const p = store.chatShown() ? null : panes().find(p => p.focused); if (!p) return; run("tab.close", { confirmed: true }); await this.shut(l => l.tab === p.tab); },
-        "end-pane": async () => { const p = store.chatShown() ? null : panes().find(p => p.focused); if (!p) return; const gone = this.shut(r => r.pane === p.pane); store.end(p); await gone; },
+        "end-tab": async () => { if (typing()) return endSide(cx, typing(), store.backToThread); const p = store.chatShown() ? null : panes().find(p => p.focused); if (!p) return; run("tab.close", { confirmed: true }); await this.shut(l => l.tab === p.tab); },
+        "end-pane": async () => { if (typing()) return endSide(cx, typing(), store.backToThread); const p = store.chatShown() ? null : panes().find(p => p.focused); if (!p) return; const gone = this.shut(r => r.pane === p.pane); store.end(p); await gone; },
         close: () => store.uncover(),
         files: () => this.toggle("files"), changes: () => this.toggle("changes"),
+        // The key brings the keyboard first; pressed in the terminal it takes the panel away.
+        side: () => typing() ? this.toggle("side") : store.askSide(),
         do: async () => {
           const w = this.wishes();
           if (w) await this.acts[w.what](w.row);
@@ -121,32 +125,49 @@ export class Bar {
   }
   /** Something else brought a terminal up (a notification, a key): show it. One that has closed, by itself too, gives its place to the chat it was opened from. */
   follow() {
+    // The keyboard is in the panel beside: what stands in the middle is as it was.
+    if (typing()) return;
     const here = panes(), now = here.find(p => p.focused), on = now?.pane ?? null, was = this.pane, gone = Boolean(this.tab) && !here.some(p => p.tab === this.tab);
     this.pane = on; this.tab = now?.tab;
     if (gone && !store.chatShown() && store.backToChat(this.chats.list)) return;
     if (!here.length) { if (!store.chatShown() && this.engine.ws) store.openNew(); }
     else if (store.chatShown() && was !== undefined && on && on !== was && (was === null || here.some(p => p.pane === was))) store.showTerminals();
   }
+  /** The thread on screen, of the open ones; with the keyboard in the panel, the one that had it last. */
+  mine(all) { return all.find(r => r.focused) ?? all.find(r => r.pane && r.pane === this.pane) ?? all[0]; }
+  /** Terminals of the panel whose shell has ended, and quiet ones of closed threads. */
+  tidy(cx) {
+    if (checking()) return;
+    const l = sides(), shut = this.chats.list.filter(c => c.closed > (this.tidied ??= Date.now()));
+    const go = l.filter(x => x.over);
+    if (shut.length) {
+      this.tidied = Math.max(...shut.map(c => c.closed));
+      go.push(...left(l, shut.map(c => c.cwd), this.threads().filter(r => !shut.some(c => c.id === r.chat)).map(r => r.cwd ?? ""), store.panelShown() === "side" ? seen() : 0));
+    }
+    for (const x of go) cx.spawn(async cx => { await cx.sleep(1); await endSide(cx, x, typing()?.address === x.address ? store.backToThread : null); });
+  }
   /** What a thread on screen had to tell is told, as soon as the window is in front. */
   visit(all) {
     if (checking() || window()?.active === false) return;
-    const r = all.find(r => r.focused) ?? all[0], came = Boolean(r) && r.key !== this.here;
+    const r = this.mine(all), came = Boolean(r) && r.key !== this.here;
     this.here = r?.key;
     store.sawThread(r, came);
   }
   /** The new thread as it's set up on screen, only in a terminal. */
   inTerminal() { const a = store.lastAgent(); store.startHere([...store.NEW[a], ...flags(a, store.taste(a))]); }
   toggle(id) {
-    if (store.panelShown() === id) store.hidePanel();
+    if (store.panelShown() === id) { const had = typing(); store.hidePanel(); if (had) store.backToThread(); }
+    else if (id === "side") store.askSide();
     else store.showPanel(id, id === "changes" || store.fileOpen());
   }
-  render(t) {
+  render(t, cx) {
     const sidebar = store.node("sidebar"), w = window();
     this.follow();
+    this.tidy(cx);
     const rows = this.threads(), all = rows.filter(r => r.active);
     this.visit(all);
     const o = store.chatShown() ? store.opened() : null;
-    const r = o?.new ? { title: "Новый тред", project: store.draft().project } : all.find(r => r.focused) ?? all[0] ?? (o && { ...o, kind: "past", title: o.title || "Новый тред" });
+    const r = o?.new ? { title: "Новый тред", project: store.draft().project } : this.mine(all) ?? (o && { ...o, kind: "past", title: o.title || "Новый тред" });
     const open = store.panelShown(), up = r?.parent && this.chats.list.find(c => c.id === r.parent);
     const lights = sidebar?.hidden && w?.platform === "macos" && !w.fullscreen ? 76 / zoom() : 0;
     const toggle = (id, glyph, label) => h_flex().id(`kit-${id}`).h(28).px(9).gap(6).flex_none().items_center().rounded(7).text_size(12.5).cursor_pointer()
@@ -170,7 +191,8 @@ export class Bar {
             r.kind === "agent" && r.session && !busy(r) && iconButton(t, "kit-to-chat", "comment", "Открыть в чате", () => store.please("chat", r)),
           ].filter(Boolean))))
       .child(toggle("files", "files", "Файлы"))
-      .child(toggle("changes", "git-compare", "Изменения"));
+      .child(toggle("changes", "git-compare", "Изменения"))
+      .child(toggle("side", "terminal", "Терминал"));
   }
 }
 

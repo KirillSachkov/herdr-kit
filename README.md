@@ -13,7 +13,7 @@ The texts of the window are in Russian so far.
 - **A thread stays until you close it.** One list, newest on top, nothing moves by itself or gets archived behind your back. Only the mark changes: working, asks you, done, failed. Closed threads are found by search.
 - **One chat for both agents.** Attachments, steps, questions, a queue, copies from any message, plan limits. The session is the same as in the terminal, and you can go on there.
 - **Agents hand out work.** Ask in plain words: “let Codex check this”. A child thread appears under yours, and its answer comes back by itself.
-- **A plain terminal.** ⌘T opens one where you are, the button at the top left in any project or folder. It stands in the list beside the threads.
+- **A plain terminal.** ⌘T opens one where you are, the button at the top left in any project or folder. It stands in the list beside the threads. ⌘J opens one to the right of the conversation, in the folder of the thread; there can be several, and they go on when the panel is closed.
 - **Handoff.** The agent writes a short brief and a fresh one goes on from it, even when the first has hit its limit.
 - **Files and changes** with comments that go to the agent.
 - **Any file an agent makes opens on the right**, wherever it lies: Markdown with pictures and diagrams, HTML pages, PDF, images, CSV and Excel with sorting, Word, PowerPoint, notebooks, SQLite, archives, audio, frames of a video. A path in an answer or in the terminal is a link.
@@ -42,6 +42,7 @@ To update: `git pull && ./install.sh`.
 | ⌘⇧U | Next thread that needs you |
 | ⌘⇧⌫, ⌘⇧T | Close a thread, bring the last one back |
 | ⌘P, ⌘⇧E, ⌘⇧G | Find a file, files, changes |
+| ⌘J | Terminal on the right |
 | ⌘F | Search the chat |
 
 ## What it touches

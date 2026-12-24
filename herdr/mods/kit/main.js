@@ -9,11 +9,12 @@ import { Files } from "./files.js";
 import { Look } from "./look.js";
 import { Chat } from "./chat.js";
 import { face } from "./font.js";
+import { Bare, Side } from "./side.js";
 import * as store from "./store.js";
 import { measuring, Meter } from "./perf.js";
 import { Menu, Rename, Search } from "./dialogs.js";
 
-const PARTS = { top: Top, list: Sidebar, foot: Foot, bar: Bar, chat: Chat, files: Files, changes: Changes, menu: Menu, look: Look, rename: Rename, search: Search };
+const PARTS = { top: Top, list: Sidebar, foot: Foot, bar: Bar, chat: Chat, files: Files, changes: Changes, side: Side, "side-none": Bare, menu: Menu, look: Look, rename: Rename, search: Search };
 /** Whose side of the window a part is in, and where from it comes in with it. */
 const SIDES = { top: ["sidebar", -18], list: ["sidebar", -18], foot: ["sidebar", -18], files: ["panel", 18], changes: ["panel", 18] };
 

@@ -27,12 +27,14 @@ export class Place {
     return this.in(p?.cwd ?? space?.folder, p?.program?.agent ? p.pane : null);
   }
   in(cwd, pane) {
+    /** There is no folder at all, not one that isn't known yet. */
+    this.bare = !cwd;
     if (!cwd) return null;
     const at = this.folders.at(cwd);
     // The last one stays on screen until this one is known.
     if (!at) return this.now ?? null;
     const home = at.top ?? cwd;
-    return this.now = { home, root: at.top ? store.treeOf(home) : home, git: Boolean(at.top), pane };
+    return this.now = { home, root: at.top ? store.treeOf(home) : home, git: Boolean(at.top), pane, cwd };
   }
 }
 

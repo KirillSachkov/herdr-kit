@@ -151,10 +151,15 @@ export const wishes = box("kit.do");
 export function please(what, row) { wishes.post({ what, row }); run("kit.do"); }
 /** A tab in the project's space; `project` null: the one the folder is in. `argv`: null for a shell. `tree`: { from }, to make a new worktree of `folder` for it. */
 export const start = (project, argv, folder = project, tree = null) => please("start", { project, argv, folder, tree });
+/** The pane on screen: the one with the keyboard, or the first of the open tab while something else has it. */
+function onTab() {
+  const l = panes(), tab = spaces().find(s => s.active)?.tabs.find(x => x.active)?.id;
+  return l.find(p => p.focused) ?? l.find(p => p.tab === tab);
+}
 /** Where the window is now: { project, folder, tree } for `start`. `project` is null where only the engine can tell. */
 export function here() {
   const o = opened(), d = draft();
-  if (!chatShown()) return { project: null, folder: panes().find(p => p.focused)?.cwd ?? home(), tree: null };
+  if (!chatShown()) return { project: null, folder: onTab()?.cwd ?? home(), tree: null };
   if (!o.new) return { project: o.project ?? null, folder: o.cwd ?? home(), tree: null };
   return { project: d.project ?? null, folder: folderOf(d) ?? home(), tree: d.tree === "new" ? { from: d.from } : null };
 }
@@ -261,6 +266,20 @@ export const files = box("kit.file");
 export function openFile(root, path, more = {}) {
   files.post({ root, path, ...more });
   showPanel("files", true);
+}
+// The terminals of the panel, see side.js: which one each folder shows, and a request to open one there, { fresh } for one more.
+const SIDE = "kit.side";
+export const sideOf = root => shared(SIDE)?.[root] ?? null;
+export const setSide = (root, name) => { const { [root]: was, ...rest } = shared(SIDE) ?? {}; if ((was ?? null) !== name) setShared(SIDE, Object.fromEntries([...(name ? [[root, name]] : []), ...Object.entries(rest).slice(0, 49)])); };
+export const side = box("kit.side.ask");
+/** When one was last asked for. */
+export const sideAsked = () => shared("kit.side.ask")?.at ?? 0;
+export function askSide(fresh = false) { side.post({ fresh }); if (panelShown() !== "side") showPanel("side", true); }
+/** The keyboard goes back to the thread. */
+export function backToThread() {
+  if (chatShown()) return knowChat({ back: Date.now() });
+  const p = onTab();
+  if (p) run("pane.focus", { pane: p.pane });
 }
 export function findFile() {
   files.post({ find: true });
