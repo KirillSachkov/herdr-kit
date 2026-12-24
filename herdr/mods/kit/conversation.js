@@ -10,11 +10,17 @@ export function outgoing(text, notes) {
   };
 }
 
+const keyOf = ({ ask, of }) => `${of?.id ?? ""} ${ask.id}`;
+/** How long a press after a change of the card still belongs to the card before, in milliseconds. */
+const EARLY = 350;
+
 export class Conversation {
   items = [];
   index = new Map();
   /** The chat as the engine tells it: { status, asks, jobs, queue, … }. */
   state = null;
+  /** What its children ask the person: [{ chat, ask }]. */
+  others = [];
   /** How many items the engine has before these. */
   older = 0;
   ready = false;
@@ -22,7 +28,9 @@ export class Conversation {
   fresh = new Map();
   #turns = null;
   #draft = null;
-  #asked = null;
+  /** How far each question is answered, by its chat and id. */
+  #begun = new Map();
+  #front = null;
   #quiet = new Set();
 
   get working() { return Boolean(this.state) && this.state.status !== "idle"; }
@@ -55,20 +63,33 @@ export class Conversation {
     return said;
   }
 
-  /** The questions of the agent, one after another: { question, n, on, answers, notes }, or null when it asks none. `on`: what is chosen, not answered yet. */
+  /** All that wait for the person here, its own agent first: [{ ask, of }]. `of`: the child that asks.
+   *  The one that stands there stays first until it's answered: nothing takes its place under the person's hand. */
+  get waits() {
+    const l = [...(this.state?.asks ?? []).map(ask => ({ ask, of: null })), ...this.others.map(({ chat, ask }) => ({ ask, of: chat }))], n = l.findIndex(x => keyOf(x) === this.#front?.key);
+    if (n > 0) l.unshift(...l.splice(n, 1));
+    if (n < 0) this.#front = l.length ? { key: keyOf(l[0]), at: Date.now() } : null;
+    return l;
+  }
+  /** The first of them has just come to its place: a press is still meant for what was there before. */
+  get early() { return this.waits.length > 0 && Date.now() - this.#front.at < EARLY; }
+  /** The questions of the first who asks, one after another: { question, n, on, answers, notes }, or null when it asks none. `on`: what is chosen, not answered yet. */
   get asked() {
-    const ask = this.state?.asks?.[0];
-    if (ask?.kind !== "question") return null;
-    if (this.#asked?.id !== ask.id) this.#asked = { id: ask.id, n: 0, on: new Set(), answers: {}, notes: [] };
-    return Object.assign(this.#asked, { question: ask.questions[this.#asked.n] });
+    const all = this.waits;
+    for (const k of this.#begun.keys()) if (!all.some(x => keyOf(x) === k)) this.#begun.delete(k);
+    if (all[0]?.ask.kind !== "question") return null;
+    const { ask } = all[0], k = keyOf(all[0]);
+    if (!this.#begun.has(k)) this.#begun.set(k, { n: 0, on: new Set(), answers: {}, notes: [] });
+    const a = this.#begun.get(k);
+    return Object.assign(a, { question: ask.questions[a.n] });
   }
   /** Answers one question. null: there is a next one; else all the answers, by question. `notes`: comments said with it. */
   reply(words, notes = []) {
-    const a = this.asked, ask = this.state.asks[0];
+    const a = this.asked, { ask } = this.waits[0];
     a.answers = { ...a.answers, [a.question.id]: words };
     a.notes = [...a.notes, ...notes]; a.on = new Set(); a.n++;
     if (a.n < ask.questions.length) return null;
-    this.#asked = null;
+    this.#begun.delete(keyOf(this.waits[0]));
     return a.answers;
   }
 

@@ -107,8 +107,8 @@ export class Bar {
     const { shown, moved } = this.chats.hear(d), here = moved.length && store.chatShown() && window()?.active !== false ? store.opened().chat : null;
     const h = store.handing, heir = h && this.chats.list.find(c => c.handoff && c.from === h.from && c.open >= h.at);
     if (heir) this.arrive(heir);
-    // The answer of a child is its parent's to hear.
-    for (const { was, now } of moved) if (now.id !== here && !(now.parent && now.status === "idle") && (now.status === "blocked" || now.status === "idle" && was === "working")) playSound(now.status === "blocked" ? "blocked" : "done");
+    // The answer of a child is its parent's to hear, and its question stands in the parent.
+    for (const { was, now } of moved) if (now.id !== here && !(here && now.parent === here) && !(now.parent && now.status === "idle") && (now.status === "blocked" || now.status === "idle" && was === "working")) playSound(now.status === "blocked" ? "blocked" : "done");
     return shown;
   }
   /** Something else brought a terminal up (a notification, a key): show it. Closing one changes nothing here. */
@@ -152,10 +152,7 @@ export class Bar {
     return measured(h_flex().id("kit-bar").size_full().pl(12 + lights).pr(8).gap(6).items_center(),
       // Every part of the window hears of it: told once the edge stands still.
       (s, cx) => { const w = this.room = Math.round(s.w); cx.timer.after(120, () => { if (this.room === w) store.setRoom(w); }); })
-      .when(Boolean(sidebar?.hidden), el => el.child(iconButton(t, "kit-sidebar", "sidebar", "Показать боковую панель", () => {
-        run("layout.show", { id: "sidebar" });
-        run("layout.hide", { id: "sheet-left-margin" });
-      }, 15)))
+      .when(Boolean(sidebar?.hidden), el => el.child(iconButton(t, "kit-sidebar", "sidebar", "Показать боковую панель", () => store.showSidebar(true), 15)))
       .child(h_flex().flex_1().min_w(0).gap(8).items_center().text_size(13)
         .when(Boolean(r), el => el
           .children(r.project ? [div().flex_none().max_w(200).truncate().text_color(t.muted).child(base(r.project)), div().flex_none().text_color(t.dim).child("/")] : [])

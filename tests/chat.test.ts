@@ -119,6 +119,28 @@ test("answers belong to their question: the next one starts from its beginning",
   // It didn't get there: the same question can be answered again.
   expect(c.asked.n).toBe(0);
 });
+test("the question on screen stays till it's answered, a child's or the thread's own", () => {
+  const c = new Conversation(), kid = { id: "kid", title: "Проверка" };
+  c.hear({ state: state("working") });
+  // The same id: each agent counts its own.
+  c.others = [{ chat: kid, ask: ask("a") }];
+  expect([c.waits[0].of, c.asked.n]).toEqual([kid, 0]);
+  c.reply(["да"]);
+  // What stands there isn't taken away under the person's hand.
+  c.hear({ state: state("blocked", { asks: [ask("a")] }) });
+  expect([c.waits.map((x: any) => x.of?.id), c.asked.n]).toEqual([["kid", undefined], 1]);
+  expect(c.reply(["два"])).toEqual({ a0: ["да"], a1: ["два"] });
+  c.others = [];
+  // Its own is there now, from its beginning; a press in the same moment was for the other one.
+  expect([c.waits[0].of, c.asked.n, c.early]).toEqual([null, 0, true]);
+  c.hear({ state: state("working") });
+  expect([c.asked, c.early]).toEqual([null, false]);
+});
+test("only open children ask through their parent, the first one first", () => {
+  const l = new Chats(), one = (id: string, more = {}) => ({ id, parent: "p", open: 1, updated: 1, asks: [{ id: `${id}-1` }], ...more });
+  l.hear([one("late", { open: 9, updated: 9 }), one("early", { open: 3 }), one("closed", { open: 0 }), one("other", { parent: "q" }), one("quiet", { asks: [] })]);
+  expect(l.asksUnder("p").map((x: any) => [x.chat.id, x.ask.id])).toEqual([["late", "late-1"], ["early", "early-1"]].reverse());
+});
 const note = (id: string, more = {}) => ({ id, root: "/r", path: "a.js", a: 1, b: 1, quote: "x", text: `слово ${id}`, ...more });
 test("comments go with a message once, and only those the person didn't take off", () => {
   const c = new Conversation(), all = [note("1"), note("2"), note("3", { root: "/other" }), note("4", { sent: 1 })];

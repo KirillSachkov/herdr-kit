@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Claude Code's protocol without a model, to try the chat in a window: put it on PATH as `claude`.
-// Words in a message choose what it does: ask, question, plan, edit, long, slow, fail, table, agent, back, tasks, picture, mermaid, visual (calc, charts, more, map, heavy, bad), tell <file>, retry, limit, squeeze, shell, stiff; a line `$ command` is run; `/clear` begins a new session.
+// Words in a message choose what it does: ask, question, plan, edit, long, slow, fail, table, mixed, agent, back, tasks, picture, mermaid, visual (calc, charts, more, map, heavy, bad), tell <file>, retry, limit, squeeze, shell, stiff; a line `$ command` is run; `/clear` begins a new session.
 import { appendFileSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { pages } from "./visuals.ts";
@@ -89,6 +89,7 @@ async function turn({ content, uuid }: any) {
   }
   if (has("picture")) { await tool("Read", { file_path: `${cwd}/shot.png` }, "", 300); await say(`Вот как выглядит экран:\n\n![Экран](${cwd}/shot.png)\n\nКнопка входа теперь видна.`); }
   // As much as an agent can say: long words of every kind and quick steps, for about `storm` seconds (30, or a number after it).
+  if (has("mixed")) await say("Начало.\n\n# Раз\n\nАбзац под первым.\n\n## Два\n\nАбзац под вторым.\n\n- пункт\n- ещё\n\n### Три\n\nАбзац под третьим.\n\n#### Четыре\n\n> цитата\n\nАбзац.\n\n## Конец\n\n### И под ним\n\nПоследний абзац.\n\nСовсем последний.");
   if (has("storm")) {
     const until = Date.now() + 1000 * Number(/storm (\d+)/.exec(text)?.[1] ?? 30);
     for (let i = 1; Date.now() < until && !stop; i++) {

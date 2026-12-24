@@ -84,13 +84,6 @@ export class Motion {
     this.on.set(key, on);
     return this.fold(key, on, make, gap);
   }
-  /** A row that comes into a list: the others make way for it. */
-  grow(key, make) {
-    let s = this.here.get(key);
-    if (!s || s.turn < this.turn - 1) { this.here.set(key, s = {}); if (!this.calm) this.flip(key); }
-    s.turn = this.turn;
-    return this.fold(key, true, make);
-  }
   /** A place that something takes and leaves: it unfolds with it, and folds away with what stood there last. `what` goes to `make`; nothing: the place is empty. */
   slot(key, what, make, gap = 0) {
     if (what) this.lasts.set(key, what);
@@ -125,6 +118,14 @@ export class Motion {
     return div().id(`fit-${key}`).w_full().flex_none().when(Boolean(s.move), x => x.overflow_hidden().h(s.move.step ? s.h : s.move.from).transition("height", MOVE))
       .child(measured(div().id(`fits-${key}`).w_full().flex_none().child(el), ({ h }) => { s.h = h; }));
   }
+  /** What stands in the middle was `from` pixels off a moment ago, because its place got wider or narrower: `shifted` things go from there. */
+  shift(from) {
+    if (still || !from) return;
+    const mine = this.off = { from, step: 0 };
+    this.after(FRAME, () => { mine.step = 1; });
+    this.after(FRAME + MOVE.duration + 40, () => { if (this.off === mine) this.off = null; });
+  }
+  shifted(el) { return this.off ? el.relative().left(this.off.step ? 0 : this.off.from).transition("left", MOVE) : el; }
   /** Called by the press that folds or unfolds. */
   flip(key) { if (!still) this.folds.set(key, { step: 0 }); }
   /** What unfolds under its row. `gap`: the space the column puts between its parts, so it doesn't jump. */
@@ -147,6 +148,21 @@ export class Motion {
     const on = () => this.folds.get(key) === s, open = s.open;
     this.after(FRAME, () => { if (s.open === open) s.step = 1; });
     this.after(FRAME + MOVE.duration + 40, () => { if (on() && s.open === open) this.folds.delete(key); });
+  }
+}
+
+/** What is in a side of the window comes in from its edge when that side is opened. Kept by the view that is the whole of it. */
+export class Arrival {
+  /** `came`: when the side was opened; `from`: how far off it starts. The first drawing after that begins it. */
+  put(el, cx, came, from) {
+    if (came && came !== this.came) {
+      this.came = came;
+      if (!still && Date.now() - came < 400) {
+        const mine = this.move = { step: 0 };
+        cx.spawn(async cx => { await cx.sleep(FRAME); mine.step = 1; cx.notify(); await cx.sleep(MOVE.duration + 40); if (this.move === mine) this.move = null; cx.notify(); });
+      }
+    }
+    return this.move ? el.relative().left(this.move.step ? 0 : from).opacity(this.move.step).transition("left", MOVE).transition("opacity", MOVE) : el;
   }
 }
 

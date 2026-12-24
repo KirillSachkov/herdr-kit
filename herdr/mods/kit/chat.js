@@ -10,6 +10,8 @@ import { Engine } from "./engine.js";
 import { aim, around, HEAD, markAt, PAD, plan } from "./feed.js";
 import { Folders } from "./folders.js";
 import { fontKey } from "./font.js";
+import { ahead } from "./changes.js";
+import { aheadTree } from "./files.js";
 import { Fresh } from "./fresh.js";
 import { down, Menus } from "./menus.js";
 import { appName, base } from "./model.js";
@@ -28,6 +30,8 @@ const WIDTH = 736;
 const TURNS = 10, ITEMS = 200;
 // The parts of the feed: earlier turns, a mark, the rest, its end.
 const MARK = 2, END = 4;
+/** When a thread that has just come is let alone with its panel, in milliseconds. */
+const AHEAD = 300;
 /** Conversations kept ready to be shown at once; the engine has the others. */
 const PAGES = 8;
 /** How long the page before may stay on screen after a press, in milliseconds. */
@@ -165,6 +169,7 @@ export class Chat {
   await(id) {
     if (this.next && this.next !== id) this.unfollow(this.next);
     this.next = id;
+    this.ofKids();
   }
   /** Everything on a page has its size, its visuals and pictures, and it stands at its end. */
   async drawn(cx, p) {
@@ -182,7 +187,17 @@ export class Chat {
     if (this.next === id) this.next = null;
     const p = this.now;
     this.landed = true;
-    if (p) { p.slow = !p.ready; if (id !== "new") { this.home(p); this.settle(p); } }
+    if (p) { p.slow = !p.ready; if (id !== "new") { this.home(p); this.settle(p); this.prepare(p); } }
+  }
+  /** The panel beside the thread opens at once: what it shows first is read before, once the thread stands. */
+  prepare(p) {
+    this.cx.timer.after(AHEAD, async () => {
+      if (p !== this.now || window()?.visible === false) return;
+      try {
+        const { top } = await this.folders.find(p.cwd), root = top ? store.treeOf(top) : p.cwd;
+        await Promise.all([top && ahead(this.engine, root), aheadTree(this.engine, root)]);
+      } catch { /* The panel reads it itself and says what is wrong. */ }
+    });
   }
   branch(p) { return this.engine.call("git.trees", { root: p.cwd }).then(r => { p.branch = r.branch; }, () => {}); }
   forget(p) {
@@ -216,7 +231,7 @@ export class Chat {
         if (this.at && this.at !== "new" && !this.chats.list.some(c => c.id === this.at)) this.want = null;
         else if (this.now && this.at !== "new") this.engine.call("chat.open", { chat: this.at, limit: this.now.limit }).catch(e => { this.failed = e; });
       }
-      return back || this.at === "new" && shown;
+      return this.ofKids() || back || this.at === "new" && shown;
     } else if (topic.startsWith("chat:")) {
       const p = this.pages.get(topic.slice(5));
       // One we left before it was opened: the request to follow it came last.
@@ -226,11 +241,22 @@ export class Chat {
       if (done && !p.open.has(done)) p.seats.get(done)?.motion.flip(done);
       if (d.state) p.ticks++;
       if (p.stick) p.scroll.scroll_to_item(END);
-      else if (d.snapshot && p.mark?.wait) { p.mark.wait = false; p.scroll.scroll_to_item(MARK); }
+      else if (d.snapshot && p.mark?.wait) { p.mark.wait = false; this.lift(this.cx, p); }
       const moved = this.settle(p);
       if (d.snapshot) { p.landed?.(); p.landed = null; }
       return Boolean(!d.item || first || moved);
     }
+  }
+  /** Brings what the children of the threads here ask in line with the list; true when it's something else than before. */
+  ofKids() {
+    let moved = false;
+    for (const p of [this.now, this.next && this.pages.get(this.next)]) {
+      if (!p || p.id === "new") continue;
+      const l = this.chats.asksUnder(p.id), key = x => `${x.chat.id} ${x.ask.id} ${x.chat.title}`;
+      moved ||= l.map(key).join() !== p.others.map(key).join();
+      p.others = l;
+    }
+    return moved;
   }
   elsewhere() { const of = this.now?.state?.session; return of ? this.sessions.find(s => s.session === of)?.live?.app : undefined; }
 
@@ -270,6 +296,17 @@ export class Chat {
   /** Draws the chat itself. What is asked for during a press in a view inside a view may redraw only that view: then the chat's own clock does it. */
   again() { this.cx.notify(); this.stale = true; }
   show(pic) { this.big = pic; this.again(); }
+  /** Puts the turns over the mark without a move of what is under it. A scroll told from here comes a frame late, so:
+   *  0 – they are laid out unseen, to be measured; 1 – they are in their place, and everything is drawn as much higher as they are tall;
+   *  2 – the scroll is told, and Herdr itself takes the shift away on the frame that comes with it. */
+  lift(cx, p) {
+    const mine = p.lift = { step: 0 }, to = (cx, step) => { if (p.lift === mine) { mine.step = step; if (step === 2) p.scroll.scroll_to_item(MARK); cx.notify(); } };
+    cx.spawn(async cx => {
+      await cx.sleep(60); to(cx, 1);
+      await cx.sleep(50); to(cx, 2);
+      await cx.sleep(120); if (p.lift === mine) { p.lift = null; cx.notify(); }
+    });
+  }
   still(p) { p.stick = false; p.wheel = Date.now() + 450; this.again(); }
   /** How much of the conversation is cut above because its place got lower. */
   cut(p) { return p.foot === undefined ? 0 : Math.max(0, Math.round(p.scroll.viewport_size().height - (this.height ?? 0) + p.foot)); }
@@ -388,7 +425,7 @@ export class Chat {
       // A scroll goes only as far as it takes to show a point. So first one a screen below the place, then one a little above it: from either side the place ends up near the top.
       const over = this.found ? 100 : 60, to = y => { p.mark = markAt(x, { y, hit: id }); if (this.settle(p)) cx.notify(); p.scroll.scroll_to_item(MARK); cx.notify(); };
       to(p.scroll.viewport_size().height - over);
-      await cx.sleep(60);
+      await cx.sleep(120);
       to(-over - this.cut(p));
       await cx.sleep(20);
       if (this.settle(p)) cx.notify();
@@ -410,11 +447,13 @@ export class Chat {
     // Comments sent from beside the code answer no question, and what is half written here stays: it may be the answer.
     const apart = beside && (ask || edit), list = this.notes(p, root), kept = p.composer.held, { text, title } = outgoing(apart ? "" : p.composer.text, list), files = apart ? [] : kept.files.map(f => f.path);
     if (!text && !files.length) return;
+    // Its question stands behind a child's: these words wait for it, they don't answer what the person hasn't seen.
+    if (ask && p.waits[0].of) later = true;
     // Words instead of a button: an answer to a question, or why not. An earlier message said anew is neither.
-    if (ask && !files.length && !edit && !beside) {
+    else if (ask && !files.length && !edit && !beside) {
       p.composer.clear(); this.keep(null, p);
       if (ask.kind === "question") this.reply(cx, p, [...p.asked.on, text], list, kept);
-      else this.answer(cx, p, ask, { choice: "deny", message: text }, list, kept);
+      else this.answer(cx, p, { ask }, { choice: "deny", message: text }, list, kept);
       return;
     }
     p.busy = true;
@@ -479,18 +518,18 @@ export class Chat {
     this.branch(q);
     return q;
   }
-  /** `list`: comments said with it; `kept`: what was in the field, to put back if it doesn't get there. */
-  answer(cx, p, ask, a, list = [], kept = null) {
+  /** `of`: the child that asks, if it isn't this thread; `list`: comments said with it; `kept`: what was in the field, to put back if it doesn't get there. */
+  answer(cx, p, { ask, of }, a, list = [], kept = null) {
     cx.spawn(cx => this.guard(cx, async () => {
-      try { await this.engine.call("chat.answer", { chat: p.id, ask: ask.id, ...a }); }
+      try { await this.engine.call("chat.answer", { chat: of?.id ?? p.id, ask: ask.id, ...a }); }
       catch (e) { if (kept) p.composer.put(kept); throw e; }
       if (list.length) store.markSent(list);
     }));
   }
   /** Goes to the next question, or sends the answers once all are there. */
   reply(cx, p, words, list = [], kept = null) {
-    const ask = p.state.asks[0], notes = [...p.asked.notes, ...list], answers = p.reply(words, list);
-    if (answers) this.answer(cx, p, ask, { choice: "allow", answers }, notes, kept);
+    const x = p.waits[0], notes = [...p.asked.notes, ...list], answers = p.reply(words, list);
+    if (answers) this.answer(cx, p, x, { choice: "allow", answers }, notes, kept);
     cx.notify();
   }
 
@@ -535,6 +574,10 @@ export class Chat {
 
   render(t, cx) {
     this.motion.begin(cx, this.landed || this.next); this.landed = false;
+    // A side of the window came, went or took another width by itself: the conversation glides to its new middle. Pulled by hand, it follows the hand.
+    const { left, right } = store.sides(), was = this.sides;
+    this.sides = { left, right };
+    if (was && (!was.left !== !left || !was.right !== !right || was.right !== right && Date.now() - store.cameAt("fit") < 400)) this.motion.shift((right - was.right - left + was.left) / 2);
     const o = store.opened();
     if (o.at !== this.want && this.engine.ws && !checking()) {
       this.want = o.at;
@@ -561,7 +604,7 @@ export class Chat {
     const next = this.next && this.pages.get(this.next);
     if (next?.ready) root.child(this.feed(t, next)).child(v_flex().id("kit-behind").absolute().left(0).right(0).bottom(0).opacity(0).child(this.dock(t, next)));
     if (!p) return root.child(h_flex().size_full().items_center().justify_center().text_color(t.dim).child(this.failed ?? this.engine.error ?? (this.engine.ws ? "" : "Подключаюсь…")));
-    return p.id === "new" ? root.child(this.motion.box("fresh", this.fresh.render(t, this.wide, { write: this.write(t, p), right: this.pickMode(t, p), said: this.failed ? this.trouble(t) : p.busy && store.draft().tree === "new" ? div().text_size(12.5).text_color(t.dim).child("Создаю worktree…") : null }), x => x.flex_1().min_h(0).w_full())) : root.child(this.feed(t, p)).child(this.dock(t, p)).children(this.motion.presence("large", Boolean(this.big), () => this.large(t), { rise: 0, how: FADE, place: x => x.absolute().inset_0() }));
+    return p.id === "new" ? root.child(this.motion.box("fresh", this.fresh.render(t, this.wide, { write: this.write(t, p), right: this.pickMode(t, p), said: this.failed ? this.trouble(t) : p.busy && store.draft().tree === "new" ? div().text_size(12.5).text_color(t.dim).child("Создаю worktree…") : null }), x => this.motion.shifted(x.flex_1().min_h(0).w_full()))) : root.child(this.feed(t, p)).child(this.dock(t, p)).children(this.motion.presence("large", Boolean(this.big), () => this.large(t), { rise: 0, how: FADE, place: x => x.absolute().inset_0() }));
   }
   /** One picture over the whole chat. */
   large(t) {
@@ -594,7 +637,7 @@ export class Chat {
   }
   threads() { return store.threads(this.sessions, this.folders, this.chats.list); }
   get wide() { return Math.min(WIDTH, (this.width ?? 800) - 40); }
-  column(el) { return h_flex().w_full().flex_none().justify_center().child(el.w(this.wide)); }
+  column(el) { return h_flex().w_full().flex_none().justify_center().child(this.motion.shifted(el.w(this.wide))); }
 
   trouble(t, bad = { said: this.failed, why: this.bad.why }) { return div().id("kit-trouble").min_w(0).truncate().text_size(12.5).text_color(t.blocked).tooltip(bad.why).child(bad.said); }
 
@@ -660,20 +703,23 @@ export class Chat {
     const { from, more, older: before, body: rest, half, cut } = this.plan(p), all = p.turns, seen = p.seats, wants = [...before, ...rest];
     // Something a turn shows has changed with a press here: its view learns it right after this drawing.
     if (!this.late && wants.some(w => !seen.has(w.key) || !same(seen.get(w.key), w))) { this.late = true; this.cx.spawn(async cx => { await cx.sleep(1); this.late = false; if ((this.now === p || this.next === p.id) && this.settle(p)) cx.notify(); }); }
-    const part = l => l.flatMap(w => seen.has(w.key) ? [seen.get(w.key).view] : []), column = kids => v_flex().w(this.wide).flex_none().gap(PAD.gap).children(kids.filter(Boolean));
+    const part = l => l.flatMap(w => seen.has(w.key) ? [seen.get(w.key).view] : []), column = kids => this.motion.shifted(v_flex().w(this.wide).flex_none().gap(PAD.gap).children(kids.filter(Boolean)));
+    // How much higher all is drawn: what is coming over the mark, less what the button took there.
+    const lift = p.lift, up = lift?.step ? before.reduce((y, w) => y + (seen.get(w.key)?.h ?? 0) + PAD.gap, (more ? HEAD : PAD.top) - HEAD) : 0;
     const older = column([
-      more && h_flex().justify_center().child(action(t, "kit-older", "Показать раньше", false, cx => {
+      (more || lift && !lift.step) && h_flex().justify_center().child(action(t, "kit-older", "Показать раньше", false, cx => {
         const first = all[from], ask = from < TURNS && p.older > 0;
         // What was at the top stays there, the earlier turns go above it.
-        if (first) { p.mark = markAt(first, { y: p.scroll.viewport_size().height + p.scroll.offset().y - HEAD - (p.lid ?? 0), wait: ask }); p.scroll.scroll_to_item(MARK); }
-        p.stick = false; p.wheel = Date.now() + 200; p.shown += TURNS;
+        if (first) p.mark = markAt(first, { y: p.scroll.viewport_size().height + p.scroll.offset().y - HEAD - (p.lid ?? 0), wait: ask });
+        p.stick = false; p.wheel = Date.now() + 400; p.shown += TURNS;
+        if (first) this.lift(cx, p);
         this.settle(p);
         if (ask) { p.limit = Math.max(p.limit, p.items.length) + ITEMS; cx.spawn(cx => this.guard(cx, () => this.engine.call("chat.open", { chat: p.id, limit: p.limit }))); }
       }).h(PAD.more)),
-      ...part(before),
-    ]).pt(PAD.top).when(more || cut > 0 || half, el => el.pb(half ? PAD.cut : PAD.gap));
+      ...(lift && !lift.step ? [div().absolute().top(0).left(0).opacity(0).child(column(part(before)))] : part(before)),
+    ]).pt(PAD.top).when(more || lift || cut > 0 || half, el => el.pb(half ? PAD.cut : PAD.gap));
     const body = column([...part(rest), !all.length && p.ready && div().py(40).text_center().text_color(t.dim).child("Напиши первое сообщение")]).pb(18);
-    const row = (part, el) => measured(h_flex().id(`kit-${part}-${p.id}`).w_full().flex_none().items_start().justify_center().child(el), ({ h }) => { p.tall[part] = h; });
+    const row = (part, el) => measured(h_flex().id(`kit-${part}-${p.id}`).w_full().flex_none().items_start().justify_center().child(up ? el.relative().top(lift.step === 1 ? -up : 0).transition("top", { duration: 1, easing: "linear" }) : el), ({ h }) => { p.tall[part] = h; });
     // The end stays right over the field while that grows and shrinks, by the layout alone: a scroll told from here comes a frame late.
     // So the conversation never gets lower than it was at its end: what doesn't fit any more is cut above.
     // A scroll says of a short one that it's as high as its place: its parts are measured instead.
@@ -709,9 +755,9 @@ export class Chat {
   // Under the conversation: questions of the agent, the field, where it all happens
 
   dock(t, p) {
-    const ask = p.state?.asks?.[0], row = this.sessions.find(s => s.session && s.session === p.state?.session), away = row?.live && !p.state?.live && p.state?.status === "idle" ? row.live.app : null;
+    const waits = p.waits, x = waits[0], row = this.sessions.find(s => s.session && s.session === p.state?.session), away = row?.live && !p.state?.live && p.state?.status === "idle" ? row.live.app : null;
     return measured(this.column(v_flex().flex_none().pb(4).gap(8).children([
-      this.motion.slot(`ask-${p.id}`, ask && { ask, asked: p.asked && { ...p.asked }, more: p.state.asks.length - 1 }, x => this.card(t, p, x.ask.id + (x.asked?.n ?? ""), x.asked ? this.question(t, p, x) : this.permission(t, p, x)), 8),
+      this.motion.slot(`ask-${p.id}`, x && { ...x, asked: p.asked && { ...p.asked }, more: waits.length - 1 }, x => this.card(t, p, `${x.of?.id} ${x.ask.id} ${x.asked?.n}`, [x.of && this.whose(t, x), ...(x.asked ? this.question(t, p, x) : this.permission(t, p, x))]), 8),
       this.motion.slot(`failed-${p.id}`, this.failed && { said: this.failed, why: this.bad.why }, x => h_flex().px(8).child(this.trouble(t, x)), 8),
       this.motion.slot(`away-${p.id}`, away, away => h_flex().w_full().px(14).py(9).gap(10).items_center().rounded(12).border_1().border_color(t.border).child(div().flex_1().min_w(0).text_color(t.muted).child(`Разговор открыт в ${appName(away)}. Закрой его там, чтобы продолжить здесь`))
         .child(action(t, "kit-away", "Продолжить в копии", false, () => store.openCopy({ session: p.state.session, agent: p.agent, cwd: p.cwd, project: p.state.project, title: p.state.title }))), 8),
@@ -725,22 +771,35 @@ export class Chat {
   }
   /** The card stays while one question follows another: only what is in it changes. */
   card(t, p, stamp, children) { return v_flex().id("kit-ask").w_full().rounded(16).border_1().border_color(t.input).bg(t.raised).child(this.motion.fit(`ask-${p.id}`, stamp, v_flex().w_full().px(14).py(12).gap(10).children(children.filter(Boolean)))); }
-  permission(t, p, { ask, more }) {
+  /** A child asks: whose question it is. Its own words are said in it: the field here is for this thread. */
+  whose(t, { of }) {
+    return h_flex().id("kit-ask-of").self_start().max_w_full().mb(-4).gap(5).items_center().text_size(12).text_color(t.dim).cursor_pointer().hover(s => s.text_color(t.foreground)).on_click(() => store.goTo(of)).tooltip("Открыть дочерний тред")
+      .child(div().flex_none().child("Спрашивает дочерний:")).child(div().min_w(0).truncate().text_color(t.muted).child(of.title || "Новый тред")).child(icon("chevron-right", 12));
+  }
+  /** What to do when no button fits. */
+  words(t, of, text) {
+    return of ? h_flex().flex_1().min_w(0).child(div().id("kit-ask-words").min_w(0).truncate().text_size(12).text_color(t.dim).cursor_pointer().hover(s => s.text_color(t.foreground)).on_click(() => store.goTo(of)).child("Ответить словами в его треде"))
+      : div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(text);
+  }
+  permission(t, p, x) {
+    const { ask, of, more } = x, go = url => this.go(of ? { ...p, id: of.id, cwd: of.cwd } : p, url);
     return [
       h_flex().gap(8).items_center().child(mark(t, "blocked")).child(div().flex_1().min_w(0).truncate().font_medium().text_size(13.5).child(ask.title)).children(more ? [div().flex_none().text_size(12).text_color(t.dim).child(`и ещё ${more}`)] : []),
       (ask.detail || ask.diff?.length) && v_flex().id(`kit-ask-body-${ask.id}`).w_full().max_h(Math.max(140, (window()?.height ?? 900) / zoom() * 0.32)).overflow_y_scroll().children([
-        ask.detail && ask.detail !== ask.title && (ask.markdown ? prose(t, `kit-plan-${ask.id}`, ask.detail, url => this.go(p, url), this.wide - 28) : output(t, ask.detail).text_color(t.foreground)),
+        ask.detail && ask.detail !== ask.title && (ask.markdown ? prose(t, `kit-plan-${ask.id}`, ask.detail, go, this.wide - 28) : output(t, ask.detail).text_color(t.foreground)),
         ask.diff?.length > 0 && changes(t, ask.diff, 200),
       ].filter(Boolean)),
-      h_flex().gap(7).items_center().children(ask.choices.map((c, i) => action(t, `kit-choice-${c.id}`, c.label, i === 0, cx => this.answer(cx, p, ask, { choice: c.id })).h(30).px(13).rounded(8).text_size(13)))
-        .child(div().flex_1().min_w(0).truncate().pl(6).text_size(12).text_color(t.dim).child("Или напиши, что сделать иначе")),
+      h_flex().gap(7).items_center().children(ask.choices.map((c, i) => action(t, `kit-choice-${c.id}`, c.label, i === 0, cx => { if (!p.early) this.answer(cx, p, x, { choice: c.id }); }).h(30).px(13).rounded(8).text_size(13)))
+        .child(this.words(t, of, "Или напиши, что сделать иначе")),
     ];
   }
-  question(t, p, { ask, asked: { n, question: q, on } }) {
+  question(t, p, { ask, of, more, asked: { n, question: q, on } }) {
+    const count = [ask.questions.length > 1 && `${n + 1} из ${ask.questions.length}`, more > 0 && `и ещё ${more}`].filter(Boolean).join(" · ");
     return [
-      h_flex().gap(8).items_start().child(h_flex().h(20).flex_none().items_center().child(mark(t, "blocked"))).child(div().flex_1().min_w(0).font_medium().text_size(13.5).line_height("20px").child(q.text)).children(ask.questions.length > 1 ? [div().flex_none().text_size(12).text_color(t.dim).child(`${n + 1} из ${ask.questions.length}`)] : []),
+      h_flex().gap(8).items_start().child(h_flex().h(20).flex_none().items_center().child(mark(t, "blocked"))).child(div().flex_1().min_w(0).font_medium().text_size(13.5).line_height("20px").child(q.text)).children(count ? [div().flex_none().text_size(12).text_color(t.dim).child(count)] : []),
       v_flex().id(`kit-options-${ask.id}-${n}`).w_full().gap(3).max_h(Math.max(160, (window()?.height ?? 900) / zoom() * 0.36)).overflow_y_scroll().children((q.options ?? []).map((o, i) => h_flex().id(`kit-option-${n}-${i}`).w_full().flex_none().px(10).py(8).ml(-4).gap(10).items_start().rounded(9).cursor_pointer().when(on.has(o.label), el => el.bg(t.selected)).hover(st => st.bg(t.hover))
         .on_click((_e, cx) => {
+          if (p.early) return;
           if (!q.multi) { this.reply(cx, p, [o.label]); return; }
           if (!on.delete(o.label)) on.add(o.label);
           cx.notify();
@@ -749,7 +808,7 @@ export class Chat {
         .child(v_flex().flex_1().min_w(0).child(div().line_height("20px").child(o.label)).children(o.description ? [div().text_size(12.5).line_height("18px").text_color(t.dim).child(o.description)] : [])))),
       h_flex().gap(7).items_center().children([
         q.multi && action(t, "kit-reply", n + 1 < ask.questions.length ? "Дальше" : "Ответить", on.size > 0, cx => { if (on.size) this.reply(cx, p, [...on]); }).h(30).px(13).rounded(8).text_size(13),
-        div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child("Или напиши свой ответ внизу"),
+        this.words(t, of, "Или напиши свой ответ внизу"),
       ].filter(Boolean)),
     ];
   }

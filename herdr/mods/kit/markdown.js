@@ -95,3 +95,12 @@ export function target(root, dir, url) {
   const to = path && resolve(dir, own ? path.slice(root.length) : path).slice(1);
   return to ? { path: to, ...(line ? { line } : {}) } : null;
 }
+
+/** The space Herdr's Markdown leaves around a heading of each level, measured at the size of the chat's text: over it after other text, over it after another heading, and under it. */
+const OVER = [28, 30, 22.7, 20, 18.7, 18.7], STACKED = [6, 4.7, 4, 3.3, 3.3, 3.3], UNDER = [8.7, 6.7, 5.3, 4.7, 4.7, 4.7], PLAIN = 10;
+const level = line => /^ {0,3}(#{1,6})(?:\s|$)/.exec(line)?.[1].length ?? 0;
+/** The space between a text and what comes after it, as Herdr sets it when both are one text. */
+export function spaceUnder(before, next) {
+  const over = level(before.trimEnd().split("\n").at(-1)), at = level(next);
+  return over ? UNDER[over - 1] + (at ? STACKED[at - 1] : 0) : at ? OVER[at - 1] : PLAIN;
+}

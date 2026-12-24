@@ -31,6 +31,36 @@ function inOrder(files) {
   return sorted.get(files);
 }
 
+/** Everything not in the default branch yet, uncommitted first. */
+function sectionsOf(d) {
+  const own = d.base && d.base.split("/").slice(1).join("/") === d.branch;
+  return [{ id: "work", title: "Не в коммите", files: inOrder(d.work) }, { id: "branch", title: own ? "В коммитах, не отправлено" : "В коммитах ветки", files: inOrder(d.done) }].filter(s => s.files.length);
+}
+/** Puts into `diffs` those that are open in the list and new or moved on; false when there were none. `on`: the file on show. */
+async function fill(engine, root, all, diffs, folds, on) {
+  const c = chosen(all, on), open = c && keyOf(c.s.id, c.f);
+  let n = 0;
+  const want = all.map(s => ({ id: s.id, files: s.files.filter(f => { const key = keyOf(s.id, f); return (!folded(folds, key, f, n++) || key === open) && diffs.get(key)?.v !== f.v; }) })).filter(s => s.files.length);
+  const got = await Promise.all(want.map(s => engine.call("git.diffs", { root, scope: s.id, files: s.files.map(f => ({ path: f.path, m: f.m })) })));
+  want.forEach((s, i) => {
+    for (const f of s.files) {
+      const d = got[i][f.path];
+      for (const r of d.rows) [r.s, r.w] = untab(r.s, r.w ?? []);
+      diffs.set(keyOf(s.id, f), { ...d, v: f.v, lang: langOf(f.path) });
+    }
+  });
+  return want.length > 0;
+}
+/** Reads the changes of a checkout nobody has looked at yet, while its thread is on screen: opened, they are there at once. */
+export async function ahead(engine, root) {
+  const { repos, diffs } = engine.known;
+  if (!repos.has(root)) keep(repos, root, await engine.call("git.changes", { root }));
+  if (diffs.has(root)) return;
+  const d = new Map();
+  await fill(engine, root, sectionsOf(repos.get(root)), d, new Map(), null);
+  keep(diffs, root, d, 6);
+}
+
 export class Changes {
   constructor(cx) {
     this.motion = new Motion();
@@ -41,7 +71,8 @@ export class Changes {
     this.closed = new Set();
     /** The same of other checkouts. */
     this.past = new Map();
-    this.width = this.height = 0;
+    // As wide as the panel is going to be: its first drawing has everything in its place.
+    this.width = store.panelWidth(); this.height = 0;
     /** Moves on when diffs or folds change. */
     this.stamp = 0;
     this.view = new Rows(cx, "kit-diff");
@@ -69,18 +100,15 @@ export class Changes {
   sections() {
     const d = this.repo.data, { id } = this.scope;
     if (!d) return [];
-    const work = { id: "work", title: "Не в коммите", files: inOrder(d.work) };
-    if (id === "work") return work.files.length ? [work] : [];
-    if (id !== "all") return this.scope.files?.length ? [{ id, files: inOrder(this.scope.files) }] : [];
-    const own = d.base && d.base.split("/").slice(1).join("/") === d.branch;
-    return [work, { id: "branch", title: own ? "В коммитах, не отправлено" : "В коммитах ветки", files: inOrder(d.done) }].filter(s => s.files.length);
+    const all = sectionsOf(d);
+    return id === "all" ? all : id === "work" ? all.filter(s => s.id === "work") : this.scope.files?.length ? [{ id, files: inOrder(this.scope.files) }] : [];
   }
   /** Another checkout: what was read and folded in the last few of them is there when the person comes back. */
   visit(root) {
     const { diffs, folds, closed, active } = this;
     if (this.at) keep(this.past, this.at, { diffs, folds, closed, active }, 6);
     this.at = root; this.ready = false;
-    Object.assign(this, this.past.get(root) ?? { diffs: new Map(), folds: new Map(), closed: new Set(), active: null });
+    Object.assign(this, this.past.get(root) ?? { diffs: this.engine.known.diffs.get(root) ?? new Map(), folds: new Map(), closed: new Set(), active: null });
   }
   look(scope) {
     this.draft?.leave();
@@ -120,21 +148,11 @@ export class Changes {
   async read() {
     for (;;) {
       this.more = false;
-      const { root } = this.repo, all = this.sections(), scope = this.scope, c = chosen(all, this.next ?? this.active), open = c && keyOf(c.s.id, c.f), { diffs } = this;
+      const { root } = this.repo, all = this.sections(), scope = this.scope, { diffs } = this;
       const known = new Set(all.flatMap(s => s.files.map(f => keyOf(s.id, f))));
       for (const key of diffs.keys()) if (!known.has(key)) diffs.delete(key);
-      let n = 0;
-      const want = all.map(s => ({ id: s.id, files: s.files.filter(f => { const key = keyOf(s.id, f); return (!folded(this.folds, key, f, n++) || key === open) && diffs.get(key)?.v !== f.v; }) })).filter(s => s.files.length);
-      if (!want.length) return;
       try {
-        const got = await Promise.all(want.map(s => this.engine.call("git.diffs", { root, scope: s.id, files: s.files.map(f => ({ path: f.path, m: f.m })) })));
-        want.forEach((s, i) => {
-          for (const f of s.files) {
-            const d = got[i][f.path];
-            for (const r of d.rows) [r.s, r.w] = untab(r.s, r.w ?? []);
-            diffs.set(keyOf(s.id, f), { ...d, v: f.v, lang: langOf(f.path) });
-          }
-        });
+        if (!await fill(this.engine, root, all, diffs, this.folds, this.next ?? this.active)) return;
         this.error = null;
       } catch (e) { this.error = wrong(e, "Изменения не прочитались").text; }
       this.stamp++;

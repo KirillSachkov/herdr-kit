@@ -26,7 +26,7 @@ export class Top {
   render(t) {
     const w = window(), lights = w?.platform === "macos" && !w.fullscreen ? 76 / zoom() : 0;
     return h_flex().size_full().pl(8 + lights).pr(8).items_center()
-      .child(iconButton(t, "kit-sidebar-hide", "sidebar", "Скрыть боковую панель", () => { run("layout.hide", { id: "sidebar" }); run("layout.show", { id: "sheet-left-margin" }); }, 15).size(28).rounded(8))
+      .child(iconButton(t, "kit-sidebar-hide", "sidebar", "Скрыть боковую панель", () => store.showSidebar(false), 15).size(28).rounded(8))
       .child(div().flex_1())
       .child(iconButton(t, "kit-new", "square-pen", "Новый тред ⌘N", () => store.openNew(), 15).size(28).rounded(8).text_color(t.foreground));
   }
@@ -102,7 +102,8 @@ export class Sidebar {
       cx.notify();
     });
   }
-  leaving(r, el) { return this.going.has(r.id) ? this.motion.fold(`t-${r.id}`, false, () => el) : el; }
+  /** Folded away already, it still has a place in the list until the engine says it's closed. */
+  leaving(r, el) { return this.going.has(r.id) ? this.motion.fold(`t-${r.id}`, false, () => el) ?? div() : el; }
 
   /** `open`: its threads are under it; undefined where projects stand on their own and a press picks one. */
   project(t, p, open) {
@@ -223,11 +224,13 @@ export class Sidebar {
       this.motion.fold("projects", open, () => v_flex().w_full().gap(1).children([...some.map(p => this.project(t, p)), ...(some.length < list.length ? [this.further(t, "more-projects", list.length - some.length, false, () => { this.allProjects = true; })] : [])]))].filter(Boolean);
   }
   threadRows(t, parts, now) {
-    return parts.flatMap(({ id, title, rows }) => {
+    return parts.flatMap(({ id, title, rows: all }) => {
+      // One on its way out has left the list already: the list itself folds it away.
+      const rows = all.filter(r => !this.going.has(r.id));
       const shown = this.shown.get(id) ?? (id === "check" ? READY : PAGE), left = rows.length - shown;
       const more = left > 0 ? [this.further(t, `more-${id}`, Math.min(left, PAGE), false, () => this.shown.set(id, shown + PAGE))] : [];
       const head = this.head(t, id, title, rows.length);
-      return [head, ...rows.filter((r, i) => i < shown || r.active).map(r => this.motion.grow(`${id}-${r.chat ?? r.id}`, () => this.family(t, r, now, false))), ...more];
+      return [head, ...this.motion.rows(id, rows.filter((r, i) => i < shown || r.active).map(r => [r.chat ?? r.id, () => this.family(t, r, now, false)])), ...more];
     });
   }
 

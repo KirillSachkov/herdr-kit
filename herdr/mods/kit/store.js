@@ -182,7 +182,7 @@ export const openHandoff = row => openMenu({ handoff: row }, 200);
 export const openMenu = (data, width = 230) => open({ kind: "popup", width, props: { view: "menu", ...data } });
 
 // The right panel. A list of names is narrow, code is wide; each keeps the width the person gave it.
-const WIDTHS = "kit.widths", TREES = "kit.trees", SCOPE = "kit.view", TREE = "kit.tree", ALL = "kit.all", SPLIT = "kit.split", ROOM = "kit.room", NOTES = "kit.notes", PREVIEW = "kit.preview", READING = "kit.reading";
+const WIDTHS = "kit.widths", TREES = "kit.trees", SCOPE = "kit.view", TREE = "kit.tree", ALL = "kit.all", SPLIT = "kit.split", ROOM = "kit.room", NOTES = "kit.notes", CAME = "kit.came", PREVIEW = "kit.preview", READING = "kit.reading";
 export function node(id, n = layout()) {
   if (n?.id === id) return n;
   for (const c of n?.children ?? []) { const f = node(id, c); if (f) return f; }
@@ -198,9 +198,26 @@ export function fit(next) {
   const px = node("panel")?.size?.px, w = shared(WIDTHS) ?? { now: "list", list: 300, code: 560 };
   if (w.now === next) return;
   setShared(WIDTHS, { ...w, ...(px ? { [w.now]: px } : {}), now: next });
+  cameUp("fit");
   run("layout.resize", { id: "panel", px: Math.round(Math.min(w[next], Math.max(300, (shared(ROOM) ?? 1200) * 0.55))) });
 }
+/** How wide the panel is or, still hidden, was. */
+export const panelWidth = () => Math.floor(node("panel")?.size?.px ?? 0);
+/** When a side of the window was opened, by its block; `fit`: when the panel took the width of another kind of thing. */
+const cameUp = id => setShared(CAME, { ...shared(CAME), [id]: Date.now() });
+export const cameAt = id => shared(CAME)?.[id] ?? 0;
+/** What the sides take of the window now. */
+export function sides() {
+  const w = id => { const n = node(id); return n && !n.hidden ? n.size?.px ?? 0 : 0; };
+  return { left: w("sidebar"), right: w("panel") };
+}
+export function showSidebar(on) {
+  if (on) cameUp("sidebar");
+  run(on ? "layout.show" : "layout.hide", { id: "sidebar" });
+  run(on ? "layout.hide" : "layout.show", { id: "sheet-left-margin" });
+}
 export function showPanel(id, wide) {
+  if (!panelShown()) cameUp("panel");
   fit(wide ? "code" : "list");
   run("layout.select", { stack: "panel-body", child: id });
   run("layout.show", { id: "panel" });

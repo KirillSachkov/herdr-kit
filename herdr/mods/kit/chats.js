@@ -14,6 +14,8 @@ export class Chats {
   heard = false;
   /** `more`: fields this view shows besides. The step that goes on comes every second: only who shows it draws for it. */
   constructor(more = []) { this.shows = [...SHOWN, ...more]; }
+  /** What the children of a thread ask the person, those of the first one first: [{ chat, ask }]. */
+  asksUnder(id) { return this.list.filter(c => c.parent === id && c.open && c.asks?.length).sort((a, b) => a.open - b.open).flatMap(chat => chat.asks.map(ask => ({ chat, ask }))); }
   #same(a, b) { return a.id === b.id && this.shows.every(k => a[k] === b[k]); }
   /** `d`: all chats, or { one }. Tells whether anything a list shows is new, and whose status changed: [{ was, now }]. */
   hear(d) {

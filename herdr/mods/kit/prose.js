@@ -3,7 +3,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, TextView } from "gpui-base";
 import { action } from "./comments.js";
 import { langOf, layers } from "./code.js";
-import { blocks, cited, definitions, table } from "./markdown.js";
+import { blocks, cited, definitions, spaceUnder, table } from "./markdown.js";
 import { codeFont, face } from "./font.js";
 import { kindColor } from "./panel.js";
 import { VISUAL, read } from "./spec.js";
@@ -66,9 +66,11 @@ function flow(key, p, go, motion, live) {
   // Looks again by itself when there's something to wait for.
   if ((s.next || !live && rest.length) && !s.waits) { s.waits = true; motion.after(s.next ? READ + 10 : SLOW.duration, () => { s.waits = false; }); }
   const whole = (n, to) => div().id(`${key}-whole-${n}`).w_full().child(md(`${key}-f${n}`, body.slice(0, to).trimEnd() + links, go));
-  return v_flex().id(`${key}-flow`).w_full().relative().gap(10).children([
+  // As far apart as they'll be in one piece: nothing moves when they are put together.
+  const space = b => b.start ? spaceUnder(body.slice(0, b.start), body.slice(b.start, b.end)) : 0;
+  return v_flex().id(`${key}-flow`).w_full().relative().children([
     ...(s.done ? [whole(s.front, s.done)] : []),
-    ...rest.map(b => motion.enter(`${key}-${b.start}`, md(`${key}-at-${b.start}`, body.slice(b.start, b.end) + links, go), { rise: 0, how: SLOW })),
+    ...rest.map(b => motion.enter(`${key}-${b.start}`, md(`${key}-at-${b.start}`, body.slice(b.start, b.end) + links, go), { rise: 0, how: SLOW, place: x => x.w_full().mt(space(b)) })),
     ...(s.next ? [whole(1 - s.front, s.next.to).absolute().top(0).left(0).opacity(0)] : []),
   ]);
 }

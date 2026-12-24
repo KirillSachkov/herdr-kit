@@ -27,6 +27,12 @@ const PATIENCE = 200;
 const PAGE = 14, LINE = 22, LANE = 36;
 const parent = path => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 
+/** Reads the top of a tree nobody has opened yet, while its thread is on screen. */
+export async function aheadTree(engine, root) {
+  const { entries } = engine.known;
+  if (!entries.has(root)) keep(entries, root, new Map(Object.entries(await engine.call("tree", { root, dirs: [""] }))));
+}
+
 export class Files {
   constructor(cx) {
     this.cx = cx;
