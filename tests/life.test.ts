@@ -124,6 +124,31 @@ test("a closed terminal takes its thread out of the list, and ⌘⇧T finds it t
   terminal(1, "idle"); centre = "main";
   expect(list()).toEqual({ all: ["t1"] });
 });
+const shell = (cwd = "/w/app/src") => { panes = [{ pane: "p1", terminal: "t1", tab: "tab1", title: "", cwd, branch: "main", program: { key: "shell", name: "zsh", shell: true }, focused: true }]; tabs = [{ id: "tab1", name: "1", named: false, active: true, settled: false }]; terminals = [{ address: "t1", argv: ["zsh"], created_ms: Date.now() }]; };
+test("a terminal opens where the window is: the folder of the chat, of the terminal, of the new thread", () => {
+  expect(store.here()).toEqual({ project: null, folder: "/h", tree: null });
+  store.openChat({ chat: "c1", cwd: "/t/fix", project: "/w/app" });
+  expect(store.here()).toEqual({ project: "/w/app", folder: "/t/fix", tree: null });
+  shell(); store.showTerminals();
+  expect(store.here()).toEqual({ project: null, folder: "/w/app/src", tree: null });
+  store.openNew({ project: "/w/app", tree: "new", from: "dev" });
+  expect(store.here()).toEqual({ project: "/w/app", folder: "/w/app", tree: { from: "dev" } });
+  store.startHere();
+  // Its worktree is made for that terminal: the next thread doesn't get one more.
+  expect([values["kit.do"].row, store.draft().tree]).toEqual([{ project: "/w/app", argv: null, folder: "/w/app", tree: { from: "dev" } }, null]);
+});
+test("a closed terminal gives its place back to the chat it was opened from", () => {
+  chats = [chat(1)];
+  press(row("t1")); store.showTerminals(); shell();
+  expect([list().all, centre]).toEqual([["Терминал", "t1"], "main"]);
+  expect([store.backToChat(chats), centre, store.opened().chat]).toEqual([true, "chat", "c1"]);
+  // From one terminal to another: the neighbour takes the place, as in Herdr.
+  store.showTerminals(); store.openThread(row("Терминал"));
+  expect([store.backToChat(chats), centre]).toEqual([false, "main"]);
+  // The chat was closed meanwhile.
+  press(row("t1")); store.showTerminals(); chats[0].open = 0;
+  expect([store.backToChat(chats), centre]).toEqual([false, "main"]);
+});
 test("a chat keeps its place when it goes on in a terminal", () => {
   sessions = [session(1), session(2)]; chats = [chat(1), chat(2)]; terminal(1, "working");
   expect([list().all, row("t1").kind]).toEqual([["t2", "t1"], "agent"]);

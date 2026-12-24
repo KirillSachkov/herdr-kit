@@ -1,6 +1,12 @@
 // What the sidebar shows, worked out from plain data: no drawing and no Herdr here, so it can be tested.
 
-export const base = path => (path ?? "").replace(/\/+$/, "").split("/").pop() || "/";
+const HOME = /^(\/(Users|home)\/[^/]+|\/root)\/*$/;
+export const base = path => HOME.test(path ?? "") ? "~" : (path ?? "").replace(/\/+$/, "").split("/").pop() || "/";
+/** Where a row is: its project, and for a terminal the folder in it where it has gone. */
+export function whereOf(r) {
+  const name = base(r.project), sub = r.kind === "shell" && r.cwd?.startsWith(`${r.project}/`) ? r.cwd.slice(r.project.length + 1).split("/") : [];
+  return [name, ...(sub.length > 1 ? ["…"] : []), ...sub.slice(-1)].join("/");
+}
 const UUID = "[0-9a-f]{8}-[0-9a-f-]{27}";
 const RESUMED = new RegExp(`(?:--resume|-r|resume|--session-id)[ =](${UUID})`);
 /** What wants the person comes first. */
@@ -93,7 +99,7 @@ export function buildThreads({ sessions, agents, terminals, panes, spaces, pins,
       // A tab without an agent still needs a way back to it: there is no tab strip.
       shells.add(p.tab);
       rows.push({
-        ...common, kind: "shell", key: null, id: p.pane, project, program: p.program, cwd: p.cwd, status: "idle", at: term.get(p.terminal)?.created_ms ?? 0, order: term.get(p.terminal)?.created_ms ?? 0,
+        ...common, kind: "shell", key: null, id: p.pane, project, program: p.program, cwd: p.cwd, branch: p.branch ?? null, status: "idle", at: term.get(p.terminal)?.created_ms ?? 0, order: term.get(p.terminal)?.created_ms ?? 0,
         title: tab.named ? tab.name : p.mod ? p.title : p.program?.shell === false ? p.program.name : "Терминал",
       });
     }
@@ -183,7 +189,7 @@ export function hueOf(path) {
 
 export function initials(path) {
   const words = base(path).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  return (words.length > 1 ? words[0][0] + words[1][0] : (words[0] ?? "?").slice(0, 2)).toUpperCase();
+  return (words.length > 1 ? words[0][0] + words[1][0] : (words[0] ?? base(path)).slice(0, 2)).toUpperCase();
 }
 
 /** How many colours projects have. */

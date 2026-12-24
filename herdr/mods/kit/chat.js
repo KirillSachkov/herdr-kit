@@ -588,6 +588,7 @@ export class Chat {
     this.sides = { left, right };
     if (was && (!was.left !== !left || !was.right !== !right || was.right !== right && Date.now() - store.cameAt("fit") < 400)) this.motion.shift((right - was.right - left + was.left) / 2);
     const o = store.opened();
+    if (o.back && o.back !== this.back) { this.back = o.back; if (o.at === this.want) cx.timer.after(40, () => { if (store.chatShown()) this.now?.composer.focus(); }); }
     if (o.at !== this.want && this.engine.ws && !checking()) {
       this.want = o.at;
       // A drawing can't make a field or a scroll, and a spawned task starts at once: wait till it's over.

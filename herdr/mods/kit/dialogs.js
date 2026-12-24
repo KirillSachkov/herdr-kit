@@ -1,11 +1,12 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState, ScrollHandle } from "gpui-base";
-import { checking, exec, props, run } from "herdr";
+import { checking, exec, home, props, run } from "herdr";
 import { Engine } from "./engine.js";
 import { ago, appName, base, buildProjects, busy, closable, matches } from "./model.js";
 import { asOfNow } from "./conversation.js";
 import { Chats } from "./chats.js";
 import { Folders } from "./folders.js";
+import { known } from "./known.js";
 import * as store from "./store.js";
 import { NAMES, wrong } from "./talk.js";
 import { icon, line, mark, programIcon, spinner } from "./ui.js";
@@ -30,8 +31,14 @@ export class Menu {
     this.at = 0;
     this.focus = cx.focus_handle();
     this.focus.focus();
+    if (props().places) this.projects = this.known();
     // Only comments need the engine here: what takes time the bar does, a closed menu can't.
     if (props().send) { this.engine = new Engine(cx, [], () => {}); cx.spawn(cx => this.recount(cx, store.waiting(props().send.root))); }
+  }
+  /** The projects of the sidebar, by what the other parts have heard: there is no time for a link of its own. */
+  known() {
+    const k = known(), used = k.topics.get("sessions") ?? [];
+    return store.projects(store.threads(used, new Folders({ known: k }), k.chats?.list ?? []), used);
   }
   /** Code moves while comments wait: the agent gets the line numbers of now. */
   async recount(cx, list) {
@@ -39,18 +46,27 @@ export class Menu {
     this.moved = new Map((await asOfNow(this.engine, list)).map(({ id, a, b, lost }) => [id, { a, b, lost }]));
   }
   items() {
-    const { project, thread: r, handoff, send, trees, file, scope: view } = props();
+    const { project, thread: r, handoff, send, trees, file, places, scope: view } = props();
     // `cx` is of the press: the one of the drawing is over by then.
     const item = (glyph, label, action) => ({ glyph, label, action: cx => { store.dismiss(); action(cx); } });
     const fresh = path => [
       item("comment", "Новый чат", () => store.openNew({ project: path, tree: null })),
+      item("terminal", "Терминал", () => store.start(path, null)),
       { ...item(null, "Claude в терминале", () => store.start(path, store.NEW.claude)), agent: "claude", separated: true },
       { ...item(null, "Codex в терминале", () => store.start(path, store.NEW.codex)), agent: "codex" },
-      item("terminal", "Терминал", () => store.start(path, null)),
     ];
     // What the new thread is told the old agent writes itself.
     const hand = r => ["claude", "codex"].map((agent, i) => ({ ...item(null, `Передать ${NAMES[agent]}`, () => store.please("handoff", { ...r, to: agent })), agent, separated: i === 0 && !handoff }));
     if (handoff) return hand(handoff);
+    if (places) {
+      const at = store.here(), others = this.projects.filter(p => p.path.startsWith("/") && ![at.project ?? at.folder, home()].includes(p.path)).slice(0, 7);
+      return [
+        { ...item("terminal", at.tree ? `${base(at.folder)}, New worktree` : base(at.folder), () => store.startHere()), about: "⌘T" },
+        ...others.map((p, i) => ({ ...item("folder", p.name, () => store.start(p.path, null)), about: p.hint, separated: i === 0 })),
+        ...(at.folder === home() ? [] : [{ ...item("folder", "Домашняя папка", () => store.start(null, null, home())), separated: true }]),
+        { ...item("search", "Выбрать папку…", () => store.please("pick")), separated: at.folder === home() },
+      ];
+    }
     if (r) return [
       ...(r.session ? [item(r.pinned ? "pin-off" : "pin", r.pinned ? "Открепить" : "Закрепить", () => store.togglePinnedThread(r))] : []),
       ...(r.session ? [item("square-pen", "Переименовать", () => store.please("rename", r))] : r.kind !== "past" ? [item("square-pen", "Переименовать", () => run("tab.rename", { id: r.tab }))] : []),
@@ -58,6 +74,7 @@ export class Menu {
       ...(r.kind === "past" && r.session && !r.elsewhere && !busy(r) ? [item("terminal", "Продолжить в терминале", () => store.please("terminal", r))] : []),
       ...(r.session ? [item("git-branch", "Продолжить в копии", () => store.openCopy(r))] : []),
       ...(r.status === "idle" && r.session && !r.under ? [item("unread", "Отметить непрочитанным", () => store.markUnread(r))] : []),
+      ...(r.project?.startsWith("/") ? [item("terminal", "Терминал в этой папке", () => store.start(null, null, r.cwd ?? r.project))] : []),
       item("folder", "Скопировать путь", cx => cx.write_to_clipboard(r.cwd ?? r.project)),
       ...(r.kind === "past" && r.chat && !r.blank && !r.elsewhere && !busy(r) ? hand(r) : []),
       ...(closable(r) ? [{ ...item("x", "Закрыть", () => store.please("away", r)), separated: true }] : []),

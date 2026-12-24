@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ago, badges, busy, buildProjects, checkouts, buildThreads, limitsOf, matches, folderRows, near, sessionOf, unfolded, neat, sections, hueOf, lively, LOOK, LOOKS, lookId, loudest, nextUp, saying, tally, UNREAD } from "../herdr/mods/kit/model.js";
+import { ago, badges, busy, buildProjects, checkouts, buildThreads, limitsOf, matches, folderRows, near, sessionOf, unfolded, neat, whereOf, base, sections, hueOf, lively, LOOK, LOOKS, lookId, loudest, nextUp, saying, tally, UNREAD } from "../herdr/mods/kit/model.js";
 const id = (n: number) => `0000000${n}-0000-4000-8000-000000000000`;
 const now = new Date(2026, 11, 23, 15, 0).getTime(), min = 60_000;
 const claude = { key: "claude", name: "Claude Code", agent: true }, zsh = { key: "shell", name: "zsh", shell: true };
@@ -30,6 +30,13 @@ test("a new Codex thread is found by folder and start time, once", () => {
 test("a plain terminal keeps a row, a shell beside an agent doesn't", () => {
   const rows = build({ panes: [pane(1, claude), { ...pane(3, zsh), tab: "tab1" }, pane(2, zsh)], spaces: [space([tab(1), tab(2)])] });
   expect(rows.map((r: any) => [r.kind, r.title])).toEqual([["agent", "Новый тред"], ["shell", "Терминал"]]);
+});
+test("a terminal says where it has gone and on which branch", () => {
+  const at = (cwd: string) => { const [r] = build({ panes: [pane(1, zsh, { cwd, branch: "fix" })], spaces: [space([tab(1)])], projectOf: () => "/w/app" }); return [whereOf(r), r.branch]; };
+  expect([at("/w/app"), at("/w/app/src"), at("/w/app/src/a/kit"), at("/t/app-fix")]).toEqual([["app", "fix"], ["app/src", "fix"], ["app/…/kit", "fix"], ["app", "fix"]]);
+  // The thread of an agent belongs to its project, wherever in it it works.
+  expect(whereOf({ kind: "past", project: "/w/app", cwd: "/w/app/src" })).toBe("app");
+  expect(["/Users/ann", "/home/ann/", "/root", "/Users/ann/shop", "/"].map(base)).toEqual(["~", "~", "~", "shop", "/"]);
 });
 test("Codex asking to trust a folder is waiting, and its tab's own name is no title", () => {
   const [r] = build({ panes: [pane(1, { key: "codex", name: "Codex", agent: true })], spaces: [space([tab(1, { named: true, name: "Codex" })])],

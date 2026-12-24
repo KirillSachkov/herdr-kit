@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { checking, nextCommand, panes, playSound, run, spaces, window } from "herdr";
+import { checking, exec, nextCommand, panes, pickFolder, playSound, run, spaces, window } from "herdr";
 import { Chats } from "./chats.js";
 import { Engine } from "./engine.js";
 import { Folders } from "./folders.js";
@@ -10,7 +10,6 @@ import { measured, zoom } from "./size.js";
 import * as store from "./store.js";
 import { flags, NAMES, plural, unlinked, wrong } from "./talk.js";
 import { icon, iconButton, programIcon, spinner } from "./ui.js";
-import { folderOf } from "./where.js";
 
 /** The thread on screen and the two panels beside it, in place of a tab strip. */
 export class Bar {
@@ -26,6 +25,8 @@ export class Bar {
         mode: () => { const { id, name, about, ...l } = LOOKS[(LOOKS.findIndex(x => x.id === lookId(store.look())) + 1) % LOOKS.length]; store.setLook(l); },
         next: () => { const r = nextUp(this.threads()); if (r) store.openThread(r); },
         archive: async () => { const l = this.threads().filter(r => r.active), r = l.find(r => r.focused) ?? l[0]; if (r && closable(r)) await store.putAway(r, this.engine); else if (r) store.say("Агент ещё работает", "Останови его, и тред можно будет закрыть"); },
+        // On another machine only Herdr can open one.
+        terminal: () => !store.chatShown() && spaces().find(s => s.active)?.machine ? run("tab.new") : store.startHere(),
         // Like a tab of a browser: the last closed one comes back, open.
         reopen: () => { const c = lastClosed(this.chats.list); if (c) store.goTo(c); },
         perf: measure,
@@ -77,7 +78,14 @@ export class Bar {
       store.setHanding({ from: r.chat, at: Date.now() });
       try { await this.engine.call("chat.handoff", { chat: r.chat, agent: r.to }); } catch (e) { store.setHanding(null); throw e; }
     },
-    start: async r => this.start(r.project, r.argv, r.tree ? (await this.engine.call("git.new_tree", { root: r.folder, title: "terminal", from: r.tree.from ?? undefined })).path : r.folder),
+    start: async r => {
+      // The folder of an old thread may be gone by now.
+      if ((await exec("/bin/test", ["-d", r.folder])).code) return store.say("Терминал не открылся", `Папки больше нет: ${r.folder}`);
+      const folder = r.tree ? (await this.engine.call("git.new_tree", { root: r.folder, title: "terminal", from: r.tree.from ?? undefined })).path : r.folder;
+      await this.start(r.project ?? await this.projectOf(folder), r.argv, folder);
+    },
+    /** Any folder, chosen by hand. Not waited for: the other keys go on working. */
+    pick: () => { pickFolder({ prompt: "Открыть" }).then(dir => { if (dir) store.start(null, null, dir); }).catch(e => store.say("Терминал не открылся", wrong(e).why)); },
     /** A new chat with the comments of a folder waiting in it. */
     notes: async ({ root, agent }) => {
       const project = await this.projectOf(root);
@@ -111,10 +119,11 @@ export class Bar {
     for (const { was, now } of moved) if (now.id !== here && !(here && now.parent === here) && !(now.parent && now.status === "idle") && (now.status === "blocked" || now.status === "idle" && was === "working")) playSound(now.status === "blocked" ? "blocked" : "done");
     return shown;
   }
-  /** Something else brought a terminal up (a notification, a key): show it. Closing one changes nothing here. */
+  /** Something else brought a terminal up (a notification, a key): show it. One that has closed, by itself too, gives its place to the chat it was opened from. */
   follow() {
-    const here = panes(), on = here.find(p => p.focused)?.pane ?? null, was = this.pane;
-    this.pane = on;
+    const here = panes(), now = here.find(p => p.focused), on = now?.pane ?? null, was = this.pane, gone = Boolean(this.tab) && !here.some(p => p.tab === this.tab);
+    this.pane = on; this.tab = now?.tab;
+    if (gone && !store.chatShown() && store.backToChat(this.chats.list)) return;
     if (!here.length) { if (!store.chatShown() && this.engine.ws) store.openNew(); }
     else if (store.chatShown() && was !== undefined && on && on !== was && (was === null || here.some(p => p.pane === was))) store.showTerminals();
   }
@@ -126,11 +135,7 @@ export class Bar {
     store.sawThread(r, came);
   }
   /** The new thread as it's set up on screen, only in a terminal. */
-  inTerminal() {
-    const d = store.draft(), a = store.lastAgent();
-    store.start(d.project, [...store.NEW[a], ...flags(a, store.taste(a))], folderOf(d), d.tree === "new" ? { from: d.from } : null);
-    if (d.tree === "new") store.setDraft({ tree: null, from: null });
-  }
+  inTerminal() { const a = store.lastAgent(); store.startHere([...store.NEW[a], ...flags(a, store.taste(a))]); }
   toggle(id) {
     if (store.panelShown() === id) store.hidePanel();
     else store.showPanel(id, id === "changes" || store.fileOpen());

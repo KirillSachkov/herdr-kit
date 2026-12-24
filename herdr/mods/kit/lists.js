@@ -4,7 +4,7 @@ import { checking, run, setAgentOrder, window } from "herdr";
 import { Chats } from "./chats.js";
 import { Engine } from "./engine.js";
 import { Folders } from "./folders.js";
-import { ago, appName, badges, base, checkouts, closable, lively, loudest, saying, sections, tally, unfolded } from "./model.js";
+import { ago, appName, badges, base, checkouts, closable, lively, loudest, saying, sections, tally, unfolded, whereOf } from "./model.js";
 import { measured, pointer, zoom } from "./size.js";
 import * as store from "./store.js";
 import { Motion } from "./motion.js";
@@ -28,6 +28,7 @@ export class Top {
     return h_flex().size_full().pl(8 + lights).pr(8).items_center()
       .child(iconButton(t, "kit-sidebar-hide", "sidebar", "Скрыть боковую панель", () => store.showSidebar(false), 15).size(28).rounded(8))
       .child(div().flex_1())
+      .child(iconButton(t, "kit-terminal", "terminal", "Открыть терминал ⌘T", () => store.openPlaces(), 15).size(28).rounded(8))
       .child(iconButton(t, "kit-new", "square-pen", "Новый тред ⌘N", () => store.openNew(), 15).size(28).rounded(8).text_color(t.foreground));
   }
 }
@@ -157,19 +158,19 @@ export class Sidebar {
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { cx.stop_propagation(); fold.flip(cx); cx.notify(); }).children(fold.open ? [] : [String(fold.n)]).child(icon(fold.open ? "chevron-down" : "chevron-right", 11))] : []);
     // What it asks or has said tells more than its branch.
     const say = L.step ? saying(r) : null, ink = ["blocked", "failed"].includes(r.status) ? tone(t, r.status) : (row === "card" ? t.muted : t.dim);
-    const place = [row === "two" && !nested && div().flex_none().max_w(z(130)).truncate().child(base(r.project)), say && div().flex_1().min_w(0).truncate().text_color(ink).child(say), !say && L.branch && r.branch && div().min_w(0).truncate().text_color(row === "two" && !nested ? t.dim : t.muted).child(r.branch), where && !(nested && row === "two") && div().flex_none().text_color(t.dim).child(where)].filter(Boolean);
+    const place = [row === "two" && !nested && div().flex_none().max_w(z(130)).truncate().child(whereOf(r)), say && div().flex_1().min_w(0).truncate().text_color(ink).child(say), !say && L.branch && r.branch && div().min_w(0).truncate().text_color(row === "two" && !nested ? t.dim : t.muted).child(r.branch), where && !(nested && row === "two") && div().flex_none().text_color(t.dim).child(where)].filter(Boolean);
     const under = h_flex().min_w(0).gap(5).items_center().text_size(small).line_height(`${z(16)}px`).text_color(t.muted).children(place.flatMap((x, i) => i ? [div().flex_none().text_color(t.dim).child("·"), x] : [x]));
     const box = this.hover((row === "line" ? h_flex().items_center() : row === "two" ? h_flex().items_start() : v_flex()).id(`thread-${r.id}`).w_full().flex_none().rounded(row === "card" ? 10 : 8).cursor_pointer(), r.id)
       .when(r.active, el => el.bg(t.selected)).when(!r.active, el => el.hover(s => s.bg(t.hover)))
       .on_click(() => store.openThread(r))
       .on_mouse_down("right", () => menu({ thread: r }));
     if (row === "line") return box.h(y(30)).pl(8 + dent).pr(8).gap(z(9)).children(lead ? [lead] : [])
-      .child(h_flex().flex_1().min_w(0).gap(8).child(title).children(nested && !of || of?.project === r.project ? [] : [div().flex_1().min_w(z(36)).truncate().text_size(small).text_color(t.dim).child(base(r.project))])).child(right);
+      .child(h_flex().flex_1().min_w(0).gap(8).child(title).children(nested && !of || of?.project === r.project ? [] : [div().flex_1().min_w(z(36)).truncate().text_size(small).text_color(t.dim).child(whereOf(r))])).child(right);
     if (row === "two") return box.pl(8 + dent).pr(8).pt(z(5) + this.pad).pb(z(6) + this.pad).gap(z(9)).children(lead ? [h_flex().h(z(20)).flex_none().items_center().child(lead)] : [])
       .child(v_flex().flex_1().min_w(0).child(h_flex().w_full().h(z(20)).gap(8).items_center().child(div().flex_1().min_w(0).child(title)).child(right)).child(h_flex().w_full().gap(8).items_center().child(div().flex_1().min_w(0).child(under)).child(time)));
     // A card says the project first, then the thread, then its branch. The letters begin where the title does.
     if (lead && L.icon === "letters") lead.ml(0);
-    return box.px(10).pt(z(7) + this.pad).pb(z(8) + this.pad).gap(z(2)).child(h_flex().w_full().h(z(20)).gap(z(7)).items_center().children(lead ? [lead] : []).child(div().flex_1().min_w(0).truncate().text_size(small).text_color(t.muted).child(base(r.project))).child(right))
+    return box.px(10).pt(z(7) + this.pad).pb(z(8) + this.pad).gap(z(2)).child(h_flex().w_full().h(z(20)).gap(z(7)).items_center().children(lead ? [lead] : []).child(div().flex_1().min_w(0).truncate().text_size(small).text_color(t.muted).child(whereOf(r))).child(right))
       .child(title.w_full().text_size(z(13.5)).line_height(`${z(19)}px`).font_medium())
       .child(h_flex().w_full().h(z(17)).gap(8).items_center().child(div().flex_1().min_w(0).child(under)).children(["project", "letters"].includes(L.icon) ? [programIcon(t, r, z(12))] : []));
   }

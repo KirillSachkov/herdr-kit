@@ -1,8 +1,9 @@
 // Pins, the chosen project and the way from a click to an open thread.
-import { closeOverlay, openOverlay, agents, layout, notify, panes, pickFolder, props, run, setShared, shared, spaces, terminals } from "herdr";
+import { closeOverlay, openOverlay, agents, home, layout, notify, panes, pickFolder, props, run, setShared, shared, spaces, terminals } from "herdr";
 import { buildProjects, buildThreads, LOOK, UNREAD } from "./model.js";
 import { format } from "./code.js";
 import { mail } from "./mail.js";
+import { folderOf } from "./where.js";
 
 const PINNED_PROJECTS = "kit.pins.projects", PINNED_THREADS = "kit.pins.threads", ADDED = "kit.projects", CHOSEN = "kit.project", LOOKED = "kit.look", FOCUS = "kit.focus", SHARE = "kit.share", ONE = "kit.one", FOLDS = "kit.folds", AGENT = "kit.agent", VISITS = "kit.visits";
 export const pinnedProjects = () => shared(PINNED_PROJECTS) ?? [];
@@ -106,7 +107,17 @@ const centre = id => { if (node("center")?.active !== id) run("layout.select", {
 export function openChat(c) { setShared(OPENED, { ...c, at: Date.now() }); if (c.project) choose(c.project); centre("chat"); }
 /** The same chat, better known: its id came from the engine. */
 export const knowChat = c => setShared(OPENED, { ...opened(), ...c });
-export const showTerminals = () => centre("main");
+/** Whether a chat was on screen before the terminals. */
+let before = false;
+export const showTerminals = () => { before = chatShown(); centre("main"); };
+/** The terminal on screen is gone: what it was opened from comes back. `chats`: as the engine tells of them. False when there is nothing to come back to. */
+export function backToChat(chats) {
+  const o = opened(), there = before && (o.new || Boolean(chats.find(c => c.id === o.chat)?.open));
+  before = false;
+  // `back`: the page is as it was left, only the keyboard has to come to it.
+  if (there) { knowChat({ back: Date.now() }); centre("chat"); }
+  return there;
+}
 /** An empty chat; `d` sets what it starts with: { project, tree }. */
 export function openNew(d) {
   const project = d?.project ?? chosen();
@@ -138,8 +149,21 @@ const box = (key, fresh) => mail(() => shared(key), v => setShared(key, v), fres
 /** Work the bar does: a menu closes, and its link with it, before anything is done. { what, row }, `what` is one of Bar's `acts`. */
 export const wishes = box("kit.do");
 export function please(what, row) { wishes.post({ what, row }); run("kit.do"); }
-/** A tab in the project's space. `argv`: null for a shell. `tree`: { from }, to make a new worktree of `folder` for it. */
+/** A tab in the project's space; `project` null: the one the folder is in. `argv`: null for a shell. `tree`: { from }, to make a new worktree of `folder` for it. */
 export const start = (project, argv, folder = project, tree = null) => please("start", { project, argv, folder, tree });
+/** Where the window is now: { project, folder, tree } for `start`. `project` is null where only the engine can tell. */
+export function here() {
+  const o = opened(), d = draft();
+  if (!chatShown()) return { project: null, folder: panes().find(p => p.focused)?.cwd ?? home(), tree: null };
+  if (!o.new) return { project: o.project ?? null, folder: o.cwd ?? home(), tree: null };
+  return { project: d.project ?? null, folder: folderOf(d) ?? home(), tree: d.tree === "new" ? { from: d.from } : null };
+}
+/** A terminal there. The new worktree that was asked for is made for it, once. */
+export function startHere(argv = null) {
+  const { project, folder, tree } = here();
+  start(project, argv, folder, tree);
+  if (tree) setDraft({ tree: null, from: null });
+}
 /** Comments of a folder go to the chat on screen: { root }. */
 export const said = box("kit.say");
 
@@ -179,6 +203,8 @@ export const openRename = row => open({ kind: "dialog", width: 420, height: 60, 
 /** `tall`: the room below the button; there is more to choose from than a low window can show. */
 export const openLook = tall => open({ kind: "popup", width: 336, props: { view: "look", tall } });
 export const openHandoff = row => openMenu({ handoff: row }, 200);
+/** Where a terminal could be opened. */
+export const openPlaces = () => openMenu({ places: true }, 250);
 export const openMenu = (data, width = 230) => open({ kind: "popup", width, props: { view: "menu", ...data } });
 
 // The right panel. A list of names is narrow, code is wide; each keeps the width the person gave it.
