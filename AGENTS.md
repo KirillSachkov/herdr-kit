@@ -34,7 +34,7 @@ Open work and ideas are the [GitHub issues](https://github.com/KirillSachkov/her
 2. Run the checks that [docs/testing.md](docs/testing.md) names for what you touched. What is seen is also tried with a mouse on the bench: `bench/bench`. The owner's screen, mouse and running threads stay theirs.
 3. Update the document that describes the behaviour, in the same commit.
 4. Commit and push to `main`, then check that CI is green.
-5. `./install.sh` puts it into the owner's Herdr. It restarts the engine, so it refuses while an agent works; `--now` cuts them off and needs the owner's yes. Then `herdr-app status` has empty `errors`.
+5. `./install.sh` puts it into the owner's Herdr; bring `main` up to date first. A change in `src/` restarts the engine, so the script refuses while an agent works: wait for it, `--now` needs the owner's yes. If you yourself run in a chat of Herdr, the busy one is you: finish the turn with the command for the owner. Then `herdr-app status` has empty `errors`.
 
 An assigned change includes its commit, push and install. Ask the owner before: a change of what [docs/decisions.md](docs/decisions.md) says, a new dependency on an outside service, a release, a change of the repository's settings, deleting anything in `~/.local/state/herdr-kit` or `~/.config/herdr-app`.
 
