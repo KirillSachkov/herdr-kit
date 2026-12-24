@@ -1,5 +1,5 @@
 // A Markdown source as blocks that are drawn and commented on one at a time. Pure: tests/markdown.test.ts runs it.
-import { place, resolve } from "./talk.js";
+import { fullOf, place, resolve, within } from "./talk.js";
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/, LIST = /^ {0,3}([-*+]|\d+[.)])(\s|$)/, HEAD = /^ {0,3}(#{1,6})(\s|$)/, RULE = /^ {0,3}([-*_])(\s*\1){2,}\s*$/, TABLE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 const blank = l => !l.trim();
@@ -86,15 +86,50 @@ export function table(source) {
 /** Codex names its sources with a mark of its own app: here it's a link to the file. */
 export const cited = text => text.includes(":codex-file-citation{") ? text.replace(/:codex-file-citation\{([^{}\n]*)\}/g, (all, a) => { const path = /path="([^"]+)"/.exec(a)?.[1]; return path ? `[${path.split("/").at(-1)}](<${path}>)` : ""; }) : text;
 
-/** Where a link on a page leads: { path, line } inside `root`, { open } for another program, null for a place on the same page. `dir`: the folder of the page. */
+/** Where a link on a page leads: { path, line, or } in `root` or elsewhere on the disk, `or`: where else it may be; { open } for another program, null for a place on the same page. `dir`: the folder of the page. */
 export function target(root, dir, url) {
   const file = /^file:/i.test(url);
-  if (!file && /^[a-z]+:(?!\d+$)/i.test(url)) return { open: url };
-  const { path, line } = place(url.replace(/#(?!L\d)[^#]*$/, "")), own = path.startsWith(`${root}/`);
-  if (file && !own) return { open: path };
-  const to = path && resolve(dir, own ? path.slice(root.length) : path).slice(1);
-  return to ? { path: to, ...(line ? { line } : {}) } : null;
+  if (!file && /^[a-z][a-z+.-]*:(?!\d+(?:[:-]\d+)?$)/i.test(url)) return { open: url };
+  const { path, line } = place(url), more = line ? { line } : {};
+  if (!path) return null;
+  if (!path.startsWith("/")) return { path: within(root, resolve(fullOf(root, dir), path)), ...more };
+  // On a site "/" is the root of the project; on this disk it's the root of the disk.
+  return file || path.startsWith(`${root}/`) ? { path: within(root, resolve("", path)), ...more } : { path: within(root, resolve(root, `.${path}`)), or: [resolve("", path)], ...more };
 }
+
+const PIC = /(`+)[^`][\s\S]*?\1(?!`)|\[\s*!\[([^\]]*)\]\(\s*(<[^>\n]+>|(?:[^()\n]|\([^()\n]*\))+?)(?:\s+"[^"\n]*")?\s*\)\s*\]\([^)\n]*\)|!\[([^\]]*)\]\(\s*(<[^>\n]+>|(?:[^()\n]|\([^()\n]*\))+?)(?:\s+"[^"\n]*")?\s*\)|<img\b[^>]*>/gi;
+const DRAWN = /\.(?:png|jpe?g|gif|webp|bmp|ico|tiff?|svg|heic|heif|avif)$/i, BARE = /^(?:\s|<\/?[a-z][^>]*>|&nbsp;)*$/i, MARK = /^\s*(?:[-*+]|\d+[.)]|>)\s*$/;
+/** A text with pictures of this disk in it, in parts: { text, start } and { pic, alt, wide }. null: it has none. */
+export function pictures(source) {
+  if (!source.includes("![") && !/<img/i.test(source)) return null;
+  const out = [];
+  let from = 0;
+  const words = to => { const raw = source.slice(from, to), text = raw.trimEnd(), skip = text.length - text.trimStart().length; if (!BARE.test(text) && !MARK.test(text)) out.push({ text: text.slice(skip), start: from + skip }); };
+  for (const m of source.matchAll(PIC)) {
+    if (m[1]) continue;
+    const tag = m[0][0] === "<" ? k => new RegExp(`\\b${k}\\s*=\\s*["']?([^"'>]+)`, "i").exec(m[0])?.[1] : null;
+    const url = (tag ? tag("src") : m[3] ?? m[5])?.trim().replace(/^<|>$/g, "").replace(/[?#].*$/, "");
+    if (!url || /^(?!file:)[a-z][a-z+.-]+:/i.test(url) || !DRAWN.test(url)) continue;
+    words(m.index);
+    const wide = tag && /^\d+(?:px)?$/.test(tag("width")?.trim() ?? "") ? parseInt(tag("width")) : null;
+    out.push({ pic: place(url).path, alt: (tag ? tag("alt") : m[2] ?? m[4]) ?? "", ...(wide ? { wide } : {}) });
+    from = m.index + m[0].length;
+  }
+  if (!from) return null;
+  words(source.length);
+  return out;
+}
+
+const CODE = /(^|[^`[])(`+)([^`\n]+)\2(?!`|\]\()/g;
+const PATH = /^(?:~\/|\.{0,2}\/)?[^\s`'"<>|*?(){}[\]$;,=\\:]+(?::\d+(?:[:-]\d+)?)?$/;
+const pathy = s => s.length < 400 && !/^(?:\.{1,2}|-.*|\/+)$/.test(s) && PATH.test(s) && (s.includes("/") || /\.[a-z][a-z0-9]{0,8}(?::\d+(?:[:-]\d+)?)?$/i.test(s));
+/** Words written as code that may be the path of a file. */
+export const paths = source => source.includes("`") ? [...source.matchAll(CODE)].map(m => m[3].trim()).filter(pathy) : [];
+/** The same words as links: `to` tells the whole path of one, or nothing. */
+export const linkPaths = (source, to) => source.includes("`") ? source.replace(CODE, (all, before, q, code) => {
+  const s = code.trim(), full = pathy(s) && to(s);
+  return full ? `${before}[${q}${code}${q}](<${full.replaceAll("%", "%25")}${/:\d+/.exec(s)?.[0] ?? ""}>)` : all;
+}) : source;
 
 /** The space Herdr's Markdown leaves around a heading of each level, measured at the size of the chat's text: over it after other text, over it after another heading, and under it. */
 const OVER = [28, 30, 22.7, 20, 18.7, 18.7], STACKED = [6, 4.7, 4, 3.3, 3.3, 3.3], UNDER = [8.7, 6.7, 5.3, 4.7, 4.7, 4.7], PLAIN = 10;

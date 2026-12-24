@@ -1,5 +1,5 @@
 //! The WebSocket door: a token first, then `{id, op, …}` requests and topic events.
-use crate::{agent::Agent, attach, catalog::Catalog, chat::Chats, claude::{self, Claude}, codex::{self, Codex}, files, git, history, hub::{Client, Hub}, sessions::Sessions, state_dir, usage::Usage, watch::Watches};
+use crate::{agent::Agent, attach, catalog::Catalog, chat::Chats, claude::{self, Claude}, codex::{self, Codex}, files, git, history, hub::{Client, Hub}, sessions::Sessions, state_dir, usage::Usage, view, watch::Watches};
 use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -145,8 +145,23 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
         "tree" => { let d = list("dirs"); off(move || files::tree(&root, &d)).await.context("Не удалось прочитать папку") }
         "find" => { let q = s("q").to_owned(); off(move || Ok(json!(files::find(&root, &q)))).await }
         "grep" => { let q = s("q").to_owned(); off(move || files::grep(&root, &q)).await.context("Не удалось искать в файлах") }
-        "read" => { let p = PathBuf::from(s("path")); off(move || files::read(&p)).await }
-        "picture" => { let (p, d) = (PathBuf::from(s("path")), PathBuf::from(s("dir"))); off(move || files::picture(&p, &d)).await.context("Не удалось показать картинку") }
+        "read" => { let p = PathBuf::from(s("path")); let have = v["have"].as_str().map(str::to_owned); off(move || files::read(&p, have.as_deref())).await }
+        "exists" => { let l = list("paths"); off(move || Ok(files::exists(&l))).await }
+        "view" => {
+            // Big files are read whole, and some with programs of others.
+            static FEW: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+            let _turn = FEW.acquire().await?;
+            view::show(PathBuf::from(s("path")), s("how"), PathBuf::from(s("dir")), v["width"].as_f64().unwrap_or(900.0).clamp(200.0, 3000.0), v["dark"] == true).await
+        }
+        "leaf" => {
+            let (p, d, n, w) = (PathBuf::from(s("path")), PathBuf::from(s("dir")), v["n"].as_u64().unwrap_or(0) as usize, v["width"].as_f64().unwrap_or(900.0).clamp(100.0, 3000.0));
+            static FEW: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+            let turn = FEW.acquire().await?;
+            off(move || { let _turn = turn; view::leaf(&p, n, w, &d) }).await.context("Страница не нарисовалась")
+        }
+        "play" => view::play(Path::new(s("path"))).await,
+        "hush" => { view::hush(); Ok(Value::Null) }
+        "picture" => { let (p, d) = (view::familiar(Path::new(s("path"))).await?, PathBuf::from(s("dir"))); off(move || files::picture(&p, &d)).await.context("Не удалось показать картинку") }
         "diagram" => {
             let (t, d, look) = (s("source").to_owned(), PathBuf::from(s("dir")), v["look"].clone());
             // A renderer of others: whatever it does to one source, the app goes on. It can't be stopped halfway, so no more than two at a time.

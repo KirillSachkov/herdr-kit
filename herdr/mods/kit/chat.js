@@ -1,7 +1,7 @@
 // The chat in the middle: a new one, or a conversation with Claude or Codex.
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState, ScrollHandle, Scrollbar } from "gpui-base";
-import { checking, exec, nextCommand, pickFiles, window } from "herdr";
+import { checking, exec, home, nextCommand, pickFiles, window } from "herdr";
 import { Chats } from "./chats.js";
 import { action } from "./comments.js";
 import { bindKeys, chip, Composer } from "./composer.js";
@@ -18,10 +18,10 @@ import { appName, base } from "./model.js";
 import { prose } from "./prose.js";
 import { measured, zoom } from "./size.js";
 import * as store from "./store.js";
-import { EFFORTS, letter, modelName, MODES, NAMES, parts, place, resolve, unlinked, wrong } from "./talk.js";
+import { EFFORTS, letter, modelName, MODES, NAMES, parts, place, resolve, unlinked, within, wrong } from "./talk.js";
 import { FADE, GLIDE, MOVE, Motion, pill } from "./motion.js";
 import { changes, drop, output, Turn } from "./turn.js";
-import { icon, iconButton, line, linked, mark, pictures, shot, shown, programIcon, spinner } from "./ui.js";
+import { icon, iconButton, line, linked, mark, pictures, relinked, shot, shown, programIcon, spinner } from "./ui.js";
 import { folderOf, startOf, there, where } from "./where.js";
 import { tray } from "./work.js";
 
@@ -225,7 +225,7 @@ export class Chat {
       // The first thing a new link says: what was followed before has to be asked for again.
       const back = this.link !== this.engine.ws;
       if (back) {
-        this.link = this.engine.ws; linked();
+        this.link = this.engine.ws; relinked();
         if (unlinked(this.failed)) this.failed = null;
         // One the engine has forgotten is made again from what it was.
         if (this.at && this.at !== "new" && !this.chats.list.some(c => c.id === this.at)) this.want = null;
@@ -567,14 +567,13 @@ export class Chat {
     cx.spawn(async cx => { await cx.sleep(400); if (this.warmed.key === key) this.engine.call("chat.prepare", a).catch(() => {}); });
   }
 
-  /** `path` as the agent wrote it: from the folder it works in. */
+  /** `path` as the agent wrote it: from the folder it works in, or from the root of its checkout. Wherever the file lies, it opens on the right. */
   open(p, path, line) {
-    const top = this.beside(p), full = resolve(p.cwd, path);
-    if (full.startsWith(`${top}/`)) store.openFile(top, full.slice(top.length + 1), line ? { a: line } : {});
-    else exec("open", [full]).catch(() => {});
+    const top = this.beside(p), all = path.startsWith("~/") ? [home() + path.slice(1)] : [...new Set([resolve(p.cwd, path), resolve(top, path)])], [first, ...or] = all.map(f => within(top, f));
+    store.openFile(top, first, { or, ...(line ? { a: line } : {}) });
   }
   go(p, url) {
-    if (/^(https?|mailto):/i.test(url)) return exec("open", [url]).catch(() => {});
+    if (/^(?!file:)[a-z][a-z+.-]*:(?!\d)/i.test(url)) return exec("open", [url]).catch(() => {});
     const { path, line } = place(url);
     if (path) this.open(p, path, line);
   }
@@ -620,7 +619,7 @@ export class Chat {
   large(t) {
     const b = this.wasBig = this.big ?? this.wasBig, k = Math.min(((this.width ?? 800) - 64) / b.w, ((this.height ?? 600) - 110) / b.h, b.grow ? 1.8 : 1), size = { ...b, w: b.w * k, h: b.h * k };
     return v_flex().id("kit-large").size_full().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_scroll_wheel((_e, cx) => cx.stop_propagation()).bg(`${t.background}f2`).on_click((_e, cx) => { this.big = null; cx.notify(); })
-      .child(h_flex().h(48).px(14).gap(6).flex_none().items_center().justify_end().children(b.list?.length > 1 ? [div().px(6).text_color(t.dim).child(`${b.n + 1} из ${b.list.length}`)] : []).children(b.path ? [action(t, "kit-large-open", "Открыть файл", false, () => { exec("open", [b.path]).catch(() => {}); })] : []).child(iconButton(t, "kit-large-close", "x", "Закрыть Esc", (_e, cx) => { this.big = null; cx.notify(); }, 16)))
+      .child(h_flex().h(48).px(14).gap(6).flex_none().items_center().justify_end().children(b.list?.length > 1 ? [div().px(6).text_color(t.dim).child(`${b.n + 1} из ${b.list.length}`)] : []).children(b.path ? [action(t, "kit-large-open", "Открыть файл", false, () => { this.big = null; if (this.now) this.open(this.now, b.path); })] : []).child(iconButton(t, "kit-large-close", "x", "Закрыть Esc", (_e, cx) => { this.big = null; cx.notify(); }, 16)))
       .child(h_flex().flex_1().min_h(0).relative().items_center().justify_center().pb(48).child(shot(t, "kit-large-pic", size, size.w, size.h))
         .children(b.list?.length > 1 ? [this.turner(t, "left", b.n > 0, -1), this.turner(t, "right", b.n < b.list.length - 1, 1)].filter(Boolean) : []));
   }
@@ -635,7 +634,7 @@ export class Chat {
     p.composer.set([p.composer.text, text].filter(Boolean).join("\n\n")); p.composer.focus(); this.again();
   }
   /** What pictures and diagrams in a text need. */
-  media(p) { return p.media ??= { engine: this.engine, cwd: p.cwd, show: b => this.show(b) }; }
+  media(p) { return p.media ??= { engine: this.engine, cwd: p.cwd, show: b => this.show(b), link: s => linked(this.engine, [...new Set([p.cwd, this.top(p)])], s) }; }
   finder(t) {
     const f = this.found, key = (el, name, run) => el.on_action(name, (_e, cx) => { run(cx); cx.notify(); });
     let field = div().flex_1().min_w(0).key_context("KitFind").child(Input.new(this.query).w_full().h(28).text_size(13).text_color(t.foreground));

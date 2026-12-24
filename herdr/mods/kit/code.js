@@ -50,7 +50,7 @@ const QUOTE = 14;
 export function format(notes, home) {
   return [...notes].sort((x, y) => x.path.localeCompare(y.path) || x.a - y.a).map(n => {
     const q = n.quote.split("\n"), cut = q.length > QUOTE ? [...q.slice(0, QUOTE), "…"] : q;
-    return `${n.root === home ? "" : `${n.root}/`}${n.path}:${n.a}${n.b > n.a ? `-${n.b}` : ""}${n.old ? " (удалённые строки)" : ""}${n.lost ? " (с тех пор код здесь изменился, номера старые)" : ""}\n${cut.map(l => `> ${l}`).join("\n")}\n\nКомментарий: ${n.text}`;
+    return `${n.root === home || n.path.startsWith("/") ? "" : `${n.root}/`}${n.path}:${n.a}${n.b > n.a ? `-${n.b}` : ""}${n.old ? " (удалённые строки)" : ""}${n.lost ? " (с тех пор код здесь изменился, номера старые)" : ""}\n${cut.map(l => `> ${l}`).join("\n")}\n\nКомментарий: ${n.text}`;
   }).join("\n\n");
 }
 

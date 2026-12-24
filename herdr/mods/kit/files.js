@@ -7,15 +7,17 @@ import { base } from "./model.js";
 import { isMarkdown, langOf, linesLabel, linesOf, locate, spanOf } from "./code.js";
 import { action, bubble, Draft, noteCard, sendButton } from "./comments.js";
 import { SIDE, WIDE } from "./changes.js";
-import { blocks, definitions, table, target } from "./markdown.js";
+import { blocks, definitions, pictures, table, target } from "./markdown.js";
 import { keep } from "./known.js";
 import { Motion } from "./motion.js";
 import { empty, MARK, markColor, Place, Repo, Rows, treeName } from "./panel.js";
 import { codeFont, face } from "./font.js";
+import { diagram, mixed, shares } from "./prose.js";
 import { inside, measured } from "./size.js";
 import * as store from "./store.js";
-import { unlinked, wrong } from "./talk.js";
-import { icon, iconButton, picture, plus, segments } from "./ui.js";
+import { fullOf, unlinked, within, wrong } from "./talk.js";
+import { icon, iconButton, plus, segments } from "./ui.js";
+import { formOf, opener, openOut, Viewer, viewOf } from "./viewer.js";
 
 const ROW = 27;
 /** A page is drawn whole; a huge one in portions. */
@@ -23,7 +25,9 @@ const PORTION = 300;
 /** Checkouts whose open file stays ready. */
 const CHECKOUTS = 4;
 /** How long what was on screen may stay after a press, in milliseconds. */
-const PATIENCE = 200;
+const PATIENCE = 350;
+/** How old the open file may be on screen, in milliseconds. */
+const FRESH = 1500;
 const PAGE = 14, LINE = 22, LANE = 36;
 const parent = path => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 
@@ -48,6 +52,7 @@ export class Files {
     this.engine = new Engine(cx, [], topic => { if (this.repo.event(topic)) this.reread(); });
     this.place = new Place(this.engine);
     this.repo = new Repo(this.engine, "files");
+    this.viewer = new Viewer(cx, this.engine, { show: full => this.visit(cx, full), go: d => (url, cx) => this.go(d, url, cx) });
     this.search = InputState.new({ placeholder: "Найти файл или текст" });
     this.search.on("change", (_e, cx) => { this.at = 0; cx.spawn(cx => this.look(cx)); cx.notify(); });
     this.search.on("submit", (_e, cx) => { this.pick(this.rows?.[this.at]); cx.notify(); });
@@ -59,6 +64,8 @@ export class Files {
       if ((this.late || this.repo.late || !this.listed && this.root) && !this.repo.away) cx.notify();
       const d = this.doc;
       this.resume(cx, d);
+      // What lies outside of the folder, or is ignored by Git, changes without a word.
+      if (d && d.kind !== "loading" && !this.repo.away && window()?.active !== false && Date.now() - (d.seenAt ?? 0) > FRESH) { d.seenAt = Date.now(); this.sync(d); }
       if (!d?.editor || this.draft || window()?.active === false || store.panelShown() !== "files") return;
       const s = d.editor.selected_range();
       if (s.start === d.at?.start && s.end === d.at?.end) return;
@@ -140,23 +147,28 @@ export class Files {
 
   /** What is on screen stays there until the file is read, for as long as nobody notices. */
   async show(path, more = {}) {
-    const root = this.root, full = `${root}/${path}`, n = this.nth = (this.nth ?? 0) + 1;
+    const root = this.root, full = fullOf(root, path), n = this.nth = (this.nth ?? 0) + 1;
     this.draft?.leave();
     let d = this.docs.get(full);
     if (!d) {
       d = { root, path, full, kind: "loading", scroll: ScrollHandle.new(), limit: PORTION };
       this.docs.set(full, d);
     }
-    d.from = more.from; d.goto = more.a ? { a: more.a, b: more.b ?? more.a } : null;
+    // Back to a page this one was opened from is a step back, not one more step.
+    if (!more.back) d.via = more.via && !chain(more.via).includes(d) ? more.via : null;
+    if (more.from || !more.back) d.from = more.from;
+    d.goto = more.a ? { a: more.a, b: more.b ?? more.a } : null;
     // A line is a place in the source; the drawn page has none.
     d.source = Boolean(more.a);
-    if (d.kind === "loading") await Promise.race([this.sync(d).then(() => this.reveal(d)), this.cx.sleep(PATIENCE)]);
+    if (d.kind === "loading") await Promise.race([this.sync(d).then(async () => { this.reveal(d); await this.whole(d); }), this.cx.sleep(PATIENCE)]);
+    this.mark = null;
     // Another one was asked for meanwhile.
     if (n !== this.nth || root !== this.root) { if (this.shown.get(root) !== d) this.let(d); return; }
-    if (this.doc !== d) this.leave();
+    if (this.doc !== d) this.leave(d);
     this.shown.delete(root); this.shown.set(root, d);
     // A file with nothing to lose in a checkout left long ago is read anew when it's needed.
     for (const [at, old] of [...this.shown].slice(0, -CHECKOUTS)) if (old.kind !== "loading" && this.let(old)) this.shown.delete(at);
+    this.viewer.hush();
     store.fit("code");
     store.setFileOpen(true);
     // The file takes the keyboard, not the text: ⌘W closes it and not the thread, and a stray key changes nothing.
@@ -164,29 +176,44 @@ export class Files {
     this.reveal(d);
     this.cx.notify();
   }
-  /** Reads the file again; unsaved edits stay and the newer version waits for a decision. */
-  async sync(d) {
+  /** Waits until its first screen can be drawn at once. */
+  async whole(d) {
+    // The panel is about to take the width it has for files.
+    const w = Math.floor(store.roomFor("code")), until = Date.now() + PATIENCE;
+    while (Date.now() < until && this.docs.get(d.full) === d && !this.viewer.ready(theme(), this.cx, d, this.form(d) ?? (this.reading(d) ? "md" : null), w >= WIDE ? w - SIDE : w)) await this.cx.sleep(8);
+  }
+  /** Reads the file again; unsaved edits stay and the newer version waits for a decision. True when there is something new in it. */
+  async sync(d) { const news = await this.renew(d); if (news) this.cx.notify(); return news; }
+  async renew(d) {
     let r;
-    const left = d.kind === "loading" ? store.editOf(d.full) : null;
-    try { r = await this.engine.call("read", { path: d.full }); }
+    const first = d.kind === "loading", left = first ? store.editOf(d.full) : null;
+    try { r = await this.engine.call("read", { path: d.full, ...(first || d.gone ? {} : { have: d.version }) }, true); }
     catch (e) {
-      if (unlinked(e.message)) return;
+      if (unlinked(e.message)) return false;
+      const news = !d.gone;
       d.gone = true;
       // Edits outlive the file: they can still be put back on the disk.
-      if (left) this.recover(d, left); else if (d.kind === "loading") d.kind = "gone";
-      return;
+      if (left) this.recover(d, left); else if (first || d.kind !== "text") d.kind = "gone";
+      return news;
     }
-    if (this.docs.get(d.full) !== d) return;
+    if (this.docs.get(d.full) !== d) return false;
+    const back = d.gone;
     d.gone = false;
-    if (r.kind !== "text") { d.kind = r.kind; d.version = r.version; return; }
-    if (left && left.text !== r.text) { d.saved = r.text; this.recover(d, left); if (r.version !== left.version) d.newer = r; return; }
+    if (r.kind === "same") return back;
+    d.size = r.size;
+    if (r.kind !== "text") { const news = back || d.kind !== r.kind || d.version !== r.version; d.kind = r.kind; d.version = r.version; return news; }
+    if (left && left.text !== r.text) { d.saved = r.text; this.recover(d, left); if (r.version !== left.version) d.newer = r; return true; }
     if (left) store.keepEdit(d.full, null);
-    if (d.kind === "text" && r.version === d.version) return;
-    if (d.dirty) { d.newer = r; return; }
-    d.version = r.version; d.saved = d.text = r.text; d.range = null;
-    if (d.editor) { const at = d.editor.selected_range(); d.editor.set_value(r.text); if (this.doc === d && at.start) d.editor.set_selected_range({ start: Math.min(at.start, r.text.length), end: Math.min(at.end, r.text.length) }); }
-    else this.edit(d);
+    if (d.kind === "text" && r.version === d.version) return back;
+    if (d.dirty) { const news = d.newer?.version !== r.version; d.newer = r; return news; }
+    d.version = r.version; d.saved = d.text = r.text; d.range = null; d.look = r.look;
+    // A part of a file, or one in other letters, would be spoiled by a save.
+    const fixed = Boolean(r.part || r.letters);
+    d.part = r.part; d.letters = r.letters;
+    if (d.editor && d.fixed === fixed) { const at = d.editor.selected_range(); d.editor.set_value(r.text); if (this.doc === d && at.start) d.editor.set_selected_range({ start: Math.min(at.start, r.text.length), end: Math.min(at.end, r.text.length) }); }
+    else { d.editor?.release(); d.fixed = fixed; this.edit(d); }
     d.kind = "text";
+    return true;
   }
   /** Edits that weren't saved when the app or this view went. */
   recover(d, left) { d.version = left.version; d.text = left.text; d.dirty = true; d.range = null; this.edit(d); d.kind = "text"; }
@@ -206,7 +233,7 @@ export class Files {
   edit(d) {
     const t = theme(), f = codeFont();
     d.editor = EditorState.new({
-      language: langOf(d.path), value: d.text, font_family: f.family, font_size: f.size, soft_wrap: isMarkdown(d.path), hard_tabs: /^\t/m.test(d.text),
+      language: langOf(d.path), value: d.text, readonly: Boolean(d.fixed), font_family: f.family, font_size: f.size, soft_wrap: isMarkdown(d.path), hard_tabs: /^\t/m.test(d.text),
       tab_size: /^\t/m.test(d.text) || /^ {4}\S/m.test(d.text) && !/^ {2}\S/m.test(d.text) ? 4 : 2,
       syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi3, constant: t.ansi6, heading: t.ansi4, link: t.ansi4 },
     });
@@ -220,8 +247,8 @@ export class Files {
   }
   showAs(d, page) {
     this.draft?.leave();
-    d.source = false; d.range = d.spot = this.hover = this.over = null;
-    store.setPreview(page);
+    d.source = !page && !isMarkdown(d.path); d.range = d.spot = this.hover = this.over = null;
+    if (isMarkdown(d.path)) store.setPreview(page);
   }
   reveal(d) {
     if (!d.goto || !d.editor) return;
@@ -252,11 +279,11 @@ export class Files {
     d.editor.set_value(r.text);
     this.jot(d);
   }
-  /** A file with nothing to lose is dropped; one with edits waits to be opened again. */
-  leave() {
-    const d = this.doc;
+  /** A file with nothing to lose is dropped; one with edits waits to be opened again. So do the pages that `next` was opened from. */
+  leave(next) {
+    const d = this.doc, stay = chain(next);
     this.shown.delete(this.root);
-    if (d) this.let(d);
+    for (const x of chain(d)) if (!stay.includes(x)) this.let(x);
   }
   let(d) {
     if (d.dirty || this.docs.get(d.full) !== d) return false;
@@ -265,13 +292,34 @@ export class Files {
     d.scroll.release();
     return true;
   }
-  back() {
-    const from = this.doc?.from;
+  back(cx) {
+    const { from, via } = this.doc ?? {};
     this.draft?.leave();
+    if (via && cx) return cx.spawn(async cx => { await this.show(via.path, { back: true }); cx.notify(); });
+    this.viewer.hush();
     this.leave();
     store.setFileOpen(false);
     if (from) store.showPanel(from, true);
     else store.fit("list");
+  }
+  /** Opens what a page refers to; «Назад» leads to the page again. */
+  visit(cx, path, more = {}) { const via = this.doc; cx.spawn(async cx => { await cx.sleep(1); await this.come({ ...more, path: within(this.root, path), via }); cx.notify(); }); }
+  /** Opens what was asked for: the first of the places where it may be. A folder is unfolded in the tree. */
+  async come(r) {
+    const { root } = this, all = [r.path, ...(r.or ?? [])];
+    // Told as the others see it: the root of a project may be a link itself.
+    const is = await this.engine.call("exists", { paths: all.map(p => fullOf(root, p)) }, true).catch(() => []), n = Math.max(0, is.findIndex(Boolean)), path = all[n];
+    if (root !== this.root) return;
+    const inner = path.replace(/\/+$/, "");
+    if (is[n] !== "dir" || inner.startsWith("/") && inner !== root) return this.show(path, r);
+    if (this.doc) { this.draft?.leave(); this.viewer.hush(); this.leave(); store.setFileOpen(false); store.fit("list"); }
+    this.search.set_value(""); this.found = null;
+    const open = this.folders(), up = [];
+    if (inner !== root) for (let d = inner; d; d = parent(d)) { open.add(d); up.push(d); }
+    if (up.length) await this.list(up);
+    this.mark = inner;
+    const at = this.tree().findIndex(x => x.path === inner);
+    if (at >= 0) this.view.reveal(at);
   }
 
   /** What a comment would be about: the text selected on the page; in the source the cursor's line will do. */
@@ -293,7 +341,10 @@ export class Files {
     this.cards = false;
     this.draft = new Draft(cx, text ? { ...target, text } : target, left => { this.draft = null; d.range = d.spot = null; if (!left) this.focus.focus(); }, back);
   }
-  reading(d) { return isMarkdown(d.path) && !d.source && store.preview(); }
+  /** A Markdown page, drawn from its text and commented on. */
+  reading(d) { return d.kind === "text" && isMarkdown(d.path) && !d.source && store.preview(); }
+  /** What the viewer shows instead of a text; null: the text itself, or a page. */
+  form(d) { const form = formOf(d); return form === "md" || d.kind === "text" && d.source ? null : form; }
 
   // Drawing
 
@@ -311,10 +362,10 @@ export class Files {
     if (!this.listed && !this.listing && this.engine.ws) { this.listing = true; this.list().finally(() => { this.listing = false; }); }
     this.repo.wake();
     if (this.late && !this.repo.away) this.reread();
-    const r = this.asks(r => r.find || r.root === place.root);
+    const r = this.asks(r => r.find || !r.root || r.root === place.root);
     // A drawing can't make an editor or a scroll, and a spawned task starts at once: wait till it's over.
     if (r?.find) cx.spawn(async cx => { await cx.sleep(1); if (this.doc) { this.draft?.leave(); this.leave(); store.setFileOpen(false); } this.search.set_value(""); this.found = null; this.search.focus(); cx.notify(); });
-    else if (r) cx.spawn(async cx => { await cx.sleep(1); await this.show(r.path, r); cx.notify(); });
+    else if (r) cx.spawn(async cx => { await cx.sleep(1); await this.come({ ...r, path: within(place.root, r.path) }); cx.notify(); });
     const d = this.doc, wide = d && this.width >= WIDE;
     return measured(v_flex().id("kit-files").size_full().min_h(0).text_size(13).text_color(t.foreground)
       // An open file takes the keyboard for its shortcuts; browsing the tree leaves it in the thread.
@@ -325,23 +376,23 @@ export class Files {
         else if (e.key === "escape" && this.cards) this.cards = false;
         else return;
         cx.stop_propagation(); cx.notify();
-      }), (s, cx) => { const w = Math.floor(s.w); if (w !== this.width) { this.width = w; cx.notify(); } })
-      .children(!d ? this.browser(t, place) : !wide ? this.file(t, d, place) : [h_flex().size_full().min_h(0).items_stretch()
-        .child(v_flex().flex_1().min_w(0).min_h(0).children(this.file(t, d, place, wide)))
+      }), (s, cx) => { const w = Math.floor(s.w), h = Math.floor(s.h); if (w !== this.width || h !== this.height) { this.width = w; this.height = h; cx.notify(); } })
+      .children(!d ? this.browser(t, place) : !wide ? this.file(t, cx, d, place) : [h_flex().size_full().min_h(0).items_stretch()
+        .child(v_flex().flex_1().min_w(0).min_h(0).children(this.file(t, cx, d, place, wide)))
         .child(v_flex().w(SIDE).flex_none().min_h(0).border_l(1).border_color(t.border).children(this.browser(t, place)))]);
   }
 
   browser(t, place) {
     const marks = new Map((this.repo.data?.work ?? []).map(f => [f.path, f.m])), dirs = new Set();
     for (const p of marks.keys()) for (let d = parent(p); d; d = parent(d)) dirs.add(d);
-    const unsaved = new Set([...[...this.docs.values()].filter(d => d.dirty), ...store.edits().filter(e => !this.docs.has(`${e.root}/${e.path}`))].filter(d => d.root === this.root).map(d => d.path));
+    const unsaved = new Set([...[...this.docs.values()].filter(d => d.dirty), ...store.edits().filter(e => !this.docs.has(fullOf(e.root, e.path)))].filter(d => d.root === this.root).map(d => d.path));
     const rows = this.rows = this.query && this.found
       ? [...this.found.names.map(path => ({ path, name: base(path), about: parent(path) })), ...this.found.text.map(([path, line, text]) => ({ path, line, text }))]
       : this.tree();
     if (this.query && this.found?.cut) rows.push({ more: true });
     const row = (r, i) => {
       if (r.more) return h_flex().h(ROW).pl(8).items_center().text_size(12).text_color(t.dim).child("Есть и другие совпадения – уточни запрос");
-      const m = marks.get(r.path), at = this.query ? i === this.at : this.doc?.path === r.path;
+      const m = marks.get(r.path), at = this.query ? i === this.at : (this.doc ? this.doc.path : this.mark) === r.path;
       return h_flex().id(`file-${i}-${r.path}`).h(ROW).w_full().pl(8 + (r.depth ?? 0) * 14).pr(8).gap(7).items_center().rounded(6).cursor_pointer()
         .when(Boolean(at), el => el.bg(t.selected)).hover(s => s.bg(t.hover))
         .drag_paths([`${this.root}/${r.path}`])
@@ -375,42 +426,45 @@ export class Files {
     ];
   }
 
-  file(t, d, place, wide) {
+  file(t, cx, d, place, wide) {
     const all = store.notes().filter(n => n.root === d.root && n.path === d.path && !n.old), text = d.kind === "text";
     if (text && (d.placed?.text !== d.text || d.placed.all !== JSON.stringify(all))) {
       const lines = d.text.split("\n");
       d.placed = { text: d.text, all: JSON.stringify(all), list: all.map(n => ({ n, at: locate(lines, n) })).sort((x, y) => x.at.a - y.at.a) };
     }
-    const placed = text ? d.placed.list : [], reading = this.reading(d), s = text ? this.selection(d) : null;
+    const placed = text ? d.placed.list : [], reading = this.reading(d), form = this.form(d), s = text && !form ? this.selection(d) : null;
     const bar = (text, ...buttons) => h_flex().flex_none().min_h(38).mx(8).mb(6).pl(12).pr(6).py(5).gap(8).items_center().rounded(9).bg(t.raised).text_size(12.5).child(div().flex_1().min_w(0).child(text)).children(buttons);
     const dir = parent(d.path), changed = [...(this.repo.data?.work ?? []), ...(this.repo.data?.done ?? [])].some(f => f.path === d.path);
+    const all_ = formOf(d), page = all_ && (all_ === "md" || text || changed) && viewOf(all_);
     const views = [
-      ...(isMarkdown(d.path) && text ? [{ id: "page", glyph: "file-text", label: "Страница", run: () => this.showAs(d, true) }] : []),
-      { id: "text", glyph: "code", label: "Текст", run: () => { if (reading) this.showAs(d, false); } },
+      ...(page ? [{ id: "page", ...page, run: () => this.showAs(d, true) }] : []),
+      ...(text || !page ? [{ id: "text", glyph: "code", label: "Текст", run: () => { if (reading || form) this.showAs(d, false); } }] : []),
       ...(changed ? [{ id: "diff", glyph: "git-compare", label: "Изменения", run: () => store.openChange(d.root, d.path) }] : []),
     ];
     const card = ({ n, at }, label) => this.draft?.target.id === n.id ? this.draft.render(t)
       : noteCard(t, n, at, { label, ...(reading ? {} : { go: at => { d.goto = at; this.reveal(d); } }), edit: (n, cx) => this.write(cx, d, n) });
-    const cards = !reading && placed.length > 0;
+    const cards = !reading && !form && placed.length > 0;
     return [
-      h_flex().h(42).flex_none().pl(!wide || d.from ? 8 : 14).pr(10).gap(6).items_center()
-        .when(!wide || Boolean(d.from), el => el.child(iconButton(t, "kit-back", "chevron-left", d.from ? "К изменениям" : "К списку файлов", () => this.back(), 15)))
+      h_flex().h(42).flex_none().pl(!wide || d.from || d.via ? 8 : 14).pr(10).gap(6).items_center()
+        .when(!wide || Boolean(d.from || d.via), el => el.child(iconButton(t, "kit-back", "chevron-left", d.via ? `Назад, ${base(d.via.path)}` : d.from ? "К изменениям" : "К списку файлов", (_e, cx) => this.back(cx), 15)))
         .child(h_flex().id("kit-path").flex_1().min_w(0).gap(8).items_center().tooltip(d.full).child(div().min_w(0).truncate().font_medium().child(base(d.path))).child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(dir)))
         .children([
           cards && h_flex().id("kit-cards").h(24).px(6).gap(4).flex_none().items_center().rounded(6).cursor_pointer().text_size(12).text_color(t.accent).when(Boolean(this.cards), el => el.bg(t.selected)).hover(s => s.bg(t.hover))
             .tooltip("Комментарии к файлу").on_click((_e, cx) => { this.cards = !this.cards; cx.notify(); }).child(icon("comment", 13)).child(String(placed.length)),
           !cards && s && !this.draft && iconButton(t, "kit-comment", "comment", `Комментарий: ${linesLabel(s).toLowerCase()} ⌘⇧M`, (_e, cx) => { this.comment(cx, d); cx.notify(); }),
-          views.length > 1 && segments(t, "kit-view", reading ? "page" : "text", views),
+          views.length > 1 && segments(t, "kit-view", reading || form ? "page" : "text", views),
+          !["loading", "gone"].includes(d.kind) && iconButton(t, "kit-out", "open", opener(d), () => { openOut(d); }),
           d.dirty && !d.gone && action(t, "kit-save", "Сохранить", !d.newer, () => { this.save(d); }),
           sendButton(t, place),
         ].filter(Boolean)),
       ...(d.newer ? [bar("Файл изменился на диске, пока ты его правил", action(t, "kit-theirs", "Взять с диска", false, () => this.take(d, false)), action(t, "kit-mine", "Оставить мой", true, () => this.take(d, true)))] : []),
       ...(d.gone && text ? [bar("Файла больше нет на диске", ...(d.dirty ? [action(t, "kit-drop", "Выбросить правки", false, () => { d.dirty = false; this.jot(d); this.back(); })] : []), action(t, "kit-again", "Создать заново", true, () => { this.save(d, true); }))] : []),
       ...(d.failed ? [bar(d.failed)] : []),
-      text ? this.motion.box(`${reading ? "page" : "text"}-${d.full}`, reading ? this.page(t, d, placed, card) : this.source(t, d, cards && this.cards ? placed.map(p => card(p, true)) : []), x => x.flex_1().min_h(0).w_full().flex().flex_col())
-        : d.kind === "image" ? h_flex().flex_1().min_h(0).p(14).items_center().justify_center().children([picture(this.engine, d.full, d.version)?.max_w_full().max_h_full()].filter(Boolean))
-          : v_flex().flex_1().child(empty(t, { loading: "Открываю…", gone: "Такого файла нет", large: "Файл больше 2 МБ, здесь его не открыть", binary: "Это не текст" }[d.kind]))
-            .when(d.kind === "large" || d.kind === "binary", el => el.child(h_flex().px(14).child(action(t, "kit-open", "Открыть в программе", false, () => { exec("open", [d.full]).catch(() => {}); })))),
+      ...(text && !form && d.part ? [bar(`Это начало файла: первый мегабайт из ${Math.round(d.size / 1048576)} МБ`)] : text && !form && d.letters ? [bar(`Файл записан в ${d.letters}, здесь его можно только читать`)] : []),
+      form ? this.motion.box(`${form}-${d.full}`, this.viewer.render(t, cx, d, form, (wide ? this.width - SIDE : this.width) || 500, (this.height ?? 700) - 42), x => x.flex_1().min_h(0).w_full().flex().flex_col())
+        : text ? this.motion.box(`${reading ? "page" : "text"}-${d.full}`, reading ? this.page(t, d, placed, card) : this.source(t, d, cards && this.cards ? placed.map(p => card(p, true)) : []), x => x.flex_1().min_h(0).w_full().flex().flex_col())
+          : v_flex().flex_1().child(empty(t, { loading: "Открываю…", gone: `Такого файла нет: ${d.full}`, binary: "Этот формат здесь не показать" }[d.kind]))
+            .children(d.kind === "binary" ? [h_flex().px(14).child(action(t, "kit-open", opener(d), false, () => { openOut(d); }))] : []),
     ];
   }
 
@@ -485,12 +539,24 @@ export class Files {
   }
   block(t, d, b, i, placed) {
     const source = d.text.slice(b.start, b.end), head = /^h(\d)$/.exec(b.kind)?.[1], pad = head ? (i ? (head < 3 ? 14 : 10) : 4) : b.kind === "item" ? 2 : 5;
+    const wide = Math.max(100, (this.box?.w ?? 500) - LANE - 20), look = this.look_(d);
     const el = div().w_full().flex_none().pl(LANE).pr(20).pt(pad).pb(head ? 4 : pad).font_family(face()).text_size(PAGE).line_height(`${LINE}px`);
-    if (b.kind === "table") return el.child(this.grid(t, d, b, i, source, placed));
+    if (b.kind === "table") return el.child(this.grid(t, d, b, i, source, placed, wide, look));
     if (b.kind === "rule") return el.py(12).child(div().h(1).w_full().bg(t.border));
     return this.line(t, d, `kit-text-${i}`, b.a, b.b, el.child(b.kind === "front"
       ? div().w_full().p(10).rounded(8).bg(t.hover).font_family(codeFont().family).text_size(12).line_height("18px").text_color(t.muted).child(source.replace(/^---\n|\n?---$/g, ""))
-      : this.text(t, d, `${i}`, b.start, source, placed)), 10, pad + (head === "1" ? 6 : 2));
+      : b.kind === "code" && /^\s*(`{3,}|~{3,})\s*mermaid\b/.test(source) ? diagram(t, `kit-draw-${i}`, source, wide, look)
+        : this.drawn(t, d, `${i}`, b.start, b.kind === "code" ? null : source, placed, wide, 600, look) ?? this.text(t, d, `${i}`, b.start, source, placed)), 10, pad + (head === "1" ? 6 : 2));
+  }
+  /** What pictures and diagrams on a page need. */
+  look_(d) {
+    const dir = d.full.slice(0, d.full.lastIndexOf("/")) || "/";
+    return d.media ??= { engine: this.engine, cwd: dir, get at() { return d.version; }, show: p => this.visit(this.cx, p.path ?? d.full) };
+  }
+  /** A text with pictures in it; null: it has none. */
+  drawn(t, d, id, start, source, placed, wide, tall, look) {
+    const l = source && pictures(source);
+    return l && mixed(t, `kit-pics-${id}`, l, wide, tall, look, (key, x) => this.text(t, d, `${id}-${key}`, start + x.start, x.text, placed));
   }
   /** Drawn Markdown whose source starts at `start` of the file. */
   text(t, d, id, start, source, placed) {
@@ -515,21 +581,23 @@ export class Files {
     return view.w_full();
   }
   /** Herdr's own tables break words when the window is zoomed. */
-  grid(t, d, b, i, source, placed) {
-    const { rows, align, wide } = table(source);
+  grid(t, d, b, i, source, placed, room, look) {
+    const { rows, align, wide } = table(source), cols = shares(wide);
     return v_flex().w_full().border_1().border_color(t.border).rounded(9).children(rows.map((r, y) => {
       // The line under the head only draws it.
       const line = b.a + (y ? y + 1 : 0);
       return this.line(t, d, `kit-row-${i}-${y}`, line, line, h_flex().w_full().items_stretch()
         .when(y > 0, el => el.border_t(1).border_color(t.border)).when(y === 0, el => el.font_semibold())
-        .children(wide.map((n, x) => div().flex_grow(Math.min(60, Math.max(4, n))).flex_basis(0).min_w(0).px(11).py(6)
+        .children(cols.map((c, x) => div().flex_grow(c.grow).flex_basis(0).min_w(0).px(11).py(6)
           .when(align[x] === "right", el => el.text_right()).when(align[x] === "center", el => el.text_center())
-          .children(r[x]?.text ? [this.text(t, d, `${i}-${y}-${x}`, b.start + r[x].start, r[x].text, placed)] : []))), 10 - LANE, 8);
+          .children(r[x]?.text ? [this.drawn(t, d, `${i}-${y}-${x}`, b.start + r[x].start, r[x].text, placed, Math.max(40, c.part * room - 24), 220, look) ?? this.text(t, d, `${i}-${y}-${x}`, b.start + r[x].start, r[x].text, placed)] : []))), 10 - LANE, 8);
     }));
   }
   go(d, url, cx) {
     const to = target(d.root, parent(d.path), url);
     if (to?.open) exec("open", [to.open]).catch(() => {});
-    else if (to) cx.spawn(async cx => { await this.show(to.path, to.line ? { a: to.line } : {}); cx.notify(); });
+    else if (to) this.visit(cx, to.path, { or: to.or, ...(to.line ? { a: to.line } : {}) });
   }
 }
+/** A file and the pages it was opened from, one from another. */
+function chain(d) { const out = []; for (; d; d = d.via) out.push(d); return out; }

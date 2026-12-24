@@ -3,23 +3,21 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, TextView } from "gpui-base";
 import { action } from "./comments.js";
 import { langOf, layers } from "./code.js";
-import { blocks, cited, definitions, spaceUnder, table } from "./markdown.js";
+import { blocks, cited, definitions, pictures, spaceUnder, table } from "./markdown.js";
 import { codeFont, face } from "./font.js";
 import { kindColor } from "./panel.js";
 import { VISUAL, read } from "./spec.js";
-import { blank, coming, copyButton, drawn, shot, shown } from "./ui.js";
+import { resolve } from "./talk.js";
+import { blank, copyButton, drawn, lost, shot, shown } from "./ui.js";
 
 const memo = new Map();
-/** A picture on its own line that lies on this disk. */
-const IMAGE = /^\s*!\[([^\]]*)\]\(<?(?!https?:|data:)([^)>]+\.(?:png|jpe?g|gif|webp))>?(?:\s+"[^"]*")?\)\s*$/i;
-
 /** Text between tables and code stays in one piece, so a selection can run through it. */
 function pieces(id, text) {
   const was = memo.get(id);
   if (was?.text === text) return was.list;
   const list = [];
   for (const b of blocks(text)) {
-    const kind = b.kind === "table" || b.kind === "code" ? b.kind : IMAGE.test(text.slice(b.start, b.end)) ? "image" : "text", last = list.at(-1);
+    const kind = b.kind === "table" || b.kind === "code" ? b.kind : pictures(text.slice(b.start, b.end)) ? "image" : "text", last = list.at(-1);
     if (kind === "text" && last?.kind === "text") last.end = b.end;
     else list.push({ kind, start: b.start, end: b.end });
   }
@@ -31,6 +29,8 @@ function pieces(id, text) {
   return list;
 }
 
+/** Markdown with the paths in it as links. The words stay the same, so views and their places are counted by the source. */
+const said = look => (id, source, go) => md(id, look?.link ? look.link(source) : source, go);
 const md = (id, source, go) => TextView.markdown(id, source).raw_html(false).selectable(true).on_link_click(go).w_full();
 
 /** Text that is written before the person's eyes, by its place: `done` letters of it stand in one view, `front`, what comes after them in a view for each paragraph. */
@@ -45,7 +45,8 @@ function paragraphs(text) {
 }
 /** Herdr reads Markdown beside the drawing: given new words, a view shows the old ones for one more frame, and a new view shows nothing. So a paragraph that is finished stays in its own view,
  *  and they are put together out of sight; the whole takes their place once it's read. In one piece a selection runs through all of it. */
-function flow(key, p, go, motion, live) {
+function flow(key, p, go, motion, live, look) {
+  const md = said(look);
   let s = flows.get(key);
   const { body, links = "" } = p, now = Date.now(), all = from => paragraphs(body.slice(from)).map(b => ({ start: b.start + from, end: b.end + from }));
   if (s && !body.startsWith(s.head)) { flows.delete(key); s = null; }
@@ -80,20 +81,31 @@ function flow(key, p, go, motion, live) {
 export function prose(t, id, text, go, width, look, motion, live = false) {
   text = cited(text);
   const list = pieces(id, text);
-  return page(t, list.map((p, i) => p.kind === "text" && motion ? flow(`${id}-${i}`, p, go, motion, live && i === list.length - 1) : piece(t, `${id}-${i}`, p, go, width, look)));
+  return page(t, list.map((p, i) => p.kind === "text" && motion ? flow(`${id}-${i}`, p, go, motion, live && i === list.length - 1, look) : piece(t, `${id}-${i}`, p, go, width, look)));
 }
 const SLOW = { duration: 420, easing: "ease-out" };
 const page = (t, kids) => v_flex().w_full().gap(10).font_family(face()).text_size(14).line_height("22px").text_color(t.foreground).children(kids);
 function piece(t, key, p, go, width, look) {
-  if (p.kind === "table") return grid(t, key, p.source, go);
-  if (p.kind === "image" && look) {
-    const [, , path] = IMAGE.exec(p.source), full = path.startsWith("/") ? path : `${look.cwd}/${path.replace(/^\.\//, "")}`, pic = shown(look.engine, full, look.at);
-    return pic ? shot(t, key, pic, width, 420, () => look.show({ ...pic, path: full })) : coming(full, look.at) ? blank(t, key, Math.min(width, 320), 200) : md(key, `[${path}](${path})`, go);
-  }
+  if (p.kind === "table") return grid(t, key, p.source, go, width, look);
+  if (p.kind === "image" && look) return mixed(t, key, pictures(p.source), width, 420, look, (id, x) => said(look)(id, x.text, go));
   if (p.kind === "code" && look && /^\s*(`{3,}|~{3,})\s*mermaid\b/.test(p.source)) return diagram(t, key, p.source, width, look);
   if (p.kind === "code" && look?.visual && VISUAL.test(p.source)) return visual(t, key, p.source, width, look);
   if (p.kind === "code") return code(t, key, p.source, width);
-  return md(key, p.source, go);
+  return said(look)(key, p.source, go);
+}
+
+/** Words and pictures of one text, one under another; pictures that go one after another stand side by side. `say` draws the words. */
+export function mixed(t, key, list, width, tall, look, say) {
+  const rows = [];
+  for (const x of list) if (x.pic && rows.at(-1)?.[0].pic) rows.at(-1).push(x); else rows.push([x]);
+  // Whole pixels: a hair too wide, the last one would go under the rest.
+  const share = n => n < 2 ? width : Math.floor((width - 8 * (Math.min(n, width < 480 ? 2 : 3) - 1)) / Math.min(n, width < 480 ? 2 : 3)) - 1;
+  return v_flex().w_full().gap(8).children(rows.map((r, i) => r[0].pic ? h_flex().w_full().flex_wrap().items_start().gap(8).children(r.map((x, k) => drawing(t, `${key}-${i}-${k}`, x, share(r.length), tall, look))) : say(`${key}-${i}`, r[0])));
+}
+function drawing(t, key, x, width, tall, look) {
+  const full = resolve(look.cwd, x.pic), pic = shown(look.engine, full, look.at), room = Math.min(width, x.wide ?? width);
+  if (pic) return shot(t, key, pic, room, tall, () => look.show({ ...pic, path: full }));
+  return lost(full, look.at) ? div().id(key).text_size(12.5).text_color(t.dim).child(`Нет картинки ${x.pic}`) : blank(t, key, Math.min(room, 320), Math.min(tall, 200));
 }
 
 /** What an agent drew with our own blocks. The view comes a moment later: none can be made during a drawing. */
@@ -131,7 +143,7 @@ function solid(c, under) {
   return `#${n(c).map((v, i) => Math.round(v * a + u[i] * (1 - a)).toString(16).padStart(2, "0")).join("")}`;
 }
 /** A Mermaid diagram; its source while it's being written, and when it can't be drawn. */
-function diagram(t, id, source, width, look) {
+export function diagram(t, id, source, width, look) {
   const l = source.trimEnd().split("\n"), whole = l.length > 2 && /^\s*(`{3,}|~{3,})\s*$/.test(l.at(-1)), body = l.slice(1, whole ? -1 : undefined).join("\n"), bg = solid(t.surface, "#000000"), c = k => solid(t[k], bg);
   const d = whole ? drawn(look.engine, body, { text: c("foreground"), line: c("muted"), fill: c("raised"), border: c("input"), soft: bg, note: c("hover"), ink: bg, hues: ["ansi4", "ansi2", "ansi3", "ansi5", "ansi6", "ansi1"].map(c) }) : null;
   if (!whole || d?.failed) return code(t, id, source, width);
@@ -143,14 +155,17 @@ function diagram(t, id, source, width, look) {
 /** What Markdown would read as more than plain words. A cell without it is a plain text: a Markdown view of its own costs ten times more, and a table has a hundred. */
 const RICH = /[*_`~[\]<>\\&]|https?:|www\.|^\s*(?:#|[-+]\s|\d+[.)]\s)/;
 /** Words in a cell. */
-export const cell = (id, text, go) => RICH.test(text) ? md(id, text, go) : div().w_full().child(text);
+export const cell = (id, text, go, look) => RICH.test(text) ? said(look)(id, text, go) : div().w_full().child(text);
+/** How a table's columns share its width. */
+export const shares = wide => { const l = wide.map(n => Math.min(60, Math.max(4, n))), all = l.reduce((a, b) => a + b, 0); return l.map(grow => ({ grow, part: grow / all })); };
 /** Herdr's own tables break words when the window is zoomed. */
-function grid(t, id, source, go) {
-  const { rows, align, wide } = table(source);
+function grid(t, id, source, go, width = 700, look = null) {
+  const { rows, align, wide } = table(source), cols = shares(wide);
+  const inCell = (id, text, w) => { const l = look && pictures(text); return l ? mixed(t, id, l, Math.max(40, w), 220, look, (id, x) => cell(id, x.text, go, look)) : cell(id, text, go, look); };
   return v_flex().id(id).w_full().relative().border_1().border_color(t.border).rounded(9).children(rows.map((r, y) => h_flex().w_full().items_stretch()
     .when(y > 0, el => el.border_t(1).border_color(t.border)).when(y === 0, el => el.font_semibold())
-    .children(wide.map((n, x) => div().flex_grow(Math.min(60, Math.max(4, n))).flex_basis(0).min_w(0).px(11).py(6)
+    .children(cols.map((c, x) => div().flex_grow(c.grow).flex_basis(0).min_w(0).px(11).py(6)
       .when(align[x] === "right", el => el.text_right()).when(align[x] === "center", el => el.text_center())
-      .children(r[x]?.text ? [cell(`${id}-${y}-${x}`, r[x].text, go)] : [])))))
+      .children(r[x]?.text ? [inCell(`${id}-${y}-${x}`, r[x].text, c.part * width - 24)] : [])))))
     .child(div().absolute().top(5).right(5).rounded(6).bg(t.background).child(copyButton(t, `${id}-copy`, "Скопировать таблицу", source.trim())));
 }

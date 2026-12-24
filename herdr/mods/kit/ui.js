@@ -1,10 +1,12 @@
 import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { appHome } from "herdr";
+import { appHome, home } from "herdr";
+import { linkPaths } from "./markdown.js";
 import { HUES, hueOf, initials } from "./model.js";
 import { pill } from "./motion.js";
+import { place, resolve } from "./talk.js";
 
-const OURS = new Set(["code", "list", "tree", "comment", "arrow-up", "arrow-down", "open", "shield", "copy", "globe", "tool", "agent", "think", "stop", "image", "worktree", "comet", "undo", "sliders", "unread", "handoff", "is-done", "is-blocked", "is-failed"]);
+const OURS = new Set(["code", "list", "tree", "comment", "arrow-up", "arrow-down", "open", "shield", "copy", "globe", "tool", "agent", "think", "stop", "play", "image", "worktree", "comet", "undo", "sliders", "unread", "handoff", "is-done", "is-blocked", "is-failed"]);
 export const icon = (name, size = 14) => svg(`mods/${OURS.has(name) ? "kit" : "workspace-chrome"}/${name}.svg`).size(size).flex_none();
 
 export const iconButton = (t, id, glyph, label, action, size = 14) => h_flex().id(id).size(24).flex_none().items_center().justify_center().rounded(6)
@@ -56,9 +58,9 @@ export function programIcon(t, r, size = 14) {
 /** Pictures of the engine, by what was asked for: Herdr draws only what lies in its own folder. null: on its way. */
 const made = new Map();
 let arrived = 0;
-/** Grows with every picture that is ready: what waits for one draws again. `linked`: there is a new link, so what the old one took with it can be asked for. */
+/** Grows with every picture that is ready: what waits for one draws again. `relinked`: there is a new link, so what the old one took with it can be asked for. */
 export const pictures = () => arrived;
-export const linked = () => { arrived++; };
+export const relinked = () => { arrived++; };
 function make(engine, key, op, args, again) {
   const v = made.get(key);
   // A file that wasn't there may have come since; what took too long may be faster next time.
@@ -72,8 +74,45 @@ function make(engine, key, op, args, again) {
   }).then(() => { arrived++; });
   return null;
 }
+/** Pictures by their file alone: while the newer one is on its way, the last one stands. */
+const last = new Map();
 /** { name, w, h } of a picture from anywhere on the disk; null until it's there. */
-export function shown(engine, path, version = "") { const p = make(engine, `${path}\0${version}`, "picture", { path }, true); return p?.name ? p : null; }
+export function shown(engine, path, version = "") {
+  const p = make(engine, `${path}\0${version}`, "picture", { path }, true);
+  if (last.size > 600) last.clear();
+  if (p?.name) last.set(path, p); else if (p?.failed) last.delete(path);
+  return last.get(path) ?? null;
+}
+/** Why there is none. */
+export const lost = (path, version = "") => made.get(`${path}\0${version}`)?.failed ?? null;
+/** One page of a PDF. */
+export const leaf = (engine, path, version, n, width) => { const p = make(engine, `leaf\0${path}\0${version}\0${n}\0${width}`, "leaf", { path, n, width }); return p?.name ? p : null; };
+
+/** What stands at a path: "file", "dir", or nothing. Asked in one letter for all that a drawing needs; what wasn't there may have come since. */
+const stands = new Map();
+let wanted = null;
+export function standsAt(engine, path) {
+  const v = stands.get(path);
+  if (v !== undefined && !(v.is === null && Date.now() - v.at > 15_000) || !engine?.ws) return v?.is ?? null;
+  if (stands.size > 4000) stands.clear();
+  stands.set(path, { is: null, at: Date.now() });
+  if (!wanted) {
+    wanted = [];
+    Promise.resolve().then(async () => {
+      const l = wanted; wanted = null;
+      const got = await engine.call("exists", { paths: l }).catch(() => null);
+      l.forEach((p, i) => { if (got) stands.set(p, { is: got[i], at: Date.now() }); else stands.delete(p); });
+      if (got?.some(Boolean)) arrived++;
+    });
+  }
+  wanted.push(path);
+  return null;
+}
+/** Paths an agent wrote as code, made links to what stands there: looked for from each of `dirs`. */
+export const linked = (engine, dirs, text) => linkPaths(text, s => {
+  const { path } = place(s);
+  return (path.startsWith("~/") ? [home() + path.slice(1)] : dirs.map(d => resolve(d, path))).find(p => standsAt(engine, p));
+});
 /** Whether it's still being made ready. */
 export const coming = (path, version = "") => made.get(`${path}\0${version}`) === null;
 export function picture(engine, path, version) { const p = shown(engine, path, version); return p && image(`cache/kit/${p.name}`); }

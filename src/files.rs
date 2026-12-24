@@ -1,9 +1,10 @@
 //! Folder listings, fuzzy file search, text search, and safe reads and writes.
+use crate::view;
 use anyhow::{Context, Result, bail};
 use ignore::{WalkBuilder, WalkState};
 use nucleo_matcher::{Config, Matcher, Utf32Str, pattern::{CaseMatching, Normalization, Pattern}};
 use serde_json::{Value, json};
-use std::{collections::HashMap, hash::{Hash, Hasher}, io::{ErrorKind, Write}, path::{Path, PathBuf}, sync::{Mutex, atomic::{AtomicUsize, Ordering}}, time::{Duration, Instant}};
+use std::{collections::HashMap, hash::{Hash, Hasher}, io::{ErrorKind, Read, Write}, path::{Path, PathBuf}, sync::{Mutex, atomic::{AtomicUsize, Ordering}}, time::{Duration, Instant}};
 
 pub const MAX_TEXT: u64 = 2 * 1024 * 1024;
 
@@ -145,22 +146,41 @@ pub fn picture(path: &Path, dir: &Path) -> Result<Value> {
     Ok(json!({"name": name, "w": w, "h": h}))
 }
 
-pub fn read(path: &Path) -> Result<Value> {
+/// How big a text is shown at all, by its start; and how much of it goes to the window.
+const PEEK: u64 = 1024 * 1024;
+
+/// `kind` of what is there: a text to edit, what `view::show` makes something of, or neither. `have`: the version the window has got; the same one isn't sent again.
+/// `look`: "sheet", "page" or "web", a text that can be shown as such. `part`: only its first million of bytes, `letters`: how it's written when not in UTF-8; neither can be edited.
+pub fn read(path: &Path, have: Option<&str>) -> Result<Value> {
     let meta = std::fs::metadata(path).with_context(|| format!("Нет файла {}", path.display()))?;
-    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-    if ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico"].contains(&ext.as_str()) {
-        let at = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
-        return Ok(json!({"kind": "image", "size": meta.len(), "version": format!("{at:x}-{}", meta.len())}));
-    }
-    if meta.len() > MAX_TEXT {
-        return Ok(json!({"kind": "large", "size": meta.len()}));
-    }
-    let bytes = std::fs::read(path).with_context(|| format!("Не удалось прочитать {}", path.display()))?;
-    let v = version(&bytes);
-    Ok(match String::from_utf8(bytes) {
-        Ok(text) if !text.contains('\0') => json!({"kind": "text", "text": text, "version": v}),
-        _ => json!({"kind": "binary", "size": meta.len()}),
-    })
+    if meta.is_dir() { return Ok(json!({"kind": "dir"})) }
+    // A pipe or a device would never end.
+    if !meta.is_file() { return Ok(json!({"kind": "binary", "size": 0, "version": "0"})) }
+    let at = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+    let quick = format!("{at:x}-{}", meta.len());
+    let look = match view::ext(path).as_str() { "csv" | "tsv" => Some("sheet"), "ipynb" => Some("page"), "html" | "htm" | "xhtml" => Some("web"), "svg" => Some("image"), _ => None };
+    // A `.key` may be a presentation or a few letters.
+    let words = || { let mut b = Vec::new(); std::fs::File::open(path).and_then(|f| f.take(512).read_to_end(&mut b)).is_ok() && b.is_ascii() && view::decode(&b).is_some() };
+    let kind = view::kind(path).filter(|k| *k != "other" || !words());
+    if (kind.is_some() || meta.len() > MAX_TEXT) && have == Some(&quick) { return Ok(json!({"kind": "same"})) }
+    if let Some(kind) = kind { return Ok(json!({"kind": kind, "size": meta.len(), "version": quick})) }
+    let mut bytes = Vec::new();
+    let part = meta.len() > MAX_TEXT;
+    std::fs::File::open(path).and_then(|f| f.take(if part { PEEK } else { u64::MAX }).read_to_end(&mut bytes)).with_context(|| format!("Не удалось прочитать {}", path.display()))?;
+    // A part ends with a whole line.
+    if part && let Some(n) = bytes.iter().rposition(|b| *b == b'\n') { bytes.truncate(n + 1); }
+    let v = if part { quick } else { version(&bytes) };
+    if have == Some(&v) { return Ok(json!({"kind": "same"})) }
+    let Some((text, letters)) = view::decode(&bytes) else { return Ok(json!({"kind": "binary", "size": meta.len(), "version": v})) };
+    let mut out = json!({"kind": "text", "text": text, "version": v, "size": meta.len()});
+    if let Some(l) = look { out["look"] = l.into(); }
+    if part { out["part"] = true.into(); }
+    if let Some(l) = letters { out["letters"] = l.into(); }
+    Ok(out)
+}
+/// What stands at each path: "file", "dir" or null.
+pub fn exists(paths: &[String]) -> Value {
+    paths.iter().take(500).map(|p| std::fs::metadata(p).ok().map(|m| if m.is_dir() { "dir" } else { "file" })).collect()
 }
 
 /// Saves only over the version the editor loaded, so an agent's edit is never lost: "conflict" if there's another one, "gone" if there's none.
@@ -231,17 +251,33 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("a.png");
         std::fs::write(&p, "1").unwrap();
-        let v = read(&p).unwrap()["version"].clone();
-        assert!(v.is_string() && read(&p).unwrap()["version"] == v);
+        let v = read(&p, None).unwrap()["version"].clone();
+        assert!(v.is_string() && read(&p, None).unwrap()["version"] == v);
         std::fs::write(&p, "22").unwrap();
-        assert_ne!(read(&p).unwrap()["version"], v);
+        assert_ne!(read(&p, None).unwrap()["version"], v);
+    }
+    #[test]
+    fn what_cannot_be_edited_says_so() {
+        let d = tempfile::tempdir().unwrap();
+        let put = |n: &str, b: &[u8]| { let p = d.path().join(n); std::fs::write(&p, b).unwrap(); p };
+        let v = read(&put("a.csv", b"a,b"), None).unwrap();
+        assert_eq!((v["kind"].as_str(), v["look"].as_str(), v["part"].is_null()), (Some("text"), Some("sheet"), true));
+        assert_eq!(read(&d.path().join("a.csv"), v["version"].as_str()).unwrap()["kind"], "same");
+        let long = put("a.log", "строка\n".repeat(200_000).as_bytes());
+        let v = read(&long, None).unwrap();
+        assert!(v["part"] == true && v["text"].as_str().unwrap().ends_with("строка\n") && v["text"].as_str().unwrap().len() <= PEEK as usize);
+        assert_eq!(read(&long, v["version"].as_str()).unwrap()["kind"], "same");
+        assert_eq!((read(&put("a.key", b"-----BEGIN"), None).unwrap()["kind"].clone(), read(&put("b.key", b"PK\x03\x04\0"), None).unwrap()["kind"].clone()), (json!("text"), json!("other")));
+        assert_eq!(read(&put("b.txt", b"\xe4\xe0"), None).unwrap()["letters"], "windows-1251");
+        assert_eq!((read(&put("c", b"a\0b"), None).unwrap()["kind"].clone(), read(&put("d.PDF", b""), None).unwrap()["kind"].clone(), read(d.path(), None).unwrap()["kind"].clone()), (json!("binary"), json!("pdf"), json!("dir")));
+        assert_eq!(exists(&[long.to_string_lossy().into(), d.path().to_string_lossy().into(), "/нет".into()]), json!(["file", "dir", null]));
     }
     #[test]
     fn a_save_over_someone_elses_edit_is_refused() {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("a.txt");
         std::fs::write(&p, "one").unwrap();
-        let v = read(&p).unwrap()["version"].as_str().unwrap().to_owned();
+        let v = read(&p, None).unwrap()["version"].as_str().unwrap().to_owned();
         std::fs::write(&p, "agent").unwrap();
         assert!(write(&p, "mine", Some(&v)).unwrap_err().to_string().contains("conflict"));
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "agent");

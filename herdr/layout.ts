@@ -24,6 +24,8 @@ need("changes").content = kit("changes");
 const sheet = need("sheet"), main = need("main");
 sheet.children.splice(sheet.children.indexOf(main), 1, { id: "center", type: "stack", active: "main", children: [main, { id: "chat", type: "column", corners: { radii: [11, 11, 11, 11], outside: "chrome" }, children: [{ id: "chat-view", type: "block", content: kit("chat") }] }] });
 delete root.preview;
+// Files pressed in a terminal open in our panel.
+root.link_handlers = ["kit", ...(root.link_handlers ?? []).filter((m: string) => m !== "kit")];
 
 // A second install keeps the sizes and panels the person set.
 const old = await Bun.file(to).json().catch(() => null);

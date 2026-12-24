@@ -223,9 +223,15 @@ export const setRoom = w => { if (w !== shared(ROOM)) setShared(ROOM, w); };
 export function fit(next) {
   const px = node("panel")?.size?.px, w = shared(WIDTHS) ?? { now: "list", list: 300, code: 560 };
   if (w.now === next) return;
+  const to = roomFor(next);
   setShared(WIDTHS, { ...w, ...(px ? { [w.now]: px } : {}), now: next });
   cameUp("fit");
-  run("layout.resize", { id: "panel", px: Math.round(Math.min(w[next], Math.max(300, (shared(ROOM) ?? 1200) * 0.55))) });
+  run("layout.resize", { id: "panel", px: to });
+}
+/** How wide the panel is, or will be, with this kind of thing in it. */
+export function roomFor(kind) {
+  const px = node("panel")?.size?.px, w = shared(WIDTHS) ?? { now: "list", list: 300, code: 560 };
+  return w.now === kind && px ? px : Math.round(Math.min(w[kind], Math.max(300, (shared(ROOM) ?? 1200) * 0.55)));
 }
 /** How wide the panel is or, still hidden, was. */
 export const panelWidth = () => Math.floor(node("panel")?.size?.px ?? 0);

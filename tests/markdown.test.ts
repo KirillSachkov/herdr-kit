@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { cited, blocks, definitions, table, spaceUnder } from "../herdr/mods/kit/markdown.js";
+import { cited, blocks, definitions, table, linkPaths, paths, pictures, spaceUnder } from "../herdr/mods/kit/markdown.js";
 
 const text = `---
 title: x
@@ -64,4 +64,22 @@ test("a source Codex names is a link", () => {
 
 test("paragraphs apart stand where they'll stand together", () => {
   expect([spaceUnder("Абзац.\n\n", "Ещё."), spaceUnder("Абзац.\n\n", "## Два"), spaceUnder("## Два\n\n", "Абзац."), spaceUnder("Абзац.\n\n# Раз\n", "## Два"), spaceUnder("- #1", "#тег")]).toEqual([10, 30, 6.7, 8.7 + 4.7, 10]);
+});
+
+test("pictures are taken out of the words around them", () => {
+  const src = "Кадры:\n![один](a/1.jpg)\n![два](<b c/2.png> \"имя\")\nи `![код](x.png)` слова";
+  const l = pictures(src)!;
+  expect(l.map((x: any) => x.pic ?? x.text)).toEqual(["Кадры:", "a/1.jpg", "b c/2.png", "и `![код](x.png)` слова"]);
+  expect(src.slice((l[3] as any).start)).toBe("и `![код](x.png)` слова");
+  expect(pictures("- ![a](x%20(1).svg)")).toEqual([{ pic: "x (1).svg", alt: "a" }]);
+  expect(pictures('<p align="center"><img src="logo.png" alt="Знак" width="120"></p>')).toEqual([{ pic: "logo.png", alt: "Знак", wide: 120 }]);
+  expect(pictures("[![знак](file:///r/s.svg?raw=1)](https://a.b)")).toEqual([{ pic: "/r/s.svg", alt: "знак" }]);
+  expect([pictures("![x](https://a.b/c.png)"), pictures("просто"), pictures("![x](clip.mp4)"), pictures("`![x](a.png)`")]).toEqual([null, null, null, null]);
+});
+
+test("a path written as code becomes a link once the file is there", () => {
+  const src = "Готово: `docs/a.md:12-20`, `~/out/b.pdf`, `npm test`, `x = 1`, `nope.md` и [`c.js`](c.js).";
+  expect(paths(src)).toEqual(["docs/a.md:12-20", "~/out/b.pdf", "nope.md"]);
+  expect(linkPaths(src, s => s.startsWith("nope") ? null : `/r/100%/${s.replace(/:.*|^~\//g, "")}`)).toBe("Готово: [`docs/a.md:12-20`](</r/100%25/docs/a.md:12>), [`~/out/b.pdf`](</r/100%25/out/b.pdf>), `npm test`, `x = 1`, `nope.md` и [`c.js`](c.js).");
+  expect(paths("`https://a.b/c` `--flag` `..` `/` `v1.2.3` `a.b.c` `/tmp/x`")).toEqual(["a.b.c", "/tmp/x"]);
 });

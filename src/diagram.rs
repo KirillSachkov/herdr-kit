@@ -18,7 +18,12 @@ pub fn draw(source: &str, look: &Value, dir: &Path) -> Result<Value> {
     let name = format!("{:016x}.png", h.finish());
     let to = crate::cache::made(dir, &name, || {
         static FONTS: OnceLock<Arc<Database>> = OnceLock::new();
-        let fonts = FONTS.get_or_init(|| { let mut d = Database::new(); d.load_system_fonts(); Arc::new(d) }).clone();
+        let fonts = FONTS.get_or_init(|| { let mut d = Database::new();
+            d.load_system_fonts();
+            // Linux has other letters than macOS, and words without letters are drawn as nothing.
+            let known = |n: &str| d.faces().any(|f| f.families.iter().any(|x| x.0 == n));
+            if let Some(n) = ["Helvetica", "Arial", "Liberation Sans", "Noto Sans", "DejaVu Sans", "Inter"].into_iter().find(|n| known(n)) { d.set_sans_serif_family(n); }
+            Arc::new(d) }).clone();
         let svg = render_with_options(source, RenderOptions { theme: theme(look), ..Default::default() })?;
         // A diagram may name pictures by path: none is read.
         let shut = ImageHrefResolver { resolve_data: Box::new(|_, _, _| None), resolve_string: Box::new(|_, _| None) };
@@ -33,6 +38,10 @@ pub fn draw(source: &str, look: &Value, dir: &Path) -> Result<Value> {
     Ok(json!({"name": name, "w": w as f32 / SCALE, "h": h as f32 / SCALE}))
 }
 pub fn size(p: &Path) -> Option<(usize, usize)> {
+    if p.extension().is_some_and(|e| e == "svg") {
+        let s = Tree::from_data(&std::fs::read(p).ok()?, &Options::default()).ok()?.size();
+        return Some((s.width().ceil() as usize, s.height().ceil() as usize));
+    }
     imagesize::size(p).ok().map(|s| (s.width, s.height))
 }
 

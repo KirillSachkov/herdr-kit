@@ -146,13 +146,16 @@ test("a new worktree keeps the branch it goes from", () => {
 
 // Links of a page
 
-test("a link on a page leads to a file, a program or nowhere", () => {
+test("a link on a page leads to a file anywhere on the disk, to a program or nowhere", () => {
   const go = (url: string) => target("/r", "docs", url);
   expect(go("a.md")).toEqual({ path: "docs/a.md" });
   expect(go("../src/x.js#L12")).toEqual({ path: "src/x.js", line: 12 });
-  expect(go("/README.md#part")).toEqual({ path: "README.md" });
+  // On a site "/" is the project, on this disk it is the disk.
+  expect(go("/README.md#part")).toEqual({ path: "README.md", or: ["/README.md"] });
+  expect(go("../../x/a.pdf")).toEqual({ path: "/x/a.pdf" });
+  expect(target("/r", "/else/docs", "b.md")).toEqual({ path: "/else/docs/b.md" });
   expect(go("file:///r/src/x%20y.js:3")).toEqual({ path: "src/x y.js", line: 3 });
-  expect(go("file:///etc/hosts")).toEqual({ open: "/etc/hosts" });
+  expect(go("file:///etc/hosts")).toEqual({ path: "/etc/hosts" });
   expect(go("https://x.y/z")).toEqual({ open: "https://x.y/z" });
   expect(go("mailto:a@b.c")).toEqual({ open: "mailto:a@b.c" });
   // A sign that isn't one, and a place on the same page.

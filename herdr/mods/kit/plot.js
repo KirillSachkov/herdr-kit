@@ -4,7 +4,7 @@ import { PathBuilder } from "gpui-kit";
 // Eight colours in the order they are handed out: neighbours differ for every kind of sight, on dark and on light.
 const DARK = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"], LIGHT = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
 /** Light words mean a dark page. */
-const dark = t => [1, 3, 5].reduce((s, i, n) => s + parseInt(t.foreground.slice(i, i + 2), 16) * [0.3, 0.59, 0.11][n], 0) > 120;
+export const dark = t => [1, 3, 5].reduce((s, i, n) => s + parseInt(t.foreground.slice(i, i + 2), 16) * [0.3, 0.59, 0.11][n], 0) > 120;
 export const hues = t => dark(t) ? DARK : LIGHT;
 export const hue = (t, n) => hues(t)[n % 8];
 

@@ -107,8 +107,8 @@ export class Engine {
         let news = this.error !== null;
         const take = () => { for (const v of JSON.parse(m)) {
           if (v.ev) { if (this.heard(v.ev, v.data) !== false) news = true; } else {
-            news = true;
             const c = this.calls.get(v.id);
+            if (!c?.quiet) news = true;
             this.calls.delete(v.id);
             if (v.ok) c?.done(v.data);
             else c?.fail(new Error(v.error));
@@ -125,11 +125,12 @@ export class Engine {
     }
   }
 
-  call(op, args = {}) {
+  /** `quiet`: whoever asks draws the answer, if there is anything new in it. */
+  call(op, args = {}, quiet = false) {
     if (!this.ws) return Promise.reject(new Error("Движок ещё не готов"));
     const id = ++this.n;
     return new Promise((done, fail) => {
-      this.calls.set(id, { done, fail });
+      this.calls.set(id, { done, fail, quiet });
       this.send(JSON.stringify({ id, op, ...args })).catch(fail);
     });
   }

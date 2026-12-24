@@ -174,10 +174,13 @@ export function resolve(dir, path) {
   for (const p of `${path.startsWith("/") ? "" : dir}/${path}`.split("/")) if (p === "..") to.pop(); else if (p && p !== ".") to.push(p);
   return `/${to.join("/")}`;
 }
-/** "/a/b.js:12", "b.js#L12-L20" → { path, line } */
+/** Files are known by their folder's root and the path in it; one from elsewhere, by its whole path. */
+export const fullOf = (root, path) => path.startsWith("/") ? path : `${root}/${path}`;
+export const within = (root, full) => full.startsWith(`${root}/`) ? full.slice(root.length + 1) : full;
+/** "/a/b.js:12", "b.js#L12-L20", "b.md#part" → { path, line } */
 export function place(url) {
-  let s = url.replace(/^file:\/\//, "");
+  let s = url.replace(/^file:\/\/(?:localhost)?/, "").replace(/#(?!L\d)[^#/]*$/, "");
   try { s = decodeURIComponent(s); } catch {}
-  const m = /^(.*?)(?:#L(\d+)(?:-L?\d+)?|:(\d+)(?::\d+)?)?$/.exec(s);
+  const m = /^(.*?)(?:#L(\d+)(?:-L?\d+)?|:(\d+)(?:[:-]\d+)?)?$/.exec(s);
   return { path: m[1], line: Number(m[2] ?? m[3]) || null };
 }

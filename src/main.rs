@@ -14,13 +14,16 @@ mod history;
 mod hub;
 mod kin;
 mod kit;
+mod office;
 mod proc;
 mod server;
 mod sessions;
 mod talk;
 mod tools;
 mod usage;
+mod view;
 mod watch;
+mod web;
 
 use anyhow::Result;
 use serde_json::{Value, json};

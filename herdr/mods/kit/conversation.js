@@ -1,6 +1,6 @@
 // What is known of one conversation: what was said in it, what the agent asks, and what goes with the next message. No drawing here, tests/chat.test.ts runs it.
 import { format, locate } from "./code.js";
-import { turns } from "./talk.js";
+import { fullOf, turns } from "./talk.js";
 
 /** What the agent gets: the words, and the comments after them. `title`: how a new chat is called. */
 export function outgoing(text, notes) {
@@ -13,11 +13,11 @@ export function outgoing(text, notes) {
 /** Comments with the lines they are about as the files are now: code moves while they wait. */
 export async function asOfNow(engine, notes) {
   const files = new Map();
-  await Promise.all([...new Set(notes.filter(n => !n.old).map(n => `${n.root}/${n.path}`))].map(async path => {
+  await Promise.all([...new Set(notes.filter(n => !n.old).map(n => fullOf(n.root, n.path)))].map(async path => {
     const r = await engine.call("read", { path }).catch(() => null);
     if (r?.kind === "text") files.set(path, r.text.split("\n"));
   }));
-  return notes.map(n => { const lines = !n.old && files.get(`${n.root}/${n.path}`); return lines ? { ...n, ...locate(lines, n) } : n; });
+  return notes.map(n => { const lines = !n.old && files.get(fullOf(n.root, n.path)); return lines ? { ...n, ...locate(lines, n) } : n; });
 }
 
 const keyOf = ({ ask, of }) => `${of?.id ?? ""} ${ask.id}`;
