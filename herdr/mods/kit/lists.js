@@ -162,7 +162,7 @@ export class Sidebar {
     if (lead && L.icon === "letters") lead.ml(0);
     return box.px(10).pt(z(7) + this.pad).pb(z(8) + this.pad).gap(z(2)).child(h_flex().w_full().h(z(20)).gap(z(7)).items_center().children(lead ? [lead] : []).child(div().flex_1().min_w(0).truncate().text_size(small).text_color(t.muted).child(base(r.project))).child(right))
       .child(title.w_full().text_size(z(13.5)).line_height(`${z(19)}px`).font_medium())
-      .child(h_flex().w_full().h(z(17)).items_center().child(div().flex_1().min_w(0).child(under)).children(["project", "letters"].includes(L.icon) ? [programIcon(t, r, z(12))] : []));
+      .child(h_flex().w_full().h(z(17)).gap(8).items_center().child(div().flex_1().min_w(0).child(under)).children(["project", "letters"].includes(L.icon) ? [programIcon(t, r, z(12))] : []));
   }
 
   note(t, text, nested) { return div().pl(nested && this.look.mark !== "none" ? 8 + this.z(23) : 8).py(4).flex_none().text_size(12).line_height("18px").text_color(t.dim).child(text); }
