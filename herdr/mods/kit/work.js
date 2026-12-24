@@ -3,7 +3,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { codeFont, face } from "./font.js";
 import { prose } from "./prose.js";
-import { ago, letter, opening, stage, stuck } from "./talk.js";
+import { ago, letter, NAMES, opening, stage, stuck } from "./talk.js";
 import { icon, iconButton, mark, programIcon, spinner, tone } from "./ui.js";
 
 const KIDS = 40, TAIL = 14;
@@ -67,7 +67,7 @@ const row = (t, id) => h_flex().id(id).w_full().h(34).pl(13).pr(7).gap(9).items_
 export function tray(t, p, act, motion) {
   const s = p.state ?? {}, working = s.status && s.status !== "idle", key = JSON.stringify((s.plan ?? []).map(x => x.text));
   const plan = (s.plan ?? []).length && p.unplan !== key && (working || s.plan.some(x => x.st !== "done")) ? s.plan : null, jobs = (s.jobs ?? []).filter(j => j.back), queue = s.queue ?? [];
-  const rows = [plan && ["plan", () => tasks(t, p, plan, key, working, act, motion)], ...jobs.map(j => [j.id, () => job(t, p, j, act, motion)]), ...queue.map((q, n) => [q.id, () => waiting(t, q, n, act)])].filter(Boolean);
+  const rows = [plan && ["plan", () => tasks(t, p, plan, key, working, act, motion)], ...jobs.map(j => [j.id, () => job(t, p, j, act, motion)]), ...queue.map((q, n) => [q.id, () => waiting(t, q, n, act, s.to && NAMES[s.to.agent])])].filter(Boolean);
   return motion.slot(`tray-${p.id}`, rows.length && rows, rows => v_flex().id("kit-tray").w_full().max_h(330).overflow_y_scroll().rounded(14).border_1().border_color(t.border)
     .children(motion.rows(`tray-${p.id}`, rows.map(([id, make]) => [id, n => div().w_full().when(n > 0, el => el.border_t(1).border_color(t.border)).child(make())]))), 8);
 }
@@ -90,18 +90,19 @@ function job(t, p, j, act, motion) {
     .children(shell ? [icon(peek ? "chevron-down" : "chevron-right", 12).text_color(t.dim).mr(4)] : []))
     .children([motion.slot(`peek-${j.id}`, peek, peek => div().mx(13).mb(11).font_family(codeFont().family).text_size(12).line_height("18px").text_color(t.muted).child(peek.text ? peek.text.trimEnd().split("\n").slice(-TAIL).join("\n") : p.agent === "codex" ? "Codex отдаст вывод, когда команда закончится" : peek.text === "" ? "Пока ничего не вывела" : "Читаю…"))].filter(Boolean));
 }
-const waiting = (t, q, n, act, l = letter(q.text)) => row(t, `kit-queue-${q.id}`)
-  .child(icon("clock", 13).text_color(t.dim)).child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(`${n ? "Затем" : "Дальше"}: ${l ? `${l.says.toLowerCase()} «${l.title}» – ${opening(l.text)}` : q.text.split("\n")[0] || `файлы, ${q.files.length}`}`))
-  .child(iconButton(t, `kit-queue-now-${q.id}`, "arrow-up", "Отправить сейчас", (_e, cx) => act.now(cx, q), 14))
+/** `to`: the agent it waits for, when that isn't the one at work. */
+const waiting = (t, q, n, act, to, l = letter(q.text)) => row(t, `kit-queue-${q.id}`)
+  .child(icon("clock", 13).text_color(t.dim)).child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(`${n ? "Затем" : "Дальше"}${to ? ` для ${to}` : ""}: ${l ? `${l.says.toLowerCase()} «${l.title}» – ${opening(l.text)}` : q.text.split("\n")[0] || `файлы, ${q.files.length}`}`))
+  .child(iconButton(t, `kit-queue-now-${q.id}`, "arrow-up", to ? "Отправить сейчас: текущая работа остановится" : "Отправить сейчас", (_e, cx) => act.now(cx, q), 14))
   .children(l ? [] : [iconButton(t, `kit-queue-edit-${q.id}`, "square-pen", "Изменить", (_e, cx) => act.edit(cx, q), 13)])
   .child(iconButton(t, `kit-queue-drop-${q.id}`, "x", "Убрать", (_e, cx) => act.drop(cx, q), 12));
 
-/** An error, in words a person can act on. `act`: { again, terminal, hand } */
+/** An error, in words a person can act on. `act`: { again, terminal, swap }: again with the same agent, or with the other one, { name, run } */
 export function trouble(t, p, i, last, act) {
   const idle = p.state?.status === "idle", back = i.until ? new Date(i.until) : null, two = n => String(n).padStart(2, "0");
   const when = back && i.until > Date.now() ? ` Вернётся ${back.toDateString() === new Date().toDateString() ? "" : `${two(back.getDate())}.${two(back.getMonth() + 1)} `}в ${two(back.getHours())}:${two(back.getMinutes())}.` : "";
   const button = (id, label, run) => h_flex().id(id).h(27).px(11).flex_none().items_center().rounded(8).bg(t.hover).cursor_pointer().text_size(12.5).hover(s => s.bg(t.selected)).on_click((_e, cx) => { run(cx); cx.notify(); }).child(label);
   return h_flex().w_full().pl(13).pr(8).py(7).gap(10).items_center().rounded(11).border_1().border_color(t.border).font_family(face())
     .child(mark(t, "failed")).child(div().flex_1().min_w(0).py(4).line_height("19px").child(`${i.text}${when && !/[.!?]$/.test(i.text) ? "." : ""}${when}`))
-    .children(!last || !idle ? [] : i.why === "login" ? [button("kit-login", "Открыть терминал", act.terminal)] : [...(act.hand ? [button("kit-hand", "Передать", act.hand)] : []), button("kit-again", act.fresh ? "Повторить" : "Продолжить", act.again)]);
+    .children(!last || !idle ? [] : [button("kit-swap", `Продолжить с ${act.swap.name}`, act.swap.run), i.why === "login" ? button("kit-login", "Открыть терминал", act.terminal) : button("kit-again", act.fresh ? "Повторить" : "Продолжить", act.again)]);
 }

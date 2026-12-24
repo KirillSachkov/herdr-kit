@@ -1,5 +1,5 @@
 //! Claude Code over its own stream-json protocol: the user's CLI, login and settings.
-use crate::{agent::{Agent, Fut, Message, Past}, attach, catalog::Catalog, chat::{Chat, Meta}, history, proc::{self, Proc}, talk::{Talk, problem}, tools};
+use crate::{agent::{Agent, Fut, Message, Past}, attach, catalog::Catalog, chat::{cleared, Chat, Meta}, history, proc::{self, Proc}, talk::{Talk, problem}, tools};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::Path, sync::{Arc, Mutex, MutexGuard}, time::Duration};
@@ -17,7 +17,7 @@ pub struct Hold {
 struct Held {
     proc: Option<Proc>,
     /// The person went back: it resumes from this record of the session.
-    cut: Option<String>,
+    cut: Option<(String, String)>,
     /// What it runs with now; what the chat is set to may be newer.
     runs: Choice,
     /// Size of the session file when it was read or our own agent left it: more than that was added by a terminal.
@@ -154,7 +154,7 @@ impl Claude {
         match &meta.fork {
             _ if history::claude_file(&session).is_some() => {
                 cmd.args(["--resume", &session]);
-                if let Some(p) = &c.claude.lock().cut { cmd.args(["--resume-session-at", p]); }
+                if let Some((_, p)) = c.claude.lock().cut.as_ref().filter(|x| x.0 == session) { cmd.args(["--resume-session-at", p]); }
             }
             Some(from) => match meta.before.as_deref().and_then(|b| history::claude_before(&history::claude_file(from)?, b)) {
                 // A copy up to the first message is a new conversation.
@@ -216,12 +216,13 @@ fn follow(c: &Arc<Chat>, session: Option<&str>) {
         let mut i = c.lock();
         if i.meta.session.as_deref() == Some(new) { return }
         let old = i.meta.session.replace(new.into()).filter(|s| history::claude_file(s).is_some());
-        (i.meta.fork, i.meta.before) = (None, None);
-        i.meta.past.extend(old);
+        (i.meta.fork, i.meta.before, i.meta.since) = (None, None, None);
+        // What other agents had before is of the conversation that was cleared.
+        let legs = std::mem::take(&mut i.meta.legs).into_iter().filter(|l| !l.theirs).map(|l| l.session);
+        i.meta.past.extend(legs.chain(old));
     }
     c.with(|t| t.anew(cleared()));
 }
-fn cleared() -> Value { json!({"id": "cleared", "kind": "note", "text": "Разговор начат заново. Прежний есть в поиске"}) }
 
 impl Agent for Claude {
     fn solo(&self) -> bool { true }
@@ -251,7 +252,8 @@ impl Agent for Claude {
     }
     fn send<'a>(&'a self, c: &'a Arc<Chat>, m: Message<'a>) -> Fut<'a> {
         Box::pin(async move {
-            let mut content = vec![json!({"type": "text", "text": attach::join(m.text, m.files)})];
+            // The message is the last of the texts: only there Claude Code takes it for a command.
+            let mut content: Vec<Value> = m.before.map(str::to_owned).into_iter().chain([attach::join(m.text, m.files)]).map(|t| json!({"type": "text", "text": t})).collect();
             for p in m.files.iter().filter(|p| attach::is_image(p)) {
                 content.extend(attach::block(p).await);
             }
@@ -317,7 +319,7 @@ impl Agent for Claude {
                 (i.meta.fork, i.meta.before) = (None, None);
                 if cut.is_none() { i.meta.session = None; }
             }
-            c.claude.lock().cut = cut;
+            c.claude.lock().cut = session.zip(cut);
             self.leave(c).await
         })
     }
@@ -330,18 +332,25 @@ impl Agent for Claude {
             let (file, before) = match (own, &meta.fork) { (None, Some(from)) => (history::claude_file(from), meta.before.clone()), (own, _) => (own, None) };
             let size = size(file.as_deref());
             if std::mem::replace(&mut c.claude.lock().size, size) == size && loaded { return Ok(None) }
-            let past = !meta.past.is_empty();
-            let mut p = match file {
+            Ok(Some(match file {
                 Some(file) => tokio::task::spawn_blocking(move || {
                     let p = history::claude_items(&file, &meta.cwd, false);
                     // A copy ends where the part at hand may not reach.
                     if p.cut && before.as_ref().is_some_and(|b| !p.items.iter().any(|i| i["id"] == **b)) { history::claude_items(&file, &meta.cwd, true) } else { p }.until(before.as_deref())
                 }).await?,
                 None => Past::default(),
-            };
-            if past && !p.cut { p.items.insert(0, cleared()); }
-            Ok(Some(p))
+            }))
         })
+    }
+    fn read<'a>(&'a self, session: &'a str, cwd: &'a str, whole: bool) -> Fut<'a, Past> {
+        Box::pin(async move {
+            let (Some(file), cwd) = (history::claude_file(session), cwd.to_owned()) else { return Ok(Past::default()) };
+            Ok(tokio::task::spawn_blocking(move || history::claude_items(&file, &cwd, whole)).await?)
+        })
+    }
+    fn seen(&self, c: &Chat) {
+        let session = c.lock().meta.session.clone();
+        c.claude.lock().size = size(session.as_deref().and_then(history::claude_file).as_deref());
     }
     fn whole<'a>(&'a self, c: &'a Arc<Chat>) -> Fut<'a, Vec<Value>> {
         Box::pin(async move {

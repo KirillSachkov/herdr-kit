@@ -42,8 +42,10 @@ export function togglePinnedProject(path) {
 }
 export function togglePinnedThread(r) {
   const l = pinnedThreads(), same = p => `${p.agent}:${p.session}` === r.key;
+  // By its key, which stays when another agent goes on with it.
+  const cut = r.key.indexOf(":");
   setShared(PINNED_THREADS, l.some(same) ? l.filter(p => !same(p))
-    : [...l, { agent: r.agent, session: r.session, title: r.title, project: r.project, cwd: r.cwd, updated: r.at }]);
+    : [...l, { agent: r.key.slice(0, cut), session: r.key.slice(cut + 1), title: r.title, project: r.project, cwd: r.cwd, updated: r.at }]);
 }
 /** Ends a terminal. The last one of a project takes Herdr's space with it: that is nothing to ask about, the session stays on disk. */
 export function end({ pane, tab }) {
@@ -186,8 +188,8 @@ export function goTo(c, rows = []) { openThread(rows.find(r => r.chat === c.id) 
 /** Work given over to a new thread; it opens once it's there, if the person still looks at the old one: { from, at }. */
 export let handing = null;
 export const setHanding = h => { handing = h; };
-/** `before`: the copy ends before this message. */
-export const openCopy = r => openChat({ fork: r.session, before: r.before, agent: r.agent, cwd: r.cwd, project: r.project, title: r.title });
+/** `before`: the copy ends before this message. `leg`: in whose part of the chat, when it had more agents than one. */
+export const openCopy = r => openChat({ fork: r.session, before: r.before, of: r.chat, leg: r.leg, agent: r.agent, cwd: r.cwd, project: r.project, title: r.title });
 
 export const dismiss = () => closeOverlay(props().overlay);
 export const say = (title, body) => notify({ title, body, level: "warning" });

@@ -19,7 +19,7 @@ import { prose } from "./prose.js";
 import { known } from "./known.js";
 import { measured, zoom } from "./size.js";
 import * as store from "./store.js";
-import { EFFORTS, letter, modelName, MODES, leads, NAMES, parts, resolve, unlinked, within, wrong } from "./talk.js";
+import { EFFORTS, handover, letter, modelName, MODES, leads, NAMES, parts, resolve, unlinked, upNext, within, wrong } from "./talk.js";
 import { FADE, GLIDE, MOVE, Motion, pill } from "./motion.js";
 import { changes, drop, output, Turn } from "./turn.js";
 import { icon, iconButton, line, linked, mark, pictures, relinked, shot, shown, programIcon, spinner } from "./ui.js";
@@ -91,15 +91,15 @@ export class Chat {
     p = Object.assign(new Conversation(), { id, agent, cwd, limit: ITEMS, shown: TURNS, tail: 0, seats: new Map(), gone: [], ticks: 0, open: new Open(), set: new Map(), stick: true, scroll: ScrollHandle.new() });
     p.composer = new Composer(cx, {
       rows: id === "new" ? 2 : 1, placeholder: id === "new" ? "Напиши задачу. @ – файлы, / – команды" : "Сообщение",
-      engine: this.engine, agent: () => p.agent, focused: on => { store.keyboard.chat = on; if (on) known().typing = null; this.light(on); },
+      engine: this.engine, agent: () => upNext(p.state) ?? p.agent, focused: on => { store.keyboard.chat = on; if (on) known().typing = null; this.light(on); },
       send: (cx, later) => this.send(cx, p, later), long: (cx, text) => this.long(cx, p, text), changed: cx => this.keep(cx, p),
       past: () => p.items.filter(i => i.kind === "user" && i.text && !letter(i.text)).map(i => i.text).reverse(),
       paste: cx => this.paste(cx, p), escape: cx => this.escape(cx, p),
       // As the agent will read it: from the folder it works in.
       find: q => this.engine.call("find", { root: p.cwd, q }),
       commands: async () => {
-        const key = `${p.agent} ${p.cwd}`;
-        if (!this.skills.has(key)) this.skills.set(key, this.engine.call("commands", { agent: p.agent, cwd: p.cwd }).catch(e => { this.skills.delete(key); throw e; }));
+        const agent = upNext(p.state) ?? p.agent, key = `${agent} ${p.cwd}`;
+        if (!this.skills.has(key)) this.skills.set(key, this.engine.call("commands", { agent, cwd: p.cwd }).catch(e => { this.skills.delete(key); throw e; }));
         return this.skills.get(key);
       },
     });
@@ -138,7 +138,7 @@ export class Chat {
         if (!id && !o.session && !o.fork) { whole = true; return store.openNew(); }
         if (!id) {
           const known = o.session && this.chats.list.find(c => c.session === o.session);
-          const r = known ? { chat: known.id } : await this.engine.call("chat.new", { agent: o.agent, cwd: o.cwd, session: o.session, fork: o.fork, before: o.before, title: o.title, updated: 0, open: o.order });
+          const r = known ? { chat: known.id } : await this.engine.call("chat.new", { agent: o.agent, cwd: o.cwd, session: o.session, fork: o.fork, before: o.before, of: o.of, leg: o.leg, title: o.title, updated: 0, open: o.order });
           if (!mine()) return;
           id = r.chat;
           // What was written in it goes over to it.
@@ -240,6 +240,7 @@ export class Chat {
       // The agent shows something: beside its own conversation only, and the keyboard stays where it is.
       if (d.show) { if (p === this.now && store.chatShown()) this.present(p, d.show); return false; }
       const { first, done } = p.hear(d);
+      p.agent = p.state?.agent ?? p.agent;
       // The way there folds itself when the answer is ready.
       if (done && !p.open.has(done)) p.seats.get(done)?.motion.flip(done);
       if (d.state) p.ticks++;
@@ -274,8 +275,8 @@ export class Chat {
   /** What has to be drawn now: what `plan` says, and for each turn `look`: all else it shows, as one text. */
   plan(p) {
     const o = plan(p.turns, { shown: p.shown, tail: p.tail, older: p.older, mark: p.mark, range: p.range, height: key => p.seats.get(key)?.h });
-    const all = `${this.wide} ${zoom()} ${fontKey()} ${p.state?.status} ${p.state?.session} ${p.open.rev} ${p.mark?.hit ?? ""} ${Boolean(this.found)} ${pictures()}`;
-    for (const w of [...o.older, ...o.body]) w.look = `${all} ${w.last} ${w.next?.id} ${w.next?.turn} ${w.x.live} ${w.x.live || w.x.back ? p.ticks : 0} ${w.side}`;
+    const all = `${this.wide} ${zoom()} ${fontKey()} ${p.state?.status} ${p.state?.session} ${p.state?.legs?.length} ${p.open.rev} ${p.mark?.hit ?? ""} ${Boolean(this.found)} ${pictures()}`;
+    for (const w of [...o.older, ...o.body]) w.look = `${all} ${w.last} ${w.next?.id} ${w.next?.turn} ${w.x.live} ${w.x.after} ${w.x.live || w.x.back ? p.ticks : 0} ${w.side}`;
     return o;
   }
   /** Which stretch of the conversation is drawn; true when it moved. */
@@ -467,8 +468,8 @@ export class Chat {
     if (!text && !files.length) return;
     // Its question stands behind a child's: these words wait for it, they don't answer what the person hasn't seen.
     if (ask && p.waits[0].of) later = true;
-    // Words instead of a button: an answer to a question, or why not. An earlier message said anew is neither.
-    else if (ask && !files.length && !edit && !beside) {
+    // Words instead of a button: an answer to a question, or why not. An earlier message said anew is neither, nor are words for the agent that goes on.
+    else if (ask && !files.length && !edit && !beside && !p.state.to) {
       p.composer.clear(); this.keep(null, p);
       if (ask.kind === "question") this.reply(cx, p, [...p.asked.on, text], list, kept);
       else this.answer(cx, p, { ask }, { choice: "deny", message: text }, list, kept);
@@ -553,18 +554,25 @@ export class Chat {
 
   /** What this chat runs with: chosen here, else the agent's own settings. */
   chosen(p) {
-    const s = p.id === "new" ? store.taste(p.agent) : p.state ?? {};
+    const s = p.id === "new" ? store.taste(p.agent) : p.state?.to ? { mode: p.state.mode, ...p.state.to } : p.state ?? {};
     return { model: s.model ?? undefined, effort: s.effort ?? undefined, mode: s.mode ?? undefined };
   }
   choose(cx, p, set) {
     if (p.id === "new") { store.setTaste(p.agent, set); this.warm(cx, p); }
     else {
-      if (p.state) p.state = { ...p.state, ...set };
+      const agent = upNext(p.state) ?? p.agent, { mode, ...own } = set;
+      if (p.state) p.state = p.state.to ? { ...p.state, ...(mode ? { mode } : {}), to: { ...p.state.to, ...own } } : { ...p.state, ...set };
       // A new chat of this agent starts the way the last one was set.
-      store.setTaste(p.agent, set);
-      cx.spawn(cx => this.guard(cx, () => this.engine.call("chat.set", { chat: p.id, ...set })));
+      store.setTaste(agent, set);
+      cx.spawn(cx => this.guard(cx, () => this.engine.call("chat.set", { chat: p.id, ...set, ...(Object.keys(own).length ? { agent } : {}) })));
     }
     cx.notify();
+  }
+  /** Another agent goes on with the chat from the next message on, as it was last set; the one of now: it stays. */
+  hire(p, agent) {
+    const had = p.state?.legs?.findLast(l => l.agent === agent && !l.theirs), { model = null, effort = null } = had ?? store.taste(agent), to = agent === p.agent ? null : { agent, model, effort };
+    if (p.state) p.state = { ...p.state, to };
+    return this.engine.call("chat.set", { chat: p.id, agent, ...(to ? { model, effort } : {}) });
   }
   /** Claude Code takes a moment to start: it does while the message is being written. */
   warm(cx, p) {
@@ -667,23 +675,25 @@ export class Chat {
   // The field, with everything the message goes with
 
   write(t, p) {
-    const c = p.composer, s = p.state, working = p.working, now = this.catalog[p.agent]?.now ?? {}, set = this.chosen(p), stop = working && !c.full;
+    const c = p.composer, s = p.state, working = p.working, agent = upNext(s) ?? p.agent, next = p.id === "new" ? null : handover(s, p.items), now = this.catalog[agent]?.now ?? {}, set = this.chosen(p), stop = working && !c.full;
     const list = this.notes(p), ready = c.full || list.length > 0;
     const button = h_flex().id("kit-go").size(30).ml(5).flex_none().items_center().justify_center().rounded(15).cursor_pointer()
       .bg(stop || ready ? t.solid : t.hover).text_color(stop || ready ? t.solid_foreground : t.dim).hover(s => s.opacity(0.85)).active(s => s.opacity(0.65))
-      .tooltip(stop ? "Остановить Esc" : working ? "Отправить сейчас ↵" : "Отправить ↵").accessibility_label(stop ? "Остановить" : "Отправить")
+      .tooltip(stop ? "Остановить Esc" : next?.waits ? `Отправить, ${next.how} ↵` : working ? "Отправить сейчас ↵" : "Отправить ↵").accessibility_label(stop ? "Остановить" : "Отправить")
       .on_click((_e, cx) => { cx.stop_propagation(); if (stop) this.stop(cx, p); else this.send(cx, p); cx.notify(); })
       .child(p.busy ? spinner(14) : icon(stop ? "stop" : "arrow-up", stop ? 13 : 16));
-    const later = working && c.full && !p.edit ? [iconButton(t, "kit-later", "clock", "Отправить, когда закончит ⌘↵", (_e, cx) => { this.send(cx, p, true); cx.notify(); }, 15).size(28).rounded(8)] : [];
+    const later = working && c.full && !p.edit && !next ? [iconButton(t, "kit-later", "clock", "Отправить, когда закончит ⌘↵", (_e, cx) => { this.send(cx, p, true); cx.notify(); }, 15).size(28).rounded(8)] : [];
     return c.render(t, {
       note: p.edit && h_flex().w_full().h(34).pl(15).pr(9).gap(8).items_center().border_b(1).border_color(t.border).text_size(12.5).text_color(t.muted).child(icon("square-pen", 13)).child(div().flex_1().min_w(0).truncate().child("Правишь сообщение. Разговор после него начнётся заново, файлы останутся как есть"))
-        .child(iconButton(t, "kit-edit-off", "x", "Не править Esc", (_e, cx) => { this.unedit(cx, p); cx.notify(); }, 12)),
+        .child(iconButton(t, "kit-edit-off", "x", "Не править Esc", (_e, cx) => { this.unedit(cx, p); cx.notify(); }, 12)) || next && h_flex().id("kit-next").w_full().h(34).pl(15).pr(9).gap(8).items_center().border_b(1).border_color(t.border).text_size(12.5).text_color(t.muted).child(programIcon(t, { agent }, 13))
+        .child(div().flex_none().text_color(t.foreground).child(`Дальше отвечает ${next.name}`)).child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(next.how))
+        .child(iconButton(t, "kit-next-off", "x", `Оставить ${NAMES[next.back]}`, (_e, cx) => { cx.spawn(cx => this.guard(cx, () => this.hire(p, next.back))); cx.notify(); }, 12)),
       width: this.wide, focused: this.lit, button, motion: this.motion,
       chips: list.length ? [chip(t, "kit-notes-chip", { name: `Комментарии к коду: ${list.length}`, glyph: "comment" }, { drop: () => p.quiet(list) })] : [],
       left: [
         iconButton(t, "kit-attach", "plus", "Прикрепить файлы", (_e, cx) => this.attach(cx, p), 16).size(28).rounded(8),
       ],
-      right: [...(p.id === "new" ? [] : [this.ring(t, p, s)]), this.pickModel(t, p, set, now), ...later],
+      right: [...(p.id === "new" || next ? [] : [this.ring(t, p, s)]), this.pickModel(t, p, set, now), ...later],
     });
   }
   /** How full the agent's memory is. */
@@ -696,14 +706,14 @@ export class Chat {
       this.menus.item(t, "kit-compact", false, "Сжать контекст", "Агент оставит себе краткий пересказ разговора", cx => cx.spawn(cx => this.guard(cx, () => this.engine.call("chat.compact", { chat: p.id }))))] });
   }
   pickModel(t, p, set, now) {
-    const models = (this.catalog[p.agent]?.models ?? []).filter(m => m.id !== "default"), id = set.model ?? p.state?.actual_model ?? now.model;
+    const agent = p.id === "new" ? p.agent : upNext(p.state) ?? p.agent, models = (this.catalog[agent]?.models ?? []).filter(m => m.id !== "default"), id = set.model ?? (agent === p.agent ? p.state?.actual_model : null) ?? now.model;
     const name = modelName(id, models) ?? "Модель", known = models.find(m => m.id === id) ?? models.find(m => modelName(m.id, models) === name), effort = set.effort ?? now.effort;
-    const label = [programIcon(t, { agent: p.agent }, 13), div().min_w(0).truncate().text_color(t.foreground).child(name), ...(effort && this.wide >= 330 ? [div().flex_none().text_color(t.dim).child(EFFORTS[effort] ?? effort)] : []), down(t)];
-    return this.menus.menu(t, "model", label, { about: "Модель", width: 290, anchor: "bottom_right", items: () => {
+    const label = [programIcon(t, { agent }, 13), div().min_w(0).truncate().text_color(t.foreground).child(name), ...(effort && this.wide >= 330 ? [div().flex_none().text_color(t.dim).child(EFFORTS[effort] ?? effort)] : []), down(t)];
+    return this.menus.menu(t, "model", label, { about: "Агент и модель", width: 290, anchor: "bottom_right", items: () => {
       const few = this.every ? models : models.filter((m, i) => i < 5 || m === known), efforts = known?.efforts ?? [];
       return [
-        ...(p.id === "new" ? [h_flex().relative().flex_none().p(2).mb(5).rounded(9).bg(t.hover).child(pill(t, "kit-agent", p.agent === "claude" ? 2 : 139, 137, 28, 2, 7)).children(["claude", "codex"].map(a => h_flex().id(`kit-agent-${a}`).flex_1().h(28).gap(7).items_center().justify_center().rounded(7).cursor_pointer()
-          .text_color(a === p.agent ? t.foreground : t.dim).on_click((_e, cx) => { store.setAgent(a); this.every = false; cx.notify(); }).child(programIcon(t, { agent: a }, 13)).child(NAMES[a])))] : []),
+        h_flex().relative().flex_none().p(2).mb(5).rounded(9).bg(t.hover).child(pill(t, "kit-agent", agent === "claude" ? 2 : 139, 137, 28, 2, 7)).children(["claude", "codex"].map(a => h_flex().id(`kit-agent-${a}`).flex_1().h(28).gap(7).items_center().justify_center().rounded(7).cursor_pointer()
+          .text_color(a === agent ? t.foreground : t.dim).on_click((_e, cx) => { this.every = false; if (p.id === "new") store.setAgent(a); else if (a !== agent) cx.spawn(cx => this.guard(cx, () => this.hire(p, a))); cx.notify(); }).child(programIcon(t, { agent: a }, 13)).child(NAMES[a]))),
         ...few.map(m => this.menus.item(t, `kit-model-${m.id}`, m === known, modelName(m.id, models), null, cx => this.choose(cx, p, { model: m.id, ...(set.effort && m.efforts && !m.efforts.includes(set.effort) ? { effort: null } : {}) }))),
         ...(few.length < models.length ? [h_flex().id("kit-models-all").h(29).px(9).flex_none().items_center().rounded(8).cursor_pointer().text_size(12.5).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { this.every = true; cx.notify(); }).child(`Ещё ${models.length - few.length}`)] : []),
         ...(!models.length ? [div().p(9).text_color(t.dim).child("Узнаю список моделей…")] : []),
@@ -777,7 +787,7 @@ export class Chat {
       this.motion.slot(`ask-${p.id}`, x && { ...x, asked: p.asked && { ...p.asked }, more: waits.length - 1 }, x => this.card(t, p, `${x.of?.id} ${x.ask.id} ${x.asked?.n}`, [x.of && this.whose(t, x), ...(x.asked ? this.question(t, p, x) : this.permission(t, p, x))]), 8),
       this.motion.slot(`failed-${p.id}`, this.failed && { said: this.failed, why: this.bad.why }, x => h_flex().px(8).child(this.trouble(t, x)), 8),
       this.motion.slot(`away-${p.id}`, away, away => h_flex().w_full().px(14).py(9).gap(10).items_center().rounded(12).border_1().border_color(t.border).child(div().flex_1().min_w(0).text_color(t.muted).child(`Разговор открыт в ${appName(away)}. Закрой его там, чтобы продолжить здесь`))
-        .child(action(t, "kit-away", "Продолжить в копии", false, () => store.openCopy({ session: p.state.session, agent: p.agent, cwd: p.cwd, project: p.state.project, title: p.state.title }))), 8),
+        .child(action(t, "kit-away", "Продолжить в копии", false, () => store.openCopy({ chat: p.id, session: p.state.session, agent: p.agent, cwd: p.cwd, project: p.state.project, title: p.state.title }))), 8),
       tray(t, p, this.acts(p), this.motion),
       p.from && Date.now() - p.from.at < 1000 ? this.motion.enter("write", this.write(t, p), { rise: p.from.rise, fade: false, how: GLIDE }) : this.motion.box("write", this.write(t, p)),
       h_flex().h(28).mt(-4).pl(9).gap(12).items_center().text_size(12).text_color(t.dim)
@@ -794,9 +804,9 @@ export class Chat {
       .child(div().flex_none().child("Спрашивает дочерний:")).child(div().min_w(0).truncate().text_color(t.muted).child(of.title || "Новый тред")).child(icon("chevron-right", 12));
   }
   /** What to do when no button fits. */
-  words(t, of, text) {
+  words(t, p, of, text) {
     return of ? h_flex().flex_1().min_w(0).child(div().id("kit-ask-words").min_w(0).truncate().text_size(12).text_color(t.dim).cursor_pointer().hover(s => s.text_color(t.foreground)).on_click(() => store.goTo(of)).child("Ответить словами в его треде"))
-      : div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(text);
+      : div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(p.state.to ? "" : text);
   }
   permission(t, p, x) {
     const { ask, of, more } = x, go = url => this.go(of ? { ...p, id: of.id, cwd: of.cwd } : p, url);
@@ -808,7 +818,7 @@ export class Chat {
       ].filter(Boolean)),
       ask.about && div().w_full().text_size(12).line_height("17px").text_color(t.dim).child(ask.about),
       h_flex().gap(7).items_center().children(ask.choices.map((c, i) => action(t, `kit-choice-${c.id}`, c.label, i === 0, cx => { if (!p.early) this.answer(cx, p, x, { choice: c.id }); }).h(30).px(13).rounded(8).text_size(13)))
-        .child(this.words(t, of, "Или напиши, что сделать иначе")),
+        .child(this.words(t, p, of, "Или напиши, что сделать иначе")),
     ];
   }
   question(t, p, { ask, of, more, asked: { n, question: q, on } }) {
@@ -826,7 +836,7 @@ export class Chat {
         .child(v_flex().flex_1().min_w(0).child(div().line_height("20px").child(o.label)).children(o.description ? [div().text_size(12.5).line_height("18px").text_color(t.dim).child(o.description)] : [])))),
       h_flex().gap(7).items_center().children([
         q.multi && action(t, "kit-reply", n + 1 < ask.questions.length ? "Дальше" : "Ответить", on.size > 0, cx => { if (on.size) this.reply(cx, p, [...on]); }).h(30).px(13).rounded(8).text_size(13),
-        this.words(t, of, "Или напиши свой ответ внизу"),
+        this.words(t, p, of, "Или напиши свой ответ внизу"),
       ].filter(Boolean)),
     ];
   }

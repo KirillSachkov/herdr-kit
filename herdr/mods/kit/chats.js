@@ -3,7 +3,7 @@
 import { known } from "./known.js";
 
 /** What the sidebar, the bar and the search show of a chat, all through `buildThreads`. The rest of it is told many times a second while an agent works. */
-const SHOWN = ["status", "title", "updated", "live", "session", "named", "fork", "project", "cwd", "agent", "end", "open", "closed", "parent", "from", "handoff"];
+const SHOWN = ["status", "title", "updated", "live", "session", "named", "fork", "project", "cwd", "agent", "end", "open", "closed", "parent", "from", "handoff", "root"];
 /** An answer may arrive after a newer change. Without numbers the last word counts. */
 const late = (was, now) => was?.rev > now.rev;
 

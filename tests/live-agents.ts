@@ -109,6 +109,33 @@ for (const agent of ["claude", "codex"]) {
     check(`${agent} goes back to the very beginning`, /none|нет/i.test(f) && l.users.length === 1, [f, l.users]);
   };
 }
+// One chat, one agent after another: each hears what was said without it, and the views never see how.
+for (const [agent, other] of [["claude", "codex"], ["codex", "claude"]]) all[`${agent} gives way`] = async () => {
+  const l = await Chat.open(agent), to = (a: string) => l.call("chat.set", { chat: l.id, agent: a, ...(a === "claude" ? { model: "haiku" } : { effort: "low" }) });
+  await l.turn("Remember the word mango. Answer: ok."); const first = l.st.session;
+  await to(other); check(`${other} is only chosen`, l.st.agent === agent && l.st.to?.agent === other, l.st);
+  const r = await l.turn("Which word did I ask to remember? Answer with that word only. And remember one more: kiwi.");
+  check(`${other} knows what was said to ${agent}`, /mango/i.test(r) && l.st.agent === other && l.st.mode === "full" && !l.st.to, [r, l.st]);
+  check("the person's words are all there is to see", l.users.length === 2 && l.users[1].leg === 1 && !JSON.stringify(l.items).includes("earlier-conversation"), l.items);
+  await to(agent);
+  const b = await l.turn("Which words did I ask to remember, all of them? Only the words.");
+  check(`${agent} comes back to its own session and hears the rest`, /mango/i.test(b) && /kiwi/i.test(b) && l.st.session === first && l.st.legs.length === 2, [b, l.st]);
+  const again = await Chat.open(agent, l.id); check("nothing is lost to the disk", again.items.filter(i => i.kind !== "think").length === l.items.filter(i => i.kind !== "think").length, [again.items, l.items]);
+  // Copies: up to the end of the other one's part, and up to the first message of the last part.
+  const c = await Chat.open(agent, undefined, { of: l.id, leg: 1, fork: l.st.session });
+  check("a copy ends with the part of the other one", c.st.agent === other && c.users.length === 2 && c.users[0].text.includes("mango"), [c.st, c.items]);
+  const cr = await c.turn("Which words did I ask to remember, all of them? Only the words.");
+  check("and goes on from there", /mango/i.test(cr) && /kiwi/i.test(cr) && c.users.length === 3 && c.st.session !== l.st.legs[1].session, [cr, c.items]);
+  const c2 = await Chat.open(agent, c.id); check("also after a reopen", c2.users.length === 3 && c2.items.filter(i => i.kind === "text").length === 3, c2.items);
+  // Back to a message of the other one while this one is chosen.
+  const e = await l.turn("Which words did I ask to remember before this message? Only the words, or: none.", { instead: l.users[1].id });
+  check(`an earlier message said anew is answered by ${agent}`, /mango/i.test(e) && !/kiwi/i.test(e) && l.users.length === 2 && l.st.agent === agent, [e, l.items, l.st]);
+};
+all["claude command first"] = async () => {
+  const l = await Chat.open("codex"); await l.turn("Answer: ok."); await l.call("chat.set", { chat: l.id, agent: "claude", model: "haiku" });
+  await l.send("/clear"); await l.idle("clears"); await Bun.sleep(1500);
+  check("a command is a command for an agent that is new here", !l.st.legs.length && l.items.every(i => i.kind === "note"), [l.st, l.items]);
+};
 all["limits of a stop"] = async () => {
   const l = await Chat.open("claude");
   await l.send("Run `sleep 30` in the terminal and wait for it.");
@@ -137,14 +164,14 @@ for (const agent of ["claude", "codex"]) all[`${agent} stop and settings`] = asy
 all["claude plan"] = async () => {
   const l = await Chat.open("claude", undefined, { model: "sonnet", mode: "full" });
   await l.call("chat.set", { chat: l.id, mode: "plan" });
-  await l.send("Plan how to create the file plan.txt with the word papaya in it. It's trivial: look at nothing, present the plan at once, and when I accept it, do it.");
+  await l.send("Plan how to create the file plan.md with the word papaya in it. It's trivial: look at nothing, present the plan at once, and when I accept it, do it.");
   await l.until("a plan", () => l.st.asks?.[0]?.markdown, 90);
   await l.call("chat.answer", { chat: l.id, ask: l.st.asks[0].id, choice: "allow" });
   await l.idle("does it");
-  check("an accepted plan is done without new questions", existsSync(join(repo, "plan.txt")) && l.st.mode === "full", [l.st, l.items.slice(-5)]);
+  check("an accepted plan is done without new questions", existsSync(join(repo, "plan.md")) && l.st.mode === "full", [l.st, l.items.slice(-5)]);
   check("the plan stays to be read", l.items.some(i => i.tool?.md && i.tool.detail.length > 20), l.items);
-  await l.turn("Now write the word kiwi into plan.txt as a second line.");
-  check("the next message works in the same mode", /kiwi/.test(readFileSync(join(repo, "plan.txt"), "utf8")), l.items.slice(-4));
+  await l.turn("Now write the word kiwi into plan.md as a second line.");
+  check("the next message works in the same mode", /kiwi/.test(readFileSync(join(repo, "plan.md"), "utf8")), l.items.slice(-4));
   await l.until("a title", () => l.st.title && !l.st.title.startsWith("Plan how to create"), 20);
   check("claude names the conversation", true);
 };

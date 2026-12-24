@@ -5,7 +5,7 @@ description: Work with other threads of the Herdr app through the `kit` command.
 
 # Threads
 
-A thread is one conversation with one agent, shown in the user's list until it is closed. `kit help` has every command and flag.
+A thread is one conversation, shown in the user's list until it is closed. `kit help` has every command and flag.
 
 A thread is for work the user wants to see on its own. Start one when the user or a rule of the project asks for it; pieces of your own task go to your built-in sub-agents.
 

@@ -10,7 +10,7 @@ const REPORT: usize = 12_000;
 const BRIEF: usize = 16_000;
 const READ: usize = 24_000;
 /// A turn may be followed by another at once: the agent hears of its sub-agent's end.
-const SETTLE: Duration = Duration::from_millis(if cfg!(test) { 30 } else { 1000 });
+pub(super) const SETTLE: Duration = Duration::from_millis(if cfg!(test) { 30 } else { 1000 });
 /// When words for a thread whose agent didn't start are tried again.
 const AGAIN: [Duration; 3] = if cfg!(test) { [Duration::from_millis(100); 3] } else { [Duration::from_secs(15), Duration::from_secs(60), Duration::from_secs(300)] };
 
@@ -44,6 +44,20 @@ fn answer(items: &[Value]) -> String {
     }
     s.trim().into()
 }
+/// An item as text, and whether the person said it. None: nothing worth telling.
+pub(super) fn line(i: &Value) -> Option<(bool, String)> {
+    let text = i["text"].as_str().unwrap_or("").trim();
+    Some(match i["kind"].as_str()? {
+        "user" => {
+            let files: Vec<&str> = i["files"].as_array().into_iter().flatten().filter_map(|f| f["path"].as_str()).collect();
+            (true, if files.is_empty() { text.into() } else { format!("{text}\nFiles: {}", files.join(", ")) })
+        }
+        "text" => (false, text.to_owned()),
+        "tool" => (false, format!("- {}", i["tool"]["title"].as_str().unwrap_or(""))),
+        "error" => (false, format!("Error: {text}")),
+        _ => return None,
+    })
+}
 /// A conversation as text, its last `turns`.
 fn told(items: &[Value], turns: usize) -> String {
     let starts: Vec<usize> = items.iter().enumerate().filter(|(_, i)| i["kind"] == "user" && i["mid"] != true).map(|x| x.0).collect();
@@ -51,18 +65,9 @@ fn told(items: &[Value], turns: usize) -> String {
     let mut out = String::new();
     let mut who = "";
     for i in &items[from..] {
-        let text = i["text"].as_str().unwrap_or("").trim();
-        let (speaker, line) = match i["kind"].as_str() {
-            Some("user") => {
-                let files: Vec<&str> = i["files"].as_array().into_iter().flatten().filter_map(|f| f["path"].as_str()).collect();
-                ("User", if files.is_empty() { text.into() } else { format!("{text}\nFiles: {}", files.join(", ")) })
-            }
-            Some("text") => ("Agent", text.to_owned()),
-            Some("tool") => ("Agent", format!("- {}", i["tool"]["title"].as_str().unwrap_or(""))),
-            Some("error") => ("Agent", format!("Error: {text}")),
-            _ => continue,
-        };
-        if speaker != who || speaker == "User" { out += &format!("\n## {speaker}\n\n"); who = speaker; }
+        let Some((user, line)) = line(i) else { continue };
+        let speaker = if user { "User" } else { "Agent" };
+        if speaker != who || user { out += &format!("\n## {speaker}\n\n"); who = speaker; }
         out += &line;
         out.push('\n');
     }
@@ -197,7 +202,7 @@ impl Chats {
     }
     /// Ok(false): it waits for the person. Err: the agent didn't start.
     async fn wake(&self, to: &Arc<Chat>, id: &str) -> Result<bool> {
-        let held = || { let i = to.lock(); !i.talk.asks.is_empty() || i.talk.idle() && matches!(i.meta.end.as_str(), "error" | "stopped") };
+        let held = || { if to.engaged() { return true } let i = to.lock(); !i.talk.asks.is_empty() || i.talk.idle() && matches!(i.meta.end.as_str(), "error" | "stopped") };
         // The end of a turn may have sent it on already.
         if !to.lock().talk.waits(id) { return Ok(true) }
         if held() { return Ok(false) }
@@ -252,7 +257,7 @@ impl Chats {
                 let _one = c.op.lock().await;
                 // Opened again meanwhile: its agent is needed.
                 if c.lock().meta.open > 0 { return }
-                let _ = c.agent.leave(&c).await;
+                let _ = c.agent().leave(&c).await;
                 c.with(|t| t.gone());
             });
         }
@@ -350,7 +355,7 @@ impl Chats {
     fn thread(&self, id: &str) -> Result<Arc<Chat>> {
         if let Ok(c) = self.get(id) { return Ok(c) }
         if let Some((agent, session)) = id.split_once(':') {
-            if let Some(c) = self.each().into_iter().find(|c| { let i = c.lock(); i.meta.agent == agent && (i.meta.session.as_deref() == Some(session) || i.meta.past.iter().any(|p| p == session)) }) { return Ok(c) }
+            if let Some(c) = self.each().into_iter().find(|c| { let i = c.lock(); i.meta.own().any(|s| s == session) }) { return Ok(c) }
             if agent == "claude" && let Some(x) = history::claude_session(session) {
                 return self.create(&json!({"agent": agent, "session": session, "cwd": x["cwd"], "title": x["title"], "updated": x["updated"], "open": false}));
             }

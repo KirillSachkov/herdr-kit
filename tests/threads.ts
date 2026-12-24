@@ -1,4 +1,5 @@
-// Agents that begin, answer and close threads with the real `kit`, over the real engine. No model: agents are tests/fake-claude.ts,
+// Agents that begin, answer and close threads with the real `kit`, over the real engine. No model: agents are tests/fake-claude.ts
+// and tests/fake-codex.ts,
 // in a home of their own. `cargo build --release && bun tests/threads.ts`, about 15 seconds.
 import { mkdtempSync, mkdirSync, copyFileSync, chmodSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,8 +8,9 @@ import { execFileSync as x, spawn } from "node:child_process";
 const bin = join(import.meta.dir, "../target/release/herdr-kitd"), root = realpathSync(mkdtempSync(join(tmpdir(), "kit-threads-"))), home = join(root, "home"), path = join(root, "bin"), cwd = join(root, "shop"), other = join(root, "blog"), state = join(root, "state");
 for (const d of [path, cwd, other, join(home, ".claude/projects")]) mkdirSync(d, { recursive: true });
 copyFileSync(join(import.meta.dir, "visuals.ts"), join(path, "visuals.ts")); copyFileSync(join(import.meta.dir, "fake-claude.ts"), join(path, "claude")); chmodSync(join(path, "claude"), 0o755);
+copyFileSync(join(import.meta.dir, "fake-codex.ts"), join(path, "codex")); chmodSync(join(path, "codex"), 0o755);
 for (const a of [["init", "-q", "-b", "main"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"]]) x("git", a, { cwd });
-const env = { ...process.env, HOME: home, HERDR_KIT_STATE: state, HERDR_KIT_WORKTREES: join(root, "trees"), PATH: `${path}:${dirname(process.execPath)}:/usr/bin:/bin` };
+const env = { ...process.env, HOME: home, CODEX_HOME: join(home, ".codex"), HERDR_KIT_STATE: state, HERDR_KIT_WORKTREES: join(root, "trees"), PATH: `${path}:${dirname(process.execPath)}:/usr/bin:/bin` };
 let bad = 0; const check = (ok: boolean, name: string, more: any = "") => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${name}${more === "" ? "" : `: ${String(more).slice(0, 300)}`}`); };
 const until = async (f: () => unknown, ms = 8000) => { for (const t = Date.now(); Date.now() - t < ms; await Bun.sleep(20)) if (f()) return true; return false; };
 
@@ -72,6 +74,23 @@ try {
   await rest(heir.id); await call("chat.close", { chat: heir.id }); await until(() => !of(child.id).open);
   check(!of(heir.id).open && !of(child.id).open, "a closed thread takes its finished child with it");
   await call("chat.open", { chat: heir.id, limit: 1, show: true }); check(await until(() => of(child.id).open && of(heir.id).open), "and both come back");
+
+  const { chat: both } = await call("chat.new", { agent: "claude", cwd: other, title: "Вдвоём", mode: "edits" }), last = async () => (await items(both)).at(-1)?.text ?? "";
+  await tell(both, "начнём"); const key = of(both).root ?? `claude:${of(both).session}`;
+  await call("chat.set", { chat: both, agent: "codex", model: "gpt-5.6-mini", effort: "high" });
+  await until(() => of(both).to); check(of(both).to?.agent === "codex" && of(both).agent === "claude", "another agent is chosen and waits for the next message");
+  await tell(both, "recall");
+  check(of(both).agent === "codex" && !of(both).to && of(both).mode === "edits" && (await last()).includes("Получил: «начнём»"), "it goes on in the same chat and knows what was said", await last());
+  check(of(both).root === key && of(both).title === "Вдвоём" && !(await items(both)).some(i => i.kind === "user" && i.text.includes("<earlier")), "one thread by the same name, without a trace of the retelling", of(both).root);
+  await call("chat.set", { chat: both, agent: "claude" }); await tell(both, "и снова ты");
+  check(of(both).agent === "claude" && of(both).session === key.slice(7) && (await items(both)).filter(i => i.kind === "user").map(i => i.leg ?? 0).join() === "0,1,2", "the first one comes back to its own session", of(both).session);
+  await tell(both, "limit"); await call("chat.set", { chat: both, agent: "codex" }); await tell(both, "продолжай за него");
+  check((await last()).includes("Codex на месте"), "after a limit the other one goes on", await last());
+  await call("chat.send", { chat: both, text: "slow", files: [] }); await until(() => of(both).status === "working");
+  await call("chat.set", { chat: both, agent: "claude" }); await call("chat.send", { chat: both, text: "теперь ты", files: [] }); await Bun.sleep(400);
+  check(of(both).agent === "codex" && of(both).status === "working", "a busy agent ends its work first");
+  check(await until(() => of(both).agent === "claude" && of(both).status === "idle", 15000) && (await last()).includes("теперь ты"), "and then the waiting message goes to the other one", await last());
+
   const alone = Bun.spawnSync([join(state, "agent/bin/kit"), "threads"], { env }).stdout.toString(); check(alone.includes("Главный"), "a person may call it too");
   const lost = Bun.spawnSync([join(state, "agent/bin/kit"), "new", "x"], { env: { ...env, HERDR_KIT_CHAT: "gone" } }); check(lost.exitCode === 1 && lost.stderr.toString().includes("no thread in Herdr"), "a stranger may not");
 } finally {

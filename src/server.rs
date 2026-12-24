@@ -223,7 +223,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
             if v["later"] == true { chats.later(&c, s("text"), &list("files")).await } else { chats.send(&c, s("text"), &list("files"), v["instead"].as_str()).await }.map(|_| Value::Null)
         }
         "chat.queue" => match s("do") {
-            "now" => chats.queued(&chats.get(s("chat"))?, s("of"), true).await,
+            "now" => chats.now(&chats.get(s("chat"))?, s("of")).await,
             _ => chats.queued(&chats.get(s("chat"))?, s("of"), false).await,
         },
         "chat.job" => chats.job(&chats.get(s("chat"))?, s("of"), s("do") == "stop").await,

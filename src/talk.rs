@@ -55,6 +55,8 @@ pub struct News {
     pub keep: bool,
     /// The agent began a turn by itself.
     pub alone: bool,
+    /// A turn or a job is over, and the person didn't stop it: one that waits to take over may look whether it can.
+    pub free: bool,
 }
 
 pub fn problem(text: impl Into<String>) -> Value {
@@ -85,6 +87,8 @@ impl Talk {
     pub fn item(&self, id: &str) -> Option<&Value> { self.at.get(id).map(|n| &self.items[*n]) }
     /// Nothing goes on and nothing waits: the agent may rest.
     pub fn quiet(&self) -> bool { self.idle() && self.jobs.is_empty() && self.queue.is_empty() && self.asks.is_empty() }
+    /// The same, whatever waits in the queue: another agent may take over.
+    pub fn at_rest(&self) -> bool { self.idle() && self.jobs.is_empty() && self.asks.is_empty() }
     /// The part of a chat's state that is told to the views.
     pub fn state(&self) -> Value {
         json!({"status": self.status, "since": self.since, "actual_model": self.model, "ctx": self.ctx, "asks": self.asks, "jobs": self.jobs, "plan": self.plan, "doing": self.doing, "queue": self.queue})
@@ -292,6 +296,7 @@ impl Talk {
     pub fn job_end(&mut self, id: &str) -> Option<Value> {
         let n = self.jobs.iter().position(|j| j["id"] == id)?;
         self.changed();
+        self.news.free = true;
         let job = self.jobs.remove(n);
         self.unask_of(id);
         Some(job)
@@ -341,7 +346,7 @@ impl Talk {
         self.between = !self.asks.is_empty();
         self.set_status(if self.between { "blocked" } else { "idle" });
         self.changed();
-        self.news.over = true;
+        (self.news.over, self.news.free) = (true, !self.stopped);
     }
     /// The agent is gone and all it ran with it.
     pub fn gone(&mut self) {
@@ -373,6 +378,10 @@ impl Talk {
         (self.news.whole, self.news.keep) = (true, true);
         self.changed();
     }
+    /// Fewer agents had it than it looked: messages that never got to one are among those of the last.
+    pub fn relabel(&mut self, leg: usize) {
+        for (n, i) in self.items.iter_mut().enumerate().filter(|(_, i)| i["leg"].as_u64().unwrap_or(0) as usize > leg) { i["leg"] = leg.into(); self.dirty.insert(n); }
+    }
     /// Forgets an item and all after it.
     pub fn cut(&mut self, n: usize) {
         self.items.truncate(n);
@@ -399,7 +408,7 @@ mod tests {
         assert_eq!((ids(t.changes()), t.dirty()), (["u", "x", "r", "u2"].map(str::to_owned).to_vec(), false));
         t.news();
         t.done(Some(problem("беда")));
-        assert_eq!(t.news(), News { state: true, over: true, ..News::default() });
+        assert_eq!(t.news(), News { state: true, over: true, free: true, ..News::default() });
         assert_eq!((t.item("x").unwrap()["text"].as_str(), t.item("r").unwrap()["tool"]["st"].as_str(), t.items().last().unwrap()["kind"].as_str()), (Some("привет"), Some("stopped"), Some("error")));
         assert!(t.items().last().unwrap()["end"].is_u64() && t.quiet());
     }

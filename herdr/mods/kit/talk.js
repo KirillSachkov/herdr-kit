@@ -47,6 +47,10 @@ export function turns(items, working = false) {
     else { if (!t) open(null); t.rest.push(i); }
   }
   out.forEach((t, n) => {
+    // Whose part of the chat it is, by its number, and the part before when another agent begins here.
+    const was = out[n - 1]?.leg;
+    t.leg = t.user ? t.user.leg ?? 0 : was ?? 0;
+    t.after = was !== undefined && was !== t.leg ? was : null;
     t.live = working && n === out.length - 1;
     // Something it started still runs after the answer: its rows are not final either.
     t.back = t.rest.some(i => i.tool?.back && i.tool.st === "run");
@@ -143,6 +147,21 @@ export function modelName(id, models = []) {
   if (known) return known.name.replace(/^GPT-/, "");
   const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?![\d])/.exec(id);
   return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}` : id.replace(/^gpt-/, "");
+}
+/** Who had each part of a chat; the last one has it now. */
+export const agentsOf = s => [...(s?.legs ?? []).map(l => l.agent), s?.agent];
+/** Who answers the next message: the one chosen to go on, or the one of now. */
+export const upNext = s => s?.to?.agent ?? s?.agent;
+/**
+ * What the person is told of the one that goes on: { name, how, waits, back }, `back` is who had the chat until now; null when the same one does, or there's nothing to go on with.
+ * One that has taken the chat over is told of until its first message is here: the line goes and the message comes in one step.
+ */
+export function handover(s, items) {
+  if (!s || !items.length) return null;
+  const legs = s.legs ?? [], said = items.findLast(i => i.kind === "user"), taken = !s.to && said && (said.leg ?? 0) < legs.length;
+  if (!s.to && !taken) return null;
+  const agent = upNext(s), back = taken ? legs.at(-1).agent : s.agent, knows = legs.some(l => l.agent === agent && !l.theirs), jobs = s.jobs?.length > 0;
+  return { name: NAMES[agent], back, waits: !taken && (s.status !== "idle" || jobs), how: !taken && s.status === "blocked" ? `когда ${NAMES[back]} получит ответ и закончит` : !taken && s.status !== "idle" ? `когда ${NAMES[back]} закончит` : !taken && jobs ? `когда закончится фоновая работа ${NAMES[back]}` : knows ? "узнает, что было без него" : "получит краткий пересказ разговора" };
 }
 export const NAMES = { claude: "Claude", codex: "Codex" };
 export const EFFORTS = { low: "Low", medium: "Medium", high: "High", xhigh: "XHigh", max: "Max", ultra: "Ultra", persistent: "Persistent" };

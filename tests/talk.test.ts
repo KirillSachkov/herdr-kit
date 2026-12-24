@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { leads, plain, typed, letter, opening, ago, changed, flags, stuck, unlinked, wrong, modelName, parts, pasted, pick, place, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
+import { agentsOf, handover, upNext, leads, plain, typed, letter, opening, ago, changed, flags, stuck, unlinked, wrong, modelName, parts, pasted, pick, place, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
 const user = (id: string, ts = 1000) => ({ id, kind: "user", text: id, ts }), text = (id: string, more = {}) => ({ id, kind: "text", text: id, ts: 5000, ...more });
 const tool = (id: string, icon = "terminal", more = {}) => ({ id, kind: "tool", tool: { icon, title: id, st: "ok", ...more }, ts: 3000 });
 
@@ -97,4 +97,23 @@ test("every link leads into the window, but for what belongs to another program"
 test("an address may be written without its beginning; anything else is looked for", () => {
   expect([typed("localhost:3000"), typed("shop:8080/a"), typed(" x.com/a b "), typed("x.com/a"), typed("")]).toEqual(["http://localhost:3000", "http://shop:8080/a", "https://www.google.com/search?q=x.com%2Fa%20b", "https://x.com/a", null]);
   expect([plain("https://www.x.com/"), plain("http://localhost:3000/%D0%B0"), plain("http://x/%")]).toEqual(["x.com", "localhost:3000/а", "http://x/%"]);
+});
+
+test("another agent's part begins at its first message", () => {
+  const t = turns([user("a"), text("1"), { ...user("b"), leg: 1 }, text("2"), { ...user("c"), leg: 1 }, text("3"), { ...user("d"), leg: 2 }]);
+  expect(t.map((x: any) => [x.id, x.leg, x.after])).toEqual([["a", 0, null], ["b", 1, 0], ["c", 1, null], ["d", 2, 1]]);
+  expect(turns([text("хвост"), { ...user("b"), leg: 1 }]).map((x: any) => x.after)).toEqual([null, 0]);
+});
+test("the one chosen to go on is told with what it will know", () => {
+  const s = { agent: "claude", status: "idle", jobs: [], legs: [], to: { agent: "codex" } }, said = [user("a")];
+  expect([upNext(s), upNext({ agent: "claude" }), agentsOf({ agent: "codex", legs: [{ agent: "claude" }] })]).toEqual(["codex", "claude", ["claude", "codex"]]);
+  expect(handover(s, said)).toEqual({ name: "Codex", back: "claude", waits: false, how: "получит краткий пересказ разговора" });
+  expect(handover({ ...s, legs: [{ agent: "codex", theirs: false }] }, said)!.how).toBe("узнает, что было без него");
+  expect(handover({ ...s, legs: [{ agent: "codex", theirs: true }] }, said)!.how).toBe("получит краткий пересказ разговора");
+  expect([handover({ ...s, status: "working" }, said)!.how, handover({ ...s, jobs: [{}] }, said)!.how]).toEqual(["когда Claude закончит", "когда закончится фоновая работа Claude"]);
+  expect([handover({ ...s, to: null }, said), handover(s, [])]).toEqual([null, null]);
+  // It has the chat, and its first message is on the way.
+  const on = { agent: "codex", status: "idle", jobs: [], legs: [{ agent: "claude" }], to: null };
+  expect(handover(on, said)).toEqual({ name: "Codex", back: "claude", waits: false, how: "получит краткий пересказ разговора" });
+  expect([handover(on, [...said, { ...user("b"), leg: 1 }]), handover(on, [text("хвост")])]).toEqual([null, null]);
 });

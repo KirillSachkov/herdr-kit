@@ -178,7 +178,7 @@ export class Search {
     const go = action => () => { store.dismiss(); action(); };
     return [
       ...(this.query ? projects.filter(p => matches({ name: p.name, project: p.path }, this.query)).slice(0, 5).map(p => ({ id: `p-${p.path}`, project: p, action: go(() => store.openNew({ project: p.path, tree: null })) })) : []),
-      ...threads.filter(r => !this.query || matches(r, this.query) || found.has(r.session)).slice(0, 60).map(r => ({ id: `t-${r.id}`, thread: r, action: go(() => store.openThread(r)) })),
+      ...threads.filter(r => !this.query || matches(r, this.query) || found.has(r.session) || r.had?.some(s => found.has(s))).slice(0, 60).map(r => ({ id: `t-${r.id}`, thread: r, action: go(() => store.openThread(r)) })),
     ];
   }
   render(t) {

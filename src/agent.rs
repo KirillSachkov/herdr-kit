@@ -12,6 +12,8 @@ pub struct Message<'a> {
     pub files: &'a [String],
     /// Into the turn that goes on, at its next step.
     pub mid: bool,
+    /// What was said in the chat before this agent, or without it: goes in front of the message, for its eyes only.
+    pub before: Option<&'a str>,
 }
 /// A conversation as the agent keeps it on disk.
 #[derive(Default)]
@@ -58,6 +60,10 @@ pub trait Agent: Send + Sync {
     fn past<'a>(&'a self, c: &'a Arc<Chat>, loaded: bool) -> Fut<'a, Option<Past>>;
     /// All of it, when `past` gave only the end. It may be big: nobody keeps it.
     fn whole<'a>(&'a self, _: &'a Arc<Chat>) -> Fut<'a, Vec<Value>> { Box::pin(async { Ok(vec![]) }) }
+    /// Any session from the disk, the end of a big one or, `whole`, all of it.
+    fn read<'a>(&'a self, session: &'a str, cwd: &'a str, whole: bool) -> Fut<'a, Past>;
+    /// The chat has just been given to this agent with all that is in its session on the screen: only what comes there later is news.
+    fn seen(&self, _: &Chat) {}
     /// Whether there is a session on the disk that another program could go on with.
     fn kept<'a>(&'a self, c: &'a Arc<Chat>) -> Fut<'a, bool>;
     /// Whether a session is still there, for a copy of it that hasn't begun.

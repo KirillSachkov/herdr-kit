@@ -1,0 +1,50 @@
+#!/usr/bin/env bun
+// `codex app-server` without a model, to try two agents in one chat: put it on PATH as `codex`. Threads live in ~/.codex/sessions/<id>.json.
+// Words in a message choose what it does: slow, steps, plan, limit, recall (tells what came in front of the message); otherwise it answers.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+const dir = `${homedir()}/.codex/sessions`; mkdirSync(dir, { recursive: true });
+const out = (v: any) => process.stdout.write(JSON.stringify(v) + "\n"), id = () => crypto.randomUUID(), tell = (method: string, params: any) => out({ method, params });
+type Thread = { id: string; cwd: string; name?: string; createdAt: number; updatedAt: number; turns: any[] };
+const loaded = new Map<string, Thread>(), stops = new Set<string>(), file = (t: string) => `${dir}/${t}.json`, now = () => Math.floor(Date.now() / 1000);
+const read = (t: string): Thread => { if (loaded.has(t)) return loaded.get(t)!; if (!existsSync(file(t))) throw new Error(`no rollout found for thread id ${t}`); return JSON.parse(readFileSync(file(t), "utf8")); };
+const keep = (t: Thread) => { t.updatedAt = now(); if (t.turns.length) writeFileSync(file(t.id), JSON.stringify(t)); };
+const words = (c: any[]) => c.filter(b => b.type === "text").map(b => b.text), shown = (t: Thread) => ({ ...t, turns: undefined, preview: words(t.turns[0]?.items[0]?.content ?? []).at(-1) ?? "" });
+async function turn(t: Thread, u: any, p: any) {
+  const threadId = t.id, all = words(p.input), text = all.at(-1) ?? "", has = (w: string) => text.includes(w), over = () => stops.has(u.id);
+  const put = (i: any) => { u.items.push(i); tell("item/completed", { threadId, turnId: u.id, item: i }); };
+  tell("turn/started", { threadId, turn: { id: u.id } }); tell("item/completed", { threadId, item: u.items[0] });
+  const say = async (text: string) => { const i = { type: "agentMessage", id: id(), text }; for (const w of text.match(/\S+\s*|\s+/g) ?? []) { if (over()) return; tell("item/agentMessage/delta", { threadId, itemId: i.id, delta: w }); await Bun.sleep(12); } put(i); };
+  await Bun.sleep(200);
+  if (has("plan")) tell("turn/plan/updated", { threadId, plan: [{ step: "Прочитать код входа", status: "completed" }, { step: "Поправить письмо", status: "inProgress" }, { step: "Прогнать тесты", status: "pending" }] });
+  for (let n = 0; n < (has("slow") ? 8 : has("steps") ? 3 : 0) && !over(); n++) { const i = { type: "commandExecution", id: id(), command: `sleep ${n}`, cwd: t.cwd, status: "inProgress", commandActions: [] }; tell("item/started", { threadId, item: i }); await Bun.sleep(900); put({ ...i, status: "completed", aggregatedOutput: "ok", exitCode: 0 }); }
+  const bad = has("limit") ? { message: "usage limit", codexErrorInfo: "usageLimitExceeded" } : null;
+  if (has("recall")) await say(all.length > 1 ? all[0].split("\n").filter(l => l.trim() && !l.startsWith("<")).map(l => `> ${l}`).join("\n") : "Перед сообщением ничего не было.");
+  else if (!bad && !over()) await say(`Codex на месте. Получил: «${text.split("\n")[0].slice(0, 80)}»${all.length > 1 ? ", разговор до этого тоже" : ""}.`);
+  u.status = over() ? "interrupted" : bad ? "failed" : "completed"; keep(t);
+  tell("thread/tokenUsage/updated", { threadId, tokenUsage: { last: { totalTokens: 21000 + t.turns.length * 900 }, modelContextWindow: 258400 } });
+  tell("turn/completed", { threadId, turn: { id: u.id, status: u.status, error: bad } });
+}
+const fork = (p: any) => { const from = read(p.threadId), n = p.beforeTurnId ? from.turns.findIndex(u => u.id === p.beforeTurnId) : from.turns.length; if (n < 0) throw new Error("no such turn"); const t = { ...structuredClone(from), id: id(), createdAt: now(), turns: structuredClone(from.turns.slice(0, n)) }; loaded.set(t.id, t); keep(t); return { thread: shown(t), model: "gpt-5.6" }; };
+const does: Record<string, (p: any) => any> = {
+  "model/list": () => ({ data: [["gpt-5.6", "GPT-5.6"], ["gpt-5.6-mini", "GPT-5.6 Mini"], ["gpt-5.5-codex", "GPT-5.5 Codex"]].map(([model, displayName]) => ({ model, displayName, description: "", hidden: false, supportedReasoningEfforts: ["low", "medium", "high", "xhigh"].map(reasoningEffort => ({ reasoningEffort })) })) }),
+  "thread/start": p => { const t: Thread = { id: id(), cwd: p.cwd, createdAt: now(), updatedAt: now(), turns: [] }; loaded.set(t.id, t); return { thread: shown(t), model: p.model ?? "gpt-5.6" }; },
+  "thread/resume": p => { if (loaded.has(p.threadId)) loaded.delete(p.threadId); const t = read(p.threadId); loaded.set(t.id, t); return { thread: shown(t), model: "gpt-5.6" }; },
+  "thread/fork": fork,
+  "thread/revert": p => { const t = read(p.threadId), n = t.turns.findIndex(u => u.id === p.beforeTurnId); if (n < 0) throw new Error("no such turn"); t.turns.length = n; writeFileSync(file(t.id), JSON.stringify(t)); return {}; },
+  "thread/read": p => { const t = read(p.threadId); return { thread: { ...shown(t), turns: p.includeTurns ? t.turns : [] } }; },
+  "thread/list": p => ({ data: [...new Bun.Glob("*.json").scanSync(dir)].map(f => shown(JSON.parse(readFileSync(`${dir}/${f}`, "utf8")))).filter(t => !p.searchTerm || (t.name ?? t.preview).toLowerCase().includes(p.searchTerm)).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, p.limit) }),
+  "thread/loaded/list": () => ({ data: [...loaded.keys()] }),
+  "thread/unsubscribe": p => { loaded.delete(p.threadId); return {}; },
+  "thread/backgroundTerminals/list": () => ({ data: [] }),
+  "skills/list": p => ({ data: [{ cwd: p.cwds[0], skills: [["review", "Посмотреть изменения"], ["docs", "Написать документацию"]].map(([name, description]) => ({ name, description, enabled: true })) }] }),
+  "account/rateLimits/read": () => ({ rateLimits: { primary: { usedPercent: 23, windowDurationMins: 300, resetsAt: now() + 7200 } } }),
+  "turn/interrupt": p => { stops.add(p.turnId); return {}; },
+  "turn/start": p => { const t = loaded.get(p.threadId); if (!t) throw new Error(`thread not found: ${p.threadId}`); const u = { id: id(), status: "inProgress", items: [{ type: "userMessage", id: id(), clientId: p.clientUserMessageId, content: p.input }] }; t.turns.push(u); keep(t); setTimeout(() => turn(t, u, p)); return { turn: { id: u.id } }; },
+  "turn/steer": () => { throw new Error("no active turn to steer"); },
+};
+for await (const l of console) {
+  let v: any; try { v = JSON.parse(l); } catch { continue; }
+  if (v.id === undefined) continue;
+  try { out({ id: v.id, result: does[v.method]?.(v.params ?? {}) ?? {} }); } catch (e: any) { out({ id: v.id, error: { code: -32600, message: e.message } }); }
+}

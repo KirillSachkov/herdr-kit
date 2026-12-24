@@ -170,6 +170,11 @@ impl Codex {
     pub fn owner(&self, thread: &str) -> Option<Arc<Chat>> {
         self.chat(thread).or_else(|| self.kids.lock().unwrap().get(thread).map(|k| k.0.clone()))
     }
+    /// The turn a message began; a turn is named as it is.
+    async fn turn_of(&self, thread: &str, id: &str, cwd: &str) -> Result<String> {
+        let p = self.read(thread, cwd, true).await?;
+        Ok(p.items.iter().find(|i| i["id"] == id).and_then(|i| i["turn"].as_str()).unwrap_or(id).into())
+    }
     fn drives(&self, thread: &str) -> bool {
         self.up().is_ok() && self.threads.lock().unwrap().contains_key(thread)
     }
@@ -235,15 +240,15 @@ impl Agent for Codex {
             if let Some(s) = &m.session {
                 if self.drives(s) { return Ok(()) }
                 match l.call("thread/resume", json!({"threadId": s, "cwd": m.cwd, "excludeTurns": true, "config": config()})).await {
-                    Ok(_) => { known(s); return Ok(()) }
+                    Ok(r) => { known(s); if let Some(m) = r["model"].as_str() { c.with(|t| t.model = Some(m.to_owned())); } return Ok(()) }
                     // Codex writes a thread down with its first message: one without any is begun anew.
-                    Err(_) if m.end.is_empty() && c.lock().talk.items().is_empty() => {}
+                    Err(_) if m.unheard() || m.end.is_empty() && c.lock().talk.items().is_empty() => {}
                     Err(e) if e.to_string().contains("active writer") => bail!("Этот разговор открыт в терминале. Закрой его там, и чат продолжит"),
                     Err(e) => return Err(e),
                 }
             }
             let r = match &m.fork {
-                Some(from) => l.call("thread/fork", json!({"threadId": from, "beforeTurnId": m.before, "cwd": m.cwd, "excludeTurns": true, "config": config()})).await?,
+                Some(from) => l.call("thread/fork", json!({"threadId": from, "beforeTurnId": match &m.before { Some(b) => Some(self.turn_of(from, b, &m.cwd).await?), None => None }, "cwd": m.cwd, "excludeTurns": true, "config": config()})).await?,
                 None => l.call("thread/start", json!({"cwd": m.cwd, "model": m.model, "config": config()})).await?,
             };
             let id = r["thread"]["id"].as_str().context("thread/start: нет id")?.to_owned();
@@ -257,7 +262,7 @@ impl Agent for Codex {
         Box::pin(async move {
             let l = self.up()?;
             let (meta, turn) = { let i = c.lock(); (i.meta.clone(), i.talk.turn.clone()) };
-            let mut input = vec![json!({"type": "text", "text": attach::join(m.text, m.files), "text_elements": []})];
+            let mut input: Vec<Value> = m.before.map(str::to_owned).into_iter().chain([attach::join(m.text, m.files)]).map(|t| json!({"type": "text", "text": t, "text_elements": []})).collect();
             input.extend(m.files.iter().filter(|p| attach::is_image(p)).map(|p| json!({"type": "localImage", "path": p})));
             const UNSURE: &str = "Codex долго не отвечает: сообщение могло и дойти, и потеряться. Подожди или останови его, прежде чем отправлять ещё раз";
             if let Some(t) = turn {
@@ -332,6 +337,8 @@ impl Agent for Codex {
     fn past<'a>(&'a self, c: &'a Arc<Chat>, loaded: bool) -> Fut<'a, Option<Past>> {
         Box::pin(async move {
             let m = c.lock().meta.clone();
+            // Codex writes a thread down with its first message.
+            if m.unheard() { return Ok((!loaded).then(Past::default)) }
             if loaded && m.session.as_deref().is_none_or(|s| self.drives(s)) { return Ok(None) }
             // A copy has no thread of its own until its first turn.
             let (from, before) = if m.session.is_some() { (m.session, None) } else { (m.fork, m.before) };
@@ -342,6 +349,12 @@ impl Agent for Codex {
                 r => r?,
             };
             Ok(Some(Past { items: past(&r["thread"]["turns"], &m.cwd), ..Past::default() }.until(before.as_deref())))
+        })
+    }
+    fn read<'a>(&'a self, session: &'a str, cwd: &'a str, _: bool) -> Fut<'a, Past> {
+        Box::pin(async move {
+            let r = self.link().await?.call("thread/read", json!({"threadId": session, "includeTurns": true})).await?;
+            Ok(Past { items: past(&r["thread"]["turns"], cwd), ..Past::default() })
         })
     }
     fn kept<'a>(&'a self, c: &'a Arc<Chat>) -> Fut<'a, bool> {
@@ -767,13 +780,13 @@ mod tests {
         for (deaf, asks) in [("turn/steer", vec!["turn/steer"]), ("none", vec!["turn/steer"])] {
             let (codex, c, d) = server(deaf);
             c.with(|t| { t.said("a", &json!({})); t.turn = Some("1".into()); t.said("b", &json!({})) });
-            codex.send(&c, Message { id: "b", text: "x", files: &[], mid: true }).await.unwrap();
+            codex.send(&c, Message { id: "b", text: "x", files: &[], mid: true, before: None }).await.unwrap();
             assert_eq!(asked(&d), asks);
             assert_eq!(c.lock().talk.items().last().unwrap()["kind"] == "note", deaf == "turn/steer");
         }
         let (codex, c, d) = server("turn/start");
         c.with(|t| t.said("a", &json!({})));
-        codex.send(&c, Message { id: "a", text: "x", files: &[], mid: false }).await.unwrap();
+        codex.send(&c, Message { id: "a", text: "x", files: &[], mid: false, before: None }).await.unwrap();
         assert_eq!((asked(&d), c.lock().talk.idle()), (vec!["turn/start".to_owned()], true));
         assert!(!c.lock().talk.items().last().unwrap()["text"].as_str().unwrap().contains("Не отправлено"));
     }

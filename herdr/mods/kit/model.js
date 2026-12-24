@@ -60,6 +60,7 @@ export const UNREAD = -1;
  *
  * `visits`, { since, at }: when the person last had a thread on screen, by its key; what ended before `since` is no news.
  * `projectOf(folder)` names the repository a folder belongs to. `drafts`: chats with something written and not sent.
+ * A chat may go from one agent to another, and each has a session of its own: its key is that of the first one for good.
  * A row: `order`: when it was put in the list; `blank`: a copy nobody has written in yet, it's there only while it's on screen or has a draft; `line`: its question, its trouble or its answer in a few words;
  * `kids`: its children, the first one first; `under`: the row it's a child of. What a child has to tell goes to its parent: for the person only its question is news.
  */
@@ -86,7 +87,7 @@ export function buildThreads({ sessions, agents, terminals, panes, spaces, pins,
       const a = agentAt.get(p.pane), t = term.get(p.terminal);
       const s = space.machine ? null : sessionOf(t, sessions, taken);
       if (s) taken.add(s.session);
-      const key = s ? `${s.agent}:${s.session}` : null, own = a?.status ?? (asks(t) ? "blocked" : "idle"), status = own === "idle" ? news(key) : own;
+      const key = (s && chatOf.get(s.session)?.root) ?? (s ? `${s.agent}:${s.session}` : null), own = a?.status ?? (asks(t) ? "blocked" : "idle"), status = own === "idle" ? news(key) : own;
       // The name the person gave the thread stays with it wherever it goes on.
       const c = s && chatOf.get(s.session), name = c?.named && c.title || (tab.named && tab.name !== p.program?.name && !AUTO.has(tab.name) ? tab.name : null);
       rows.push({
@@ -109,12 +110,12 @@ export function buildThreads({ sessions, agents, terminals, panes, spaces, pins,
   const here = r => Boolean(opened && (opened.chat && opened.chat === r.chat || opened.session && opened.session === r.session));
   // `s`: a session on disk, or a chat that has none yet; `c`: the chat of it here, if there is one.
   const past = (s, c) => {
-    const key = s.session ? `${s.agent}:${s.session}` : `chat:${c.id}`, said = c?.updated ?? 0, busy = Boolean(c) && c.status !== "idle", driven = busy || Boolean(c?.live);
+    const key = c?.root ?? (s.session ? `${s.agent}:${s.session}` : `chat:${c.id}`), said = c?.updated ?? 0, busy = Boolean(c) && c.status !== "idle", driven = busy || Boolean(c?.live);
     // One that the person stopped has nothing to tell.
     const status = busy ? c.status : s.live?.busy && !driven ? "working" : c?.parent || gave.get(c?.id) > said - 120_000 ? "idle" : news(key, said && c.open ? { ok: "done", error: "failed" }[c.end] : null, said);
     const r = {
       kind: "past", key, id: s === c ? `chat:${c.id}` : key, line: said || busy ? c.line || null : null, project: s.project, title: c?.named && c.title || (s.title ? neat(s.title) : "Новый тред"), agent: s.agent, session: s.session ?? null, chat: c?.id,
-      cwd: s.cwd, status, elsewhere: driven ? null : s.live?.app ?? null, branch: s.branch ?? null, at: Math.max(s.updated ?? 0, said), order: c?.open || 0, parent: c?.parent ?? null,
+      cwd: s.cwd, status, elsewhere: driven ? null : s.live?.app ?? null, branch: s.branch ?? null, at: Math.max(s.updated ?? 0, said), order: c?.open || 0, parent: c?.parent ?? null, had: c?.legs?.map(l => l.session) ?? [],
     };
     return { ...r, active: here(r) };
   };
@@ -128,7 +129,9 @@ export function buildThreads({ sessions, agents, terminals, panes, spaces, pins,
   if (opened?.session && !rows.some(r => r.active)) add({ ...opened, ...onDisk.get(opened.session) }, { order: opened.at ?? 0 });
   // Pinned from what was never open here.
   for (const p of pins) add(onDisk.get(p.session) ?? p);
-  if (every) for (const s of sessions) add(s);
+  // What an agent had of a chat before another one is no thread of its own.
+  const legs = new Set(chats.flatMap(c => (c.legs ?? []).filter(l => !l.theirs).map(l => l.session)));
+  if (every) for (const s of sessions) if (!legs.has(s.session)) add(s);
 
   const pinAt = new Map(pins.map((p, i) => [`${p.agent}:${p.session}`, i]));
   for (const r of rows) r.pinned = r.key !== null && pinAt.has(r.key);

@@ -43,16 +43,23 @@ pub fn split(text: &str) -> Value {
     json!({"text": own.join("\n").trim(), "files": files})
 }
 
+/// What another agent said before, put in front of a message for the one that goes on: it's the agent's to read, no view shows it.
+const EARLIER: &str = "<earlier-conversation>\n";
+const AND_NOW: &str = "\n</earlier-conversation>";
+pub fn earlier(text: &str) -> String { format!("{EARLIER}{}{AND_NOW}", text.trim().replace("earlier-conversation>", "earlier_conversation>")) }
+/// The message without it.
+fn after(s: &str) -> &str { s.strip_prefix(EARLIER).and_then(|s| s.split_once(AND_NOW)).map_or(s, |x| x.1.trim_start_matches('\n')) }
+
 /// The person's words in a message as an agent keeps it: a string or blocks. None: neither words nor pictures. Cheap: no picture is touched.
 pub fn words(content: &Value) -> Option<String> {
-    if let Value::String(s) = content { return Some(s.clone()).filter(|s| !s.trim().is_empty()) }
+    if let Value::String(s) = content { return Some(after(s).to_owned()).filter(|s| !s.trim().is_empty()) }
     let mut any = false;
     let words: Vec<String> = content.as_array()?.iter().filter_map(|b| {
         any |= is_picture(b);
         match b["type"].as_str()? {
             "skill" | "mention" => Some(format!("${}", b["name"].as_str()?)),
             // Claude Code adds its own words in blocks like the person's.
-            _ => b["text"].as_str().filter(|s| !s.trim_start().starts_with("<system-reminder>")).map(str::to_owned),
+            _ => b["text"].as_str().map(after).filter(|s| !s.is_empty() && !s.trim_start().starts_with("<system-reminder>")).map(str::to_owned),
         }
     }).collect();
     (any || words.iter().any(|w| !w.trim().is_empty())).then(|| words.join("\n"))

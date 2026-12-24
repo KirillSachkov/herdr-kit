@@ -65,7 +65,8 @@ const tool = async (name: string, input: any, result: string, ms = 350, bad = fa
 const ask = (tool_name: string, input: any, more = {}) => new Promise<any>(done => { const id = `ask${++n}`; waiting.set(id, done); out({ type: "control_request", request_id: id, request: { subtype: "can_use_tool", tool_name, input, ...more } }); });
 async function turn({ content, uuid }: any) {
   busy = true; stop = false; life(uuid, "started"); state("running");
-  const whole = content.filter(b => b.type === "text").map(b => b.text).join("\n"), run = [...whole.matchAll(/^\$ (.+)$/gm)].map(m => m[1]), brief = /`(kit new --handoff [^`]*)`/.exec(whole)?.[1];
+  // What was said before with another agent comes as a text of its own in front.
+  const whole = content.filter(b => b.type === "text").at(-1)?.text ?? "", run = [...whole.matchAll(/^\$ (.+)$/gm)].map(m => m[1]), brief = /`(kit new --handoff [^`]*)`/.exec(whole)?.[1];
   // Of a message of another thread only its words count, and of all of them not the commands.
   const text = brief ? "передаю" : whole.replace(/^<thread [^>]*>\n/, "").replace(/\n<note>.*<\/note>\n<\/thread>$/, "").replace(/^\$ .*\n?/gm, "").trim() || "команда", has = (w: string) => text.includes(w) || Boolean(PLAIN[w] && text.includes(PLAIN[w]));
   if (text === "/clear") { session = crypto.randomUUID(); file = `${dir}/${session}.jsonl`; parent = null; out({ type: "conversation_reset" }); }

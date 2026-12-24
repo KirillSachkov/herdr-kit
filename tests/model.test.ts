@@ -200,3 +200,10 @@ test("the name the person gave a thread stays when it goes on in a terminal", ()
 test("an agent of ours in the middle of something is stopped before it goes on elsewhere", () => {
   expect([busy({ status: "working" }), busy({ status: "blocked" }), busy({ status: "done" }), busy({ status: "working", elsewhere: "orca" })]).toEqual([true, true, false, false]);
 });
+test("a chat that had several agents is one thread by the name of its first session", () => {
+  const legs = [{ agent: "claude", session: id(1), theirs: false }], c = chat(1, { agent: "codex", session: id(2), root: `claude:${id(1)}`, legs });
+  const [r, ...more] = build({ sessions: [session(1), session(2, { agent: "codex" })], chats: [c], pins: [session(1)], every: true });
+  expect([more.length, r.key, r.agent, r.session, r.pinned, r.had]).toEqual([0, `claude:${id(1)}`, "codex", id(2), true, [id(1)]]);
+  // A copy's first part is another thread's session, and that one stays in the search.
+  expect(build({ sessions: [session(1), session(2, { agent: "codex" })], chats: [{ ...c, root: `codex:${id(2)}`, legs: [{ ...legs[0], theirs: true }] }], every: true }).map((r: any) => r.key).sort()).toEqual([`claude:${id(1)}`, `codex:${id(2)}`]);
+});

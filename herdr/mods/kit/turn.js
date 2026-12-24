@@ -12,8 +12,8 @@ import { codeFont, fontKey } from "./font.js";
 import { prose } from "./prose.js";
 import { measured, zoom } from "./size.js";
 import * as store from "./store.js";
-import { isAgent, letter, parts, summary, took } from "./talk.js";
-import { blank, coming, copyButton, icon, iconButton, line, shot, shown, spinner, tone } from "./ui.js";
+import { agentsOf, isAgent, letter, NAMES, parts, summary, took } from "./talk.js";
+import { blank, coming, copyButton, icon, iconButton, line, programIcon, shot, shown, spinner, tone } from "./ui.js";
 import { Visual } from "./visual.js";
 import { agentRow, letterRow, status, trouble } from "./work.js";
 
@@ -95,9 +95,9 @@ export class Turn extends View {
   /** `next`: the message after this turn. `side`: only what's before the place a search found, or from it on. */
   exchange(t, p, x, last, next, side) {
     const open = p.open.has(x.id), words = x.answer.filter(i => i.kind === "text").map(i => i.text).join("\n\n");
-    const flip = (_e, cx) => { this.unfold(p, x.id); cx.notify(); }, hit = p.mark?.hit, at = p.agent === "codex" ? next?.turn : next?.id;
+    const flip = (_e, cx) => { this.unfold(p, x.id); cx.notify(); }, hit = p.mark?.hit, agent = agentsOf(p.state)[x.leg] ?? p.agent, over = Boolean(next) && (next.leg ?? 0) !== x.leg, at = over ? null : agent === "codex" ? next?.turn : next?.id;
     // A copy ends with this answer; the last one needs no end.
-    const copy = p.state?.session && (last || at && !next.mid) ? () => store.openCopy({ session: p.state.session, before: last ? undefined : at, agent: p.agent, cwd: p.cwd, project: p.state.project, title: p.state.title }) : null;
+    const copy = p.state?.session && (last || over || at && !next.mid) ? () => store.openCopy({ chat: p.id, leg: x.leg, session: p.state.session, before: last ? undefined : at ?? undefined, agent, cwd: p.cwd, project: p.state.project, title: p.state.title }) : null;
     const lit = y => Boolean(hit && this.chat.found) && (y.group ? y.group.some(i => i.id === hit) : y.item.id === hit);
     const piece = (y, live) => ({ key: y.id, lit: lit(y), make: () => { const el = this.born(p, `p-${(y.group?.[0] ?? y.item).id}`, this.part(t, p, y, live)); return lit(y) ? el.w(this.chat.wide + 16).p(8).m(-8).rounded(12).bg(t.hover) : el; } });
     let all = this.body(t, p, x, last, { open, words, flip, copy, piece }).filter(Boolean);
@@ -118,6 +118,7 @@ export class Turn extends View {
     const steps = done && row("steps", () => h_flex().id(`kit-steps-${x.id}`).h(26).ml(-6).px(6).gap(6).self_start().items_center().rounded(7).cursor_pointer().text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).on_click(flip)
       .tooltip(summary(x.steps)).child(x.ms ? `Работал ${took(x.ms)}` : summary(x.steps)).child(icon(open ? "chevron-down" : "chevron-right", 12)));
     return [
+      x.after !== null && x.user && row("swap", () => this.born(p, `swap-${x.user.id}`, this.swap(t, p, x))),
       x.user && row(`m-${x.user.id}`, () => this.born(p, x.user.id, this.mine(t, p, x.user))),
       this.motion.folds.has(head) ? { inner: [steps], box: make => this.motion.fold(head, true, make, PAD.piece) } : steps,
       // Cut in two at a place a search found, it stays in pieces.
@@ -131,6 +132,11 @@ export class Turn extends View {
         .children(copy ? [iconButton(t, `kit-fork-${x.id}`, "git-branch", last ? "Продолжить в копии" : "Продолжить отсюда в копии", copy, 13)] : [])
         .children(x.at ? [div().pl(5).text_size(12).text_color(t.dim).child(clock(x.at))] : [])),
     ];
+  }
+  /** From here on another agent answers. */
+  swap(t, p, x) {
+    const all = agentsOf(p.state), who = a => h_flex().flex_none().gap(6).items_center().child(programIcon(t, { agent: a }, 12)).child(NAMES[a] ?? a ?? ""), edge = () => div().flex_1().h(1).bg(t.border);
+    return h_flex().id(`kit-swap-${x.user.id}`).w_full().pb(8).gap(10).items_center().text_size(12).text_color(t.dim).child(edge()).child(who(all[x.after])).child(icon("chevron-right", 11)).child(who(all[x.leg])).child(edge());
   }
   /** Far from the screen a piece is an empty box as tall as it was: Herdr lays out everything there is on every frame. */
   pieces(rows) {
@@ -164,7 +170,7 @@ export class Turn extends View {
     // One new line is a new line here, not a space.
     const text = shown.split(/(```[\s\S]*?(?:```|$))/).map((s, i) => i % 2 ? s : s.replace(/(\S)\n(?=\S)/g, "$1  \n")).join("");
     const pics = (u.files ?? []).filter(f => f.image && f.path), rest = (u.files ?? []).filter(f => !f.image || !f.path);
-    const over = this.over === u.id, idle = p.state && p.id !== "new" && u.id !== "draft", can = idle && !u.mid && (p.agent !== "codex" || u.turn);
+    const over = this.over === u.id, idle = p.state && p.id !== "new" && u.id !== "draft", can = idle && !u.mid && ((agentsOf(p.state)[u.leg ?? 0] ?? p.agent) !== "codex" || u.turn);
     const tools = h_flex().flex_none().id(`kit-tools-${u.id}`).gap(1).pb(5).opacity(over ? 1 : 0).transition("opacity", FADE).children([
       u.text && copyButton(t, `kit-copy-mine-${u.id}`, "Скопировать", u.text),
       can && iconButton(t, `kit-edit-${u.id}`, "square-pen", "Изменить и начать отсюда", (_e, cx) => this.chat.rewrite(cx, p, u), 13),
@@ -187,9 +193,10 @@ export class Turn extends View {
   }
   fault(t, p, i) {
     const x = p.turns.at(-1), last = p.items.at(-1) === i, fresh = Boolean(x?.user) && !x.user.mid && x.rest.every(r => r.kind === "error");
-    return trouble(t, p, i, last, { fresh,
-      again: cx => { p.stick = true; cx.spawn(cx => this.chat.guard(cx, () => this.chat.engine.call("chat.send", { chat: p.id, ...(fresh ? { text: x.user.text, files: (x.user.files ?? []).map(f => f.path), instead: x.user.id } : { text: "Продолжай с того места, где остановился", files: [] }) }))); },
-      hand: p.state?.session ? () => store.openHandoff({ kind: "past", chat: p.id, agent: p.agent, session: p.state.session, cwd: p.cwd, project: p.state.project, title: p.state.title }) : null,
+    const words = fresh ? { text: x.user.text, files: (x.user.files ?? []).map(f => f.path), instead: x.user.id } : { text: "Продолжай с того места, где остановился", files: [] };
+    const other = ["claude", "codex"].find(a => a !== p.agent), go = (cx, before) => { p.stick = true; cx.spawn(cx => this.chat.guard(cx, async () => { await before?.(); await this.chat.engine.call("chat.send", { chat: p.id, ...words }); })); };
+    return trouble(t, p, i, last, { fresh, again: cx => go(cx),
+      swap: { name: NAMES[other], run: cx => go(cx, () => this.chat.hire(p, other)) },
       terminal: () => store.start(p.state.project ?? p.cwd, null, p.cwd) });
   }
   /** Actions in a row: a few are listed, of many only the last two while it goes on. One that leaves folds away. */
