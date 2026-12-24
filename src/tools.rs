@@ -1,9 +1,40 @@
 //! What a tool call looks like, the same for every agent.
-use crate::{attach::{self, pictures}, git::text_rows};
+use crate::{attach::{self, pictures}, git};
 use serde_json::{Value, json};
 
 pub fn clip(s: &str, max: usize) -> String {
     if s.chars().count() <= max { s.into() } else { s.chars().take(max).chain(['…']).collect() }
+}
+/// A long output without its middle: how a command ended, and why, stands at its end.
+pub fn clip_middle(s: &str) -> String {
+    const HEAD: usize = 4_000;
+    const TAIL: usize = 8_000;
+    let n = s.chars().count();
+    if n <= HEAD + TAIL { return s.into() }
+    let (a, b): (String, String) = (s.chars().take(HEAD).collect(), s.chars().skip(n - TAIL).collect());
+    // Whole lines on both sides of the gap, if there are any.
+    let (a, b) = (a.rsplit_once('\n').map_or(&*a, |x| x.0), b.split_once('\n').map_or(&*b, |x| x.1));
+    format!("{a}\n… пропущено знаков: {} …\n{b}", n - a.chars().count() - b.chars().count())
+}
+/// An edit of files: rows to show, and for each file how many lines came and went. The rows may be fewer.
+struct Edit { rows: Vec<Value>, files: Vec<Value> }
+impl Edit {
+    fn of(path: &str, parts: impl IntoIterator<Item = git::Rows>) -> Self {
+        let mut e = Self { rows: vec![], files: vec![] };
+        let (mut add, mut del) = (0, 0);
+        for p in parts { e.rows.extend(p.rows); (add, del) = (add + p.add, del + p.del); }
+        if !path.is_empty() { e.files.push(json!({"path": path, "add": add, "del": del})); }
+        e
+    }
+    fn put(mut self, t: &mut Value) {
+        self.rows.truncate(600);
+        (t["diff"], t["files"]) = (self.rows.into(), self.files.into());
+    }
+    fn with(self, title: String, path: &str) -> Value {
+        let mut t = json!({"icon": "edit", "title": title, "path": path});
+        self.put(&mut t);
+        t
+    }
 }
 fn short(path: &str, cwd: &str) -> String {
     path.strip_prefix(cwd).map(|p| p.trim_start_matches('/')).filter(|p| !p.is_empty()).unwrap_or(path).into()
@@ -17,12 +48,17 @@ pub fn claude(name: &str, i: &Value, cwd: &str) -> Value {
     match name {
         "Bash" => json!({"icon": "terminal", "title": clip([s("description"), s("command"), "Команда"].into_iter().find(|t| !t.is_empty()).unwrap_or(""), 120), "detail": clip(s("command"), 4000)}),
         "Read" => json!({"icon": "file", "title": format!("Чтение {p}"), "path": path}),
-        "Edit" => json!({"icon": "edit", "title": format!("Правка {p}"), "path": path, "diff": text_rows(s("old_string"), s("new_string"))}),
+        "Edit" => Edit::of(path, [git::text_rows(s("old_string"), s("new_string"))]).with(format!("Правка {p}"), path),
         "MultiEdit" => {
-            let diff: Vec<Value> = i["edits"].as_array().into_iter().flatten().flat_map(|e| text_rows(e["old_string"].as_str().unwrap_or(""), e["new_string"].as_str().unwrap_or(""))).collect();
-            json!({"icon": "edit", "title": format!("Правка {p}"), "path": path, "diff": diff})
+            Edit::of(path, i["edits"].as_array().into_iter().flatten().map(|e| git::text_rows(e["old_string"].as_str().unwrap_or(""), e["new_string"].as_str().unwrap_or("")))).with(format!("Правка {p}"), path)
         }
-        "Write" => json!({"icon": "edit", "title": format!("Запись {p}"), "path": path, "diff": text_rows("", s("content"))}),
+        "Write" => Edit::of(path, [git::text_rows("", s("content"))]).with(format!("Запись {p}"), path),
+        // `md`: words for the person, not data; it stands in the conversation by itself.
+        "ExitPlanMode" => json!({"icon": "list", "title": "План", "md": true, "detail": clip(s("plan"), 40_000)}),
+        "AskUserQuestion" => {
+            let qs: Vec<&str> = i["questions"].as_array().into_iter().flatten().filter_map(|q| q["question"].as_str()).collect();
+            json!({"icon": "list", "title": clip(&match qs.as_slice() { [one] => format!("Вопрос: {one}"), _ => format!("Вопросы: {}", qs.len()) }, 160), "detail": qs.join("\n")})
+        }
         "Grep" | "Glob" => json!({"icon": "search", "title": clip(&format!("Поиск {}", s("pattern")), 120), "detail": p}),
         "WebSearch" => json!({"icon": "globe", "title": clip(&format!("Поиск в сети: {}", s("query")), 160)}),
         "WebFetch" => json!({"icon": "globe", "title": clip(s("url"), 160)}),
@@ -76,6 +112,18 @@ pub fn answered(t: &mut Value, b: &Value, whole: &Value) {
     let own = if t["icon"] == "agent" { whole["content"].as_array().map(|_| result_text(&whole["content"])).filter(|s| !s.is_empty()) } else { None };
     t["out"] = own.unwrap_or_else(|| report(&result_text(&b["content"]))).into();
     t["st"] = if b["is_error"] == true { "error" } else { "ok" }.into();
+    // What really changed: one edit may hit twelve places, and a file written anew differs in three lines.
+    if let Some(l) = whole["structuredPatch"].as_array().filter(|l| !l.is_empty() && t["icon"] == "edit") {
+        let patch: String = l.iter().map(|h| format!("@@ -{},{} +{},{} @@\n{}\n", h["oldStart"], h["oldLines"], h["newStart"], h["newLines"], h["lines"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join("\n"))).collect();
+        let path = t["path"].as_str().unwrap_or("").to_owned();
+        Edit::of(&path, [git::rows(&patch)]).put(t);
+    }
+    if let Some(a) = whole["answers"].as_object().filter(|a| !a.is_empty()) {
+        t["detail"] = a.iter().map(|(q, a)| format!("{q}\n→ {}", a.as_str().map_or_else(|| a.to_string(), str::to_owned))).collect::<Vec<_>>().join("\n\n").into();
+        t["out"] = "".into();
+    }
+    // Only tells the agent that it may begin.
+    if t["md"] == true { t["out"] = "".into(); }
     let read = t["path"].as_str().filter(|p| t["icon"] == "file" && attach::is_image(p)).map(|p| vec![p.to_owned()]);
     let pics = read.unwrap_or_else(|| pictures(&b["content"]));
     if !pics.is_empty() { t["pics"] = pics.into(); }
@@ -88,7 +136,7 @@ pub fn result_text(c: &Value) -> String {
         Value::Array(a) => a.iter().map(|b| b["text"].as_str().unwrap_or(if b["type"] == "image" { attach::PICTURE } else { "" })).collect::<Vec<_>>().join("\n"),
         _ => String::new(),
     };
-    clip(s.trim_end(), 12_000)
+    clip_middle(s.trim_end())
 }
 
 /// A word of a shell without the quotes around it; those inside are the command's own.
@@ -110,26 +158,26 @@ pub fn codex(i: &Value, cwd: &str) -> Option<Value> {
             // `/bin/zsh -lc '…'` is Codex's wrapper, not the command.
             let c = s("command");
             let c = &c.split_once(" -lc ").map_or_else(|| c.to_owned(), |x| unquoted(x.1));
-            json!({"icon": "terminal", "title": clip(c.lines().next().unwrap_or(""), 120), "detail": clip(c, 4000), "out": clip(s("aggregatedOutput").trim_end(), 12_000), "job": i["processId"]})
+            json!({"icon": "terminal", "title": clip(c.lines().next().unwrap_or(""), 120), "detail": clip(c, 4000), "out": clip_middle(s("aggregatedOutput").trim_end()), "job": i["processId"]})
         }
         "fileChange" => {
             let ch: Vec<&Value> = i["changes"].as_array().into_iter().flatten().collect();
             let name = |c: &&Value| short(c["path"].as_str().unwrap_or(""), cwd);
-            let mut diff = vec![];
+            let mut e = Edit { rows: vec![], files: vec![] };
             for c in &ch {
-                if ch.len() > 1 {
-                    diff.push(json!({"k": "h", "s": name(c)}));
-                }
+                if ch.len() > 1 { e.rows.push(json!({"k": "h", "s": name(c)})); }
                 let d = c["diff"].as_str().unwrap_or("");
-                diff.extend(if d.contains("@@ -") { crate::git::rows(d).0 } else if c["kind"]["type"] == "delete" { text_rows(d, "") } else { text_rows("", d) });
+                let one = if d.contains("@@ -") { git::rows(d) } else if c["kind"]["type"] == "delete" { git::text_rows(d, "") } else { git::text_rows("", d) };
+                let one = Edit::of(c["path"].as_str().unwrap_or(""), [one]);
+                e.rows.extend(one.rows);
+                e.files.extend(one.files);
             }
-            diff.truncate(600);
             let title = match ch.as_slice() { [one] => format!("Правка {}", name(one)), _ => format!("Правка файлов: {}", ch.len()) };
-            json!({"icon": "edit", "title": title, "path": ch.first().map(|c| &c["path"]), "diff": diff})
+            e.with(title, ch.first().and_then(|c| c["path"].as_str()).unwrap_or(""))
         }
         "mcpToolCall" => json!({"icon": "tool", "title": format!("{} · {}", s("server"), s("tool")), "detail": clip(&serde_json::to_string_pretty(&i["arguments"]).unwrap_or_default(), 2000), "out": result_text(&i["result"]["content"]), "pics": pictures(&i["result"]["content"])}),
         "webSearch" => json!({"icon": "globe", "title": clip(&format!("Поиск в сети: {}", s("query")), 160)}),
-        "plan" => json!({"icon": "list", "title": "План", "detail": s("text")}),
+        "plan" => json!({"icon": "list", "title": "План", "md": true, "detail": s("text")}),
         "collabAgentToolCall" => match s("tool") {
             "spawnAgent" => json!({"icon": "agent", "title": clip(&format!("Субагент: {}", s("prompt").lines().next().unwrap_or("")), 160), "detail": clip(s("prompt"), 4000)}),
             "sendInput" | "sendMessage" | "followupTask" => json!({"icon": "agent", "title": "Сообщение субагенту", "detail": clip(s("prompt"), 4000)}),
@@ -177,6 +225,25 @@ mod tests {
     fn an_edit_becomes_a_diff_with_a_short_path() {
         let v = claude("Edit", &json!({"file_path": "/r/src/a.rs", "old_string": "a\nb\n", "new_string": "a\nc\n"}), "/r");
         assert_eq!(v["title"], "Правка src/a.rs");
-        assert_eq!(v["diff"].as_array().unwrap().len(), 4);
+        assert_eq!((v["diff"].as_array().unwrap().len(), &v["files"]), (4, &json!([{"path": "/r/src/a.rs", "add": 1, "del": 1}])));
+    }
+    #[test]
+    fn each_file_is_counted_whole_and_as_it_really_changed() {
+        let v = codex(&json!({"type": "fileChange", "changes": [{"path": "/r/a", "kind": {"type": "add"}, "diff": "x\n".repeat(1000)}, {"path": "/r/b", "kind": {"type": "update"}, "diff": "@@ -1,1 +1,2 @@\n-a\n+b\n+c\n"}]}), "/r").unwrap();
+        assert_eq!(v["files"], json!([{"path": "/r/a", "add": 1000, "del": 0}, {"path": "/r/b", "add": 2, "del": 1}]));
+        assert!(v["diff"].as_array().unwrap().len() <= 600);
+        let mut v = claude("Write", &json!({"file_path": "/r/a", "content": "1\n2\n3\n"}), "/r");
+        answered(&mut v, &json!({"content": "ok"}), &json!({"structuredPatch": [{"oldStart": 2, "oldLines": 1, "newStart": 2, "newLines": 1, "lines": ["-x", "+2"]}]}));
+        assert_eq!((&v["files"][0]["add"], &v["files"][0]["del"], &v["diff"][1]["o"]), (&json!(1), &json!(1), &json!(2)));
+    }
+    #[test]
+    fn a_long_output_keeps_its_end_and_an_answer_stays_readable() {
+        let s = clip_middle(&format!("{}FAILED", "ok line\n".repeat(5000)));
+        assert!(s.starts_with("ok line\n") && s.ends_with("\nFAILED") && s.contains("\n… пропущено знаков: ") && s.chars().count() < 12_100);
+        assert_eq!(clip_middle("a"), "a");
+        let mut q = claude("AskUserQuestion", &json!({"questions": [{"question": "Какой?", "options": []}]}), "/r");
+        answered(&mut q, &json!({"content": "User has answered"}), &json!({"answers": {"Какой?": "Второй"}}));
+        assert_eq!((q["title"].as_str(), q["detail"].as_str(), q["out"].as_str()), (Some("Вопрос: Какой?"), Some("Какой?\n→ Второй"), Some("")));
+        assert_eq!(claude("ExitPlanMode", &json!({"plan": "# Раз"}), "/r")["detail"], "# Раз");
     }
 }

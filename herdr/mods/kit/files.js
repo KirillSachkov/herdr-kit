@@ -127,11 +127,11 @@ export class Files {
       if (cx) await cx.sleep(150);
       if (!same()) return;
       const text = q.length > 2 ? await this.engine.call("grep", { root, q }) : [];
-      if (same()) this.found = { names: names.slice(0, 40), text: text.slice(0, 200) };
+      if (same()) this.found = { names: names.slice(0, 40), text: text.slice(0, 200), cut: text.length > 200 };
     } catch (e) { if (same()) this.error = wrong(e, "Поиск не сработал").text; }
   }
   pick(r) {
-    if (!r) return;
+    if (!r || r.more) return;
     if (r.dir) this.toggle(r.path);
     else this.show(r.path, r.line ? { a: r.line } : {});
   }
@@ -338,7 +338,9 @@ export class Files {
     const rows = this.rows = this.query && this.found
       ? [...this.found.names.map(path => ({ path, name: base(path), about: parent(path) })), ...this.found.text.map(([path, line, text]) => ({ path, line, text }))]
       : this.tree();
+    if (this.query && this.found?.cut) rows.push({ more: true });
     const row = (r, i) => {
+      if (r.more) return h_flex().h(ROW).pl(8).items_center().text_size(12).text_color(t.dim).child("Есть и другие совпадения – уточни запрос");
       const m = marks.get(r.path), at = this.query ? i === this.at : this.doc?.path === r.path;
       return h_flex().id(`file-${i}-${r.path}`).h(ROW).w_full().pl(8 + (r.depth ?? 0) * 14).pr(8).gap(7).items_center().rounded(6).cursor_pointer()
         .when(Boolean(at), el => el.bg(t.selected)).hover(s => s.bg(t.hover))

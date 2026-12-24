@@ -31,6 +31,9 @@ pub struct Meta {
     pub effort: Option<String>,
     #[serde(default)]
     pub mode: Option<String>,
+    /// What the mode was before "plan": an accepted plan goes back to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unplanned: Option<String>,
     /// Of the last turn from here; 0 for one only looked at.
     #[serde(default)]
     pub updated: u64,
@@ -168,6 +171,10 @@ impl Chat {
         if (news.over || news.state) && self.due() { self.answer_back(); }
         r
     }
+    /// The agent goes on in another mode than it was set to.
+    pub fn set_mode(self: &Arc<Self>, m: Option<String>) {
+        if std::mem::replace(&mut self.lock().meta.mode, m.clone()) != m { self.with(Talk::keep) }
+    }
     /// Sent under the lock, so a snapshot and a patch can't pass each other.
     fn flush(&self, i: &mut Inner) {
         i.scheduled = false;
@@ -249,12 +256,15 @@ pub struct Chats {
 impl Chats {
     pub fn new(hub: Arc<Hub>, dir: PathBuf, catalog: Arc<Catalog>, agents: Vec<(&'static str, Arc<dyn Agent>)>) -> Arc<Self> {
         let file = dir.join("chats.json");
-        let metas: Vec<Meta> = std::fs::read_to_string(&file).ok().map(|s| serde_json::from_str(&s).unwrap_or_else(|e| {
-            // Not ours to lose: put aside, the list starts anew.
-            eprintln!("chats.json: {e}");
-            let _ = std::fs::rename(&file, dir.join("chats.broken.json"));
-            vec![]
-        })).unwrap_or_default();
+        let metas = std::fs::read(&file).map(|s| {
+            let (l, bad) = readable(&s);
+            // Not ours to lose: the whole file is put aside as it was, and the rest of it goes on.
+            if bad > 0 {
+                eprintln!("chats.json: {bad} unreadable");
+                let _ = std::fs::copy(&file, dir.join(format!("chats.broken-{}.json", now())));
+            }
+            l
+        }).unwrap_or_default();
         let all = Arc::new_cyclic(|me| Self { hub, file, map: Mutex::default(), agents, catalog, spare: Mutex::default(), wanted: AtomicU64::new(0), asked: AtomicBool::new(false), news: Mutex::default(), saving: Mutex::new(false), me: me.clone() });
         for mut m in metas {
             if m.made == 0 { m.made = now(); }
@@ -358,8 +368,8 @@ impl Chats {
         // The last to write has the newest. What ends because the daemon does was cut off: that's already written.
         let over = self.saving.lock().unwrap();
         if *over { return }
-        let metas: Vec<Meta> = self.each().iter().map(|c| { let i = c.lock(); Meta { queue: i.talk.queue.clone(), ..i.meta.clone() } }).filter(|m| m.session.is_some() || m.fork.is_some()).collect();
-        if let Err(e) = serde_json::to_string_pretty(&metas).map_err(Into::into).and_then(|s| crate::cache::write(&self.file, s)) {
+        let metas: Vec<Meta> = self.each().iter().map(|c| { let i = c.lock(); Meta { queue: i.talk.owed(), ..i.meta.clone() } }).filter(|m| m.session.is_some() || m.fork.is_some()).collect();
+        if let Err(e) = serde_json::to_string_pretty(&metas).map_err(Into::into).and_then(|s| crate::cache::write_down(&self.file, s)) {
             eprintln!("save chats: {e}");
         }
     }
@@ -479,6 +489,7 @@ impl Chats {
     pub async fn send(&self, c: &Arc<Chat>, text: &str, files: &[String], instead: Option<&str>) -> Result<()> {
         if text.trim().is_empty() && files.is_empty() { return Ok(()) }
         self.open()?;
+        if text.trim() == COMPACT && instead.is_none() && c.with(|t| t.wait(waiting(COMPACT))) { self.save(); return Ok(()) }
         let _one = c.op.lock().await;
         if let Some(id) = instead { self.rewind(c, id).await?; }
         self.sending(c, text, files, None).await
@@ -487,6 +498,10 @@ impl Chats {
     async fn sending(&self, c: &Arc<Chat>, text: &str, files: &[String], waited: Option<&str>) -> Result<()> {
         // What is on the screen has to be all that the agent knows.
         self.fill(c).await?;
+        if text.trim() == COMPACT && c.agent.compact(c).await? {
+            c.with(|t| { if let Some(q) = waited { t.unqueue(q); } });
+            return Ok(())
+        }
         self.ready(c).await?;
         // Whatever is said in a thread, it's open.
         self.open_up(c);
@@ -502,6 +517,11 @@ impl Chats {
         if !mid { c.lock().meta.asked = Some(id.clone()); }
         if let Err(e) = c.agent.send(c, Message { id: &id, text, files, mid }).await {
             let back = waited.map(|q| json!({"id": q, "text": text, "files": files}));
+            // It makes the conversation shorter just now: the message goes when that is over.
+            if e.is::<crate::agent::NotNow>() && !c.lock().talk.idle() {
+                c.with(|t| t.unsaid(&id, back.unwrap_or_else(|| json!({"id": id, "text": text, "files": files}))));
+                return Ok(())
+            }
             c.with(|t| { match back { Some(q) => t.unsaid(&id, q), None => t.taken(&id) } t.done(Some(problem(format!("Не отправлено: {e}")))) });
             return Err(e);
         }
@@ -522,10 +542,8 @@ impl Chats {
         self.hub.renew(&c.topic(), c.snapshot(&i, &[]));
         Ok(())
     }
-    pub async fn compact(&self, c: &Arc<Chat>) -> Result<()> {
-        let done = { let _one = c.op.lock().await; c.agent.compact(c).await? };
-        if done { Ok(()) } else { self.send(c, "/compact", &[], None).await }
-    }
+    /// After the turn that goes on: an agent told to do it now would drop its work.
+    pub async fn compact(&self, c: &Arc<Chat>) -> Result<()> { self.later(c, COMPACT, &[]).await }
     /// The message waits for the end of the turn, or goes now if there's none.
     pub async fn later(&self, c: &Arc<Chat>, text: &str, files: &[String]) -> Result<()> {
         self.open()?;
@@ -580,7 +598,12 @@ impl Chats {
     }
     pub async fn answer(&self, c: &Arc<Chat>, a: &Value) -> Result<()> {
         let ask = c.with(|t| t.unask(a["ask"].as_str().unwrap_or(""))).context("На этот вопрос уже ответили")?;
-        c.agent.answer(c, &ask, a)
+        c.agent.answer(c, &ask, a)?;
+        // A bare no would leave it guessing.
+        match a["message"].as_str().filter(|m| a["choice"] == "deny" && !m.trim().is_empty() && !c.agent.hears_why()) {
+            Some(why) => self.send(c, why, &[], None).await,
+            None => Ok(()),
+        }
     }
     pub fn set(&self, c: &Arc<Chat>, a: &Value) -> Result<()> {
         {
@@ -589,7 +612,10 @@ impl Chats {
             if let Some(Some(t)) = v("title") { (i.meta.title, i.meta.named) = (t, true); }
             if let Some(m) = v("model") { i.meta.model = m; }
             if let Some(m) = v("effort") { i.meta.effort = m; }
-            if let Some(m) = v("mode") { i.meta.mode = m; }
+            if let Some(m) = v("mode") {
+                if m.as_deref() == Some("plan") && i.meta.mode != m { i.meta.unplanned = i.meta.mode.take(); }
+                i.meta.mode = m;
+            }
             c.tell(&mut i);
         }
         self.save();
@@ -622,6 +648,17 @@ impl Chats {
             let own: Vec<_> = chats.iter().filter(|c| Arc::ptr_eq(&c.agent, a)).cloned().collect();
             let _ = a.close(&own).await;
         })).await;
+    }
+}
+
+/// The word that makes a conversation shorter, whichever agent it is.
+const COMPACT: &str = "/compact";
+fn waiting(text: &str) -> Value { json!({"id": uuid::Uuid::new_v4().to_string(), "text": text, "files": []}) }
+/// The chats that can be read, and how many can't: one of them must not take the others with it.
+fn readable(s: &[u8]) -> (Vec<Meta>, usize) {
+    match serde_json::from_slice::<Vec<Value>>(s) {
+        Ok(l) => { let n = l.len(); let l: Vec<Meta> = l.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect(); let bad = n - l.len(); (l, bad) }
+        Err(_) => (vec![], 1),
     }
 }
 
@@ -894,5 +931,48 @@ mod tests {
         std::fs::write(&file, l.to_string()).unwrap();
         let all = Chats::new(b.hub.clone(), b._dir.path().into(), Catalog::new(b.hub.clone(), b._dir.path().join("c"), vec![]), vec![("claude", b.agent.clone())]);
         assert_eq!((all.each().len(), all.get(&c.id).unwrap().lock().meta.title.clone()), (1, "раз".to_owned()));
+    }
+    #[tokio::test]
+    async fn a_message_on_its_way_outlives_the_daemon_until_the_agent_takes_it() {
+        let b = bench();
+        let c = b.chat();
+        for t in ["раз", "взял", "не успел"] { b.all.send(&c, t, &[], None).await.unwrap(); }
+        let id = c.lock().talk.items()[1]["id"].as_str().unwrap().to_owned();
+        c.with(|t| t.taken(&id));
+        let again = b.again();
+        let c = again.get(&c.id).unwrap();
+        assert_eq!(c.lock().talk.queue.iter().map(|q| q["text"].as_str().unwrap().to_owned()).collect::<Vec<_>>(), ["не успел"]);
+    }
+    #[tokio::test]
+    async fn making_it_shorter_waits_for_the_end_of_the_turn() {
+        let b = bench();
+        let c = b.chat();
+        b.all.send(&c, "раз", &[], None).await.unwrap();
+        b.all.compact(&c).await.unwrap();
+        b.all.send(&c, COMPACT, &[], None).await.unwrap();
+        assert_eq!((b.said().len(), queue(&c)), (1, 2));
+        c.with(|t| { t.done(None); t.next(); });
+        soon(|| b.said().len() == 2).await;
+        assert_eq!(b.said()[1], COMPACT);
+    }
+    #[tokio::test]
+    async fn a_record_nobody_can_read_leaves_the_others_and_a_copy_of_all() {
+        let b = bench();
+        let c = b.chat();
+        b.all.send(&c, "раз", &[], None).await.unwrap();
+        let (dir, file) = (b._dir.path(), b._dir.path().join("chats.json"));
+        let mut l: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        l.as_array_mut().unwrap().insert(0, json!({"id": 7}));
+        std::fs::write(&file, l.to_string()).unwrap();
+        let all = Chats::new(b.hub.clone(), dir.into(), Catalog::new(b.hub.clone(), dir.join("c"), vec![]), vec![("claude", b.agent.clone())]);
+        assert!(all.get(&c.id).is_ok());
+        assert!(std::fs::read_dir(dir).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("chats.broken-")));
+    }
+    #[tokio::test]
+    async fn a_plan_is_gone_back_from_to_the_mode_before_it() {
+        let b = bench();
+        let c = b.chat();
+        for m in ["full", "plan", "plan"] { b.all.set(&c, &json!({"mode": m})).unwrap(); }
+        assert_eq!(c.lock().meta.unplanned.as_deref(), Some("full"));
     }
 }

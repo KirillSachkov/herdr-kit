@@ -3,12 +3,15 @@ use anyhow::{Context, Result};
 use std::{io::Write, os::unix::fs::{MetadataExt, OpenOptionsExt}, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
 
 /// Writes through a private temp file, so readers never see half a file.
-pub fn write(path: &Path, bytes: impl AsRef<[u8]>) -> Result<()> {
+pub fn write(path: &Path, bytes: impl AsRef<[u8]>) -> Result<()> { put(path, bytes, false) }
+/// The same for what exists nowhere else: it's on the disk before it takes the place of the last one, so a power cut leaves one of them.
+pub fn write_down(path: &Path, bytes: impl AsRef<[u8]>) -> Result<()> { put(path, bytes, true) }
+fn put(path: &Path, bytes: impl AsRef<[u8]>, down: bool) -> Result<()> {
     std::fs::create_dir_all(path.parent().context("no parent")?)?;
     // Its own name for each: agents that finish together save at the same moment.
     static N: AtomicU64 = AtomicU64::new(0);
     let tmp = path.with_extension(format!("tmp{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
-    let done = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp).and_then(|mut f| f.write_all(bytes.as_ref())).and_then(|_| std::fs::rename(&tmp, path));
+    let done = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp).and_then(|mut f| { f.write_all(bytes.as_ref())?; if down { f.sync_data() } else { Ok(()) } }).and_then(|_| std::fs::rename(&tmp, path));
     if done.is_err() { let _ = std::fs::remove_file(&tmp); }
     Ok(done?)
 }

@@ -93,7 +93,10 @@ export class Engine {
       this.send = inTurn(text => ws.write(text));
       await this.send(JSON.stringify({ token }));
       this.ws = ws;
-      this.sub = topic => this.call("sub", { topic }).then(d => { if (this.heard(topic, d) !== false) cx.notify(); }, () => {});
+      this.sub = topic => this.call("sub", { topic }).then(d => { if (this.heard(topic, d) !== false) cx.notify(); }, e => {
+        // A folder that can't be followed can still be read, or isn't there any more: its view finds out which.
+        if (/^(repo|dir):/.test(topic) && !unlinked(e.message) && this.heard(topic, null) !== false) cx.notify();
+      });
       for (const topic of this.topics) this.sub(topic);
       // A view that follows nothing yet waits for the link to ask its first question.
       cx.notify();

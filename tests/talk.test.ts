@@ -20,6 +20,7 @@ test("neighbouring actions are one group", () => {
   expect(p.map((x: any) => x.group?.length ?? x.item.id)).toEqual([2, "t", 1]);
   expect(summary([tool("a"), tool("b"), tool("c", "file"), tool("d", "search")])).toBe("2 команды, 1 файл прочитан, 1 поиск");
   expect(summary([{ id: "x", kind: "think", text: "" }])).toBe("Размышление");
+  expect(parts([tool("a"), tool("p", "list", { md: true }), tool("b")]).map((x: any) => x.group?.length ?? x.item.id)).toEqual([1, "p", 1]);
   expect(summary([text("t"), tool("a", "image")])).toBe("1 действие");
 });
 test("sub-agents stand apart, the task list stays out, made pictures are kept", () => {
@@ -36,8 +37,8 @@ test("a long paste is told from typing", () => {
 });
 test("clocks", () => { expect([ago(-5), ago(9_900), ago(65_000), ago(900_000), ago(3_700_000)]).toEqual(["0 с", "9 с", "1 мин 5 с", "15 мин", "1 ч 1 мин"]); });
 test("edits add up by file, refused ones don't count", () => {
-  const diff = [{ k: "+" }, { k: "+" }, { k: "-" }, { k: " " }];
-  expect(changed([tool("a", "edit", { path: "/r/a", diff }), tool("b", "edit", { path: "/r/a", diff }), tool("c", "edit", { path: "/r/b", diff, st: "error" })])).toEqual([{ path: "/r/a", add: 4, del: 2 }]);
+  const files = [{ path: "/r/a", add: 2, del: 1 }];
+  expect(changed([tool("a", "edit", { files }), tool("b", "edit", { files: [...files, { path: "/r/c", add: 1, del: 0 }] }), tool("c", "edit", { files, st: "error" })])).toEqual([{ path: "/r/a", add: 4, del: 2 }, { path: "/r/c", add: 1, del: 0 }]);
 });
 test("what is being typed", () => {
   expect(wanted("/rev", 4, "claude")).toEqual({ kind: "command", q: "rev", start: 0, end: 4 });

@@ -265,8 +265,11 @@ export const lively = (threads, held) => threads.filter(r => [r, ...r.kids ?? []
 export const busy = r => ["working", "blocked"].includes(r.status) && !r.elsewhere;
 /** Whether it can be closed now. An agent of ours at work would be cut off, so it's stopped first; what another program runs is only taken out of the list. */
 export const closable = r => Boolean(r.elsewhere) || (r.kind === "past" ? !busy(r) : r.status !== "working");
-/** The chat that was closed last. */
-export const lastClosed = chats => chats.reduce((a, c) => c.closed > (a?.closed ?? 0) ? c : a, null);
+/** The chat that was closed last. A thread closes with its children, all at one moment: then it's the thread, and it brings them back. */
+export const lastClosed = chats => {
+  const last = chats.reduce((a, c) => c.closed > (a?.closed ?? 0) ? c : a, null);
+  return last && (chats.find(c => c.id === last.parent && c.closed === last.closed) ?? last);
+};
 
 /** "сейчас", "4 мин", "2 ч", "вчера", "3 дн", "12 ноя" */
 export function ago(at, now) {

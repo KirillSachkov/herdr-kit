@@ -182,6 +182,7 @@ export class Turn extends View {
     if (isAgent(i)) return agentRow(t, p, i, { open: p.open.has(i.id), width: this.chat.wide, motion: this.motion, glyphs: GLYPH, go: url => this.chat.go(p, url), flip: id => this.unfold(p, id), stop: (cx, j) => this.chat.acts(p).stop(cx, j) });
     if (i.kind === "text") return prose(t, `kit-say-${i.id}`, i.text, url => this.chat.go(p, url), this.chat.wide, Object.assign(this.media ??= { ...this.chat.media(p), visual: (...a) => this.visual(p, ...a), say: text => this.chat.say(p, text) }, { at: i.end ?? i.ts }), this.motion, last);
     if (i.kind === "error") return this.fault(t, p, i);
+    if (i.kind === "tool") return v_flex().w_full().children(this.step(t, p, i));
     return h_flex().w_full().gap(10).items_center().text_size(12).text_color(t.dim).child(div().flex_1().h(1).bg(t.border)).child(i.text).child(div().flex_1().h(1).bg(t.border));
   }
   fault(t, p, i) {
@@ -209,7 +210,7 @@ export class Turn extends View {
   step(t, p, i) {
     const open = p.open.has(i.id), flip = (_e, cx) => { this.unfold(p, i.id); cx.notify(); };
     if (i.kind === "think") return [this.quiet(t, `kit-step-${i.id}`, "think", "Размышление", null, flip), this.motion.fold(i.id, open, () => div().pl(21).pb(6).text_color(t.muted).child(prose(t, `kit-think-${i.id}`, i.text, url => this.chat.go(p, url), this.chat.wide - 21).text_size(13).line_height("20px").text_color(t.muted)))].filter(Boolean);
-    const x = i.tool, bad = x.st === "error", add = (x.diff ?? []).filter(r => r.k === "+").length, del = (x.diff ?? []).filter(r => r.k === "-").length;
+    const x = i.tool, bad = x.st === "error", sum = k => (x.files ?? []).reduce((n, f) => n + f[k], 0), add = sum("add"), del = sum("del");
     // Reading has nothing to unfold: the file itself is more use.
     const read = x.icon === "file" && x.path;
     return [this.born(p, i.id, this.quiet(t, `kit-step-${i.id}`, GLYPH[x.icon] ?? "tool", x.title, [
@@ -222,7 +223,7 @@ export class Turn extends View {
   detail(t, p, i) {
     const x = i.tool, rows = (x.diff ?? []).filter(r => r.k !== "h" || r.s);
     return div().w_full().pl(21).pt(2).pb(8).child(v_flex().w_full().p(11).gap(9).rounded(10).border_1().border_color(t.border).children([
-      x.detail && x.detail !== x.title && output(t, x.detail).text_color(t.foreground),
+      x.detail && x.detail !== x.title && (x.md ? prose(t, `kit-read-${i.id}`, x.detail, url => this.chat.go(p, url), this.chat.wide - 45) : output(t, x.detail).text_color(t.foreground)),
       rows.length > 0 && changes(t, rows),
       x.out && output(t, x.out),
       x.path && h_flex().child(action(t, `kit-open-${i.id}`, "Открыть файл", false, () => this.chat.open(p, x.path))),

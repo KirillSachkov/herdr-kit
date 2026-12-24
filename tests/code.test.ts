@@ -15,6 +15,9 @@ test("a comment follows its lines and says when they are gone", () => {
   expect(locate(["new", "new", "one", "two", "three"], note)).toEqual({ a: 4, b: 5, lost: false });
   expect(locate(["one", "three"], note).lost).toBe(true);
   expect(locate(["x", "x", "a two b"], { a: 1, b: 1, quote: "two" }).a).toBe(3);
+  // Taken out of a diff, where tabs are spaces, and out of a file with other ends of lines.
+  expect(locate(["x", "\tif a {", "\t\treturn\r"], { a: 1, b: 2, quote: "    if a {\n        return" })).toEqual({ a: 2, b: 3, lost: false });
+  expect(locate(["one", "two"], { a: 1, b: 2, quote: "one\r\ntwo\r" }).lost).toBe(false);
 });
 test("in a diff a comment sits under its line, or nowhere when the line isn't shown", () => {
   const rows = [{ k: "h" }, { k: " ", o: 6, n: 7, s: "a" }, { k: "-", o: 7, s: "old" }, { k: "+", n: 8, s: "new" }];

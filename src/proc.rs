@@ -126,6 +126,12 @@ async fn listen(child: &mut Child, mut on: impl FnMut(Value)) {
     let _ = child.wait().await;
 }
 
+/// What an agent says and nobody here understands, by its name and once in a run: after an update of the agent it tells what the window lacks.
+pub fn unknown(agent: &str, what: &str) {
+    static SEEN: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+    if SEEN.lock().unwrap().insert(format!("{agent} {what}")) { eprintln!("{agent}: не знаю сообщения {what}"); }
+}
+
 /// The agent must not think it runs inside the terminal or app that started the daemon.
 fn clean_env(c: &mut Command) {
     const OWN: [&str; 7] = ["HERDR_KIT_CHAT", "CODEX_THREAD_ID", "CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT", "CLAUDE_AGENT_SDK_VERSION", "CLAUDE_CODE_ENTRYPOINT"];

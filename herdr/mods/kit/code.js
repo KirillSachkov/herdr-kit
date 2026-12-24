@@ -18,9 +18,12 @@ export function spanOf(text, a, b) {
   }
 }
 
+// A quote out of a diff has spaces for tabs, and a file may end its lines another way: to find a place both are the same.
+const plain = l => l.replace(/\r$/, "").replace(/[ \t]+/g, " ");
 /** Where a comment's lines are now: edits above move them, an edit inside loses them. */
-export function locate(lines, note) {
-  const want = note.quote.split("\n"), n = want.length;
+export function locate(text, note) {
+  // Not `map`: a diff has holes where the file isn't shown.
+  const want = note.quote.split("\n").map(plain), n = want.length, lines = Array.from(text, l => l === undefined ? l : plain(l));
   // A part of one line is quoted as it was selected.
   const at = i => n === 1 ? (lines[i] ?? "").includes(want[0]) : want.every((w, k) => k === 0 ? lines[i]?.endsWith(w) : k === n - 1 ? lines[i + k]?.startsWith(w) : lines[i + k] === w);
   if (!note.quote.trim()) return { a: note.a, b: note.b, lost: false };
@@ -34,7 +37,7 @@ export function locate(lines, note) {
 export function locateInDiff(rows, note) {
   const lines = [];
   for (const r of rows) if (note.old ? r.k === "-" : r.k === "+" || r.k === " ") lines[(note.old ? r.o : r.n) - 1] = r.s;
-  const at = locate(lines, { ...note, quote: note.quote.split("\n").map(l => untab(l)[0]).join("\n") });
+  const at = locate(lines, note);
   return at.lost && lines[note.a - 1] === undefined ? null : at;
 }
 
@@ -47,7 +50,7 @@ const QUOTE = 14;
 export function format(notes, home) {
   return [...notes].sort((x, y) => x.path.localeCompare(y.path) || x.a - y.a).map(n => {
     const q = n.quote.split("\n"), cut = q.length > QUOTE ? [...q.slice(0, QUOTE), "…"] : q;
-    return `${n.root === home ? "" : `${n.root}/`}${n.path}:${n.a}${n.b > n.a ? `-${n.b}` : ""}${n.old ? " (удалённые строки)" : ""}\n${cut.map(l => `> ${l}`).join("\n")}\n\nКомментарий: ${n.text}`;
+    return `${n.root === home ? "" : `${n.root}/`}${n.path}:${n.a}${n.b > n.a ? `-${n.b}` : ""}${n.old ? " (удалённые строки)" : ""}${n.lost ? " (с тех пор код здесь изменился, номера старые)" : ""}\n${cut.map(l => `> ${l}`).join("\n")}\n\nКомментарий: ${n.text}`;
   }).join("\n\n");
 }
 

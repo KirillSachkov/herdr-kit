@@ -1,5 +1,5 @@
 //! Codex over `codex app-server`: one process serves every Codex chat and the plan limits.
-use crate::{agent::{Agent, Fut, Message, Past}, attach, catalog::Catalog, chat::Chat, history::now, proc::Proc, talk::{Talk, problem}, tools};
+use crate::{agent::{Agent, Fut, Message, NotNow, Past}, attach, catalog::Catalog, chat::Chat, history::now, proc::Proc, talk::{Talk, problem}, tools};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex, Weak, atomic::{AtomicU64, Ordering}}, time::Duration};
@@ -126,7 +126,7 @@ impl Codex {
             if let Some(method) = v["method"].as_str() {
                 if v.get("id").is_some() { me.asked(&v, reply) } else { me.event(method, &v["params"]) }
             } else if let Some(w) = v["id"].as_u64().and_then(|id| answers.lock().unwrap().remove(&id)) {
-                let _ = w.send(match v.get("error") { Some(e) => Err(anyhow!("Codex ответил ошибкой: {}", e["message"].as_str().unwrap_or("без причины"))), None => Ok(v["result"].clone()) });
+                let _ = w.send(match v.get("error") { Some(e) => Err(refused(e)), None => Ok(v["result"].clone()) });
             }
         }, move |pid, words| {
             left.lock().unwrap().clear();
@@ -265,7 +265,8 @@ impl Agent for Codex {
                     Ok(_) => return Ok(()),
                     // Sent again it could come twice.
                     Err(e) if e.is::<Silence>() => { c.with(|t| t.note("note", UNSURE)); return Ok(()) }
-                    // That turn is over, or takes nothing: a new one.
+                    Err(e) if e.is::<NotNow>() => return Err(e),
+                    // That turn is over: a new one.
                     Err(_) => {}
                 }
             }
@@ -302,6 +303,7 @@ impl Agent for Codex {
     fn answer(&self, _: &Arc<Chat>, ask: &Value, a: &Value) -> Result<()> {
         self.up()?.proc.write(json!({"id": ask["raw"]["id"], "result": reply(ask, a)}))
     }
+    fn hears_why(&self) -> bool { false }
     fn compact<'a>(&'a self, c: &'a Arc<Chat>) -> Fut<'a, bool> {
         Box::pin(async move {
             self.ready(c).await?;
@@ -411,6 +413,13 @@ impl Agent for Codex {
     }
 }
 
+/// Why the server didn't do what it was asked.
+fn refused(e: &Value) -> anyhow::Error {
+    // Making the conversation shorter is a turn, too, and nothing joins it.
+    if !e["data"]["codexErrorInfo"]["activeTurnNotSteerable"].is_null() { return NotNow.into() }
+    anyhow!("Codex ответил ошибкой: {}", e["message"].as_str().unwrap_or("без причины"))
+}
+
 /// The person's answer in the words of the protocol.
 fn reply(ask: &Value, a: &Value) -> Value {
     let ok = a["choice"] == "allow" || a["choice"] == "always";
@@ -419,7 +428,7 @@ fn reply(ask: &Value, a: &Value) -> Value {
             let m: serde_json::Map<String, Value> = a["answers"].as_object().into_iter().flatten().map(|(k, v)| (k.clone(), json!({"answers": v}))).collect();
             json!({"answers": m})
         }
-        "mcpServer/elicitation/request" => json!({"action": if ok { "accept" } else { "decline" }, "content": if ok { json!({}) } else { Value::Null }, "_meta": null}),
+        "mcpServer/elicitation/request" => json!({"action": if ok { "accept" } else { "decline" }, "content": if ok { json!({}) } else { Value::Null }, "_meta": if a["choice"] == "always" { json!({"persist": "session"}) } else { Value::Null }}),
         "item/permissions/requestApproval" => json!({"permissions": if ok { ask["raw"]["permissions"].clone() } else { json!({}) }, "scope": if a["choice"] == "always" { "session" } else { "turn" }}),
         _ => json!({"decision": match a["choice"].as_str() { Some("allow") => "accept", Some("always") => "acceptForSession", _ => "decline" }}),
     }
@@ -565,6 +574,7 @@ fn heard(t: &mut Talk, cwd: &str, method: &str, p: &Value) -> bool {
         "item/reasoning/summaryTextDelta" => t.append(id, "think", delta),
         "item/reasoning/summaryPartAdded" if p["summaryIndex"].as_u64().unwrap_or(0) > 0 => t.append(id, "think", "\n\n"),
         "item/commandExecution/outputDelta" => t.edit(id, |v| {
+            // Only its end while it goes on; the beginning comes with the whole of it.
             let s = format!("{}{delta}", v["tool"]["out"].as_str().unwrap_or(""));
             let from = s.char_indices().rev().nth(12_000).map_or(0, |x| x.0);
             v["tool"]["out"] = s[from..].into();
@@ -577,7 +587,11 @@ fn heard(t: &mut Talk, cwd: &str, method: &str, p: &Value) -> bool {
         // One it gives up on comes again with the end of the turn.
         "error" if p["willRetry"] == true => t.doing(json!({"k": "retry", "why": p["error"]["message"].as_str().unwrap_or("Нет связи")})),
         "serverRequest/resolved" => resolved(t, p),
-        _ => {}
+        "mcpServer/startupStatus/updated" => if p["status"] == "failed" {
+            t.note_once(&format!("Не запустился MCP-сервер {}: его инструментов у агента нет", p["name"].as_str().unwrap_or("?")));
+        },
+        "warning" => t.note_once(p["message"].as_str().unwrap_or("Codex предупреждает, но не говорит о чём")),
+        other => crate::proc::unknown("codex", other),
     }
     shells
 }
@@ -597,25 +611,49 @@ async fn terminals(me: Weak<Codex>, c: Arc<Chat>) {
     });
 }
 
+/// What a set of rights gives, in words; None: nothing.
+fn rules(p: &Value) -> Option<String> {
+    let (f, mut out) = (&p["fileSystem"], vec![]);
+    if p["network"]["enabled"] == true { out.push("сеть".to_owned()); }
+    let list = |k: &str| {
+        let own = f["entries"].as_array().into_iter().flatten().filter(|e| e["access"] == k).map(|e| &e["path"]);
+        // The older kind of the same list comes beside the new one.
+        let l: Vec<String> = f[k].as_array().into_iter().flatten().chain(own).map(|x| x.as_str().or(x["path"].as_str()).map_or_else(|| x.to_string(), str::to_owned)).collect();
+        let mut seen = std::collections::HashSet::new();
+        l.into_iter().filter(|x| seen.insert(x.clone())).collect::<Vec<_>>()
+    };
+    for (k, word) in [("write", "запись в"), ("read", "чтение")] { let l = list(k); if !l.is_empty() { out.push(format!("{word} {}", l.join(", "))); } }
+    // Something new it asks for: better raw than unsaid.
+    if out.is_empty() { p.as_object().filter(|o| o.values().any(|v| !v.is_null())).map(|_| tools::clip(&p.to_string(), 600)) } else { Some(out.join(" · ")) }
+}
+
 /// A request of the server as a question to the person; None: nobody here can answer it.
 fn question(t: &Talk, v: &Value) -> Option<Value> {
     let (method, p) = (v["method"].as_str().unwrap_or(""), &v["params"]);
     let raw = json!({"id": v["id"], "method": method, "permissions": p["permissions"]});
     let id = format!("cx{}", v["id"]);
-    let ask = |title: String, detail: Value, diff: Value, always: bool| {
-        let mut ch = vec![json!({"id": "allow", "label": "Разрешить"})];
-        if always { ch.push(json!({"id": "always", "label": "На всю сессию"})); }
-        ch.push(json!({"id": "deny", "label": "Отклонить"}));
-        json!({"id": id, "kind": "tool", "title": title, "detail": detail, "diff": diff, "choices": ch, "raw": raw})
+    let ask = |title: String, detail: Value, diff: Value, about: Option<String>, choices: &[&str]| {
+        let ch: Vec<Value> = [("allow", "Разрешить"), ("always", "На всю сессию"), ("deny", "Отклонить")].iter().filter(|c| choices.contains(&c.0)).map(|c| json!({"id": c.0, "label": c.1})).collect();
+        json!({"id": id, "kind": "tool", "title": title, "detail": detail, "diff": diff, "about": about, "choices": ch, "raw": raw})
     };
+    const ALL: &[&str] = &["allow", "always", "deny"];
     Some(match method {
-        "item/commandExecution/requestApproval" => ask(p["reason"].as_str().unwrap_or("Выполнить команду?").into(), p["command"].clone(), Value::Null, true),
+        "item/commandExecution/requestApproval" => ask(p["reason"].as_str().unwrap_or("Выполнить команду?").into(), p["command"].clone(), Value::Null, rules(&p["additionalPermissions"]).map(|r| format!("Сверх обычных прав: {r}")), ALL),
         "item/fileChange/requestApproval" => {
             let x = p["itemId"].as_str().and_then(|x| t.item(x)).map(|i| i["tool"].clone()).unwrap_or(Value::Null);
-            ask(x["title"].as_str().unwrap_or("Изменить файлы?").into(), p["reason"].clone(), x["diff"].clone(), true)
+            ask(x["title"].as_str().unwrap_or("Изменить файлы?").into(), p["reason"].clone(), x["diff"].clone(), None, ALL)
         }
-        "item/permissions/requestApproval" => ask("Дать дополнительные права?".into(), p["reason"].clone(), Value::Null, true),
-        "mcpServer/elicitation/request" => ask(format!("Запрос от {}", p["serverName"].as_str().unwrap_or("MCP")), p["message"].clone(), Value::Null, false),
+        "item/permissions/requestApproval" => ask("Дать дополнительные права?".into(), p["reason"].clone(), Value::Null, rules(&p["permissions"]), ALL),
+        "mcpServer/elicitation/request" => {
+            let (says, meta) = (p["message"].as_str().unwrap_or(""), &p["_meta"]);
+            // The arguments of a tool, or the page it wants opened.
+            let with = p["url"].as_str().map(str::to_owned).or_else(|| meta["tool_params"].as_object().filter(|o| !o.is_empty()).map(|o| tools::clip(&serde_json::to_string_pretty(o).unwrap_or_default(), 4000)));
+            // A form has fields, and here is nowhere to fill them in: only a no is an honest answer.
+            let form = p["requestedSchema"]["required"].as_array().is_some_and(|l| !l.is_empty()) || p["mode"] == "openai/userVerification";
+            let session = match &meta["persist"] { Value::Array(l) => l.iter().any(|x| x == "session"), x => x == "session" };
+            ask(format!("Запрос от {}", p["serverName"].as_str().unwrap_or("MCP")), [Some(says.to_owned()), with].into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n").into(), Value::Null,
+                form.then(|| "Нужно заполнить форму, здесь это нельзя. Открой тред в терминале".into()), if form { &["deny"] } else if session { ALL } else { &["allow", "deny"] })
+        }
         "item/tool/requestUserInput" => {
             let qs: Vec<Value> = p["questions"].as_array().into_iter().flatten().map(|q| json!({"id": q["id"], "header": q["header"], "text": q["question"], "multi": false, "options": q["options"]})).collect();
             json!({"id": id, "kind": "question", "questions": qs, "raw": raw})
@@ -687,6 +725,22 @@ mod tests {
         hear(&mut t, "serverRequest/resolved", json!({"requestId": 5}));
         assert_eq!((t.asks.len(), t.status()), (0, "working"));
         assert!(question(&t, &json!({"id": 1, "method": "x/y", "params": {}})).is_none());
+    }
+    #[test]
+    fn a_card_says_what_is_being_given() {
+        let t = begun();
+        let of = |method: &str, p: Value| question(&t, &json!({"id": 1, "method": method, "params": p})).unwrap();
+        let ids = |q: &Value| q["choices"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>().join(" ");
+        let rights = json!({"network": {"enabled": true}, "fileSystem": {"read": null, "write": ["/w"], "entries": [{"access": "write", "path": {"type": "path", "path": "/w"}}]}});
+        let q = of("item/permissions/requestApproval", json!({"reason": "надо", "permissions": rights}));
+        assert_eq!((q["about"].as_str(), &reply(&q, &json!({"choice": "allow"}))["permissions"]), (Some("сеть · запись в /w"), &rights));
+        assert_eq!(of("item/commandExecution/requestApproval", json!({"command": "ls"}))["about"], Value::Null);
+        let q = of("mcpServer/elicitation/request", json!({"serverName": "x", "message": "Можно?", "_meta": {"persist": ["session", "always"], "tool_params": {"to": "a@b"}}, "mode": "form", "requestedSchema": {"type": "object", "properties": {}}}));
+        assert!(q["detail"].as_str().unwrap().contains("a@b"));
+        assert_eq!((ids(&q), reply(&q, &json!({"choice": "always"}))["_meta"]["persist"].as_str()), ("allow always deny".into(), Some("session")));
+        let q = of("mcpServer/elicitation/request", json!({"message": "Кто ты?", "mode": "form", "requestedSchema": {"required": ["name"]}}));
+        assert_eq!(ids(&q), "deny");
+        assert!(refused(&json!({"message": "x", "data": {"codexErrorInfo": {"activeTurnNotSteerable": {"turnKind": "compact"}}}})).is::<NotNow>() && !refused(&json!({"message": "x"})).is::<NotNow>());
     }
     /// A server that answers at once, and writes down what it was asked; what `deaf` matches gets no answer.
     fn server(deaf: &str) -> (Arc<Codex>, Arc<Chat>, tempfile::TempDir) {

@@ -5,7 +5,7 @@ use nucleo_matcher::{Config, Matcher, Utf32Str, pattern::{CaseMatching, Normaliz
 use serde_json::{Value, json};
 use std::{collections::HashMap, hash::{Hash, Hasher}, io::{ErrorKind, Write}, path::{Path, PathBuf}, sync::{Mutex, atomic::{AtomicUsize, Ordering}}, time::{Duration, Instant}};
 
-const MAX_TEXT: u64 = 2 * 1024 * 1024;
+pub const MAX_TEXT: u64 = 2 * 1024 * 1024;
 
 pub fn version(bytes: &[u8]) -> String {
     let mut h = std::hash::DefaultHasher::new();

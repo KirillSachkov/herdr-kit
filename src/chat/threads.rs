@@ -122,9 +122,6 @@ fn report(m: &Meta, text: &str, runs: &[String]) -> String {
     wrap("report", m, &m.end, &cut_end(text, REPORT, &format!("(cut here: `kit read {} --answer` has all of it)", m.id)), &note)
 }
 fn is_report(q: &Value) -> bool { q["text"].as_str().is_some_and(|s| s.starts_with("<thread kind=\"report\"")) }
-fn waiting(text: &str) -> Value {
-    json!({"id": uuid::Uuid::new_v4().to_string(), "text": text, "files": []})
-}
 
 impl Chats {
     fn kids(&self, id: &str) -> Vec<Arc<Chat>> {

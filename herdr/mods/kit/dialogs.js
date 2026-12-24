@@ -3,7 +3,7 @@ import { h_flex, v_flex, Input, InputState, ScrollHandle } from "gpui-base";
 import { checking, exec, props, run } from "herdr";
 import { Engine } from "./engine.js";
 import { ago, appName, base, buildProjects, busy, closable, matches } from "./model.js";
-import { locate } from "./code.js";
+import { asOfNow } from "./conversation.js";
 import { Chats } from "./chats.js";
 import { Folders } from "./folders.js";
 import * as store from "./store.js";
@@ -35,14 +35,8 @@ export class Menu {
   }
   /** Code moves while comments wait: the agent gets the line numbers of now. */
   async recount(cx, list) {
-    this.moved = new Map();
     for (let i = 0; !this.engine.ws && i < 40; i++) await cx.sleep(25);
-    for (const path of new Set(list.map(n => n.path))) {
-      const r = await this.engine.call("read", { path: `${props().send.root}/${path}` }).catch(() => null);
-      if (r?.kind !== "text") continue;
-      const lines = r.text.split("\n");
-      for (const n of list) if (n.path === path && !n.old) { const { a, b, lost } = locate(lines, n); if (!lost) this.moved.set(n.id, { a, b }); }
-    }
+    this.moved = new Map((await asOfNow(this.engine, list)).map(({ id, a, b, lost }) => [id, { a, b, lost }]));
   }
   items() {
     const { project, thread: r, handoff, send, trees, file, scope: view } = props();

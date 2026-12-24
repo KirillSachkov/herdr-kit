@@ -35,8 +35,12 @@ export function build({ sections, diffs, folds, notes, all, active, draft, error
   const of = path => mine.get(path) ?? mine.set(path, new Set(notes.filter(n => n.path === path))).get(path);
   const one = (f, key, left, again, section) => {
     if (diffs.get(key)?.binary && pictured(section, f)) return put(picHeight(pic(f), room), { k: "pic", f });
-    const d = diffs.get(key), said = d?.error ?? (!d ? error ?? "Загружаю…" : d.binary ? "Это не текст" : !d.rows.length ? "Содержимое не изменилось" : null);
+    const d = diffs.get(key), said = d?.error ?? (!d ? error ?? "Загружаю…" : d.binary ? "Это не текст" : d.big ? `Новый файл, ${Math.round(d.big / 1048576)} МБ. Такие здесь не показываются` : null);
     if (said) return put(34, { k: "say", text: said });
+    // What the lines themselves don't tell.
+    const about = [d.ends && `Концы строк теперь ${d.ends}`, d.runs != null && (d.runs ? "Файл стал исполняемым" : "Файл больше не исполняемый")].filter(Boolean).join(" · ") || (d.rows.length ? null : "Содержимое не изменилось");
+    if (about) put(34, { k: "say", text: about });
+    if (!d.rows.length) return;
     const own = draft?.at === key ? draft : null, card = (n, at, label) => put(noteHeight(n, at, room - ROOM.side, label) + 8, { k: "note", n, at, key, label }), form = () => put(own.height + 10, { k: "draft" });
     let drawn = false;
     d.places ??= new Map();

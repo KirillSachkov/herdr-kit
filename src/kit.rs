@@ -17,7 +17,7 @@ kit new [options] <text | ->       a new thread; - takes the text from stdin
     --handoff          it goes on with the work of this thread
     --project <name | path>        this one's folder without it
     --agent <claude | codex>       --model <id>   --effort <level>
-    --worktree [--from <branch>]   a new git worktree of the project
+    --worktree [--from <branch>]   a new git worktree of the project, from its current branch, another or origin/<branch>
     --title <text>
 kit send <id> <text | ->
 kit stop <id>

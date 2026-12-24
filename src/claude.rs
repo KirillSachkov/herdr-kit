@@ -68,6 +68,9 @@ impl Known {
 }
 fn is_hello(v: &Value) -> bool { v["type"] == "control_response" && v["response"]["request_id"] == "init" }
 
+/// What Claude Code writes of who began a session.
+pub const ENTRY: &str = "herdr-kit";
+
 /// Our access modes in its words.
 const MODES: [(&str, &str); 4] = [("ask", "default"), ("edits", "acceptEdits"), ("plan", "plan"), ("full", "bypassPermissions")];
 fn mode(m: &str) -> &str {
@@ -87,6 +90,8 @@ fn command(cwd: &str) -> Command {
     let mut cmd = Command::new("claude");
     cmd.args(["-p", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose"]).arg("--plugin-dir").arg(crate::agent_dir());
     // A task list, and a word when the agent has nothing left to do.
+    // Without a name of its own it takes itself for a script's, and gives its conversations no titles.
+    cmd.env("CLAUDE_CODE_ENTRYPOINT", ENTRY);
     cmd.env("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1").env("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1");
     // To look at other threads needs no leave; to begin or to end one does.
     cmd.args(["--allowedTools", "Bash(kit threads),Bash(kit find:*),Bash(kit read:*),Bash(kit help)"]);
@@ -280,7 +285,17 @@ impl Agent for Claude {
         })
     }
     fn answer(&self, c: &Arc<Chat>, ask: &Value, a: &Value) -> Result<()> {
-        write(c, json!({"type": "control_response", "response": {"subtype": "success", "request_id": ask["id"], "response": reply(ask, a)}}))
+        let mut r = reply(ask, a);
+        if ask["markdown"] == true && r["behavior"] == "allow" {
+            // An accepted plan is for doing: it goes on in the mode from before it, else in what is set for everywhere.
+            let (to, word) = after_plan(&c.lock().meta, settings()["mode"].as_str());
+            r["updatedPermissions"] = json!([{"type": "setMode", "mode": mode(&word), "destination": "session"}]);
+            write(c, json!({"type": "control_response", "response": {"subtype": "success", "request_id": ask["id"], "response": r}}))?;
+            c.claude.lock().runs.mode = to.clone();
+            c.set_mode(to);
+            return Ok(())
+        }
+        write(c, json!({"type": "control_response", "response": {"subtype": "success", "request_id": ask["id"], "response": r}}))
     }
     fn back<'a>(&'a self, c: &'a Arc<Chat>, to: &'a Value) -> Fut<'a> {
         Box::pin(async move {
@@ -369,6 +384,30 @@ pub async fn limits() -> Result<Value> {
     proc::ask(c, json!({"type": "control_request", "request_id": "u", "request": {"subtype": "get_usage", "skip_behaviors": true}}), |v| (v["type"] == "control_response").then(|| v["response"]["response"].clone())).await
 }
 
+/// The mode a chat goes on in after its plan is accepted: as the chat keeps it (None: nothing chosen), and the word for it.
+fn after_plan(m: &Meta, usual: Option<&str>) -> (Option<String>, String) {
+    let to = if m.mode.as_deref() == Some("plan") { m.unplanned.clone() } else { m.mode.clone() }.filter(|x| x != "plan");
+    match (to, usual) {
+        (Some(x), _) => (Some(x.clone()), x),
+        (None, Some(u)) if u != "plan" => (None, u.into()),
+        _ => (Some("ask".into()), "ask".into()),
+    }
+}
+/// What «Всегда» will allow and for how long.
+fn always(l: &Value) -> Option<String> {
+    let all: Vec<String> = l.as_array().into_iter().flatten().filter_map(|s| {
+        let what = match s["type"].as_str()? {
+            "addRules" | "replaceRules" => s["rules"].as_array()?.iter().filter_map(|r| { let n = r["toolName"].as_str()?; Some(match r["ruleContent"].as_str() { Some(c) => format!("{n}({c})"), None => format!("{n} – любые вызовы") }) }).collect::<Vec<_>>().join(", "),
+            "addDirectories" => format!("работа в {}", s["directories"].as_array()?.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")),
+            "setMode" => match s["mode"].as_str()? { "acceptEdits" => "все правки файлов".into(), "bypassPermissions" => "всё без вопросов".into(), m => format!("режим {m}") },
+            _ => return None,
+        };
+        let long = match s["destination"].as_str() { Some("userSettings") => "во всех проектах", Some("projectSettings") => "в этом проекте, для всех", Some("localSettings") => "в этом проекте", _ => "до конца сессии" };
+        Some(format!("{} – {long}", tools::clip(&what, 300)))
+    }).collect();
+    (!all.is_empty()).then(|| format!("«Всегда»: {}", all.join("; ")))
+}
+
 /// The person's answer in the words of the protocol.
 fn reply(ask: &Value, a: &Value) -> Value {
     let input = &ask["raw"]["input"];
@@ -433,6 +472,9 @@ impl Mapper {
             "system" => match v["subtype"].as_str().unwrap_or("") {
                 "init" => {
                     t.model = v["model"].as_str().map(str::to_owned);
+                    for m in v["mcp_servers"].as_array().into_iter().flatten().filter(|m| m["status"] == "failed") {
+                        t.note_once(&format!("Не запустился MCP-сервер {}: его инструментов у агента нет", m["name"].as_str().unwrap_or("?")));
+                    }
                     // A turn the CLI began itself (a background task reported back).
                     t.begin();
                     t.changed();
@@ -460,7 +502,9 @@ impl Mapper {
             },
             "rate_limit_event" => self.limit = v["rate_limit_info"]["resetsAt"].as_u64().filter(|_| v["rate_limit_info"]["status"] == "rejected").map(|s| s * 1000),
             "result" => {
-                if let Some(w) = v["modelUsage"].as_object().and_then(|m| m.values().filter_map(|u| u["contextWindow"].as_u64()).max()) {
+                // A helper of another kind may have a larger one.
+                let own = t.model.as_deref().and_then(|m| v["modelUsage"][m]["contextWindow"].as_u64());
+                if let Some(w) = own.or_else(|| v["modelUsage"].as_object().and_then(|m| m.values().filter_map(|u| u["contextWindow"].as_u64()).max())) {
                     t.ctx = t.ctx.map(|x| (x.0, w));
                 }
                 let stopped = v["terminal_reason"].as_str().is_some_and(|r| r.starts_with("aborted"));
@@ -480,7 +524,7 @@ impl Mapper {
                 // A sub-agent in the background holds nobody up. A message on its way gets a turn of its own first.
                 if !self.held && t.heard() { t.next(); }
             }
-            _ => {}
+            other => proc::unknown("claude", other),
         }
     }
     /// Sub-agents and commands: https://docs.claude.com/en/api/agent-sdk/typescript calls them tasks.
@@ -593,7 +637,7 @@ fn question(v: &Value, cwd: &str) -> Value {
         }
         choices.push(json!({"id": "deny", "label": if plan { "Доработать" } else { "Отклонить" }}));
         json!({"id": id, "kind": "tool", "from": r["agent_id"], "title": if plan { "План готов".into() } else { t["title"].clone() }, "detail": if plan { i["plan"].clone() } else { t["detail"].clone() },
-            "markdown": plan, "diff": t["diff"], "choices": choices, "raw": {"input": i, "permission_suggestions": r["permission_suggestions"]}})
+            "markdown": plan, "diff": t["diff"], "about": if plan { None } else { always(&r["permission_suggestions"]) }, "choices": choices, "raw": {"input": i, "permission_suggestions": r["permission_suggestions"]}})
     }
 }
 
@@ -617,6 +661,16 @@ mod tests {
         for (m, _) in MODES { assert_eq!(set_in(&json!({"permissions": {"defaultMode": mode(m)}}))["mode"], m); }
         assert_eq!(set_in(&json!({"model": "opus"})), json!({"model": "opus", "effort": null, "mode": "ask"}));
         assert_eq!(set_in(&json!({"permissions": {"defaultMode": "dontAsk"}}))["mode"], Value::Null);
+    }
+    #[test]
+    fn an_accepted_plan_goes_on_in_the_mode_before_it_and_always_says_what_it_means() {
+        let of = |mode: Option<&str>, was: Option<&str>, usual: Option<&str>| { let mut m = Meta::default(); (m.mode, m.unplanned) = (mode.map(Into::into), was.map(Into::into)); after_plan(&m, usual) };
+        assert_eq!(of(Some("plan"), Some("full"), Some("ask")), (Some("full".into()), "full".into()));
+        assert_eq!(of(Some("plan"), None, Some("edits")), (None, "edits".into()));
+        assert_eq!(of(Some("plan"), None, Some("plan")), (Some("ask".into()), "ask".into()));
+        assert_eq!(of(Some("edits"), None, None), (Some("edits".into()), "edits".into()));
+        assert_eq!(always(&json!([{"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": "git push:*"}], "behavior": "allow", "destination": "localSettings"}])).unwrap(), "«Всегда»: Bash(git push:*) – в этом проекте");
+        assert_eq!(always(&json!([])), None);
     }
     #[test]
     fn words_come_once_whether_streamed_or_whole() {

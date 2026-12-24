@@ -8,6 +8,8 @@ app="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
 bin="$HOME/.local/bin/herdr-kitd"
 kit="${HERDR_KIT_STATE:-$HOME/.local/state/herdr-kit}/agent/bin/kit"
 cargo build --release --locked
+# Before anything is put in place: a mod that doesn't load must not reach the window.
+herdr-app check herdr/mods/kit
 mkdir -p "$HOME/.local/bin" "$app/mods/kit"
 if ! cmp -s target/release/herdr-kitd "$bin"; then
   if [ "${1:-}" != --now ] && [ -x "$bin" ] && [ -x "$kit" ] && busy="$("$kit" threads 2>/dev/null | grep -E '^[^ ]+  [^ ]+  (working|asks the user)  ')"; then
@@ -18,7 +20,6 @@ if ! cmp -s target/release/herdr-kitd "$bin"; then
   cp target/release/herdr-kitd "$bin.new" && mv "$bin.new" "$bin"
 fi
 rsync -a --delete --exclude '*.d.ts' --exclude jsconfig.json herdr/mods/kit/ "$app/mods/kit/"
-herdr-app check "$app/mods/kit"
 bun herdr/layout.ts "$app/layouts/main.json" "$app/layouts/kit.json"
 bun herdr/keys.ts "$app/keys.json"
 echo "Готово. Включить: herdr-app do layout.switch --name kit"

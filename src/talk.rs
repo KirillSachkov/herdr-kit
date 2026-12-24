@@ -124,6 +124,12 @@ impl Talk {
     pub fn news(&mut self) -> News { std::mem::take(&mut self.news) }
     /// For the fields anyone may set.
     pub fn changed(&mut self) { self.news.state = true; }
+    /// The same, and it has to reach the disk.
+    pub fn keep(&mut self) { self.news.keep = true; self.changed(); }
+    /// Worth saying once in a conversation, however often the agent says it.
+    pub fn note_once(&mut self, text: &str) {
+        if !self.items.iter().any(|i| i["kind"] == "note" && i["text"] == text) { self.note("note", text); }
+    }
 
     /// Adds or replaces an item. Its time is that of its beginning.
     pub fn put(&mut self, mut item: Value) {
@@ -172,15 +178,27 @@ impl Talk {
         mid
     }
     /// The agent has taken a message: it's in the conversation for good.
-    pub fn taken(&mut self, id: &str) { self.sent.retain(|s| s != id); }
+    pub fn taken(&mut self, id: &str) {
+        let n = self.sent.len();
+        self.sent.retain(|s| s != id);
+        // It was on the disk as one that waits.
+        self.news.keep |= self.sent.len() < n && self.item(id).is_some_and(|i| i["mid"] == true);
+    }
+    /// What was said into the turn that goes on and the agent hasn't taken yet, as messages of the queue.
+    fn untaken(&self) -> Vec<Value> {
+        self.sent.iter().filter_map(|id| self.item(id)).filter(|i| i["mid"] == true)
+            .map(|b| json!({"id": b["id"], "text": b["text"], "files": b["files"].as_array().into_iter().flatten().map(|f| &f["path"]).collect::<Vec<_>>()})).collect()
+    }
+    /// All that must not be lost, whenever the daemon ends.
+    pub fn owed(&self) -> Vec<Value> { let mut l = self.untaken(); l.extend(self.queue.iter().cloned()); l }
     /// What was said on the way and never reached the agent waits in the queue again, before the rest.
     fn dropped(&mut self) {
-        let sent = std::mem::take(&mut self.sent);
-        let back: Vec<Value> = sent.iter().filter_map(|id| self.item(id)).filter(|i| i["mid"] == true).cloned().collect();
+        let back = self.untaken();
+        self.sent.clear();
         if back.is_empty() { return }
         self.items.retain(|i| !back.iter().any(|b| b["id"] == i["id"]));
         self.at = places(&self.items);
-        self.queue.splice(0..0, back.iter().map(|b| json!({"id": b["id"], "text": b["text"], "files": b["files"].as_array().into_iter().flatten().map(|f| &f["path"]).collect::<Vec<_>>()})));
+        self.queue.splice(0..0, back);
         (self.news.whole, self.news.keep) = (true, true);
         self.changed();
     }

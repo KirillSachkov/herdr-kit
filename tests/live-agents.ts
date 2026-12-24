@@ -1,6 +1,6 @@
 // What agents do besides talking: sub-agents, work in the background, a task list, a queue, going back to a message.
 // Real agents, a throwaway repo: bun tests/live-agents.ts [pattern of scenarios' names]
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync as x } from "node:child_process";
@@ -125,6 +125,38 @@ for (const agent of ["claude", "codex"]) all[`${agent} stop and settings`] = asy
   await l.call("chat.set", { chat: l.id, effort: "medium" }); await l.send("And add the word: cherry."); await l.idle("ends");
   check(`${agent} keeps the turn through new settings`, /cherry/i.test(l.said) && !l.items.slice(-6).some(i => i.kind === "error" || i.tool?.st === "stopped"), l.items.slice(-6));
   check(`${agent} goes on with them`, /melon/i.test(await l.turn("Which of the two words came first? One word.")), l.items.slice(-4));
+};
+// What waits for the person: a plan, a leave; and what a refusal tells the agent.
+all["claude plan"] = async () => {
+  const l = await Chat.open("claude", undefined, { model: "sonnet", mode: "full" });
+  await l.call("chat.set", { chat: l.id, mode: "plan" });
+  await l.send("Plan how to create the file plan.txt with the word papaya in it. It's trivial: look at nothing, present the plan at once, and when I accept it, do it.");
+  await l.until("a plan", () => l.st.asks?.[0]?.markdown, 90);
+  await l.call("chat.answer", { chat: l.id, ask: l.st.asks[0].id, choice: "allow" });
+  await l.idle("does it");
+  check("an accepted plan is done without new questions", existsSync(join(repo, "plan.txt")) && l.st.mode === "full", [l.st, l.items.slice(-5)]);
+  check("the plan stays to be read", l.items.some(i => i.tool?.md && i.tool.detail.length > 20), l.items);
+  await l.turn("Now write the word kiwi into plan.txt as a second line.");
+  check("the next message works in the same mode", /kiwi/.test(readFileSync(join(repo, "plan.txt"), "utf8")), l.items.slice(-4));
+  await l.until("a title", () => l.st.title && !l.st.title.startsWith("Plan how to create"), 20);
+  check("claude names the conversation", true);
+};
+all["codex refusal and shorter"] = async () => {
+  const l = await Chat.open("codex", undefined, { mode: "ask" });
+  await l.send("Run exactly this command in the terminal: touch refused.txt");
+  await l.until("asks", () => l.st.asks?.length, 60);
+  await l.call("chat.answer", { chat: l.id, ask: l.st.asks[0].id, choice: "deny", message: "Don't run anything. Reply with exactly one word: papaya" });
+  await l.idle("answers");
+  check("codex hears why it was refused", /papaya/i.test(l.said) && !existsSync(join(repo, "refused.txt")) && l.users.at(-1).text.includes("papaya"), l.items);
+  await l.call("chat.set", { chat: l.id, mode: "full" });
+  await l.send("Run `sleep 5` in the terminal and wait for it, then answer with one word: melon."); await l.until("works", () => l.items.at(-1).tool?.st === "run", 40);
+  await l.call("chat.compact", { chat: l.id });
+  check("making it shorter waits", l.st.queue.length === 1 && l.st.status === "working", l.st);
+  await l.until("shorter", () => l.st.doing?.k === "compact" || l.items.some(i => i.kind === "note" && /сжат/.test(i.text)), 60);
+  check("the turn before it was finished", l.items.some(i => /melon/i.test(i.text ?? "") && i.kind === "text"), l.items);
+  await l.send("Reply with exactly one word: banana");
+  await l.until("goes after it", () => l.st.status === "idle" && /banana/i.test(l.said), 90);
+  check("a message sent meanwhile isn't lost", !l.items.some(i => i.kind === "error"), l.items.slice(-5));
 };
 // In plain words, as the person says it: the skill has to do the rest.
 for (const [agent, other] of [["claude", "codex"], ["codex", "claude"]]) all[`${agent} threads`] = async () => {

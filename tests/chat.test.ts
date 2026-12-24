@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { Chats } from "../herdr/mods/kit/chats.js";
-import { Conversation, outgoing } from "../herdr/mods/kit/conversation.js";
+import { asOfNow, Conversation, outgoing } from "../herdr/mods/kit/conversation.js";
 import { aim, around, laid, markAt, nearby, PAD, plan, since, span } from "../herdr/mods/kit/feed.js";
 const user = (id: string, ts = 1000) => ({ id, kind: "user", text: id, ts }), text = (id: string, more = {}) => ({ id, kind: "text", text: id, ts: 5000, ...more });
 const tool = (id: string, more = {}) => ({ id, kind: "tool", tool: { icon: "terminal", title: id, st: "ok", ...more }, ts: 3000 });
@@ -222,4 +222,10 @@ test("news that comes late changes nothing", () => {
   expect(c.hear({ one: chat("a", 9, { rev: 6 }) }).shown).toBe(true);
   // An engine that doesn't number them is taken at its word.
   expect(c.hear({ one: chat("a", 9, { status: "blocked" }) }).shown).toBe(true);
+});
+test("comments go out with the lines they are about now, and say so when the code is gone", async () => {
+  const engine = { call: async (_op: string, { path }: { path: string }) => { if (path !== "/r/a.js") throw new Error("нет"); return { kind: "text", text: "new\nx" }; } };
+  const l = await asOfNow(engine, [note("1"), note("2", { quote: "gone" }), note("3", { path: "b.js" }), note("4", { old: true })]);
+  expect(l.map((n: any) => [n.a, n.lost])).toEqual([[2, false], [1, true], [1, undefined], [1, undefined]]);
+  expect(outgoing("", l.slice(1, 2)).text).toContain("номера старые");
 });

@@ -5,7 +5,7 @@ import { checking, exec, nextCommand, pickFiles, window } from "herdr";
 import { Chats } from "./chats.js";
 import { action } from "./comments.js";
 import { bindKeys, chip, Composer } from "./composer.js";
-import { Conversation, outgoing } from "./conversation.js";
+import { asOfNow, Conversation, outgoing } from "./conversation.js";
 import { Engine } from "./engine.js";
 import { aim, around, HEAD, markAt, PAD, plan } from "./feed.js";
 import { Folders } from "./folders.js";
@@ -440,12 +440,21 @@ export class Chat {
   /** Comments left in the files of this chat go with the message. */
   notes(p, root) { return p.notes(store.notes(), [this.top(p), p.cwd, root]); }
 
-  /** `later`: after the turn that is going, not into it. `root`: sent from beside the code: all comments of that folder. */
-  send(cx, p, later, root) {
+  /** `later`: after the turn that is going, not into it. `root`: sent from beside the code: all comments of that folder. `now`: the comments with the lines they are about by now. */
+  send(cx, p, later, root, now) {
     if (p.busy) return;
+    if (!now && this.notes(p, root).length) {
+      p.busy = true;
+      cx.spawn(async cx => {
+        const old = this.notes(p, root), now = await Promise.race([asOfNow(this.engine, old), cx.sleep(1000).then(() => old)]);
+        p.busy = false;
+        this.send(cx, p, later, root, now); cx.notify();
+      });
+      return;
+    }
     const ask = p.state?.asks?.[0], edit = p.edit, beside = root !== undefined;
     // Comments sent from beside the code answer no question, and what is half written here stays: it may be the answer.
-    const apart = beside && (ask || edit), list = this.notes(p, root), kept = p.composer.held, { text, title } = outgoing(apart ? "" : p.composer.text, list), files = apart ? [] : kept.files.map(f => f.path);
+    const apart = beside && (ask || edit), list = now ?? [], kept = p.composer.held, { text, title } = outgoing(apart ? "" : p.composer.text, list), files = apart ? [] : kept.files.map(f => f.path);
     if (!text && !files.length) return;
     // Its question stands behind a child's: these words wait for it, they don't answer what the person hasn't seen.
     if (ask && p.waits[0].of) later = true;
@@ -789,6 +798,7 @@ export class Chat {
         ask.detail && ask.detail !== ask.title && (ask.markdown ? prose(t, `kit-plan-${ask.id}`, ask.detail, go, this.wide - 28) : output(t, ask.detail).text_color(t.foreground)),
         ask.diff?.length > 0 && changes(t, ask.diff, 200),
       ].filter(Boolean)),
+      ask.about && div().w_full().text_size(12).line_height("17px").text_color(t.dim).child(ask.about),
       h_flex().gap(7).items_center().children(ask.choices.map((c, i) => action(t, `kit-choice-${c.id}`, c.label, i === 0, cx => { if (!p.early) this.answer(cx, p, x, { choice: c.id }); }).h(30).px(13).rounded(8).text_size(13)))
         .child(this.words(t, of, "Или напиши, что сделать иначе")),
     ];

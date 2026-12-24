@@ -68,10 +68,11 @@ export function turns(items, working = false) {
 /** Files the agent edited: [{ path, add, del }], in the order it did. */
 export function changed(items) {
   const m = new Map();
-  for (const { tool } of items) if (tool?.icon === "edit" && tool.path && tool.st === "ok") {
-    const f = m.get(tool.path) ?? { path: tool.path, add: 0, del: 0 };
-    for (const r of tool.diff ?? []) if (r.k === "+") f.add++; else if (r.k === "-") f.del++;
-    m.set(tool.path, f);
+  // The engine counts: of a long change only a part comes here.
+  for (const { tool } of items) if (tool?.icon === "edit" && tool.st === "ok") for (const { path, add, del } of tool.files ?? []) {
+    const f = m.get(path) ?? { path, add: 0, del: 0 };
+    f.add += add; f.del += del;
+    m.set(path, f);
   }
   return [...m.values()];
 }
@@ -84,11 +85,13 @@ export function stuck(state, now = Date.now()) {
 
 /** Who works on its own, with steps and a report. */
 export const isAgent = i => i.kind === "tool" && i.tool.icon === "agent" && i.tool.title.startsWith("Субагент");
-/** Neighbouring actions become one group; words, notes, errors and sub-agents stand on their own. */
+/** What a tool call has for the person to read: a plan. */
+const toRead = i => i.kind === "tool" && i.tool.md;
+/** Neighbouring actions become one group; words, notes, errors, plans and sub-agents stand on their own. */
 export function parts(items) {
   const out = [];
   for (const i of items) {
-    if (i.kind !== "tool" && i.kind !== "think" || isAgent(i)) out.push({ id: i.id, item: i });
+    if (i.kind !== "tool" && i.kind !== "think" || isAgent(i) || toRead(i)) out.push({ id: i.id, item: i });
     else if (out.at(-1)?.group) out.at(-1).group.push(i);
     else out.push({ id: `g-${i.id}`, group: [i] });
   }

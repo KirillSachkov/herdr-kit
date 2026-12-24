@@ -1,4 +1,5 @@
 //! Git through the user's own `git`: what changed, diffs as ready-to-draw rows, and new checkouts. Nothing else here writes.
+use crate::files;
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 use similar::{ChangeTag, TextDiff};
@@ -12,7 +13,8 @@ const WAIT: Duration = Duration::from_secs(30);
 
 async fn raw(root: &Path, args: &[&str], ok: &[i32], wait: Duration) -> Result<String> {
     let mut c = Command::new("git");
-    c.args(["-c", "core.quotepath=off", "-c", "core.fsmonitor=false", "-c", "color.ui=false"]).args(args).current_dir(root);
+    // `diff` writes the index anew when it finds a file touched but not changed, whatever `--no-optional-locks` says: an agent committing at that moment would fail on the lock.
+    c.args(["-c", "core.quotepath=off", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false", "-c", "color.ui=false", "-c", "color.diff=false", "-c", "diff.submodule=short"]).args(args).current_dir(root);
     c.env("GIT_TERMINAL_PROMPT", "0").env("LC_ALL", "C").kill_on_drop(true);
     let out = tokio::time::timeout(wait, c.stdin(Stdio::null()).output()).await.map_err(|_| anyhow!("git {} не ответил за {} с", args.iter().find(|a| !a.starts_with('-')).unwrap_or(&""), wait.as_secs()))??;
     if !ok.contains(&out.status.code().unwrap_or(-1)) {
@@ -42,11 +44,18 @@ fn numstat(s: &str) -> HashMap<String, (u64, u64)> {
 
 const EMPTY: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
-/// Where the commits not in the default branch yet start, and that branch's name. On the default
-/// branch itself those are the unpushed ones; None when there are none.
+/// What a branch made here began from, in the repository's own settings: it goes with the branch.
+const BASE: &str = "kit-base";
+
+/// Where the commits of this branch start, and the name of what it began from: as `new_tree` wrote it down, else the default branch.
+/// On the default branch itself those are the unpushed ones; None when there are none.
 async fn base(root: &Path) -> Option<(String, String)> {
     let head = git(root, &["rev-parse", "HEAD"]).await.ok()?;
-    for r in ["origin/HEAD", "origin/main", "origin/master", "main", "master"] {
+    let own = match git(root, &["symbolic-ref", "--short", "-q", "HEAD"]).await {
+        Ok(b) => git(root, &["config", "--get", &format!("branch.{}.{BASE}", b.trim())]).await.ok(),
+        Err(_) => None,
+    };
+    for r in own.iter().map(|b| b.trim()).chain(["origin/HEAD", "origin/main", "origin/master", "main", "master"]) {
         if let Ok(b) = git(root, &["merge-base", "HEAD", r]).await {
             let name = git(root, &["rev-parse", "--abbrev-ref", r]).await.unwrap_or_else(|_| r.into());
             return (b != head).then(|| (b.trim().to_owned(), name.trim().to_owned()));
@@ -110,15 +119,22 @@ fn slug(text: &str) -> String {
     if out.is_empty() { "chat".into() } else { out }
 }
 
-/// A new checkout on its own branch, from the branch `from`, else from what `root` is on now. Next to the ones other tools make.
+/// A new checkout on its own branch, from the branch `from` (one of the remote's, as `origin/main`, too), else from what `root` is on now. Next to the ones other tools make.
 pub async fn new_tree(root: &Path, dir: &Path, name: &str, from: Option<&str>) -> Result<String> {
     if !root.is_dir() { bail!("Папки {} больше нет", root.display()) }
     let list = git(root, &["worktree", "list", "--porcelain"]).await.with_context(|| format!("Не удалось создать worktree: {} – не репозиторий git", root.display()))?;
-    let at = from.map_or("HEAD".into(), |b| format!("refs/heads/{b}"));
-    let from = git(root, &["rev-parse", "--verify", "-q", &format!("{at}^{{commit}}")]).await.map_err(|_| match from {
-        Some(b) => anyhow!("Ветки {b} больше нет"),
-        None => anyhow!("Не удалось создать worktree: в репозитории ещё нет ни одного коммита. Сделай первый"),
-    })?.trim().to_owned();
+    let commit = async |at: String| git(root, &["rev-parse", "--verify", "-q", &format!("{at}^{{commit}}")]).await;
+    let (from, began) = match from {
+        Some(b) => {
+            let at = match commit(format!("refs/heads/{b}")).await { Ok(at) => Ok(at), Err(_) => commit(format!("refs/remotes/{b}")).await };
+            (at.map_err(|_| anyhow!("Ветки {b} нет"))?, Some(b.to_owned()))
+        }
+        None => (
+            commit("HEAD".into()).await.map_err(|_| anyhow!("Не удалось создать worktree: в репозитории ещё нет ни одного коммита. Сделай первый"))?,
+            git(root, &["symbolic-ref", "--short", "-q", "HEAD"]).await.ok().map(|b| b.trim().to_owned()),
+        ),
+    };
+    let from = from.trim().to_owned();
     let trees: Vec<&str> = list.lines().filter_map(|l| l.strip_prefix("worktree ")).collect();
     let home = dir.join(Path::new(trees.first().unwrap_or(&"")).file_name().unwrap_or_default());
     std::fs::create_dir_all(&home).with_context(|| format!("Не удалось создать папку {}", home.display()))?;
@@ -136,7 +152,11 @@ pub async fn new_tree(root: &Path, dir: &Path, name: &str, from: Option<&str>) -
         if Path::new(&path).exists() || trees.contains(&&*path) || taken(&branch) { continue }
         // A big repository and its hooks take their time.
         match raw(root, &["worktree", "add", "-b", &branch, &path, &from], &[0], Duration::from_secs(600)).await {
-            Ok(_) => return Ok(path),
+            Ok(_) => {
+                // Only for the list of its commits: without it they are counted from the default branch.
+                if let Some(b) = &began { let _ = git(root, &["config", &format!("branch.{branch}.{BASE}"), b]).await; }
+                return Ok(path);
+            }
             // Another chat was quicker.
             Err(e) if e.to_string().contains("already exists") => {}
             Err(e) => return Err(e).context("Не удалось создать worktree"),
@@ -145,15 +165,15 @@ pub async fn new_tree(root: &Path, dir: &Path, name: &str, from: Option<&str>) -
     bail!("Не удалось создать worktree: все имена для «{base}» заняты")
 }
 
-/// Changed files of a scope. `v` changes with the file, so a client asks only for the diffs that moved.
-async fn files(root: &Path, (from, to): (String, Option<String>)) -> Result<Vec<Value>> {
+/// Changed files of a scope. `v` changes with the file, so a client asks only for the diffs that moved: between commits it's the two versions themselves.
+async fn changed(root: &Path, (from, to): (String, Option<String>)) -> Result<Vec<Value>> {
     let args = |kind: &'static str| {
         let mut a = vec!["--no-optional-locks", "diff", kind, "-z", "--no-renames", &from];
         a.extend(to.as_deref());
         a.push("--");
         a
     };
-    let (names, nums) = (args("--name-status"), args("--numstat"));
+    let (names, nums) = (args("--raw"), args("--numstat"));
     let new = async { if to.is_none() { git(root, &["ls-files", "--others", "--exclude-standard", "-z"]).await } else { Ok(String::new()) } };
     let (names, nums, new) = tokio::join!(git(root, &names), git(root, &nums), new);
     let (names, nums, new) = (names?, numstat(&nums?), new?);
@@ -161,21 +181,24 @@ async fn files(root: &Path, (from, to): (String, Option<String>)) -> Result<Vec<
     // Thousands of files may be new: not on the threads that serve everybody.
     Ok(tokio::task::spawn_blocking(move || {
     let mut out = std::collections::BTreeMap::new();
-    let mut put = |p: &str, m: &str, add: u64, del: u64| {
+    let mut put = |p: &str, m: &str, sides: &str, add: u64, del: u64| {
         let at = || std::fs::symlink_metadata(root.join(p)).ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok();
         let v = match &to {
-            Some(t) => format!("{from}-{t}-{add}-{del}"),
+            Some(_) => sides.to_owned(),
             None => format!("{from}-{}-{add}-{del}", at().map_or(0, |d| d.as_millis())),
         };
         out.insert(p.to_owned(), json!({"path": p, "m": m, "add": add, "del": del, "v": v}));
     };
     let mut it = names.split('\0');
-    while let (Some(m), Some(p)) = (it.next(), it.next()) {
-        let (a, d) = nums.get(p).copied().unwrap_or((0, 0));
-        put(p, m, a, d);
+    // :100644 100755 <blob> <blob> M
+    while let (Some(l), Some(p)) = (it.next(), it.next()) {
+        let (sides, m) = l.rsplit_once(' ').unwrap_or(("", l));
+        // Touched and not changed: git names it, and counts nothing in it.
+        let Some((a, d)) = nums.get(p).copied().or_else(|| (m != "M").then_some((0, 0))) else { continue };
+        put(p, m, sides, a, d);
     }
     for p in new.split('\0').filter(|p| !p.is_empty() && !p.ends_with('/')).take(3000) {
-        put(p, "?", count(&root.join(p)), 0);
+        put(p, "?", "", count(&root.join(p)), 0);
     }
     out.into_values().collect()
     }).await?)
@@ -199,10 +222,10 @@ pub async fn changes(root: &Path) -> Result<Value> {
     let base = base(root).await;
     let range = base.as_ref().map_or("HEAD".to_owned(), |b| format!("{}..HEAD", b.0));
     let log = ["log", "-n", "40", "-z", "--format=%H%x1f%ct%x1f%s", &range, "--"];
-    let branch_files = async { if let Some(b) = &base { files(root, (b.0.clone(), Some("HEAD".into()))).await } else { Ok(vec![]) } };
+    let branch_files = async { if let Some(b) = &base { changed(root, (b.0.clone(), Some("HEAD".into()))).await } else { Ok(vec![]) } };
     let head = head(root).await;
     let (work, done, branch, list, log) = tokio::join!(
-        files(root, (head.clone(), None)),
+        changed(root, (head.clone(), None)),
         branch_files,
         git(root, &["symbolic-ref", "--short", "-q", "HEAD"]),
         git(root, &["worktree", "list", "--porcelain"]),
@@ -221,7 +244,7 @@ pub async fn changes(root: &Path) -> Result<Value> {
 }
 
 pub async fn commit(root: &Path, id: &str) -> Result<Value> {
-    Ok(json!(files(root, sides(root, id).await?).await?))
+    Ok(json!(changed(root, sides(root, id).await?).await?))
 }
 
 /// A line nobody reads to its end: a minified file is one of twenty megabytes.
@@ -229,15 +252,23 @@ fn short(s: &str) -> String {
     match s.char_indices().nth(2000) { Some((n, _)) => format!("{}…", &s[..n]), None => s.into() }
 }
 
+/// Rows of a change, not more than anyone reads, and how many lines came and went in all of it.
+#[derive(Default)]
+pub struct Rows { pub rows: Vec<Value>, pub cut: bool, pub add: u64, pub del: u64 }
 /// Ready rows: {k: "h"|" "|"+"|"-", o, n, s, w?: [[from, to], …]}. `w` marks changed words.
-pub fn rows(patch: &str) -> (Vec<Value>, bool) {
-    let mut out: Vec<Value> = vec![];
+pub fn rows(patch: &str) -> Rows {
+    let (mut out, mut cut): (Vec<Value>, bool) = (vec![], false);
+    let (mut lost, mut gone) = (0, 0);
     let (mut o, mut n) = (0u64, 0u64);
     let (mut del, mut add): (Vec<(u64, String)>, Vec<(u64, String)>) = (vec![], vec![]);
     let mut inside = false;
     for l in patch.lines() {
         if out.len() > MAX_ROWS {
-            return (out, true);
+            // Not shown any more, only counted.
+            cut = true;
+            if l.starts_with("diff --git ") { inside = false } else if l.starts_with("@@ -") { inside = true }
+            else if inside && l.starts_with('+') { lost += 1 } else if inside && l.starts_with('-') { gone += 1 }
+            continue;
         }
         if let Some(h) = l.strip_prefix("@@ -") {
             flush(&mut del, &mut add, &mut out);
@@ -269,7 +300,9 @@ pub fn rows(patch: &str) -> (Vec<Value>, bool) {
         }
     }
     flush(&mut del, &mut add, &mut out);
-    (out, false)
+    let of = |k: &str| out.iter().filter(|r| r["k"] == k).count() as u64;
+    let (add, del) = (of("+") + lost, of("-") + gone);
+    Rows { rows: out, cut, add, del }
 }
 
 fn flush(del: &mut Vec<(u64, String)>, add: &mut Vec<(u64, String)>, out: &mut Vec<Value>) {
@@ -312,10 +345,9 @@ fn words(a: &str, b: &str) -> (Spans, Spans) {
 }
 
 /// An edit an agent made, as the same rows.
-pub fn text_rows(old: &str, new: &str) -> Vec<Value> {
-    let patch = TextDiff::from_lines(old, new).unified_diff().context_radius(2).to_string();
-    let mut r = rows(&patch).0;
-    r.truncate(400);
+pub fn text_rows(old: &str, new: &str) -> Rows {
+    let mut r = rows(&TextDiff::from_lines(old, new).unified_diff().context_radius(2).to_string());
+    r.rows.truncate(400);
     r
 }
 
@@ -334,6 +366,9 @@ pub async fn diffs(root: &Path, scope: &str, files: &[(String, bool)]) -> Result
 
 async fn one(root: &Path, from: &str, to: Option<&str>, path: &str, new: bool) -> Result<Value> {
     let lit = format!(":(literal){path}");
+    if new && let Ok(m) = std::fs::symlink_metadata(root.join(path)) && m.len() > files::MAX_TEXT {
+        return Ok(json!({"rows": [], "big": m.len()}));
+    }
     let patch = if new {
         raw(root, &["diff", "--no-index", "--no-ext-diff", "--", "/dev/null", path], &[0, 1], WAIT).await?
     } else {
@@ -342,8 +377,25 @@ async fn one(root: &Path, from: &str, to: Option<&str>, path: &str, new: bool) -
         a.extend(["--", &lit]);
         git(root, &a).await?
     };
-    let (r, cut) = rows(&patch);
-    Ok(json!({"rows": r, "cut": cut, "binary": patch.contains("\nBinary files ")}))
+    let r = rows(&patch);
+    // Whether it became a program or is one no more: nothing in the text shows it.
+    let runs = patch.lines().take_while(|l| !l.starts_with("@@")).find_map(|l| l.strip_prefix("new mode ")).map(|m| m.ends_with("755"));
+    Ok(json!({"rows": r.rows, "cut": r.cut, "binary": patch.contains("\nBinary files "), "ends": ends(&patch), "runs": runs}))
+}
+/// What the ends of lines became, when every line of the change got other ones: without it the same text goes and comes.
+fn ends(patch: &str) -> Option<&'static str> {
+    let of = |sign: char| {
+        let mut l = patch.split('\n').skip_while(|l| !l.starts_with("@@")).filter(|l| l.starts_with(sign)).peekable();
+        l.peek()?;
+        let (mut all, mut any) = (true, false);
+        for l in l { if l.ends_with('\r') { any = true } else { all = false } }
+        Some((all, any))
+    };
+    match (of('-')?, of('+')?) {
+        ((_, false), (true, _)) => Some("CRLF"),
+        ((true, _), (_, false)) => Some("LF"),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -449,5 +501,61 @@ mod tests {
         std::fs::write(w.join("b"), "2\n").unwrap();
         assert_eq!(diffs(w, "branch", &[("b".into(), false)]).await.unwrap()["b"]["rows"][1]["s"], "1");
         assert!(diffs(w, "--output=x", &[]).await.is_err());
+    }
+    #[tokio::test]
+    async fn a_look_at_the_changes_never_writes_the_index_and_knows_a_touch_from_a_change() {
+        let d = repo().await;
+        let r = d.path();
+        std::fs::write(r.join("a"), "1\n").unwrap();
+        std::fs::write(r.join("b"), "1\n").unwrap();
+        git(r, &["add", "-A"]).await.unwrap();
+        git(r, &["commit", "-qm", "a"]).await.unwrap();
+        let index = || std::fs::metadata(r.join(".git/index")).unwrap().modified().unwrap();
+        let was = index();
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        std::fs::write(r.join("a"), "1\n").unwrap();
+        assert_eq!(changes(r).await.unwrap()["work"], json!([]));
+        assert_eq!(index(), was);
+        // Only the right to run it: nothing in the text, and still a change.
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(r.join("b"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(changes(r).await.unwrap()["work"][0]["path"], "b");
+        assert_eq!(diffs(r, "work", &[("b".into(), false)]).await.unwrap()["b"]["runs"], true);
+    }
+    #[tokio::test]
+    async fn a_branch_remembers_what_it_began_from_and_a_new_commit_is_a_new_version() {
+        let (d, home) = (repo().await, tempfile::tempdir().unwrap());
+        let r = d.path();
+        let put = async |at: &Path, text: &str| { std::fs::write(at.join("a"), text).unwrap(); git(at, &["add", "-A"]).await.unwrap(); git(at, &["commit", "-qm", text.trim()]).await.unwrap(); };
+        put(r, "1\n").await;
+        git(r, &["checkout", "-qb", "feature"]).await.unwrap();
+        put(r, "2\n").await;
+        let w = new_tree(r, home.path(), "x", None).await.unwrap();
+        let w = Path::new(&w);
+        put(w, "3\n").await;
+        let one = changes(w).await.unwrap();
+        assert_eq!((one["base"].as_str(), one["commits"].as_array().unwrap().len()), (Some("feature"), 1));
+        // The same line again: as many lines came and went.
+        put(w, "4\n").await;
+        let two = changes(w).await.unwrap();
+        assert_eq!((&one["done"][0]["add"], one["done"][0]["v"] == two["done"][0]["v"]), (&two["done"][0]["add"], false));
+        // What only the remote has.
+        git(r, &["update-ref", "refs/remotes/origin/main", "main"]).await.unwrap();
+        let o = new_tree(r, home.path(), "y", Some("origin/main")).await.unwrap();
+        assert_eq!(std::fs::read_to_string(Path::new(&o).join("a")).unwrap(), "1\n");
+    }
+    #[tokio::test]
+    async fn other_line_ends_are_told_and_a_huge_new_file_stays_unread() {
+        let d = repo().await;
+        let r = d.path();
+        std::fs::write(r.join("a"), "1\n2\n").unwrap();
+        git(r, &["add", "-A"]).await.unwrap();
+        git(r, &["commit", "-qm", "a"]).await.unwrap();
+        std::fs::write(r.join("a"), "1\r\n2\r\n").unwrap();
+        std::fs::write(r.join("log"), vec![b'x'; files::MAX_TEXT as usize + 1]).unwrap();
+        let v = diffs(r, "work", &[("a".into(), false), ("log".into(), true)]).await.unwrap();
+        assert_eq!((v["a"]["ends"].as_str(), v["log"]["big"].as_u64()), (Some("CRLF"), Some(files::MAX_TEXT + 1)));
+        std::fs::write(r.join("a"), "1\n3\n").unwrap();
+        assert!(diffs(r, "work", &[("a".into(), false)]).await.unwrap()["a"]["ends"].is_null());
     }
 }

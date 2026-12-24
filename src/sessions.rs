@@ -29,7 +29,8 @@ fn scratch(p: &str) -> bool {
 
 /// What scripts ran with `claude -p` is not a conversation, unless it's a chat of ours.
 fn talked(x: &Value, ours: &HashSet<String>) -> bool {
-    x["entry"] != "sdk-cli" || x["session"].as_str().is_some_and(|s| ours.contains(s))
+    // What a chat's agent runs in its shell takes our name with it.
+    x["entry"] != "sdk-cli" && x["entry"] != crate::claude::ENTRY || x["session"].as_str().is_some_and(|s| ours.contains(s))
 }
 
 /// One list from both agents: only projects that still exist, times to the minute so a

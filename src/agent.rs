@@ -29,6 +29,12 @@ impl Past {
     }
 }
 
+/// The agent is busy with something no message can join, and will be free by itself: the message waits.
+#[derive(Debug)]
+pub struct NotNow;
+impl std::fmt::Display for NotNow { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("Агент занят, сообщение подождёт") } }
+impl std::error::Error for NotNow {}
+
 /// Calls for one chat come one at a time, except `stop`, `answer` and `stop_job`: those reach a turn that goes on.
 /// What the agent says meanwhile goes to the chat's `Talk`.
 pub trait Agent: Send + Sync {
@@ -42,6 +48,8 @@ pub trait Agent: Send + Sync {
     /// Ends the turn; the agent says itself that it ended.
     fn stop<'a>(&'a self, c: &'a Arc<Chat>) -> Fut<'a>;
     fn answer(&self, c: &Arc<Chat>, ask: &Value, a: &Value) -> Result<()>;
+    /// A no can say why. False: the words go after it, as a message.
+    fn hears_why(&self) -> bool { true }
     /// False: it has no such call, the word `/compact` does it.
     fn compact<'a>(&'a self, _: &'a Arc<Chat>) -> Fut<'a, bool> { Box::pin(async { Ok(false) }) }
     /// Forgets a message of the person and all after it.
