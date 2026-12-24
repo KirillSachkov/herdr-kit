@@ -1,6 +1,7 @@
 // The link to herdr-kitd. Each view copy has its own socket: when the copy goes, so does the link.
 import { WebSocket } from "websocket";
 import { exec, home, checking } from "herdr";
+import { inTurn } from "./mail.js";
 
 const BIN = `${home()}/.local/bin/herdr-kitd`;
 const LINKS = Symbol.for("herdr-kit.links");
@@ -45,7 +46,9 @@ export class Engine {
     const link = { build: BUILD, ws };
     links.add(link);
     try {
-      await ws.write(JSON.stringify({ token }));
+      // Herdr holds a few writes at a time and refuses the rest: a burst of questions would lose some.
+      this.send = inTurn(text => ws.write(text));
+      await this.send(JSON.stringify({ token }));
       this.ws = ws;
       this.sub = topic => this.call("sub", { topic }).then(d => { if (this.on(topic, d) !== false) cx.notify(); }, () => {});
       for (const topic of this.topics) this.sub(topic);
@@ -54,7 +57,7 @@ export class Engine {
       for (;;) {
         const m = await ws.read();
         // Before the work: the next message is already on its way.
-        ws.write(ACK).catch(() => {});
+        this.send(ACK).catch(() => {});
         let news = this.error !== null;
         const take = () => { for (const v of JSON.parse(m)) {
           if (v.ev) { if (this.on(v.ev, v.data) !== false) news = true; } else {
@@ -81,7 +84,7 @@ export class Engine {
     const id = ++this.n;
     return new Promise((done, fail) => {
       this.calls.set(id, { done, fail });
-      this.ws.write(JSON.stringify({ id, op, ...args })).catch(fail);
+      this.send(JSON.stringify({ id, op, ...args })).catch(fail);
     });
   }
 

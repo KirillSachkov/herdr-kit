@@ -382,7 +382,7 @@ export class Chat {
     store.openChat({ chat: r.chat, agent, cwd: r.cwd, project: r.project, title });
     this.want = store.opened().at; this.at = r.chat;
     this.branch(q);
-    if (d.tree === "new") { store.setDraft({ tree: null, from: null }); this.fresh.forget(d.project); }
+    if (d.tree === "new") { store.setDraft({ tree: null, from: null }); this.folders.forget(d.project); }
     return q;
   }
   /** `list`: comments said with it; `kept`: what was in the field, to put back if it doesn't get there. */

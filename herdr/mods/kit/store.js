@@ -1,6 +1,6 @@
 // Pins, the chosen project and the way from a click to an open thread.
 import { closeOverlay, openOverlay, agents, layout, notify, panes, pickFolder, props, run, setShared, shared, spaces, terminals } from "herdr";
-import { buildThreads, LOOK } from "./model.js";
+import { buildProjects, buildThreads, LOOK } from "./model.js";
 import { format } from "./code.js";
 import { mail } from "./mail.js";
 
@@ -11,7 +11,11 @@ export const addedProjects = () => shared(ADDED) ?? [];
 export const chosen = () => shared(CHOSEN) ?? null;
 export const choose = path => { if (path !== chosen()) setShared(CHOSEN, path); };
 /** How the sidebar looks: model.js has what there is to choose from. */
-export const look = () => ({ ...LOOK, ...shared(LOOKED) });
+export const look = () => {
+  const l = { ...LOOK, ...shared(LOOKED) };
+  // With no list of threads beside them, they have to be under their projects.
+  return l.list === "projects" && l.under === "none" ? { ...l, under: "threads" } : l;
+};
 export const setLook = l => setShared(LOOKED, { ...shared(LOOKED), ...l });
 /** The share of the sidebar its upper part takes at most. */
 export const share = () => shared(SHARE) ?? 0.5;
@@ -37,10 +41,15 @@ export function togglePinnedThread(r) {
   setShared(PINNED_THREADS, l.some(same) ? l.filter(p => !same(p))
     : [...l, { agent: r.agent, session: r.session, title: r.title, project: r.project, cwd: r.cwd, updated: r.at }]);
 }
+/** Ends a terminal. The last one of a project takes Herdr's space with it: that is nothing to ask about, the session stays on disk. */
+export function end({ pane, tab }) {
+  if (panes().some(p => p.tab === tab && p.pane !== pane)) run("pane.close", { pane });
+  else run("tab.close", { id: tab, confirmed: true });
+}
 /** Threads put away, and when. The session stays on disk; its agent, if one is ready, is let go. */
 export const closed = () => shared(CLOSED) ?? {};
 export function putAway(r, engine) {
-  if (r.kind !== "past") run("pane.close", { pane: r.pane });
+  if (r.kind !== "past") end(r);
   else if (r.chat && r.status !== "working") engine?.call("chat.release", { chat: r.chat }).catch(() => {});
   if (r.key) setShared(CLOSED, Object.fromEntries([[r.key, Date.now()], ...Object.entries(closed()).filter(([k]) => k !== r.key).slice(0, 499)]));
   if (r.pinned) togglePinnedThread(r);
@@ -64,10 +73,16 @@ export function remember(rows) {
   if (fresh.length) setShared(MINE, Object.fromEntries([...fresh.map(r => [r.key, 1]), ...Object.entries(l).slice(0, 999)]));
 }
 function addProject(path) {
-  if (!addedProjects().includes(path)) setShared(ADDED, [...addedProjects(), path]);
+  keepProject(path);
   choose(path);
 }
-export const removeProject = path => setShared(ADDED, addedProjects().filter(p => p !== path));
+export const keepProject = path => { if (!addedProjects().includes(path)) setShared(ADDED, [...addedProjects(), path]); };
+export function removeProject(path) {
+  setShared(ADDED, addedProjects().filter(p => p !== path));
+  if (pinnedProjects().includes(path)) togglePinnedProject(path);
+}
+/** The projects to show, by the person's choice. `strays`: see buildProjects. */
+export const projects = (threads, strays) => buildProjects({ threads, pins: pinnedProjects(), extra: addedProjects(), now: Date.now(), mine: look().mine, strays });
 
 /** Asks for a folder and adds the project it's in. Tells which one; null when the person thought better of it. */
 export async function askProject(folders) {
@@ -149,7 +164,8 @@ function open(spec) {
 }
 export const openSearch = () => open({ kind: "dialog", width: 560, height: 440, props: { view: "search" } });
 export const openRename = row => open({ kind: "dialog", width: 420, height: 60, props: { view: "rename", row } });
-export const openLook = () => open({ kind: "popup", width: 336, props: { view: "look" } });
+/** `tall`: the room below the button; there is more to choose from than a low window can show. */
+export const openLook = tall => open({ kind: "popup", width: 336, props: { view: "look", tall } });
 export const openMenu = (data, width = 230) => open({ kind: "popup", width, props: { view: "menu", ...data } });
 
 // The right panel. A list of names is narrow, code is wide; each keeps the width the person gave it.

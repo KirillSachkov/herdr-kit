@@ -87,12 +87,12 @@ export class Menu {
       ...fresh(project.path),
       { ...item(project.pinned ? "pin-off" : "pin", project.pinned ? "Открепить" : "Закрепить", () => store.togglePinnedProject(project.path)), separated: true },
       item("folder", "Скопировать путь", cx => cx.write_to_clipboard(project.path)),
-      ...(store.addedProjects().includes(project.path) ? [item("x", "Убрать из списка", () => store.removeProject(project.path))] : []),
+      ...(store.addedProjects().includes(project.path) ? [item("x", "Убрать из моего списка", () => store.removeProject(project.path))] : [item("folder-plus", "Добавить в мой список", () => store.keepProject(project.path))]),
     ];
   }
   render(t) {
     const items = this.items();
-    return v_flex().id("kit-menu").track_focus(this.focus).w_full().min_h(0).p(5).bg(t.popover).text_size(12.8).on_key_down(keys(this, () => items))
+    return v_flex().id("kit-menu").track_focus(this.focus).w_full().min_h(0).p(5).rounded(8).bg(t.popover).text_size(12.8).on_key_down(keys(this, () => items))
       .children(items.map((x, i) => {
         const row = h_flex().id(`kit-item-${i}`).h(31).px(8).gap(9).rounded(7).items_center().flex_none().text_color(t.foreground)
           .when(i === this.at, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer().on_click((_e, cx) => x.action(cx))
@@ -124,7 +124,7 @@ export class Rename {
     this.input.set_selected_range({ start: 0, end: row.title.length });
   }
   render(t) {
-    return h_flex().id("kit-rename").size_full().px(16).gap(10).items_center().bg(t.popover).on_key_down((e, cx) => { if (e.key === "escape") { store.dismiss(); cx.stop_propagation(); } })
+    return h_flex().id("kit-rename").size_full().px(16).gap(10).items_center().rounded(8).bg(t.popover).on_key_down((e, cx) => { if (e.key === "escape") { store.dismiss(); cx.stop_propagation(); } })
       .child(icon("square-pen", 15).text_color(t.dim)).child(Input.new(this.input).flex_1().h(32).text_size(14).text_color(t.foreground));
   }
 }
@@ -169,7 +169,7 @@ export class Search {
   render(t) {
     const found = this.found = this.results(), now = Date.now();
     this.at = Math.min(this.at, Math.max(0, found.length - 1));
-    return v_flex().id("kit-find").track_focus(this.focus).size_full().min_h(0).bg(t.popover).text_size(13).text_color(t.foreground)
+    return v_flex().id("kit-find").track_focus(this.focus).size_full().min_h(0).rounded(8).bg(t.popover).text_size(13).text_color(t.foreground)
       .on_key_down(keys(this, () => found))
       .child(h_flex().h(46).flex_none().px(15).gap(10).items_center().border_b(1).border_color(t.border)
         .child(icon("search", 15).text_color(t.dim)).child(Input.new(this.input).flex_1().h(30).text_size(14).text_color(t.foreground)))

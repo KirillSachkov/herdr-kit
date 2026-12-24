@@ -128,8 +128,11 @@ export function nextUp(threads, closed) {
   return round.find(r => r.status === "blocked" || r.fresh) ?? round[0] ?? null;
 }
 
-/** Pinned projects in their order, then the ones used in the last two weeks, by day and name. */
-export function buildProjects({ threads, pins, extra = [], now }) {
+/**
+ * Pinned projects in their order, then the ones used in the last two weeks, by day and name.
+ * `mine`: only the pinned and the added ones (`extra`), as the person put them; `strays`: with those where something goes on now, at the end.
+ */
+export function buildProjects({ threads, pins, extra = [], now, mine = false, strays = false }) {
   const all = new Map();
   for (const r of threads) {
     const p = all.get(r.project) ?? { path: r.project, name: base(r.project), at: 0, open: false, fresh: false, marks: [] };
@@ -144,10 +147,11 @@ export function buildProjects({ threads, pins, extra = [], now }) {
     p.pinned = pins.includes(p.path);
     p.marks.sort((a, b) => RANK[a] - RANK[b]);
   }
-  const day = p => Math.floor(p.at / DAY);
+  const day = p => Math.floor(p.at / DAY), added = p => extra.includes(p.path), own = mine && pins.length + extra.length > 0;
+  const recent = (a, b) => b.open - a.open || day(b) - day(a) || a.name.localeCompare(b.name);
   const list = [...all.values()]
-    .filter(p => p.pinned || p.open || extra.includes(p.path) || now - p.at < 14 * DAY)
-    .sort((a, b) => b.pinned - a.pinned || (a.pinned ? pins.indexOf(a.path) - pins.indexOf(b.path) : b.open - a.open || day(b) - day(a) || a.name.localeCompare(b.name)));
+    .filter(p => p.pinned || added(p) || (own ? strays && (p.open || p.marks.length) : p.open || now - p.at < 14 * DAY))
+    .sort((a, b) => b.pinned - a.pinned || (a.pinned ? pins.indexOf(a.path) - pins.indexOf(b.path) : own && (added(b) - added(a) || added(a) && extra.indexOf(a.path) - extra.indexOf(b.path)) || recent(a, b)));
   // Two folders called "home": say where each one is.
   for (const p of list) p.hint = list.some(o => o !== p && o.name === p.name) ? base(p.path.split("/").slice(0, -1).join("/")) : null;
   return list;
@@ -165,24 +169,60 @@ export function initials(path) {
   return (words.length > 1 ? words[0][0] + words[1][0] : (words[0] ?? "?").slice(0, 2)).toUpperCase();
 }
 
+/** How many colours projects have. */
+export const HUES = 8;
+/** Two letters and a colour for each project, a Map by path. The person's `own` ones never share a colour while there are enough; two that start alike differ where their names do: PL and PR, not AP and AP. */
+export function badges(own, rest) {
+  const out = new Map(), taken = new Set(), same = new Map();
+  for (const path of new Set([...own, ...rest])) {
+    let hue = hueOf(path) % HUES;
+    if (own.includes(path)) { while (taken.has(hue) && taken.size < HUES) hue = (hue + 1) % HUES; taken.add(hue); }
+    const text = initials(path);
+    out.set(path, { text, hue });
+    same.set(text, [...(same.get(text) ?? []), path]);
+  }
+  for (const l of same.values()) if (l.length > 1) {
+    const last = l.map(p => base(p).split(/[^\p{L}\p{N}]+/u).filter(Boolean).pop()?.toUpperCase() ?? "");
+    let i = 1;
+    while (i < 20 && new Set(last.map(w => w[0] + w[i])).size < l.length) i++;
+    const texts = last.map(w => (w[0] ?? "?") + (w[i] ?? ""));
+    if (new Set(texts).size === l.length && texts.every(x => !same.has(x))) l.forEach((p, n) => { out.get(p).text = texts[n]; });
+  }
+  return out;
+}
+
+/**
+ * The checkouts of a project that have something to show: the main one always, a worktree while a thread in it is open or asks for something.
+ * `topOf(folder)`: the checkout a folder is in, null while nobody knows; `known`: { trees } of git, the main one first.
+ */
+export function checkouts(path, rows, topOf, known) {
+  const live = rows.filter(r => r.kind !== "past" || r.status !== "idle" || r.pinned || r.active), all = new Map();
+  const at = top => { if (!all.has(top)) all.set(top, { path: top, main: top === path, branch: known?.trees?.find(x => x.path === top)?.branch ?? null, rows: [] }); return all.get(top); };
+  at(path);
+  for (const r of live) at(topOf(r.cwd) ?? r.cwd ?? path).rows.push(r);
+  for (const c of all.values()) c.branch ??= (c.rows.length ? c.rows : rows.filter(r => r.cwd === c.path)).find(r => r.branch)?.branch ?? null;
+  return [...all.values()];
+}
+
 /** How the sidebar can look.
- *  `own`: only the threads of Herdr; `check`: a finished thread waits until it's marked by hand or until it's opened.
+ *  `own`: only the threads of Herdr; `mine`: only the projects the person has put in the list; `check`: a finished thread waits until it's marked by hand or until it's opened.
  *  `list`: split (two parts, `first` is the upper one), both (projects pick what is listed), threads, projects.
- *  Threads – `row`: line | two | card; `calm`, the quiet ones: line | same; `rest`: how many quiet ones, 0 for all; `step`: what the agent does or says; `icon`: agent | project | none; `group`: status | time | none; `branch`; `lower`, beside the projects: live | all.
- *  Projects – `mark`: folder | letters | none; `nest`, a thread under its project: line | two; `few`: how many of them, 0 for all; `unfold`: one | many; `count`: how many threads it has.
+ *  Threads – `row`: line | two | card; `calm`, the quiet ones: line | same; `rest`: how many quiet ones, 0 for all; `step`: what the agent does or says; `icon`: agent | project (its folder) | letters (of the project) | none; `group`: status | time | none; `branch`; `lower`, beside the projects: live | all.
+ *  Projects – `mark`: folder | letters | none; `under`: what is under one – threads | trees (its checkouts with the open threads) | none (a press picks whose threads are listed); `nest`, a thread under its project: line | two; `few`: how many of them, 0 for all; `unfold`: one | many; `count`: how many threads it has.
  *  `high` and `scale`: height of the rows and size of everything; `keep`: days before a quiet thread goes to the archive, 0 for never. */
 const THREADS = { group: "status", row: "two", calm: "line", rest: 5, step: true, icon: "agent", branch: true };
-const PROJECTS = { mark: "folder", nest: "line", few: 5, unfold: "many", count: false };
+const PROJECTS = { mark: "folder", under: "threads", nest: "line", few: 5, unfold: "many", count: false };
 /** Starting points to compare; what is listed, heights, size and the archive stay as they are. */
 export const LOOKS = [
+  { id: "t3", name: "T3 Code", about: "Карточки: проект, тред и его ветка", list: "threads", ...THREADS, row: "card", icon: "letters", calm: "same" },
+  { id: "orca", name: "Orca", about: "Проекты с ветками сверху, все треды снизу", list: "split", first: "projects", lower: "all", ...THREADS, calm: "same", group: "none", ...PROJECTS, mark: "letters", under: "trees" },
+  { id: "herdr", name: "Herdr", about: "Сверху проекты, снизу агенты по срочности", list: "split", first: "projects", lower: "live", ...THREADS, row: "line", step: false, ...PROJECTS, mark: "letters", under: "none" },
   { id: "focus", name: "Внимание", about: "Сверху то, что ждёт тебя, тихое – одной строкой", list: "threads", ...THREADS },
   { id: "desk", name: "Пульт", about: "Живые треды сверху, все проекты под ними", list: "split", first: "threads", lower: "live", ...THREADS, ...PROJECTS },
-  { id: "halves", name: "Две части", about: "Проекты со статусами сверху, живые треды снизу", list: "split", first: "projects", lower: "live", ...THREADS, ...PROJECTS },
   { id: "tree", name: "Проекты", about: "Одно дерево, у тредов видно, чем они заняты", list: "projects", icon: "agent", calm: "line", step: true, branch: true, ...PROJECTS, nest: "two" },
-  { id: "cards", name: "Карточки", about: "Активные – карточками, остальные свёрнуты", list: "threads", ...THREADS, row: "card", icon: "project", rest: 3 },
   { id: "dense", name: "Плотно", about: "Строка на тред, помещается больше всего", list: "threads", ...THREADS, row: "line", step: false, branch: false, rest: 10 },
 ];
-export const LOOK = { own: true, check: "hand", first: "projects", lower: "live", ...THREADS, ...PROJECTS, list: "threads", high: 1, scale: 1, keep: 1 };
+export const LOOK = { own: true, mine: false, check: "hand", first: "projects", lower: "live", ...THREADS, ...PROJECTS, list: "threads", high: 1, scale: 1, keep: 1 };
 export const lookId = l => LOOKS.find(x => Object.entries(x).every(([k, v]) => ["id", "name", "about"].includes(k) || l[k] === v))?.id ?? null;
 
 /** A thread put away stays away until something new happens in it. The last seconds of a closing agent are nothing new. */

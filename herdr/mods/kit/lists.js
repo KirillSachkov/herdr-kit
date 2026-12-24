@@ -4,7 +4,7 @@ import { checking, run, setAgentOrder, window } from "herdr";
 import { Chats } from "./chats.js";
 import { Engine } from "./engine.js";
 import { Folders } from "./folders.js";
-import { ago, appName, base, buildProjects, kept, lively, ownOnly, saying, sections, statusText, tally, unfolded } from "./model.js";
+import { ago, appName, badges, base, checkouts, kept, lively, ownOnly, saying, sections, statusText, tally, unfolded } from "./model.js";
 import { measured, pointer, zoom } from "./size.js";
 import * as store from "./store.js";
 import { Motion } from "./motion.js";
@@ -85,7 +85,7 @@ export class Sidebar {
     return h_flex().flex_none().h(40).px(8).mb(4).gap(4).items_center()
       .child(h_flex().id("kit-search").h(30).flex_1().min_w(0).px(9).gap(9).items_center().rounded(8).bg(t.hover).text_color(t.dim).hover(s => s.text_color(t.foreground)).cursor_pointer().tooltip("Найти тред или проект").on_click(openSearch)
         .child(icon("search", 13)).child(div().min_w(0).truncate().child("Поиск")))
-      .child(iconButton(t, "kit-look", "sliders", "Вид списка", () => store.openLook(), 14).size(28).rounded(8));
+      .child(iconButton(t, "kit-look", "sliders", "Вид списка", () => store.openLook(this.high ? Math.floor(this.high) - 14 : undefined), 14).size(28).rounded(8));
   }
 
   /** Working spins, the rest are dots; a ring is for a finished thread that was opened and not checked yet. */
@@ -110,7 +110,7 @@ export class Sidebar {
       .when(on, el => el.bg(t.selected)).when(!on, el => el.hover(s => s.bg(t.hover))).tooltip(p.path)
       .on_click(() => { store.choose(p.path); if (picks) store.setOnly(on ? null : p.path); else this.unfold(p.path, open); })
       .on_mouse_down("right", () => menu({ project: { path: p.path, pinned: p.pinned } }))
-      .children(L.mark === "none" ? [] : [folder(t, p.path, z(14), L.mark === "letters")])
+      .children(L.mark === "none" ? [] : [folder(t, p.path, z(14), L.mark === "letters", this.badges.get(p.path))])
       .child(h_flex().flex_1().min_w(0).gap(6).items_center()
         .child(div().min_w(0).truncate().when(!picks, el => el.font_medium()).text_color(p.open || p.marks.length || open || on ? t.foreground : t.muted).child(p.name))
         .when(Boolean(p.hint), el => el.child(div().min_w(0).truncate().text_color(t.dim).child(p.hint)))
@@ -124,7 +124,7 @@ export class Sidebar {
 
   unfold(path, open) {
     this.motion.flip(path);
-    if (this.look.unfold === "many") { store.setFold(path, !open); return; }
+    if (this.look.unfold === "many" || this.look.under === "trees") { store.setFold(path, !open); return; }
     const was = store.unfoldedOne();
     if (!open && was) this.motion.flip(was);
     store.setUnfoldedOne(open ? "" : path);
@@ -134,7 +134,7 @@ export class Sidebar {
   thread(t, r, now, nested, filed) {
     const { z, y, look: L } = this, quiet = r.status === "idle", hot = this.hovered === r.id, row = filed || quiet && L.calm === "line" ? "line" : nested ? L.nest : L.row, dent = nested && L.mark !== "none" ? z(23) : 0, urgent = ["blocked", "failed"].includes(r.status) || r.status === "done" && r.fresh;
     const where = r.elsewhere ? appName(r.elsewhere) : null, small = z(12), dim = s => div().flex_none().text_size(small).text_color(t.dim).child(s);
-    const lead = L.icon === "none" ? null : L.icon === "project" && !nested ? folder(t, r.project, z(14)) : programIcon(t, r, z(14));
+    const lead = L.icon === "none" ? null : ["project", "letters"].includes(L.icon) && !nested ? folder(t, r.project, z(14), L.icon === "letters", this.badges.get(r.project)) : programIcon(t, r, z(14));
     const title = div().min_w(0).truncate().text_color(filed || quiet && !r.active && (nested || L.calm === "line") ? t.muted : t.foreground).when(urgent, el => el.font_medium()).child(r.title);
     // Under the pointer the buttons take the place of the time.
     const act = hot ? [
@@ -158,10 +158,11 @@ export class Sidebar {
       .child(h_flex().flex_1().min_w(0).gap(8).child(title).children(nested ? [] : [div().flex_1().min_w(z(36)).truncate().text_size(small).text_color(t.dim).child(base(r.project))])).child(right);
     if (row === "two") return box.pl(8 + dent).pr(8).pt(z(5) + this.pad).pb(z(6) + this.pad).gap(z(9)).children(lead ? [h_flex().h(z(20)).flex_none().items_center().child(lead)] : [])
       .child(v_flex().flex_1().min_w(0).child(h_flex().w_full().h(z(20)).gap(8).items_center().child(div().flex_1().min_w(0).child(title)).child(right)).child(h_flex().w_full().gap(8).items_center().child(div().flex_1().min_w(0).child(under)).child(time)));
-    // A card says the project first, then the thread, then its branch.
+    // A card says the project first, then the thread, then its branch. The letters begin where the title does.
+    if (lead && L.icon === "letters") lead.ml(0);
     return box.px(10).pt(z(7) + this.pad).pb(z(8) + this.pad).gap(z(2)).child(h_flex().w_full().h(z(20)).gap(z(7)).items_center().children(lead ? [lead] : []).child(div().flex_1().min_w(0).truncate().text_size(small).text_color(t.muted).child(base(r.project))).child(right))
       .child(title.w_full().text_size(z(13.5)).line_height(`${z(19)}px`).font_medium())
-      .child(h_flex().w_full().h(z(17)).items_center().child(div().flex_1().min_w(0).child(under)).children(L.icon === "project" ? [programIcon(t, r, z(12))] : []));
+      .child(h_flex().w_full().h(z(17)).items_center().child(div().flex_1().min_w(0).child(under)).children(["project", "letters"].includes(L.icon) ? [programIcon(t, r, z(12))] : []));
   }
 
   note(t, text, nested) { return div().pl(nested && this.look.mark !== "none" ? 8 + this.z(23) : 8).py(4).flex_none().text_size(12).line_height("18px").text_color(t.dim).child(text); }
@@ -170,8 +171,21 @@ export class Sidebar {
       .cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { action(); cx.notify(); }).child(`Ещё ${n}`);
   }
 
+  /** A checkout of a project with the threads open in it. The one on screen is framed. */
+  checkout(t, p, c, now) {
+    const { z, y } = this, id = `${p.path}-${c.path}`, here = c.rows.some(r => r.active), [first] = tally(c.rows.map(r => r.status))[0] ?? [], start = () => store.openNew({ project: p.path, tree: c.main ? null : c.path });
+    const row = this.hover(h_flex().id(`tree-${id}`).w_full().h(y(30)).pl(8).pr(8).gap(z(9)).flex_none().items_center().rounded(8).cursor_pointer(), id)
+      .when(!here, el => el.hover(s => s.bg(t.hover))).tooltip(`${c.path}\nНажми, чтобы начать здесь новый тред`).on_click(start)
+      .child(h_flex().w(z(14)).flex_none().justify_center().child(first ? this.sign(t, first, first !== "done" || c.rows.some(r => r.fresh)) : div().size(7).rounded(4).bg(c.rows.length ? t.ansi2 : t.input)))
+      .child(div().min_w(0).truncate().text_color(c.rows.length ? t.foreground : t.muted).child(c.branch ?? base(c.path)))
+      .child(h_flex().h(z(17)).px(5).flex_none().items_center().rounded(5).border_1().border_color(t.border).text_size(z(10.5)).text_color(t.dim).child(c.main ? "основная" : "worktree"))
+      .child(div().flex_1()).children(this.hovered === id ? [this.small(t, `new-at-${id}`, "plus", `Новый тред в ${c.branch ?? base(c.path)}`, start)] : []);
+    return v_flex().w_full().flex_none().rounded(10).border_1().border_color(here ? t.border : "#00000000").when(here, el => el.bg(t.hover)).child(row).children(c.rows.map(r => this.leaving(r, this.thread(t, r, now, true))));
+  }
+
   under(t, p, all, now) {
     const own = all.filter(r => r.project === p.path);
+    if (this.look.under === "trees") return checkouts(p.path, own, dir => this.folders.at(dir)?.top, this.folders.checkouts(p.path)).map(c => this.checkout(t, p, c, now));
     // Everything open here stays in sight, however many there are.
     const live = own.filter(r => r.kind !== "past" || r.status !== "idle" || r.pinned).length;
     const shown = Math.max(live, this.more.get(p.path) ?? (this.look.few || PAGE)), left = own.length - shown;
@@ -183,7 +197,7 @@ export class Sidebar {
     const folds = store.folds(), one = this.look.unfold === "one" ? store.unfoldedOne() : null, under = this.look.list === "split" && this.look.first === "threads";
     return list.flatMap(p => {
       // Under the live threads a project unfolds only when asked: what goes on in it is already above.
-      const open = one === null ? under ? folds[p.path] === true : unfolded(p, folds) : one === p.path;
+      const open = this.look.under === "trees" ? folds[p.path] !== false : one === null ? under ? folds[p.path] === true : unfolded(p, folds) : one === p.path;
       return [this.project(t, p, open), this.motion.fold(p.path, open, () => v_flex().w_full().children(this.under(t, p, all, now)))].filter(Boolean);
     });
   }
@@ -196,7 +210,7 @@ export class Sidebar {
   adder(t) { return iconButton(t, "kit-add-project", "folder-plus", "Добавить проект", (_e, cx) => this.add(cx), 13); }
   /** Projects above the threads; a press leaves only the threads of one. */
   projectPart(t, list) {
-    const open = !store.folds().projects, some = this.allProjects ? list : list.filter((p, i) => i < SOME || p.pinned || p.path === this.only);
+    const open = !store.folds().projects, some = this.allProjects || this.look.mine || this.look.list === "split" ? list : list.filter((p, i) => i < SOME || p.pinned || p.path === this.only);
     return [this.head(t, "projects", "Проекты", list.length, { open, flip: () => { this.motion.flip("projects"); store.setFold("projects", open); } }, [this.adder(t)]),
       this.motion.fold("projects", open, () => v_flex().w_full().gap(1).children([...some.map(p => this.project(t, p)), ...(some.length < list.length ? [this.further(t, "more-projects", list.length - some.length, false, () => { this.allProjects = true; })] : [])]))].filter(Boolean);
   }
@@ -227,26 +241,30 @@ export class Sidebar {
     if (active?.id !== this.tab) this.held = L.check === "open" && this.done?.has(active?.id) ? active.id : null;
     this.done = new Set(all.filter(r => r.status === "done").map(r => r.id));
     this.tab = active?.id;
-    const list = buildProjects({ threads: all, pins: store.pinnedProjects(), extra: store.addedProjects(), now });
+    // Where the threads have no list of their own, a project outside the person's list shows up while something goes on in it.
+    const list = store.projects(all, L.list === "projects"), own = [...new Set([...store.pinnedProjects(), ...store.addedProjects()])];
+    this.badges = badges(own, every.map(r => r.project).sort());
     if (this.ready && store.chosen() && !list.some(p => p.path === store.chosen())) store.choose(null);
-    this.only = L.list === "both" && list.some(p => p.path === store.only()) ? store.only() : null;
-    const closed = store.closed(), split = L.list === "split", part = split && L.lower === "live" ? lively(all, closed, this.held) : this.only ? all.filter(r => r.project === this.only) : all;
+    const split = L.list === "split", picks = L.list === "both" || split && L.under === "none";
+    this.only = picks && list.some(p => p.path === store.only()) ? store.only() : null;
+    const closed = store.closed(), of = new Map(list.map(p => [p.path, p])), chosen = this.only ? all.filter(r => r.project === this.only) : all, part = split && L.lower === "live" ? lively(chosen, closed, this.held) : chosen;
     const parts = L.list === "projects" ? [] : sections(part, closed, now, { ...L, held: this.held });
     if (L.count) for (const p of list) p.count = 0;
-    const own = kept(all, closed), of = new Map(list.map(p => [p.path, p]));
-    if (L.count) for (const r of own) { const p = of.get(r.project); if (p) p.count++; }
+    const stay = kept(all, closed);
+    if (L.count) for (const r of stay) { const p = of.get(r.project); if (p) p.count++; }
     // Next and previous agent go down the list as it's drawn.
     const agents = all.filter(r => r.kind === "agent"), order = parts.length ? parts.flatMap(p => p.rows) : list.flatMap(p => agents.filter(r => r.project === p.path));
     setAgentOrder([...new Set([...order.filter(r => r.kind === "agent"), ...agents])].map(r => r.terminal));
     const none = !all.length && !list.length ? [this.note(t, this.engine.error ?? (this.ready ? "Пока пусто. Начни новый тред" : "Загружаю…"))] : null;
-    const tree = () => [this.head(t, "projects", "Проекты", list.length, null, [this.adder(t)]), ...this.projectRows(t, own, list, now)];
+    const tree = () => [this.head(t, "projects", "Проекты", list.length, null, [this.adder(t)]), ...this.projectRows(t, stay, list, now)];
     const rows = none ?? (L.list === "projects" ? tree() : [...(L.list === "both" ? this.projectPart(t, list) : []), ...this.threadRows(t, parts, now)]);
     this.sightAt = rows.indexOf(this.sight);
-    const area = (id, kids) => v_flex().id(`kit-${id}`).min_h(0).w_full().px(8).pb(8).overflow_y_scrollbar().mode("hover").track_scroll(this.scrolls[id]).children(kids);
-    const box = v_flex().size_full().min_h(0).text_size(this.z(13)).child(this.top(t));
+    const area = (id, kids, bar = "hover") => v_flex().id(`kit-${id}`).min_h(0).w_full().px(8).pb(8).overflow_y_scrollbar().mode(bar).track_scroll(this.scrolls[id]).children(kids);
+    const box = measured(v_flex().size_full().min_h(0), s => { this.high = s.h; }).text_size(this.z(13)).child(this.top(t));
     if (none || !split) return box.child(area(L.list, rows).flex_1());
-    const live = rows.length ? rows : [this.note(t, "Сейчас ничего не запущено")], [upper, lower] = L.first === "threads" ? [live, tree()] : [tree(), live];
-    return box.child(this.halves(t, area("upper", upper), area("split", lower).flex_1()));
+    const live = rows.length ? rows : [this.note(t, "Сейчас ничего не запущено")], top = picks ? this.projectPart(t, list) : tree(), [upper, lower] = L.first === "threads" ? [live, top] : [top, live];
+    // Cut in the middle of the window, a list has to show that there is more of it.
+    return box.child(this.halves(t, area("upper", upper, "always"), area("split", lower, "always").flex_1()));
   }
   /** Two lists with a line between them to pull. The upper one is no taller than what's in it. */
   halves(t, upper, lower) {
@@ -258,7 +276,7 @@ export class Sidebar {
         cx.notify();
       })
       .on_window_mouse_up("left", (_e, cx) => { if (!this.pull) return; store.setShare(this.pull.share); this.pull = null; cx.notify(); })
-      .child(measured(upper.flex_none().max_h(Math.round((this.tall || 600) * share)), s => { this.upper = s.h; }))
+      .child(measured(v_flex().w_full().flex_none().child(upper).max_h(Math.round((this.tall || 600) * share)), s => { this.upper = s.h; }))
       .child(div().id("kit-halves-pull").h(11).w_full().flex_none().px(8).cursor_row_resize().flex().items_center().on_mouse_down("left", (e, cx) => { const from = (this.upper || 300) / (this.tall || 600); this.pull = { y: pointer(e).y, from, share: from }; cx.stop_propagation(); }).child(div().h(1).w_full().bg(t.border)))
       .child(lower);
   }

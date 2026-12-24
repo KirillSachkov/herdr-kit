@@ -4,6 +4,7 @@
 export class Folders {
   #known = new Map();
   #asking = new Map();
+  #trees = new Map();
   constructor(engine) { this.engine = engine; }
 
   /** The list of sessions names the project of each folder in it, but not the checkout. */
@@ -29,6 +30,17 @@ export class Folders {
     }).finally(() => this.#asking.delete(dir)));
     return this.#asking.get(dir);
   }
+  /** { trees, branches } of a project, the main checkout first, asked again once older than `ms`; null: not known yet, or not a repository. For a drawing, like `at`. */
+  checkouts(project, ms = 60_000) {
+    let c = this.#trees.get(project);
+    if (project && this.engine.ws && (!c || Date.now() - c.at > ms)) {
+      this.#trees.set(project, c = { ...c, at: Date.now() });
+      this.engine.call("git.trees", { root: project }).then(r => { c.now = r; }, () => { c.now ??= null; });
+    }
+    return c?.now ?? null;
+  }
+  /** A new worktree has come: the list is old. */
+  forget(project) { this.#trees.delete(project); }
   /** The project a list puts a folder under; one nobody knows yet stands for itself. */
   project = dir => {
     if (!dir) return null;

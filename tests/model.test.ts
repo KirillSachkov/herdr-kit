@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ago, buildProjects, buildThreads, limitsOf, matches, folderRows, near, sessionOf, unfolded, kept, neat, sections, hueOf, lastAway, lively, LOOK, LOOKS, lookId, nextUp, ownOnly, saying, tally } from "../herdr/mods/kit/model.js";
+import { ago, badges, buildProjects, checkouts, buildThreads, limitsOf, matches, folderRows, near, sessionOf, unfolded, kept, neat, sections, hueOf, lastAway, lively, LOOK, LOOKS, lookId, nextUp, ownOnly, saying, tally } from "../herdr/mods/kit/model.js";
 const id = (n: number) => `0000000${n}-0000-4000-8000-000000000000`;
 const now = new Date(2026, 11, 23, 15, 0).getTime(), min = 60_000;
 const claude = { key: "claude", name: "Claude Code", agent: true }, zsh = { key: "shell", name: "zsh", shell: true };
@@ -48,6 +48,26 @@ test("projects: pinned first, then recent, with the most urgent mark leading", (
   const threads = build({ sessions: [session(1, { live: { pid: 1, app: "cli", busy: true } }), session(2, { project: "/w/old", updated: now - 30 * 86_400_000 }), session(3, { project: "/w/lib" })] });
   const l = buildProjects({ threads, pins: ["/w/pin", "/w/lib"], now });
   expect(l.map((p: any) => [p.name, p.pinned, p.marks])).toEqual([["pin", true, []], ["lib", true, []], ["app", false, ["working"]]]);
+});
+test("the person's own list of projects keeps its order and leaves the rest out", () => {
+  const threads = build({ sessions: [session(1, { project: "/w/stray", live: { pid: 1, app: "cli", busy: true } }), session(2, { project: "/w/quiet" }), session(3, { project: "/w/b" })] });
+  const names = (o: any) => buildProjects({ threads, pins: ["/w/home"], extra: ["/w/home", "/w/z", "/w/b"], now, mine: true, ...o }).map((p: any) => p.name);
+  expect([names({}), names({ strays: true })]).toEqual([["home", "z", "b"], ["home", "z", "b", "stray"]]);
+  // Nothing in it yet: the recent ones.
+  expect(names({ pins: [], extra: [] }).sort()).toEqual(["b", "quiet", "stray"]);
+});
+test("letters and colours tell projects apart", () => {
+  const own = ["/w/home", "/w/app-products", "/w/simple-posts", "/w/blue-stage", "/w/vector-kit", "/w/app-notes-bot", "/w/style-list"], b = badges(own, [...own, "/w/app-platform", "/w/app-studio"]);
+  expect([...b.values()].map((x: any) => x.text)).toEqual(["HO", "PR", "SP", "BS", "VK", "AN", "SL", "PL", "AS"]);
+  expect(new Set(own.map(p => b.get(p).hue)).size).toBe(own.length);
+  expect([...badges([], ["/a/home", "/b/home"]).values()].map((x: any) => x.text)).toEqual(["HO", "HO"]);
+});
+test("a project shows its main checkout and the worktrees with something going on", () => {
+  const r = (id: string, cwd: string, more = {}) => ({ id, cwd, kind: "past", status: "idle", ...more });
+  const rows = [r("busy", "/t/fix/src", { status: "working" }), r("old", "/t/gone", { branch: "gone" }), r("term", "/w/app", { kind: "agent" }), r("quiet", "/w/app", { branch: "dev" })];
+  const show = (l: any[]) => l.map(c => [c.path, c.main, c.branch, c.rows.map((x: any) => x.id)]);
+  expect(show(checkouts("/w/app", rows, (d: string) => d === "/t/fix/src" ? "/t/fix" : null, { trees: [{ path: "/w/app", branch: "main" }, { path: "/t/fix", branch: "fix" }] }))).toEqual([["/w/app", true, "main", ["term"]], ["/t/fix", false, "fix", ["busy"]]]);
+  expect(show(checkouts("/w/app", [rows[3]], () => null, null))).toEqual([["/w/app", true, "dev", []]]);
 });
 test("projects with one name say where they are", () => {
   const l = buildProjects({ threads: [], pins: ["/a/x/home", "/a/y/home", "/a/app"], now });

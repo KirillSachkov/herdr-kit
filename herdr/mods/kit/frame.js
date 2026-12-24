@@ -29,6 +29,9 @@ export class Bar {
         // Like a closed tab of a browser: the last one put away comes back, open.
         reopen: () => { const r = lastAway(this.threads(), store.closed()); if (r) store.reopen(r); },
         perf: measure,
+        // A chat on screen hides the terminals: a key must not end what can't be seen.
+        "end-tab": () => { if (!store.chatShown() && panes().some(p => p.focused)) run("tab.close", { confirmed: true }); },
+        "end-pane": () => { const p = store.chatShown() ? null : panes().find(p => p.focused); if (p) store.end(p); },
         files: () => this.toggle("files"), changes: () => this.toggle("changes"),
         do: async () => {
           const w = this.wishes();
@@ -57,7 +60,7 @@ export class Bar {
   acts = {
     rename: r => store.openRename(r),
     away: r => store.putAway(r, this.engine),
-    chat: r => { store.openThread({ ...r, kind: "past" }); run("pane.close", { pane: r.pane }); },
+    chat: r => { store.openThread({ ...r, kind: "past" }); store.end(r); },
     /** The chat lets go of the conversation, and a terminal goes on with it. */
     terminal: async r => {
       const session = r.chat ? (await this.engine.call("chat.release", { chat: r.chat })).session : r.session;

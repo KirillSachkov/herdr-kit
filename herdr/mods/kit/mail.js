@@ -17,3 +17,9 @@ export const mail = (get, set, fresh = 5000, clock = Date.now) => ({
     };
   },
 });
+
+/** `write` one after another: the next starts once the last is through, whether it went well or not. Each caller hears of its own. */
+export function inTurn(write) {
+  let last = Promise.resolve();
+  return x => last = last.then(() => write(x), () => write(x));
+}

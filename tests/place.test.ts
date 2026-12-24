@@ -1,9 +1,19 @@
 import { expect, test } from "bun:test";
 import { build, keyOf, names, noteHeight } from "../herdr/mods/kit/diff.js";
 import { Folders } from "../herdr/mods/kit/folders.js";
-import { mail } from "../herdr/mods/kit/mail.js";
+import { inTurn, mail } from "../herdr/mods/kit/mail.js";
 import { target } from "../herdr/mods/kit/markdown.js";
 import { folderOf, startOf, where } from "../herdr/mods/kit/where.js";
+
+// The link
+
+test("a burst of questions goes one after another, and one refused doesn't stop the rest", async () => {
+  const sent: string[] = []; let busy = 0;
+  // Like Herdr's socket: a write on top of another is refused.
+  const send = inTurn(async (x: string) => { if (busy) throw new Error("queue is full"); busy++; await Bun.sleep(1); busy--; if (x === "bad") throw new Error("bad"); sent.push(x); });
+  const l = await Promise.allSettled(["a", "bad", "b", "c"].map(send));
+  expect([sent, l.map(x => x.status)]).toEqual([["a", "b", "c"], ["fulfilled", "rejected", "fulfilled", "fulfilled"]]);
+});
 
 // Folders
 

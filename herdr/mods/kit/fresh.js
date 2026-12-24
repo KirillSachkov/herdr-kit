@@ -16,16 +16,12 @@ export class Fresh {
   /** `chat` has the field and everything around it. */
   constructor(chat) {
     this.chat = chat;
-    /** Checkouts and branches by project, each with the time it was asked for. */
-    this.checkouts = new Map();
   }
   /** Fields can't be made while drawing. */
   fields() {
     const field = placeholder => { const f = InputState.new({ placeholder }); f.on("change", (_e, cx) => cx.notify()); return f; };
     this.filter = field("Найти проект"); this.branch = field("Найти ветку");
   }
-  /** A new worktree has come: the list is old. */
-  forget(project) { this.checkouts.delete(project); }
   /** How far over its place in a conversation the field stands, in a chat `h` tall. */
   rise(h = 0) {
     const tall = this.tall ?? 110, block = SIZE.title + tall + SIZE.row + SIZE.said;
@@ -61,13 +57,8 @@ export class Fresh {
 
   /** Two choices: the branch, and whether to work where it is or in a new worktree from it. */
   places(t, d) {
-    const { engine, menus: m } = this.chat;
-    let c = this.checkouts.get(d.project);
-    if (engine.ws && (!c || Date.now() - c.at > 15_000)) {
-      this.checkouts.set(d.project, c = { ...c, at: Date.now() });
-      engine.call("git.trees", { root: d.project }).then(r => Object.assign(c, r, { none: false }), () => { c.none = true; });
-    }
-    if (!c || c.none) return [];
+    const { folders, menus: m } = this.chat, c = folders.checkouts(d.project, 15_000);
+    if (!c) return [];
     const at = where(d, c), { fresh, linked, branch } = at;
     return [
       m.menu(t, "branch", [icon("git-branch", 13), div().min_w(0).truncate().child(fresh ? `от ${branch ?? "текущей"}` : branch ?? "без ветки"), down(t)], { about: fresh ? "Ветка, от которой начать" : "Ветка", width: 290, anchor: "top_left", items: () => {

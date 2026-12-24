@@ -1,7 +1,7 @@
 import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { appHome } from "herdr";
-import { hueOf, initials } from "./model.js";
+import { HUES, hueOf, initials } from "./model.js";
 import { pill } from "./motion.js";
 
 const OURS = new Set(["code", "list", "tree", "comment", "arrow-up", "arrow-down", "open", "shield", "copy", "globe", "tool", "agent", "think", "stop", "image", "worktree", "comet", "undo", "sliders"]);
@@ -32,10 +32,10 @@ export const segments = (t, id, now, items) => h_flex().relative().flex_none().p
 export const plus = (t, id, run) => h_flex().id(id).size(18).flex_none().items_center().justify_center().rounded(5).bg(t.accent).text_color(t.accent_foreground).cursor_pointer()
   .hover(s => s.opacity(0.85)).tooltip("Комментарий к строке").accessibility_label("Комментарий к строке").on_click((_e, cx) => { cx.stop_propagation(); run(cx); cx.notify(); }).child(icon("plus", 12));
 
-/** A project's folder, or its two letters, always in the same colour. */
-export const folder = (t, path, size = 14, letters = false) => {
-  const c = t[["ansi4", "ansi5", "ansi2", "ansi3", "ansi6", "ansi1"][hueOf(path) % 6]];
-  return letters ? h_flex().size(size + 4).ml(-2).mr(-2).flex_none().items_center().justify_center().rounded(5).bg(`${c.slice(0, 7)}24`).text_color(c).text_size(Math.round(size * 0.6)).font_semibold().child(initials(path)) : icon("folder", size).text_color(c);
+/** A project's folder, or its two letters, in its colour. `badge`: { text, hue } of model.js, where projects stand side by side. */
+export const folder = (t, path, size = 14, letters = false, badge = { text: initials(path), hue: hueOf(path) % HUES }) => {
+  const c = [t.ansi4, t.ansi5, t.ansi2, t.ansi3, t.ansi6, t.ansi1, "#e3814f", "#d9649a"][badge.hue];
+  return letters ? h_flex().size(size + 4).ml(-2).mr(-2).flex_none().items_center().justify_center().rounded(5).bg(`${c.slice(0, 7)}24`).text_color(c).text_size(Math.round(size * 0.66)).font_semibold().child(badge.text) : icon("folder", size).text_color(c);
 };
 
 /** Working spins, waiting, failed and finished are dots; quiet threads get none. */
