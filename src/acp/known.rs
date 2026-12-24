@@ -114,11 +114,11 @@ impl Row {
         json!({"name": self.name, "installed": self.program().is_some(), "modes": self.modes.iter().map(word).collect::<Vec<_>>(), "login": run(self.login), "run": run(&[]), "again": if self.again.is_empty() { Value::Null } else { run(self.again) }, "install": self.install, "site": self.site, "acp": true})
     }
 }
-/// A program on the PATH, or where its installer puts it.
+/// A program where its installer puts it in the home folder, on the PATH, or in an app. The first place wins: installers put it before all others for the person's shell, and an older copy may be on the PATH this was started with.
 pub fn program(bin: &str, dirs: &[&str]) -> Option<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let own = dirs.iter().map(|d| d.strip_prefix("~/").map_or_else(|| PathBuf::from(d), |d| crate::home().join(d)));
-    std::env::split_paths(&path).chain(own).map(|d| d.join(bin)).find(|p| runs(p))
+    let (own, apps): (Vec<&str>, Vec<&str>) = dirs.iter().partition(|d| d.starts_with("~/"));
+    own.iter().map(|d| crate::home().join(&d[2..])).chain(std::env::split_paths(&path)).chain(apps.iter().map(PathBuf::from)).map(|d| d.join(bin)).find(|p| runs(p))
 }
 fn runs(p: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
