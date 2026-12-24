@@ -98,13 +98,3 @@ export class Motion {
 
 /** The lit part of a switch, sliding to the chosen one. Goes first in a `relative()` row. */
 export const pill = (t, id, x, w, h, top = 2, r = 6) => div().id(`${id}-pill`).absolute().top(top).left(x).w(w).h(h).rounded(r).bg(t.selected).when(!still, el => el.transition("left", MOVE).transition("width", MOVE));
-
-const REST = 7, STEP = 80;
-/** Words with a light running over them: still going on. Steps of 80 ms cost less than a spinner. */
-export function shine(t, id, text, rest = t.dim) {
-  const row = h_flex().id(id).flex_none().text_color(rest).accessibility_label(text), l = [...text], n = l.length + 2 + REST;
-  if (still) return row.child(text);
-  const over = (i, near) => div().absolute().top(0).left(0).text_color(t.foreground).frames(Array.from({ length: n }, (_, f) => near(Math.abs(f - 1 - i)) ? l[i] : ""), STEP);
-  return row.children(l.map((c, i) => div().relative().flex_none().whitespace_nowrap().child(c === " " ? "\u00a0" : c)
-    .children(c === " " ? [] : [over(i, d => d === 0), over(i, d => d === 1).opacity(0.5)])));
-}

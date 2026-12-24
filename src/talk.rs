@@ -55,6 +55,7 @@ impl Talk {
     pub fn new(since: u64) -> Self {
         Self { status: "idle", since, items: vec![], at: HashMap::new(), asks: vec![], ctx: None, model: None, turn: None, jobs: vec![], plan: vec![], doing: Value::Null, queue: vec![], turns: 0, stopped: false, dirty: BTreeSet::new(), news: News::default() }
     }
+    #[cfg(test)]
     pub fn status(&self) -> &'static str { self.status }
     pub fn idle(&self) -> bool { self.status == "idle" }
     pub fn turns(&self) -> u64 { self.turns }
@@ -69,7 +70,7 @@ impl Talk {
         json!({"status": self.status, "since": self.since, "actual_model": self.model, "ctx": self.ctx, "asks": self.asks, "jobs": self.jobs, "plan": self.plan, "doing": self.doing, "queue": self.queue})
     }
 
-    /// One line about it for a list: the question that waits, the step that goes on, or how the answer began.
+    /// One line about it for a list: the question that waits, or how the answer began. At work there's none: that is told by a mark.
     pub fn line(&self) -> String {
         let says = |i: &Value| i["text"].as_str().unwrap_or("").lines().map(|l| l.trim_start_matches(['#', '>', '-', '*', ' ']).replace("**", "").replace('`', "")).find(|l| l.chars().any(char::is_alphanumeric)).unwrap_or_default();
         let s = if let Some(a) = self.asks.first() {
@@ -81,11 +82,7 @@ impl Talk {
                 _ => self.items.iter().rev().take_while(|i| i["kind"] != "user").find(|i| i["kind"] == "text").map(says).unwrap_or_default(),
             }
         } else {
-            match self.items.iter().rev().find(|i| i["tool"]["quiet"] != true) {
-                Some(i) if i["tool"]["st"] == "run" => i["tool"]["title"].as_str().unwrap_or("").to_owned(),
-                Some(i) if i["kind"] == "text" => "Пишет ответ".into(),
-                _ => "Думает".into(),
-            }
+            String::new()
         };
         crate::tools::clip(&s, 140)
     }
@@ -326,14 +323,13 @@ mod tests {
     fn a_line_for_the_list_says_what_matters_now() {
         let mut t = Talk::new(0);
         t.said("u", &json!({"text": "сделай"}));
-        assert_eq!(t.line(), "Думает");
         t.put(row("Чтение a.rs"));
-        assert_eq!(t.line(), "Чтение a.rs");
+        assert_eq!(t.line(), "");
         t.ask(json!({"id": "1", "title": "Запустить?", "questions": [{"text": "Какой цвет?"}]}));
         assert_eq!(t.line(), "Какой цвет?");
         t.unask("1");
         t.append("x", "text", "\n## **Готово:** `a.rs`\nещё");
-        assert_eq!(t.line(), "Пишет ответ");
+        assert_eq!(t.line(), "");
         t.done(None);
         assert_eq!((t.line().as_str(), t.end()), ("Готово: a.rs", "ok"));
         t.said("u2", &json!({"text": "ещё"}));

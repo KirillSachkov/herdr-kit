@@ -3,18 +3,17 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { codeFont, face } from "./font.js";
 import { prose } from "./prose.js";
-import { shine } from "./motion.js";
-import { ago, doing, stage } from "./talk.js";
-import { icon, iconButton, spinner } from "./ui.js";
+import { ago, stage, stuck } from "./talk.js";
+import { icon, iconButton, mark, spinner, tone } from "./ui.js";
 
 const KIDS = 40, TAIL = 14;
-const spin = (t, size = 13) => spinner(size).text_color(t.working);
+const spin = (t, size = 13) => spinner(size).text_color(tone(t, "working"));
 const dim = (t, s) => div().flex_none().text_size(12).text_color(t.dim).child(s);
 
 /** A sub-agent: what it does now, and unfolded its task, steps and report. `job`: it can be stopped. */
 export function agentRow(t, p, i, { open, width, flip, stop, go, glyphs, motion }) {
   const x = i.tool, run = x.st === "run", job = p.state?.jobs?.find(j => j.item === i.id), kids = x.kids ?? [];
-  const now = run ? job?.now ?? x.now ?? "Начинает" : x.st === "error" ? "Ошибка" : x.st === "stopped" ? "Остановлен" : (x.out ?? "").split("\n").find(l => l.trim())?.replace(/[#*`]/g, "").trim() ?? "";
+  const now = run ? job?.now ?? x.now ?? "" : x.st === "error" ? "Ошибка" : x.st === "stopped" ? "Остановлен" : (x.out ?? "").split("\n").find(l => l.trim())?.replace(/[#*`]/g, "").trim() ?? "";
   const steps = x.steps ?? 0, time = run ? ago(Date.now() - i.ts) : i.end > i.ts ? ago(i.end - i.ts) : null;
   const small = `kit-task-${i.id}`, whole = p.open.has(small), l = kids.slice(-KIDS);
   return v_flex().w_full().rounded(11).border_1().border_color(t.border).children([
@@ -41,15 +40,12 @@ export function agentRow(t, p, i, { open, width, flip, stop, go, glyphs, motion 
   ].filter(Boolean));
 }
 
-/** What goes on after the last words, with the time it takes. A stage stays for a moment: quick reads in a row don't flicker. */
-export function status(t, p, x, glyphs, motion) {
-  const now = Date.now(), new_ = doing(p.state, x, now), was = p.stage;
-  const d = was && was.turn === x.id && was.id !== new_.id && !new_.still && now - was.at < 700 ? was : p.stage = { ...new_, turn: x.id, at: was?.id === new_.id && was.turn === x.id ? was.at : now };
-  const since = x.user?.ts ? now - x.user.ts : 0, words = d.still ? div().min_w(0).truncate().child(d.text) : shine(t, `kit-stage-${d.id}-${d.text.length}`, d.text);
-  const mark = d.still ? div().size(7).rounded(4).bg(t.blocked) : icon(glyphs[d.glyph] ?? d.glyph, 13);
-  return h_flex().id("kit-status").h(24).gap(8).items_center().text_color(d.bad ? t.blocked : t.dim).when(Boolean(d.bad && p.state.doing?.why), el => el.tooltip(p.state.doing.why))
-    .child(motion.enter(`stage-${p.id}-${d.id}`, h_flex().min_w(0).gap(8).items_center().child(h_flex().size(13).flex_none().items_center().justify_center().child(mark)).child(words), { rise: 5, place: x => x.min_w(0) }))
-    .children(since > 2000 && !d.bad ? [dim(t, ago(since))] : []);
+/** Under the last words of a turn that goes on: a mark, and how long it has been. Words only when something is wrong. */
+export function status(t, p, x) {
+  const since = x.user?.ts ? Date.now() - x.user.ts : 0, bad = stuck(p.state);
+  return h_flex().id("kit-status").h(24).gap(9).items_center().child(mark(t, bad ? "failed" : p.state.status, 15))
+    .children(bad ? [div().min_w(0).truncate().text_color(tone(t, "failed")).child(bad.text)] : since > 2000 ? [dim(t, ago(since))] : [])
+    .when(Boolean(bad?.why), el => el.tooltip(bad.why));
 }
 
 const row = (t, id) => h_flex().id(id).w_full().h(34).pl(13).pr(7).gap(9).items_center().text_size(13);
@@ -69,7 +65,7 @@ function tasks(t, p, plan, key, working, act, motion) {
     .children(working ? [] : [iconButton(t, "kit-plan-hide", "x", "Скрыть", (_e, cx) => { p.unplan = key; cx.notify(); }, 12)])
     .child(icon(open ? "chevron-down" : "chevron-right", 12).text_color(t.dim).mr(4)))
     .children(open ? [motion.enter("plan-rows", v_flex().w_full().px(13).pb(10).gap(1).children(plan.map((x, n) => h_flex().w_full().py(3).gap(9).items_start().text_color(x.st === "now" ? t.foreground : x.st === "done" ? t.dim : t.muted)
-      .child(h_flex().size(14).mt(3).flex_none().items_center().justify_center().children([x.st === "done" ? icon("check", 12).text_color(t.done) : x.st === "now" && working ? spin(t, 12) : div().size(8).rounded(4).border_1().border_color(x.st === "now" ? t.working : t.dim)]))
+      .child(h_flex().size(14).mt(3).flex_none().items_center().justify_center().children([x.st === "done" ? icon("check", 12).text_color(tone(t, "done")) : x.st === "now" && working ? spin(t, 12) : div().size(8).rounded(4).border_1().border_color(x.st === "now" ? tone(t, "working") : t.dim)]))
       .child(div().flex_1().min_w(0).line_height("20px").child(x.text)))), { rise: -4 })] : []);
 }
 function job(t, p, j, act, motion) {
@@ -92,6 +88,6 @@ export function trouble(t, p, i, last, act) {
   const when = back && i.until > Date.now() ? ` Вернётся ${back.toDateString() === new Date().toDateString() ? "" : `${two(back.getDate())}.${two(back.getMonth() + 1)} `}в ${two(back.getHours())}:${two(back.getMinutes())}.` : "";
   const button = (id, label, run) => h_flex().id(id).h(27).px(11).flex_none().items_center().rounded(8).bg(t.hover).cursor_pointer().text_size(12.5).hover(s => s.bg(t.selected)).on_click((_e, cx) => { run(cx); cx.notify(); }).child(label);
   return h_flex().w_full().pl(13).pr(8).py(7).gap(10).items_center().rounded(11).border_1().border_color(t.border).font_family(face())
-    .child(div().size(7).flex_none().rounded(4).bg(t.blocked)).child(div().flex_1().min_w(0).py(4).line_height("19px").child(`${i.text}${when && !/[.!?]$/.test(i.text) ? "." : ""}${when}`))
+    .child(mark(t, "failed")).child(div().flex_1().min_w(0).py(4).line_height("19px").child(`${i.text}${when && !/[.!?]$/.test(i.text) ? "." : ""}${when}`))
     .children(!last || !idle ? [] : i.why === "login" ? [button("kit-login", "Открыть терминал", act.terminal)] : [button("kit-again", act.fresh ? "Повторить" : "Продолжить", act.again)]);
 }

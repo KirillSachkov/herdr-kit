@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ago, changed, doing, modelName, parts, pasted, pick, place, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
+import { ago, changed, stuck, modelName, parts, pasted, pick, place, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
 const user = (id: string, ts = 1000) => ({ id, kind: "user", text: id, ts }), text = (id: string, more = {}) => ({ id, kind: "text", text: id, ts: 5000, ...more });
 const tool = (id: string, icon = "terminal", more = {}) => ({ id, kind: "tool", tool: { icon, title: id, st: "ok", ...more }, ts: 3000 });
 
@@ -58,17 +58,11 @@ test("names and places", () => {
   expect(place("b%20c.js#L3-L9")).toEqual({ path: "b c.js", line: 3 });
   expect(took(125_000)).toBe("2 мин 5 с");
 });
-test("a turn says what the agent is at", () => {
-  const at = (rest: any[], state: any = {}) => { const d = doing({ status: "working", ...state }, { rest }, 1000); return [d.text, Boolean(d.still)]; };
-  expect(at([])).toEqual(["Думает", false]);
-  expect(at([text("т")])).toEqual(["Пишет", false]);
-  expect(at([text("т", { end: 9 })])).toEqual(["Думает", false]);
-  expect(at([tool("a", "edit", { st: "run" })])).toEqual(["Правит", false]);
-  expect(at([tool("a", "terminal", { st: "run", back: true })])).toEqual(["Думает", false]);
-  expect(at([1, 2].map(n => tool(`${n}`, "agent", { st: "run", title: "Субагент: x" })))).toEqual(["Работают 2 субагента", false]);
-  expect(at([tool("a", "edit", { st: "run" })], { status: "blocked" })).toEqual(["Ждёт твоего ответа", true]);
-  expect(at([], { doing: { k: "compact" } })).toEqual(["Сжимает контекст", false]);
-  expect(at([], { doing: { k: "retry", n: 2, max: 10, until: 4000, why: "Сервер перегружен" } })).toEqual(["Сервер перегружен. Попытка 2 из 10 через 3 с", true]);
+test("words stand under a turn only when something keeps it from going on", () => {
+  const now = 1000, retry = (more = {}) => ({ status: "working", doing: { k: "retry", until: 4000, why: "Сервер перегружен", ...more } });
+  expect([stuck({ status: "working" }, now), stuck({ status: "blocked" }, now), stuck({ status: "working", doing: { k: "compact" } }, now), stuck(null, now)]).toEqual([null, null, null, null]);
+  expect(stuck(retry({ n: 2, max: 10 }), now)?.text).toBe("Сервер перегружен. Попытка 2 из 10 через 3 с");
+  expect(stuck(retry({ until: null }), now)).toEqual({ text: "Нет связи. Пробую снова", why: "Сервер перегружен" });
 });
 test("work left in the background is known: its clock runs after the turn", () => {
   const back = tool("d", "agent", { title: "Субагент: x", st: "run", back: true });

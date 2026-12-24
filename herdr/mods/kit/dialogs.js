@@ -2,7 +2,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState, ScrollHandle } from "gpui-base";
 import { checking, exec, props, run } from "herdr";
 import { Engine } from "./engine.js";
-import { ago, base, buildProjects, closable, matches, statusText } from "./model.js";
+import { ago, appName, base, buildProjects, closable, matches } from "./model.js";
 import { locate } from "./code.js";
 import { Chats } from "./chats.js";
 import { Folders } from "./folders.js";
@@ -178,7 +178,7 @@ export class Search {
           .child(x.project ? icon("folder", 14).text_color(t.muted) : programIcon(t, x.thread))
           .child(div().flex_1().min_w(0).truncate().child(x.project ? x.project.name : x.thread.title))
           .child(div().flex_none().max_w(220).truncate().text_size(11.5).text_color(t.dim)
-            .child(x.project ? "проект" : [statusText(x.thread), base(x.thread.project), ago(x.thread.at, now)].filter(Boolean).join(" · ")))
+            .child(x.project ? "проект" : [x.thread.elsewhere && `в ${appName(x.thread.elsewhere)}`, base(x.thread.project), ago(x.thread.at, now)].filter(Boolean).join(" · ")))
           .when(Boolean(x.thread) && x.thread.status !== "idle", el => el.child(mark(t, x.thread.status))))
           : this.digging ? [] : [div().p(12).text_color(t.dim).child(this.engine.error ?? "Ничего не нашлось")])
         .children(this.digging ? [h_flex().h(34).px(9).gap(9).flex_none().items_center().text_color(t.dim).child(spinner(13)).child("Ищу и в старых тредах")] : []));

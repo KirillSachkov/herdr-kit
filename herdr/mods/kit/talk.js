@@ -66,20 +66,10 @@ export function changed(items) {
   return [...m.values()];
 }
 
-const DOES = { file: "Читает", edit: "Правит", terminal: "Выполняет команду", search: "Ищет", globe: "Ищет в интернете", image: "Рисует", list: "Обновляет задачи" };
-/** What the agent is at right now: { id, text, glyph }, or with `still` when it waits and `bad` when it's stuck. */
-export function doing(state, turn, now = Date.now()) {
-  const d = state?.doing, run = turn.rest.filter(i => i.kind === "tool" && i.tool.st === "run" && !i.tool.back), last = turn.rest.at(-1), wait = d?.until ? left(d.until - now) : null;
-  if (state?.status === "blocked") return { id: "asks", text: "Ждёт твоего ответа", still: true };
-  if (d?.k === "retry") return { id: "retry", text: `${d.n ? d.why : "Нет связи"}. ${d.n ? `Попытка ${d.n} из ${d.max}` : "Пробую снова"}${wait ? ` через ${wait}` : ""}`, still: true, bad: true };
-  if (d?.k === "compact") return { id: "compact", text: "Сжимает контекст", glyph: "layers" };
-  if (run.length) {
-    const kids = run.filter(isAgent).length, i = run.at(-1).tool;
-    if (kids) return { id: "agents", text: kids > 1 ? `Работают ${kids} субагент${stage(kids)}` : "Работает субагент", glyph: "agent" };
-    return { id: i.icon, text: DOES[i.icon] ?? "Работает", glyph: i.icon };
-  }
-  if (last?.kind === "text" && !last.end) return { id: "text", text: "Пишет", glyph: "edit" };
-  return { id: "think", text: "Думает", glyph: "think" };
+/** What keeps the agent from going on: { text, why }; null when nothing does. That it works or waits a mark tells. */
+export function stuck(state, now = Date.now()) {
+  const d = state?.doing, wait = d?.until ? left(d.until - now) : null;
+  return d?.k === "retry" && state.status !== "blocked" ? { text: `${d.n ? d.why : "Нет связи"}. ${d.n ? `Попытка ${d.n} из ${d.max}` : "Пробую снова"}${wait ? ` через ${wait}` : ""}`, why: d.why } : null;
 }
 
 /** Who works on its own, with steps and a report. */

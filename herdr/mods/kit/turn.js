@@ -13,7 +13,7 @@ import { prose } from "./prose.js";
 import { measured, zoom } from "./size.js";
 import * as store from "./store.js";
 import { isAgent, parts, summary, took } from "./talk.js";
-import { blank, coming, copyButton, icon, iconButton, line, shot, shown, spinner } from "./ui.js";
+import { blank, coming, copyButton, icon, iconButton, line, shot, shown, spinner, tone } from "./ui.js";
 import { Visual } from "./visual.js";
 import { agentRow, status, trouble } from "./work.js";
 
@@ -117,7 +117,7 @@ export class Turn extends View {
       ...(!x.steps.length ? [] : p.mark?.hit ? open ? way() : [] : open || this.motion.folds.has(x.id) ? [{ inner: way(), box: make => this.motion.fold(x.id, open, make, PAD.piece) }] : []),
       !open && x.pics.length > 0 && row("pics", () => this.pics(t, p, x.id, x.pics, 420)),
       ...this.some(t, p, x.id, parts(x.answer), (y, end) => piece(y, x.live && end)),
-      x.live && ["working", "blocked"].includes(p.state?.status) && row("status", () => status(t, p, x, GLYPH, this.motion)),
+      x.live && ["working", "blocked"].includes(p.state?.status) && row("status", () => status(t, p, x)),
       x.files.length > 0 && row("files", () => this.edited(t, p, x)),
       !x.live && words && row("tools", () => h_flex().ml(-5).mt(-4).gap(1).items_center().when(!last, el => el.opacity(0.55))
         .child(copyButton(t, `kit-copy-${x.id}`, "Скопировать ответ", words))
@@ -186,7 +186,7 @@ export class Turn extends View {
   }
   quiet(t, id, glyph, label, more, run, busy) {
     return h_flex().id(id).w_full().h(26).ml(-6).px(6).gap(8).flex_none().items_center().rounded(7).text_color(t.muted).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground)).on_click(run)
-      .child(busy ? spinner(13) : icon(glyph, 13).text_color(t.dim)).child(div().min_w(0).truncate().child(label)).children(more ?? []);
+      .child(busy ? spinner(13).text_color(tone(t, "working")) : icon(glyph, 13).text_color(t.dim)).child(div().min_w(0).truncate().child(label)).children(more ?? []);
   }
   step(t, p, i) {
     const open = p.open.has(i.id), flip = (_e, cx) => { this.unfold(p, i.id); cx.notify(); };

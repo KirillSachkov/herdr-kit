@@ -51,7 +51,7 @@ export const UNREAD = -1;
  *
  * `visits`, { since, at }: when the person last had a thread on screen, by its key; what ended before `since` is no news.
  * `projectOf(folder)` names the repository a folder belongs to. `mine`: sessions once seen in a terminal here. `drafts`: chats with something written and not sent.
- * A row: `ours`: something was said in it from here; `said`: when; `blank`: a copy nobody has written in yet, it's there only while it's open or has a draft; `line`: its question, its step or its answer in a few words.
+ * A row: `ours`: something was said in it from here; `said`: when; `blank`: a copy nobody has written in yet, it's there only while it's open or has a draft; `line`: its question, its trouble or its answer in a few words.
  */
 export function buildThreads({ sessions, agents, terminals, panes, spaces, pins, projectOf, chats = [], opened = null, now = Date.now(), mine = {}, visits = { since: 0, at: {} }, drafts = [] }) {
   /** What a quiet thread is, that ended so at `t`. */
@@ -214,7 +214,7 @@ export function checkouts(path, rows, topOf, known) {
 /** How the sidebar can look.
  *  `own`: only the threads of Herdr; `mine`: only the projects the person has put in the list.
  *  `list`: split (two parts, `first` is the upper one), both (projects pick what is listed), threads, projects.
- *  Threads – `row`: line | two | card; `calm`, the quiet ones: line | same; `rest`: how many quiet ones, 0 for all; `step`: what the agent does or says; `icon`: agent | project (its folder) | letters (of the project) | none; `group`: status | time | none; `branch`; `lower`, beside the projects: live | all.
+ *  Threads – `row`: line | two | card; `calm`, the quiet ones: line | same; `rest`: how many quiet ones, 0 for all; `step`: its question or the beginning of its answer; `icon`: agent | project (its folder) | letters (of the project) | none; `group`: status | time | none; `branch`; `lower`, beside the projects: live | all.
  *  Projects – `mark`: folder | letters | none; `under`: what is under one – threads | trees (its checkouts with the open threads) | none (a press picks whose threads are listed); `nest`, a thread under its project: line | two; `few`: how many of them, 0 for all; `unfold`: one | many; `count`: how many threads it has.
  *  `high` and `scale`: height of the rows and size of everything; `keep`: how many days a quiet thread stays in the list, 0 for always; the search finds it later too. */
 const THREADS = { group: "status", row: "two", calm: "line", rest: 5, step: true, icon: "agent", branch: true };
@@ -281,12 +281,8 @@ export function ago(at, now) {
 
 const APPS = { orca: "Orca", cli: "терминале", "claude-desktop": "Claude", "claude-vscode": "VS Code" };
 export const appName = a => APPS[a] ?? "другой программе";
-export function statusText(r) {
-  if (r.elsewhere) return r.status === "working" ? `работает в ${appName(r.elsewhere)}` : `открыт в ${appName(r.elsewhere)}`;
-  return { blocked: "ждёт ответа", working: "работает", failed: "ошибка", done: "готово" }[r.status] ?? null;
-}
-/** What a thread that isn't quiet has to say. */
-export const saying = r => r.blank ? "Копия, пока без сообщений" : r.status in RANK ? r.line || { blocked: "Ждёт ответа", failed: "Ошибка", done: "Готово", working: "Работает" }[r.status] : null;
+/** Words of the agent itself: its question, its trouble, its answer. What state it's in the mark tells. */
+export const saying = r => r.blank ? "Копия, пока без сообщений" : ["blocked", "failed", "done"].includes(r.status) ? r.line || null : null;
 
 /** Words in any order, anywhere in the title or the project's name. */
 export function matches(r, query) {

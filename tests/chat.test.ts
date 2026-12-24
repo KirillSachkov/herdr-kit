@@ -170,7 +170,7 @@ test("what no list shows redraws none", () => {
   expect(c.hear([chat("b", 2), chat("a", 3)]).shown).toBe(true);
   for (const more of [{ fork: true }, { title: "x" }, { live: true }, { status: "blocked" }, { session: "y" }, { named: true }]) expect(c.hear({ one: chat("a", 3, more) }).shown).toBe(true);
 });
-test("the step that goes on redraws only the list that shows it, an end redraws all", () => {
+test("the words of a chat redraw only the list that shows them, an end redraws all", () => {
   const bar = new Chats(), side = new Chats(["line"]);
   for (const c of [bar, side]) c.hear([chat("a", 3, { status: "working", line: "ls" })]);
   const step = { one: chat("a", 3, { status: "working", line: "Читает a.js" }) };

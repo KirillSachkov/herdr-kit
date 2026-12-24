@@ -178,8 +178,9 @@ test("other programs' threads can be left out", () => {
 });
 test("a row says what goes on, a folded project how many of each", () => {
   const rows = build({ sessions: [session(1), session(2)], chats: [chat(1, { status: "working", live: true, line: "Чтение a.rs" }), chat(2, { status: "blocked", live: true })] });
-  expect(rows.map(saying)).toEqual(["Ждёт ответа", "Чтение a.rs"]);
-  expect(saying({ status: "idle", line: "x" })).toBe(null);
+  // That it works or waits the mark tells: words are the agent's own.
+  expect(rows.map(saying)).toEqual([null, null]);
+  expect([{ status: "blocked", line: "Какой?" }, { status: "done", line: "Готов отчёт" }, { status: "working", line: "x" }, { status: "idle", line: "x" }].map(saying)).toEqual(["Какой?", "Готов отчёт", null, null]);
   expect(tally(["working", "done", "blocked", "done"])).toEqual([["blocked", 1], ["done", 2], ["working", 1]]);
 });
 test("the next one that wants the person", () => {

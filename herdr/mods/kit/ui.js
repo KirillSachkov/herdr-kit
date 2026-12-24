@@ -4,7 +4,7 @@ import { appHome } from "herdr";
 import { HUES, hueOf, initials } from "./model.js";
 import { pill } from "./motion.js";
 
-const OURS = new Set(["code", "list", "tree", "comment", "arrow-up", "arrow-down", "open", "shield", "copy", "globe", "tool", "agent", "think", "stop", "image", "worktree", "comet", "undo", "sliders", "unread"]);
+const OURS = new Set(["code", "list", "tree", "comment", "arrow-up", "arrow-down", "open", "shield", "copy", "globe", "tool", "agent", "think", "stop", "image", "worktree", "comet", "undo", "sliders", "unread", "is-done", "is-blocked", "is-failed"]);
 export const icon = (name, size = 14) => svg(`mods/${OURS.has(name) ? "kit" : "workspace-chrome"}/${name}.svg`).size(size).flex_none();
 
 export const iconButton = (t, id, glyph, label, action, size = 14) => h_flex().id(id).size(24).flex_none().items_center().justify_center().rounded(6)
@@ -38,13 +38,13 @@ export const folder = (t, path, size = 14, letters = false, badge = { text: init
   return letters ? h_flex().size(size + 4).ml(-2).mr(-2).flex_none().items_center().justify_center().rounded(5).bg(`${c.slice(0, 7)}24`).text_color(c).text_size(Math.round(size * 0.66)).font_semibold().child(badge.text) : icon("folder", size).text_color(c);
 };
 
-/** Working spins, waiting, failed and finished are dots; quiet threads get none. */
-export function mark(t, status) {
-  const cell = h_flex().size(12).flex_none().items_center().justify_center();
-  if (status === "working") return cell.child(spinner(12).text_color(t.working));
-  const c = { blocked: t.blocked, done: t.done, failed: t.ansi1 }[status];
-  if (c) return cell.child(div().size(7).rounded(4).bg(c));
-  return cell;
+/** One colour for each status, wherever it's shown. */
+export const tone = (t, status) => ({ working: t.done, blocked: t.working, failed: t.blocked, done: t.ansi2 })[status];
+/** What a thread is, without a word: a ring that runs, a question, a tick, an exclamation mark. A quiet one has none. */
+export function mark(t, status, size = 14) {
+  const cell = h_flex().size(size).flex_none().items_center().justify_center().accessibility_label({ working: "Работает", blocked: "Ждёт тебя", failed: "Ошибка", done: "Готово" }[status] ?? "");
+  if (status === "working") return cell.child(spinner(size).text_color(tone(t, status)));
+  return tone(t, status) ? cell.rounded(size / 2).bg(tone(t, status)).child(icon(`is-${status}`, Math.round(size * 0.66)).text_color(t.background)) : cell;
 }
 
 export function programIcon(t, r, size = 14) {

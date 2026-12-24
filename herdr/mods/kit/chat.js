@@ -19,7 +19,7 @@ import * as store from "./store.js";
 import { EFFORTS, modelName, MODES, NAMES, parts, place, resolve } from "./talk.js";
 import { FADE, GLIDE, Motion, pill } from "./motion.js";
 import { changes, drop, output, Turn } from "./turn.js";
-import { icon, iconButton, line, linked, pictures, shot, shown, programIcon, spinner } from "./ui.js";
+import { icon, iconButton, line, linked, mark, pictures, shot, shown, programIcon, spinner } from "./ui.js";
 import { folderOf, startOf } from "./where.js";
 import { tray } from "./work.js";
 
@@ -627,7 +627,7 @@ export class Chat {
   permission(t, p, ask) {
     const more = (p.state.asks.length ?? 1) - 1;
     return this.card(t, `kit-ask-${ask.id}`, [
-      h_flex().gap(8).items_center().child(div().size(7).flex_none().rounded(4).bg(t.blocked)).child(div().flex_1().min_w(0).truncate().font_medium().text_size(13.5).child(ask.title)).children(more ? [div().flex_none().text_size(12).text_color(t.dim).child(`и ещё ${more}`)] : []),
+      h_flex().gap(8).items_center().child(mark(t, "blocked")).child(div().flex_1().min_w(0).truncate().font_medium().text_size(13.5).child(ask.title)).children(more ? [div().flex_none().text_size(12).text_color(t.dim).child(`и ещё ${more}`)] : []),
       (ask.detail || ask.diff?.length) && v_flex().id(`kit-ask-body-${ask.id}`).w_full().max_h(Math.max(140, (window()?.height ?? 900) / zoom() * 0.32)).overflow_y_scroll().children([
         ask.detail && ask.detail !== ask.title && (ask.markdown ? prose(t, `kit-plan-${ask.id}`, ask.detail, url => this.go(p, url), this.wide - 28) : output(t, ask.detail).text_color(t.foreground)),
         ask.diff?.length > 0 && changes(t, ask.diff, 200),

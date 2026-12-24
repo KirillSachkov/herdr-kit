@@ -255,10 +255,15 @@ impl Agent for Codex {
     fn stop<'a>(&'a self, c: &'a Arc<Chat>) -> Fut<'a> {
         Box::pin(async move {
             let l = self.up()?;
-            // Right after a message the turn has no name yet.
+            // Right after a message the turn has no name yet, and for a moment after that Codex doesn't know it itself.
             for _ in 0..100 {
                 let (s, turn) = { let i = c.lock(); if i.talk.idle() { return Ok(()) } (i.meta.session.clone(), i.talk.turn.clone()) };
-                if let Some(t) = turn { return l.call("turn/interrupt", json!({"threadId": s, "turnId": t})).await.map(|_| ()) }
+                if let Some(t) = turn {
+                    match l.call("turn/interrupt", json!({"threadId": s, "turnId": t})).await {
+                        Err(e) if e.to_string().contains("no active turn") => {}
+                        r => return r.map(|_| ()),
+                    }
+                }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
             bail!("Codex ещё не начал ход")

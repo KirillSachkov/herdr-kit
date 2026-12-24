@@ -42,22 +42,16 @@ pub struct Meta {
 /// How long an unused agent stays ready, and how many of them at once.
 const REST: Duration = Duration::from_secs(20 * 60);
 const READY: usize = 4;
-/// How often the list hears of a new step.
-const STEP: Duration = Duration::from_millis(900);
 
 pub struct Inner {
     pub meta: Meta,
     pub talk: Talk,
-    pub seen: bool,
     loaded: bool,
     used: Instant,
     /// How much of it a view asked for last.
     limit: usize,
     /// Changed items are on their way to the views.
     scheduled: bool,
-    /// What the list was last told about the step that goes on.
-    line: String,
-    telling: bool,
 }
 
 pub struct Chat {
@@ -81,23 +75,11 @@ impl Chat {
     /// The only way to change a conversation: views, the list and the disk hear of it from here.
     pub fn with<T>(self: &Arc<Self>, f: impl FnOnce(&mut Talk) -> T) -> T {
         let mut i = self.lock();
-        let was = i.talk.status();
         let r = f(&mut i.talk);
-        let (news, is) = (i.talk.news(), i.talk.status());
-        if is != was && is != "working" { i.seen = is == "idle" && self.hub.watched(&self.topic()); }
+        let news = i.talk.news();
         if news.over {
             (i.used, i.meta.updated) = (Instant::now(), now());
             (i.meta.end, i.meta.line) = (i.talk.end().into(), i.talk.line());
-        }
-        // A list shows the step that goes on, and steps change faster than anybody reads.
-        if is != "idle" && !i.telling && i.talk.line() != i.line {
-            i.telling = true;
-            let me = self.clone();
-            tokio::spawn(async move {
-                tokio::time::sleep(STEP).await;
-                { let mut i = me.lock(); (i.telling, i.line) = (false, i.talk.line()); }
-                if let Some(a) = me.all.upgrade() { a.mention(&me.id); }
-            });
         }
         if news.state {
             self.tell(&mut i);
@@ -144,10 +126,8 @@ impl Chat {
     /// A view opens it: everything at once, later changes come as patches on the same topic.
     pub fn show(&self, client: &Client, limit: usize) {
         let mut i = self.lock();
-        let new = !std::mem::replace(&mut i.seen, true);
         (i.limit, i.used) = (limit, Instant::now());
         client.renew(&self.topic(), json!({"ev": self.topic(), "data": self.snapshot(&i)}));
-        if new && let Some(a) = self.all.upgrade() { a.mention(&self.id); }
     }
     fn snapshot(&self, i: &Inner) -> Value {
         let from = i.talk.items().len().saturating_sub(i.limit);
@@ -254,7 +234,7 @@ impl Chats {
     fn make(&self, meta: Meta) -> Result<Arc<Chat>> {
         Ok(Arc::new(Chat {
             id: meta.id.clone(), agent: self.agent(&meta.agent)?, claude: Default::default(), op: Default::default(), hub: self.hub.clone(), all: self.me.clone(),
-            inner: Mutex::new(Inner { talk: Talk::new(meta.updated), meta, seen: true, loaded: false, used: Instant::now(), limit: 200, scheduled: false, line: String::new(), telling: false }),
+            inner: Mutex::new(Inner { talk: Talk::new(meta.updated), meta, loaded: false, used: Instant::now(), limit: 200, scheduled: false }),
         }))
     }
     fn each(&self) -> Vec<Arc<Chat>> {

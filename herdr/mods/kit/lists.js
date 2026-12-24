@@ -8,7 +8,7 @@ import { ago, appName, badges, base, checkouts, closable, kept, lively, ownOnly,
 import { measured, pointer, zoom } from "./size.js";
 import * as store from "./store.js";
 import { Motion } from "./motion.js";
-import { folder, icon, iconButton, mark, programIcon } from "./ui.js";
+import { folder, icon, iconButton, mark, programIcon, tone } from "./ui.js";
 
 const PAGE = 40;
 // Beside the threads: the projects in use, the rest by a press.
@@ -130,16 +130,16 @@ export class Sidebar {
     const where = r.elsewhere ? appName(r.elsewhere) : null, small = z(12), dim = s => div().flex_none().text_size(small).text_color(t.dim).child(s);
     const lead = L.icon === "none" ? null : ["project", "letters"].includes(L.icon) && !nested ? folder(t, r.project, z(14), L.icon === "letters", this.badges.get(r.project)) : programIcon(t, r, z(14));
     const title = div().min_w(0).truncate().text_color(quiet && !r.active && (nested || L.calm === "line") ? t.muted : t.foreground).when(urgent, el => el.font_medium()).child(r.title);
-    // Under the pointer the buttons take the place of the time.
+    // Under the pointer the buttons take the place of the time; the mark stays.
     const act = hot ? [
       r.session && this.small(t, `pin-${r.id}`, r.pinned ? "pin-off" : "pin", r.pinned ? "Открепить" : "Закрепить", () => store.togglePinnedThread(r)),
       closable(r) && this.small(t, `close-${r.id}`, "x", "Закрыть", cx => this.close(cx, r)),
     ].filter(Boolean) : [];
     // In two lines the name has the first one to itself; in one line a mark tells enough.
-    const time = dim(nested && where ? where : ago(r.at, now)), said = act.length ? act : row === "two" || row === "line" && !quiet ? [] : [time], right = h_flex().flex_none().h(z(20)).gap(act.length ? 0 : 6).items_center().children(said).children(!quiet && !act.length ? [mark(t, r.status)] : []);
-    // What it asks, does or has said tells more than its branch.
-    const say = L.step ? saying(r) : null, tone = { blocked: t.blocked, failed: t.ansi1 }[r.status] ?? (row === "card" ? t.muted : t.dim);
-    const place = [row === "two" && !nested && div().flex_none().max_w(z(130)).truncate().child(base(r.project)), say && div().flex_1().min_w(0).truncate().text_color(tone).child(say), !say && L.branch && r.branch && div().min_w(0).truncate().text_color(row === "two" && !nested ? t.dim : t.muted).child(r.branch), where && !(nested && row === "two") && div().flex_none().text_color(t.dim).child(where)].filter(Boolean);
+    const time = dim(nested && where ? where : ago(r.at, now)), said = act.length ? act : row === "two" || row === "line" && !quiet ? [] : [time], right = h_flex().flex_none().h(z(20)).gap(6).items_center().child(h_flex().flex_none().items_center().children(said)).children(quiet ? [] : [mark(t, r.status)]);
+    // What it asks or has said tells more than its branch.
+    const say = L.step ? saying(r) : null, ink = ["blocked", "failed"].includes(r.status) ? tone(t, r.status) : (row === "card" ? t.muted : t.dim);
+    const place = [row === "two" && !nested && div().flex_none().max_w(z(130)).truncate().child(base(r.project)), say && div().flex_1().min_w(0).truncate().text_color(ink).child(say), !say && L.branch && r.branch && div().min_w(0).truncate().text_color(row === "two" && !nested ? t.dim : t.muted).child(r.branch), where && !(nested && row === "two") && div().flex_none().text_color(t.dim).child(where)].filter(Boolean);
     const under = h_flex().min_w(0).gap(5).items_center().text_size(small).line_height(`${z(16)}px`).text_color(t.muted).children(place.flatMap((x, i) => i ? [div().flex_none().text_color(t.dim).child("·"), x] : [x]));
     const box = this.hover((row === "line" ? h_flex().items_center() : row === "two" ? h_flex().items_start() : v_flex()).id(`thread-${r.id}`).w_full().flex_none().rounded(row === "card" ? 10 : 8).cursor_pointer(), r.id)
       .when(r.active, el => el.bg(t.selected)).when(!r.active, el => el.hover(s => s.bg(t.hover)))
