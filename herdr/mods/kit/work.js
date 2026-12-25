@@ -58,7 +58,7 @@ export function letterRow(t, p, u, l, { open, width, flip, visit, go, motion }) 
 
 /** Under the last words of a turn that goes on: a mark, and how long it has been. Words only when something is wrong. */
 export function status(t, p, x) {
-  const since = x.user?.ts ? Date.now() - x.user.ts : 0, bad = stuck(p.state);
+  const since = x.since ? Date.now() - x.since : 0, bad = stuck(p.state);
   // As high as the row of buttons that takes its place: the end of an answer moves nothing.
   return h_flex().id("kit-status").h(24).mt(-4).gap(9).items_center().child(mark(t, bad ? "failed" : p.state.status, 15))
     .children(bad ? [div().min_w(0).truncate().text_color(tone(t, "failed")).child(only(bad.text))] : since > 2000 ? [dim(t, ago(since))] : [])

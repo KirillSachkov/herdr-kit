@@ -451,11 +451,14 @@ fn reply(ask: &Value, a: &Value) -> Value {
 fn past(turns: &Value, cwd: &str) -> Vec<Value> {
     turns.as_array().into_iter().flatten().flat_map(|t| {
         let mut first = true;
-        t["items"].as_array().into_iter().flatten().filter_map(|i| {
+        let mut l = t["items"].as_array().into_iter().flatten().filter_map(|i| {
             let mut v = item(i, cwd)?;
             if v["kind"] == "user" { if first { v["turn"] = t["id"].clone(); first = false } else { v["mid"] = true.into() } }
             Some(v)
-        }).collect::<Vec<_>>()
+        }).collect::<Vec<_>>();
+        // The last one may go on yet; `Talk` tells when it's over.
+        if let Some(i) = l.last_mut().filter(|i| i["kind"] != "user" && t["status"] != "inProgress") { i["over"] = true.into(); }
+        l
     }).collect()
 }
 

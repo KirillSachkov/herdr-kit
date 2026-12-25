@@ -215,6 +215,8 @@ fn claude_parse(lines: impl Iterator<Item = impl AsRef<str>>, cwd: &str) -> (Vec
     // Where the conversation stood when each message was written, by the record before it.
     let mut asked: HashMap<String, usize> = HashMap::new();
     let mut at: HashMap<String, usize> = HashMap::new();
+    // The message that was a whole answer: one more after it, and the agent went on by itself.
+    let mut ended: Option<String> = None;
     for l in lines {
         let l = l.as_ref();
         // The bulk of a session file is bookkeeping: skip it without parsing.
@@ -246,6 +248,14 @@ fn claude_parse(lines: impl Iterator<Item = impl AsRef<str>>, cwd: &str) -> (Vec
             if plan.iter().all(|p| p["st"] == "done") { plan.clear() }
             items.push(json!({"id": o["uuid"], "kind": "user", "text": m["text"], "files": m["files"], "ts": ts}));
         } else if let Some(blocks) = o["message"]["content"].as_array() {
+            if o["type"] == "assistant" {
+                let id = o["message"]["id"].as_str().unwrap_or("");
+                if ended.as_deref().is_some_and(|e| e != id) {
+                    ended = None;
+                    if let Some(i) = items.last_mut().filter(|i| i["kind"] != "user") { i["over"] = true.into(); }
+                }
+                if o["message"]["stop_reason"] == "end_turn" { ended = Some(id.into()); }
+            }
             for (n, b) in blocks.iter().enumerate() {
                 let id = format!("{}:{n}", o["uuid"].as_str().unwrap_or(""));
                 match b["type"].as_str() {
@@ -300,6 +310,17 @@ mod tests {
         let (i, _) = claude_parse(s.lines(), "/r");
         assert_eq!(i.iter().map(|x| x["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["user", "text", "tool"]);
         assert_eq!((i[0]["text"].as_str(), i[2]["tool"]["out"].as_str(), i[2]["tool"]["st"].as_str()), (Some("привет"), Some("нет"), Some("error")));
+    }
+    #[test]
+    fn an_answer_ends_where_the_agent_ended_it() {
+        let say = |uuid: &str, id: &str, text: &str, stop: &str| json!({"type": "assistant", "uuid": uuid, "message": {"id": id, "stop_reason": stop, "content": [{"type": "text", "text": text}]}}).to_string();
+        let s = [
+            r#"{"type":"user","uuid":"u","message":{"content":"раз"}}"#.into(), say("a", "m1", "смотрю", "tool_use"), say("b", "m2", "Ответ", "end_turn"), say("c", "m2", "и ещё", "end_turn"),
+            r#"{"type":"user","uuid":"n","message":{"content":"<task-notification>готово</task-notification>"}}"#.into(), say("d", "m3", "Задача вернулась", "end_turn"),
+            r#"{"type":"user","uuid":"v","message":{"content":"два"}}"#.into(), say("e", "m4", "Да", "end_turn"),
+        ].join("\n");
+        let (i, _) = claude_parse(s.lines(), "/r");
+        assert_eq!(i.iter().filter(|x| x["over"] == true).map(|x| x["text"].as_str().unwrap()).collect::<Vec<_>>(), ["и ещё"]);
     }
     #[test]
     fn a_picture_from_another_app_is_shown() {

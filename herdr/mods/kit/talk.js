@@ -36,16 +36,24 @@ export const left = t => t > 0 ? ago(t + 999) : null;
  * A message and all that came after it up to the next one.
  * `steps`: what the agent did on the way; `answer`: what it said once it was done with that.
  * A turn that ended without an answer keeps everything in `steps` and shows it.
+ * An agent may go on by itself after it has answered: a background task came back, a hook sent it on. That is a turn with no message, or the answer would be taken for a step.
  */
 export function turns(items, working = false) {
   const out = [];
   let t = null;
-  const open = user => { out.push(t = { id: user?.id ?? "start", user, rest: [] }); };
+  const open = (user, id = user?.id ?? "start") => { out.push(t = { id, user, rest: [] }); };
+  const goOn = () => { const end = t?.rest.find(x => x.over); if (end) open(null, `on-${end.id}`); };
   for (const i of items) {
     if (i.tool?.quiet) continue;
     if (i.kind === "user") open(i);
-    else { if (!t) open(null); t.rest.push(i); }
+    else {
+      if (!t) open(null);
+      else if (["text", "think", "tool"].includes(i.kind)) goOn();
+      t.rest.push(i);
+    }
   }
+  // At work again, with nothing to show yet: the answer before is final all the same.
+  if (working) goOn();
   out.forEach((t, n) => {
     // Whose part of the chat it is, by its number, and the part before when another agent begins here.
     const was = out[n - 1]?.leg;
@@ -60,7 +68,9 @@ export function turns(items, working = false) {
     t.steps = said && !t.live ? t.rest.slice(0, k) : [];
     t.answer = said && !t.live ? tail : t.rest;
     const last = t.rest.at(-1);
-    t.ms = t.user && last ? Math.max(0, ms(last.end ?? last.ts) - ms(t.user.ts)) : 0;
+    // The beginning of what isn't loaded is unknown; one that began by itself is counted from its first step.
+    t.since = ms(t.user?.ts ?? (n ? t.rest[0]?.ts : null));
+    t.ms = t.since && last ? Math.max(0, ms(last.end ?? last.ts) - t.since) : 0;
     t.at = ms(last?.end ?? last?.ts);
     t.files = t.live ? [] : changed(t.rest);
     // A picture the agent made is a result, not a step on the way.

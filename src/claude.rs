@@ -461,6 +461,8 @@ struct Mapper {
     limit: Option<u64>,
     /// The turn was stopped or failed: the queue waits for the person.
     held: bool,
+    /// The last message was a whole answer.
+    ended: bool,
 }
 fn thousands(v: &Value) -> Option<u64> {
     v.as_u64().map(|n| n.div_ceil(1000))
@@ -522,6 +524,7 @@ impl Mapper {
             },
             "rate_limit_event" => self.limit = v["rate_limit_info"]["resetsAt"].as_u64().filter(|_| v["rate_limit_info"]["status"] == "rejected").map(|s| s * 1000),
             "result" => {
+                self.ended = false;
                 // A helper of another kind may have a larger one.
                 let own = t.model.as_deref().and_then(|m| v["modelUsage"][m]["contextWindow"].as_u64());
                 if let Some(w) = own.or_else(|| v["modelUsage"].as_object().and_then(|m| m.values().filter_map(|u| u["contextWindow"].as_u64()).max())) {
@@ -580,7 +583,9 @@ impl Mapper {
     fn stream(&mut self, t: &mut Talk, e: &Value) {
         let n = e["index"].as_u64().unwrap_or(0);
         match e["type"].as_str().unwrap_or("") {
+            "message_delta" => self.ended = e["delta"]["stop_reason"] == "end_turn",
             "message_start" => {
+                if std::mem::take(&mut self.ended) { t.finished(); }
                 t.done_with("retry");
                 self.msg = e["message"]["id"].as_str().unwrap_or("").into();
                 self.streamed.insert(self.msg.clone());
@@ -705,6 +710,23 @@ mod tests {
         ]);
         assert_eq!(t.items().iter().skip(1).map(|i| i["text"].as_str().unwrap()).collect::<Vec<_>>(), ["привет", "привет"]);
         assert_eq!((t.idle(), t.ctx), (true, Some((5, 200))));
+    }
+    #[test]
+    fn an_answer_is_whole_before_the_agent_goes_on_by_itself() {
+        let event = |e: Value| json!({"type": "stream_event", "event": e});
+        let say = |id: &str, stop: &str| [event(json!({"type": "message_start", "message": {"id": id}})), event(json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text"}})),
+            event(json!({"type": "content_block_delta", "index": 0, "delta": {"text": id}})), event(json!({"type": "message_delta", "delta": {"stop_reason": stop}}))];
+        let over = |t: &Talk| t.items().iter().filter(|i| i["over"] == true).map(|i| i["text"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        let (mut t, mut m) = begun();
+        hear(&mut t, &mut m, &say("on the way", "tool_use"));
+        hear(&mut t, &mut m, &say("answer", "end_turn"));
+        assert!(over(&t).is_empty());
+        // A hook sends it on within the turn, a background task begins another.
+        hear(&mut t, &mut m, &say("after a hook", "end_turn"));
+        assert_eq!(over(&t), ["answer"]);
+        hear(&mut t, &mut m, &[json!({"type": "result"}), sys("init", json!({}))]);
+        hear(&mut t, &mut m, &say("after a task", "end_turn"));
+        assert_eq!(over(&t), ["answer", "after a hook"]);
     }
     #[test]
     fn a_background_command_outlives_the_turn_and_a_plain_one_ends_with_its_result() {

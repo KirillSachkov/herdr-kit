@@ -23,6 +23,7 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ### Fixed
 
+- An answer no longer disappears under “Worked for …” when the agent goes on by itself after it, for example because a background task has finished. What it adds stands below, on its own.
 - ⌘⌥↓ and ⌘⌥↑ go on from thread to thread: after the first press the message field used to take the key for itself.
 - ⌘1 … ⌘9 no longer end with “tab.select failed: no such tab”.
 - A command of many lines no longer spills over its card above the message field. The same holds for the names of threads, steps and questions.

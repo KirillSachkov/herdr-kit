@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Claude Code's protocol without a model, to try the chat in a window: put it on PATH as `claude`.
-// Words in a message choose what it does: ask, question, plan, edit, long, slow, fail, table, mixed, agent, back, heredoc, tasks, picture, mermaid, visual (calc, charts, more, map, heavy, bad), tell <file>, retry, limit, squeeze, shell, stiff; a line `$ command` is run; `/clear` begins a new session.
+// Words in a message choose what it does: ask, question, plan, edit, long, slow, fail, table, mixed, agent, back, wake, heredoc, tasks, picture, mermaid, visual (calc, charts, more, map, heavy, bad), tell <file>, retry, limit, squeeze, shell, stiff; a line `$ command` is run; `/clear` begins a new session.
 import { appendFileSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { pages } from "./visuals.ts";
@@ -27,12 +27,13 @@ const waiting = new Map<string, (v: any) => void>();
 let stop = false, busy = false, stiff = false, n = 0;
 const life = (uuid: string, state: string) => out({ type: "command_lifecycle", command_uuid: uuid, state });
 const queue: any[] = [], sleep = (ms: number) => Bun.sleep(ms);
-const say = async (text: string, ms = 12) => {
+const say = async (text: string, ms = 12, stop_reason: string | null = null) => {
   const id = `msg${process.pid}-${++n}`;
   out({ type: "stream_event", event: { type: "message_start", message: { id, usage: { input_tokens: 41000 + n * 900 } } } });
   out({ type: "stream_event", event: { type: "content_block_start", index: 0, content_block: { type: "text" } } });
   for (const w of text.match(/\S+\s*|\s+/g) ?? []) { if (stop) break; out({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { text: w } } }); await sleep(ms); }
-  const m = { type: "assistant", message: { id, role: "assistant", content: [{ type: "text", text }] } }; out(m); keep(m);
+  const m = { type: "assistant", message: { id, role: "assistant", stop_reason, content: [{ type: "text", text }] } }; out(m); keep(m);
+  if (stop_reason) out({ type: "stream_event", event: { type: "message_delta", delta: { stop_reason } } });
 };
 const child = (parent_tool_use_id: string, role: string, content: any[]) => out({ type: role, parent_tool_use_id, message: { id: `c${++n}`, role, content } });
 /** A sub-agent of a few steps; `back`: it goes on after the turn. */
@@ -135,10 +136,20 @@ async function turn({ content, uuid }: any) {
   else if (has("visual")) { for (const [k, v] of Object.entries(pages)) if (has(k)) await say(v, 4); }
   else if (has("mermaid")) await say("This is how signing in works:\n\n```mermaid\nflowchart LR\n  A[Login form] --> B{Password correct?}\n  B -->|yes| C[Home]\n  B -->|no| D[Error]\n  D --> A\n```\n\nAnd the order of requests:\n\n```mermaid\nsequenceDiagram\n  participant B as Browser\n  participant S as Server\n  B->>S: Login and password\n  S-->>B: Token\n  Note over B,S: The token lives for an hour\n```\n\nA broken one:\n\n```mermaid\nthis is not a diagram\n```");
   else if (has("picture")) {}
+  else if (has("wake")) await say("## What I found\n\nThis is the whole answer, and it has to stay in sight.\n\n- The form loses the token\n- The link lives for an hour\n\nShall I fix it?", 12, "end_turn");
   else if (has("table")) await say("## Comparison\n\n| Tier | Setup | Price per month |\n|---|---|---|\n| Starter | a few minutes | $9 |\n| Team | about an hour | $29 |\n\nTo preview the page:\n\n```sh\nnpm run dev -- --port 3000\n```\n\nThe prices live in [src/app.js](src/app.js:2), the reference is [example](https://example.com).\n\n- Starter covers one project\n- Team adds **shared** threads\n\n> Start with Starter, upgrading takes one click.");
   else if (has("long")) await say(Array.from({ length: 40 }, (_, i) => `Paragraph ${i + 1}. ${["This is a long answer to check scrolling and how the feed stays at the end while the text grows.", "Every next one differs from the previous in words and length.", "Signing in checks the password, then the age of the link, and then opens the home page, where the list updates with no extra requests to the server and no delay.", "Briefly about the tests.", "Next it is worth looking at payments: two buttons, one check and an email that goes out once the money has arrived."][i * 7 % 5]}`).join("\n\n"), 6);
   else if (!stop && text !== "/clear") await say(`Done. Got: "${text.split("\n")[0].slice(0, 80)}", images attached: ${content.filter(b => b.type === "image").length}.`);
   out({ type: "result", is_error: bad, result: bad ? "API Error: 529 overloaded" : "", terminal_reason: stop ? "aborted" : "completed", modelUsage: { x: { contextWindow: 200000 } } });
+  if (has("wake") && !stop) {
+    // A background task has come back: the agent goes on with no message of the person.
+    state("idle"); await sleep(1500);
+    keep({ type: "user", message: { role: "user", content: "<task-notification>\n<status>completed</status>\n</task-notification>" } });
+    out({ type: "system", subtype: "init", session_id: session, model: "claude-opus-5-6[1m]" }); await sleep(800);
+    await tool("Bash", { command: "cat result.txt", description: "Read the result" }, "60 of 60");
+    await say("The check in the background is over: 60 of 60.", 12, "end_turn");
+    out({ type: "result", is_error: false, result: "", terminal_reason: "completed", modelUsage: { x: { contextWindow: 200000 } } });
+  }
   busy = false;
   if (queue.length) turn(queue.shift()); else state("idle");
 }

@@ -326,6 +326,10 @@ impl Talk {
         });
     }
 
+    /// The agent said all it had to. If it goes on by itself (a background task came back, a hook sent it on), that is a turn of its own: the answer before it stays in sight.
+    pub fn finished(&mut self) {
+        if let Some(n) = self.items.len().checked_sub(1).filter(|n| self.items[*n]["kind"] != "user") { self.items[n]["over"] = true.into(); self.dirty.insert(n); }
+    }
     pub fn done(&mut self, error: Option<Value>) {
         if let Some(mut e) = error {
             (e["id"], e["kind"]) = (some_id().into(), "error".into());
@@ -345,6 +349,7 @@ impl Talk {
         }
         // How long it took is told by its last item.
         if let Some(n) = self.items.len().checked_sub(1) { self.items[n]["end"] = now().into(); self.dirty.insert(n); }
+        self.finished();
         self.between = !self.asks.is_empty();
         self.set_status(if self.between { "blocked" } else { "idle" });
         self.changed();

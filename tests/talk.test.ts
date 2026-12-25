@@ -15,6 +15,16 @@ test("a running turn and one without an answer hide nothing", () => {
   expect(turns([...items, { id: "n", kind: "note", text: "Остановлено" }])[0].answer.length).toBe(3);
   expect(turns([text("хвост"), user("u")]).map((t: any) => t.id)).toEqual(["start", "u"]);
 });
+test("an answer stays in sight when the agent goes on by itself after it", () => {
+  const items = [user("u"), tool("a"), text("the answer", { over: true }), { id: "n", kind: "note", text: "note" }], more = [...items, tool("b", {}), text("one more thing")];
+  const [t, on] = turns(more);
+  expect([t.steps.length, t.answer.map((i: any) => i.id), on.user, on.steps.length, on.answer.map((i: any) => i.text)]).toEqual([1, ["the answer", "n"], null, 1, ["one more thing"]]);
+  // From the first moment, and under the same name later.
+  const now = turns(items, true);
+  expect([now.length, now[0].live, now[1].live, now[1].rest.length, now[1].id === on.id]).toEqual([2, false, true, 0, true]);
+  expect(turns(items).length).toBe(1);
+  expect(turns([...items, user("v"), text("x")]).map((t: any) => t.id)).toEqual(["u", "v"]);
+});
 test("neighbouring actions are one group", () => {
   const p = parts([tool("a"), tool("b", "file"), text("t"), tool("c", "edit")]);
   expect(p.map((x: any) => x.group?.length ?? x.item.id)).toEqual([2, "t", 1]);
