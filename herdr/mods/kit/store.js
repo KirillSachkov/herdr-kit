@@ -2,8 +2,8 @@ import { nativeWindows, slash } from "./platform.js";
 // Pins, the chosen project and the way from a click to an open thread.
 import { closeOverlay, openOverlay, agents, exec, home, layout, notify, panes, pickFolder, props, run, setShared, settings, shared, spaces, terminals, window } from "herdr";
 import { ready } from "./agents.js";
-import { T } from "./lang.js";
-import { buildProjects, buildThreads, heir, LOOK, turned, UNREAD } from "./model.js";
+import { lang, T } from "./lang.js";
+import { buildProjects, buildThreads, guestsOf, heir, LOOK, turned, UNREAD, usedOf } from "./model.js";
 import { format } from "./code.js";
 import { mail, talk } from "./mail.js";
 import { leads } from "./talk.js";
@@ -138,7 +138,7 @@ function setProjects(added, hidden) {
 const talks = talk({ untold, told: () => setShared(TOLD, untold().slice(1)), had: () => [...new Set([...pinnedProjects(), ...addedProjects()])], set: d => setProjects(d.added, d.hidden) });
 export const hearProjects = talks.hear, tellProjects = talks.tell;
 /** The projects to show, by the person's choice. `strays`: see buildProjects. */
-export const projects = (threads, used, strays) => buildProjects({ threads, used, pins: pinnedProjects(), extra: addedProjects(), hidden: hiddenProjects(), now: Date.now(), mine: look().mine, strays });
+export const projects = (threads, used, strays) => buildProjects({ threads, used: usedOf(used), pins: pinnedProjects(), extra: addedProjects(), hidden: hiddenProjects(), now: Date.now(), mine: look().mine, strays });
 
 /** Asks for a folder and adds the project it's in. Tells which one; null when the person thought better of it. */
 export async function askProject(folders) {
@@ -227,6 +227,8 @@ export function startHere(argv = null) {
 }
 /** Comments of a folder go to the chat on screen: { root }. */
 export const said = box("kit.say");
+/** Words for the message field of the chat on screen, not sent: { text, first }. `first`: a command, it stands before what is written there. */
+export const words = box("kit.words");
 
 
 export function openThread(r) {
@@ -281,8 +283,11 @@ export const fileOpen = () => shared(READING) === true;
 export const setFileOpen = on => { if (on !== fileOpen()) setShared(READING, on); };
 /** Width of the thread and the panel together, measured by the bar above them. */
 export const setRoom = w => { if (w !== shared(ROOM)) setShared(ROOM, w); };
+/** Tabs other mods have in the panel: blocks of `panel-body` with `tab` in their props, { title, icon, width }. docs/architecture.md, "Tabs of other mods", is their side of it. */
+export const guests = () => guestsOf(node("panel-body"), lang());
+const widths = () => ({ now: "list", list: 300, code: 560, ...Object.fromEntries(guests().map(g => [g.id, g.width])), ...shared(WIDTHS) });
 export function fit(next) {
-  const px = node("panel")?.size?.px, w = shared(WIDTHS) ?? { now: "list", list: 300, code: 560 };
+  const px = node("panel")?.size?.px, w = widths();
   if (w.now === next) return;
   const to = roomFor(next);
   setShared(WIDTHS, { ...w, ...(px ? { [w.now]: px } : {}), now: next });
@@ -291,7 +296,7 @@ export function fit(next) {
 }
 /** How wide the panel is, or will be, with this kind of thing in it. */
 export function roomFor(kind) {
-  const px = node("panel")?.size?.px, w = shared(WIDTHS) ?? { now: "list", list: 300, code: 560 };
+  const px = node("panel")?.size?.px, w = widths();
   return w.now === kind && px ? px : Math.round(Math.min(w[kind], Math.max(300, (shared(ROOM) ?? 1200) * 0.55)));
 }
 /** How wide the panel is or, still hidden, was. */
@@ -301,7 +306,7 @@ const cameUp = id => setShared(CAME, { ...shared(CAME), [id]: Date.now() });
 export const cameAt = id => shared(CAME)?.[id] ?? 0;
 /** What the sides take of the window now. */
 export function sides() {
-  const w = id => { const n = node(id); return n && !n.hidden ? n.size?.px ?? 0 : 0; };
+  const l = layout(), w = id => { const n = node(id, l); return n && !n.hidden ? n.size?.px ?? 0 : 0; };
   return { left: w("sidebar"), right: w("panel") };
 }
 export function showSidebar(on) {
@@ -311,7 +316,7 @@ export function showSidebar(on) {
 }
 export function showPanel(id, wide) {
   if (!panelShown()) cameUp("panel");
-  fit(wide ? "code" : "list");
+  fit(guests().some(g => g.id === id) ? id : wide ? "code" : "list");
   run("layout.select", { stack: "panel-body", child: id });
   run("layout.show", { id: "panel" });
 }
@@ -338,6 +343,8 @@ export function openLink(url) {
 }
 // The terminals of the panel, see side.js: which one each folder shows, and a request to open one there, { fresh } for one more.
 const SIDE = "kit.side";
+/** What is on screen, for the mods beside us: { cwd, agent, chat, pane } or { away: true }, see `guests`. */
+export const tellHere = h => { if (JSON.stringify(h) !== JSON.stringify(shared("kit.here") ?? null)) setShared("kit.here", h); };
 export const sideOf = root => shared(SIDE)?.[root] ?? null;
 export const setSide = (root, name) => { const { [root]: was, ...rest } = shared(SIDE) ?? {}; if ((was ?? null) !== name) setShared(SIDE, Object.fromEntries([...(name ? [[root, name]] : []), ...Object.entries(rest).slice(0, 49)])); };
 export const side = box("kit.side.ask");

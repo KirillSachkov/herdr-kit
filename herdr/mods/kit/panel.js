@@ -86,13 +86,27 @@ export class Repo {
   wake() { if (this.late && !this.busy) this.load(); }
 }
 
+/** How long after a turn of the wheel a list is still moving, in milliseconds. */
+const STILL = 120;
+/** Something that is turned by the wheel under a still pointer: another row is under it with every turn, and what a row
+ *  shows there waits until the rows stand. */
+export class Turning {
+  turn() { this.at = Date.now(); }
+  settled(cx) {
+    if (Date.now() - (this.at ?? 0) > STILL) { cx.notify(); return; }
+    if (this.waits) return;
+    this.waits = true;
+    const look = cx => { const left = this.at + STILL - Date.now(); if (left > 0) cx.timer.after(left + 5, look); else { this.waits = false; cx.notify(); } };
+    look(cx);
+  }
+}
 /** A long list with rows that take clicks: Herdr's own virtual list allows no handlers inside.
  *  Rows near the screen are real, the rest is empty space of the same height. */
 export class Rows {
   /** `few`: so many rows are drawn all at once. `own`: it scrolls by itself, with a bar. In something that scrolls sideways both have to know both ways: an area that knows one takes the wheel's other way for it, too. */
   constructor(cx, id, few = 250, own = true) {
     this.id = id; this.few = few; this.own = own;
-    this.scroll = ScrollHandle.new();
+    this.scroll = ScrollHandle.new(); this.wheel = new Turning();
     this.range = [0, 0];
     this.top = 0;
     // The wheel redraws at once; this catches the scrollbar and the first layout.
@@ -106,6 +120,7 @@ export class Rows {
     const [a, b] = near(this.heights, top, view, view * 0.5);
     if (a < this.range[0] || b > this.range[1]) cx.notify();
   }
+  settled(cx) { this.wheel.settled(cx); }
   reveal(i) { if (this.whole) this.scroll.scroll_to_item(i + 1); }
   /** Puts a row at the top. Herdr scrolls only as far as needed to show a child, so it's shown
    *  an empty one that starts there and is as tall as the view. */
@@ -127,7 +142,7 @@ export class Rows {
     const rows = [];
     for (let i = a; i < b; i++) rows.push(row(i));
     return div().flex_1().min_h(0).relative()
-      .child(v_flex().id(this.id).absolute().inset_0()[this.own ? "overflow_y_scroll" : "overflow_scroll"]().track_scroll(this.scroll).on_scroll_wheel((_e, cx) => this.check(cx))
+      .child(v_flex().id(this.id).absolute().inset_0()[this.own ? "overflow_y_scroll" : "overflow_scroll"]().track_scroll(this.scroll).on_scroll_wheel((_e, cx) => { this.wheel.turn(); this.check(cx); })
         .children([this.mark == null ? div().absolute().size(0) : div().absolute().top(this.mark).left(0).w(1).h(Math.max(1, this.scroll.viewport_size().height)), ...(a ? [div().flex_none().h(sum(0, a))] : []), ...rows, ...(b < heights.length ? [div().flex_none().h(sum(b, heights.length))] : [])]))
       .children(this.own ? [Scrollbar.vertical(this.id).absolute().inset_0()] : []);
   }

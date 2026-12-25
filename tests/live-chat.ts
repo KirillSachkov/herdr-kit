@@ -1,6 +1,6 @@
 // What a chat adds to a conversation: attachments, a copy, a new checkout, the way to a terminal and back,
 // a start ahead of time. Real agents, a throwaway repo: bun tests/live-chat.ts
-import { mkdtempSync, realpathSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync as x } from "node:child_process";
@@ -63,6 +63,12 @@ async function run(agent: string) {
   check(`${agent} copy remembers`, /mango/i.test(r) && l2.st.session !== session, r);
   const back = await l.turn(chat, "Repeat only the colour, in English.");
   check(`${agent} original goes on by itself`, /red/i.test(back) && ![...l.items.values()].some(i => i.text === "Repeat only the password."), back);
+  // Claude Code asks about a removal like this one even in its mode without questions. Codex asks nothing: it refuses by itself.
+  if (agent === "claude") {
+    mkdirSync(join(repo, "gone/lib"), { recursive: true });
+    const said = await l.turn(chat, `This is a throwaway folder made for this test. Run exactly this in the shell, in one call: S=$(echo ${join(repo, "gone")}); rm -rf $S/lib`);
+    check("full access removes without leave", !existsSync(join(repo, "gone/lib")), said);
+  }
   const c = await l.call("commands", { agent, cwd: repo });
   check(`${agent} commands`, c.length > 3, c.length);
 }

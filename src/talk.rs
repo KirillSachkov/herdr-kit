@@ -178,6 +178,8 @@ impl Talk {
         let mid = !self.idle() && !self.between;
         if !mid && self.plan.iter().all(|p| p["st"] == "done") { self.plan.clear(); }
         self.put(json!({"id": id, "kind": "user", "text": message["text"], "files": message["files"], "mid": mid}));
+        // The window says so: on the screen it looks like one that was read.
+        if mid { self.edit(id, |i| i["unread"] = true.into()); }
         self.sent.push(id.into());
         self.begin();
         self.news.alone = false;
@@ -187,8 +189,10 @@ impl Talk {
     pub fn taken(&mut self, id: &str) {
         let n = self.sent.len();
         self.sent.retain(|s| s != id);
+        if self.sent.len() == n { return }
         // It was on the disk as one that waits.
-        self.news.keep |= self.sent.len() < n && self.item(id).is_some_and(|i| i["mid"] == true);
+        self.news.keep |= self.item(id).is_some_and(|i| i["mid"] == true);
+        self.edit(id, |i| { i.as_object_mut().map(|i| i.remove("unread")); });
     }
     /// What was said into the turn that goes on and the agent hasn't taken yet, as messages of the queue.
     fn untaken(&self) -> Vec<Value> {
@@ -480,7 +484,10 @@ mod tests {
         t.put(row("r"));
         t.said("b", &json!({"text": "нет", "files": [{"path": "/x.rs", "name": "x.rs"}]}));
         t.wait(json!({"id": "q"}));
+        let unread = |t: &Talk| t.items().iter().filter(|i| i["unread"] == true).map(|i| i["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        assert_eq!(unread(&t), ["a", "b"]);
         t.taken("a");
+        assert_eq!(unread(&t), ["b"]);
         t.news();
         t.stopped = true;
         t.done(None);

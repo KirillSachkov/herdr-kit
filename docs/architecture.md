@@ -62,6 +62,7 @@ Pure modules draw nothing and are checked in `tests/*.test.ts`. Put new logic in
 | `live.js` | a live HTML file or video: pictures, mouse and keys |
 | `link.js` | a file or address clicked with ⌘ in a terminal |
 
+- The layout hides the system title bar, so the bar above the thread draws the buttons of the window (`captionMode` in `model.js`). Herdr says when with `window().buttons`: on Windows and on a Linux without a frame of its own, such as GNOME on Wayland. Don't ask for the name of the system.
 - After a hot reload of the mod Herdr leaves a part of the window from the previous build on screen. So `engine.js` takes the connection away only from those copies that are no longer drawn, and a copy shown again takes it back (`drawn`). Checked by `tests/engine.test.ts`.
 - A text from outside (a command, a title, a description) goes into a row of one line through `only` in `model.js`: `truncate` cuts the end of a line, not the lines after it.
 - The shared memory of the mod (`known.js`) lives while Herdr is open and survives updates. Add a new field to the list in this file: the list also completes what was left from the previous build. Checked by `tests/known.test.ts`.
@@ -73,6 +74,16 @@ Pure modules draw nothing and are checked in `tests/*.test.ts`. Put new logic in
 - Herdr learns of a new and of a finished terminal up to half a second later, and `focused()` is silent while not a single ordinary terminal is open. Hence `ended` and `typing` in `known.js`.
 - Herdr's JavaScript has no `Intl`, and tests in Bun will not notice that.
 - Click handlers are forbidden inside a virtual list of Herdr, so long lists are drawn by `Rows` from `panel.js`. Markdown tables are drawn by `files.js`: the built-in ones break words when the window zoom is not 100%. Fonts are chosen in "Look of the list", the "Fonts" tab; the list is in `font.js`, the files and licences in `fonts/`. The default is Geist, as in Orca, with its own faces: the Geist from Herdr has no bold. Code uses the terminal font from Herdr's settings until another one is chosen. A new font must know Cyrillic. On macOS Herdr remembers the faces of a family while it is open: after installing new files of an already shown font it has to be restarted.
+
+## Tabs of other mods
+
+A tool of another program can stand in the right panel beside Files, Changes and Terminal. Its mod lives, is installed and is removed with that program; the kit gives it a button and tells it what is on screen. The [skill library](https://github.com/KirillSachkov/skill-library) does it this way: `skl herdr --apply`.
+
+- **The tab** is a block among the children of `panel-body` in `layouts/kit.json`: `{"id": "notes", "type": "block", "content": {"mod": "notes", "props": {"tab": {"title": {"en": "Notes", "ru": "Заметки"}, "icon": "mods/notes/notes.svg", "width": 420}}}}`. The other mod writes it there itself; `herdr-kitd setup` keeps it when it makes the layout anew. `guestsOf` in `model.js` reads it.
+- **A key** in the `layout:kit` section of `keys.json`: `kit.tab-<id>`. It opens and closes the tab, and the list of shortcuts shows it.
+- **The thread on screen** is in `shared("kit.here")`: `{ cwd, agent, chat, pane }`, or `{ away: true }` when it is on another computer. `chat` tells a chat from a terminal; `pane` is there only when an agent runs in that terminal.
+- **To ask the kit for something**, the mod puts `{ what, row, at }` into `kit.do` with `setShared` and calls `run("kit.do")`; `at` is a time that grows. `file` with `{ path }` opens a file in Files. `words` with `{ text, first }` puts a text into the message field without sending it; `first` puts it before what is already written, as a command needs. In a terminal the text is pasted for the agent.
+- **The look** comes from `theme()`, the fonts from `shared("kit.font")`: `ui` and `code`.
 
 ## Keys
 
@@ -96,7 +107,9 @@ The source language is English, right in the code. Russian lies in dictionaries 
 
 ## Windows
 
-Herdr for Windows keeps the window in Windows and the agents in Linux (WSL), and the mod runs programs there too. So the engine on Windows is an ordinary Linux build, and `windows.rs` brings the two sides together: it translates `C:\…` and `\\wsl.localhost\…` into Linux paths, finds the Herdr folder and `herdr-app.exe`, takes the Windows clipboard. The window connects to `127.0.0.1`, WSL 2 forwards the port itself. Files and links are opened outside by `explorer.exe` and `rundll32.exe`.
+On a local Windows machine the window, engine and agents all run on Windows. The installer sets `nativeWindows` in `platform.js` so the mod uses `herdr-kitd.exe` and PowerShell.
+
+When you select a WSL machine, the engine and agents run in Linux. The mod starts programs there too. The module `windows.rs` brings the two sides together: it translates `C:\…` and `\\wsl.localhost\…` into Linux paths, finds the Herdr folder and `herdr-app.exe`, takes the Windows clipboard. The window connects to `127.0.0.1`, WSL 2 forwards the port itself. Files and links are opened outside by `explorer.exe` and `rundll32.exe`.
 
 ## Pages
 
@@ -115,12 +128,12 @@ The Herdr window does not draw web pages. So an HTML file or a video is opened b
 Claude Code works through `claude -p` with stream-json, Codex through `codex app-server`: the sign-in, settings, skills and MCP are the same as in the terminal, the history is one. "Continue in a terminal" hands over the same session together with the model, effort, speed and mode (`flags` in `talk.js`), a click in the list opens it back; while the agent is answering or waiting for an answer, you can go neither there nor back.
 
 - Above the field is a tray: the agent's task list, messages in the queue. Over it is a pill with what goes on in the background, “1 subagent · 2 commands”; it opens a list, sub-agents apart from commands (`going` in `work.js`): a command shows its output there, a sub-agent leads to its row in the feed, each can be stopped. Sub-agents are rows in the feed, with steps and a report inside.
-- While the agent works: ↵ puts a message into the queue, it goes after the turn; ⌘↵ sends it at once, the agent will see it at the next step, and from an empty field it does the same with the first message of the queue; Esc stops. Words under a question answer it at once. After a stop or an error the queue waits. The window always says `later`, the engine sends at once when there is no turn to wait for.
+- While the agent works: ↵ puts a message into the queue, it goes after the turn; ⌘↵ sends it at once, the agent will see it at the next step and until then “The agent hasn't read it yet” stands under it (`unread` of the item), and from an empty field it does the same with the first message of the queue; Esc stops. Words under a question answer it at once. After a stop or an error the queue waits. The window always says `later`, the engine sends at once when there is no turn to wait for.
 - The pencil on your own message starts the conversation anew from this place, the branch on an answer starts a copy up to it. Project files are not rolled back by this.
 - ⌘F searches the whole chat, ↑ in an empty field goes through past messages, a paste longer than 20,000 characters becomes a file. The queue, unsent copies, drafts, file edits and started comments survive a restart: they are in Herdr's shared state, written with a delay and once more in `flush` when a part of the window is closed.
 - A new chat chooses the project, the branch and the place: Current checkout or New worktree from this branch, for a terminal too. The panel on the right shows the folder where the open chat works.
 - A long output of a command keeps its beginning and end (`clip_middle`), and the engine counts how many lines were changed over the whole change (`files` of a step), even if only a part is shown. Before sending, comments get the numbers of the lines where the code stands now (`asOfNow`).
-- A permission card says what exactly is granted: what "Always" means and for how long, which rights beyond the usual ones, with what an MCP tool is called (`about`).
+- A permission card says what exactly is granted: what "Always" means and for how long, which rights beyond the usual ones, with what an MCP tool is called (`about`). In "Full access" there is none: Claude Code asks about some removals even in its mode without questions, and the engine answers for the person (`Mapper::free` in `claude.rs`). A question, a plan and what the person's own rules, hooks and `isolatePeerMachines` ask about still come as cards.
 - While the agent waits for an answer to a question, sending from the queue and editing a message do not count as an answer.
 - `/clear` starts the conversation anew in the same chat, search finds the previous one. When leaving a chat the agent ends everything it started; only what was started with `nohup … &` remains.
 - Pictures from a message and from an answer stand side by side, a click opens them large, ← and → page through them.
@@ -177,6 +190,8 @@ Herdr traps: `on_size_change` tells elements of one kind apart only by their id,
 On every frame Herdr lays out everything there is in the window, and it runs the mod's code without JIT. So:
 
 - every turn of the conversation is a separate view (`turn.js`): a new word redraws one turn, not the chat; the engine's `on` returns `false` when there is nothing to draw;
+- a view inside a view that reaches much has no `update`: for one that has it Herdr walks every object the view can reach before each `set_props`, to be able to take it back, and gives up at 10,000. A turn and the picture of a live page keep an object that changes in place; a drawing in an answer, which needs `update`, gets the engine through a getter, where the walk stops;
+- what a long list is asked at every drawing is kept with the list (`usedOf` in `model.js`), the coloured pieces of a line of a diff with the line (`inked` in `changes.js`);
 - the screen and one and a half around it are drawn, beyond that stand empty places of the same height (`plan`, `laid` in `feed.js`); a long turn shows the last 40 parts (`PARTS`);
 - a page nobody sees yet is made in portions, from its end, a frame each (`portion`, `laid`, `FEW`): the page on screen goes on moving. What the engine tells once more and what hasn't changed stays the same object (`alike` in `conversation.js`), so a thread come back to isn't drawn anew;
 - questions to the engine go four at a time (`inTurn` in `mail.js`): Herdr says that one is sent only with the next frame, and takes no more than eight at once;

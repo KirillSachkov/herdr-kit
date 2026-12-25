@@ -22,6 +22,8 @@ export const WIDE = 760, SIDE = 270;
 const PULL = 9;
 /** How long the diff before may stay on screen after a press, in milliseconds. */
 const PATIENCE = 200;
+/** The coloured pieces of a line in its rows: kept with the line until it breaks elsewhere. */
+const inked = (r, lang) => { if (r.ink?.ends !== r.ends) r.ink = { ends: r.ends, rows: wrap(paint(r.s, lang, r.w), r.ends) }; return r.ink.rows; };
 const total = (files, k) => files.reduce((n, f) => n + f[k], 0);
 
 /** Diffs shown in a row go in the order of the list. */
@@ -76,8 +78,8 @@ export class Changes {
     this.width = store.panelWidth(); this.height = 0;
     /** Moves on when diffs or folds change. */
     this.stamp = 0;
-    this.view = new Rows(cx, "kit-diff");
-    this.names = new Rows(cx, "kit-changed");
+    this.view = new Rows(cx, "kit-diff", 80);
+    this.names = new Rows(cx, "kit-changed", 80);
     this.engine = new Engine(cx, [], topic => { this.repo.event(topic); });
     this.place = new Place(this.engine);
     this.repo = new Repo(this.engine, "changes", () => this.fetch());
@@ -286,7 +288,7 @@ export class Changes {
     const count = store.notes().filter(n => n.root === this.repo.root && n.path === f.path && !n.sent).length;
     return row.when(Boolean(on), el => el.bg(t.selected)).tooltip(`${MARK[f.m] ?? f.m}: ${f.path}`)
       .drag_paths([`${this.repo.root}/${f.path}`])
-      .on_hover((over, cx) => { if (over) this.under = key; else if (this.under === key) this.under = null; else return; cx.notify(); })
+      .on_hover((over, cx) => { if (over) this.under = key; else if (this.under === key) this.under = null; else return; this.names.settled(cx); })
       .on_click((e, cx) => { if (e.click_count === 2 && f.m !== "D") this.openFile(f, key); else cx.spawn(cx => this.go(cx, x.id, f)); cx.notify(); })
       .on_mouse_down("right", () => store.openMenu({ file: { path: `${this.repo.root}/${f.path}` } }))
       .child(icon("file-text", 14).text_color(color))
@@ -343,12 +345,12 @@ export class Changes {
     const tint = r.k === "+" ? t.ansi2 : r.k === "-" ? t.ansi1 : null;
     return h_flex().id(`line-${i}`).h(x.h).w_full().items_start().font_family(font.family).text_size(font.size).line_height(`${line}px`)
       .when(Boolean(tint), el => el.bg(`${tint}1a`)).when(chosen, el => el.bg(`${t.accent}33`))
-      .on_hover((over, cx) => { if (over) this.hot = i; else if (this.hot === i) this.hot = null; else return; cx.notify(); })
+      .on_hover((over, cx) => { if (over) this.hot = i; else if (this.hot === i) this.hot = null; else return; this.view.settled(cx); })
       .on_mouse_move((e, cx) => { if (this.over(x, e.pressed_button === "left")) cx.notify(); })
       .child(h_flex().id(`no-${i}`).w(gutter).h(line).pr(10).flex_none().items_center().justify_end().text_color(t.dim).cursor_pointer()
         .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.grab(x); cx.notify(); })
         .child(hot && !g && !this.draft ? h_flex().size(18).items_center().justify_center().rounded(5).bg(t.accent).text_color(t.accent_foreground).child(icon("plus", 12)) : String(r.k === "-" ? r.o : r.n)))
-      .child(div().flex_1().min_w(0).children(wrap(paint(r.s, x.lang, r.w), r.ends).map(parts => h_flex().h(line).children(parts.map(([s, kind, changed]) =>
+      .child(div().flex_1().min_w(0).children(inked(r, x.lang).map(parts => h_flex().h(line).children(parts.map(([s, kind, changed]) =>
         div().flex_none().whitespace_nowrap().text_color(kindColor(t, kind) ?? t.foreground).when(changed && Boolean(tint), el => el.bg(`${tint}40`)).child(s))))));
   }
 }

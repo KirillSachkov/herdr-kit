@@ -15,7 +15,8 @@ What the owner chose and why. A new decision goes at the end of its section with
 - **The repository is public, the licence is MIT** (24.12.2026). There is nothing personal in code, tests or pictures.
 - **Anyone can install it** (25.12.2026), themselves or through their agent: releases with ready builds, one line to install and update, an instruction for the agent and a guide for the person. Rust and Bun are needed only by those who change the code. A new version comes out after every finished piece of work, without a question to the owner.
 - **Two languages, English and Russian** (25.12.2026): the window, the engine, all documents. The source one is English, as is usual in open projects; the window speaks the language of the system, and it can be chosen in the window itself.
-- **Windows through WSL** (25.12.2026): this is how Herdr for Windows itself works with agents. There is no separate build of the engine for Windows.
+- **Windows without a WSL requirement** (25.12.2026). We build a native `herdr-kitd.exe` for local agents and keep the Linux build for agents in WSL.
+- **A tool of another program lives with that program** (25.12.2026). The Skills tab is for those who have the skill library, so its project ships, installs and removes it; the general build knows nothing about skills. The kit only gives a place in the panel, see [architecture](architecture.md#tabs-of-other-mods).
 
 ## Window
 
@@ -26,7 +27,7 @@ What the owner chose and why. A new decision goes at the end of its section with
 - **Any file that an agent made opens on the right** (24.12.2026), in any format and from any folder, as in Orca. Only a button leads outside, to another program.
 - **Minimal and modern.** Rounded "islands", calm animations. There are no large project icons, no extra captions and no hint over a thread.
 - **A status is a mark, not a word** (24.12.2026).
-- **Marks are thin lines like the blue ring** (25.12.2026), with nothing filled: the green disc with a tick was too big and drew the eye.
+- **Marks are thin lines like the blue ring** (25.12.2026), with nothing filled: the green disc with a tick was too big and drew the eye. Only what goes on has a ring; the tick, the question and the exclamation mark stand without one.
 - **A thread with work in the background says so** (25.12.2026): the agent is quiet, but the thread is busy, and that has to be seen in the list. An unread answer, a question and an error come first.
 - **The list starts as in T3 Code** (25.12.2026): cards with the project, the thread and its answer. The owner chose it out of the seven; the others stay a press away.
 - **The word worktree stays in English** (23.12.2026).
@@ -55,3 +56,4 @@ All on 24.12.2026.
 - **An agent starts threads at the person's request or by a project rule** and manages only its own. Others' after consent.
 - **The person rules the list of projects, by hand or through an agent** (25.12.2026). A project taken out stays out, though sessions go on there: before, it came back by itself. Removing touches nothing on the disk.
 - **The mechanism was checked against the bb sources** ([12ebafd](https://github.com/get-bb/bb/tree/12ebafd436d09bcdb1e5c3643d3ae234ddcde06a/apps/server/src/services/threads), 24.12.2026). From there come the rules for when to answer the parent, and the queue on disk before sending. Not taken: four levels of nesting, a notification setting for each child, waiting with a `wait` command and gathering several answers into one message, as bb throws away the text of the answers in doing so.
+- **"Full access" asks leave for nothing** (25.12.2026): an agent does the whole job by itself, so the engine allows even the removals that Claude Code asks about in its mode without questions. A question, a plan and what the person's own rules ask about stay.

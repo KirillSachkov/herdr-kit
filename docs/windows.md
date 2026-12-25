@@ -19,6 +19,20 @@ The installed engine is `%USERPROFILE%\.local\bin\herdr-kitd.exe`. Its state sta
 
 If you used WSL before, finish the active tasks first. Both installers write the same Kit layout and mod in Windows. Keep a copy of customizations and use only one engine for that layout. WSL chats, credentials and Linux paths stay in the distribution. Choose Windows project folders again.
 
+## Updating an existing installation
+
+Wait for tasks in all threads to finish. If you are in a Herdr thread, open a separate PowerShell window. From the updated checkout, repeat the installation and check the result.
+
+```powershell
+.\install.ps1 -FromSource
+& "$HOME\.local\bin\herdr-kitd.exe" --version
+herdr-app.exe status
+```
+
+Compare the version with `Cargo.toml`. Herdr should return an empty `errors` list. You can keep your current layout.
+
+The installer updates `mods/kit`. Back up your edits first. If your layout uses a clone of the mod, merge the new files into the clone, including `platform.js`. Check the result with `herdr-app.exe check <path-to-clone>`.
+
 ## Optional WSL installation
 
 On Windows Herdr keeps its window in Windows and your agents in Linux, inside [WSL 2](https://learn.microsoft.com/windows/wsl/install). herdr-kit is installed in that Linux too, next to the agents, and finds Herdr by itself. You need Windows 11 or 10 (22H2) on x86-64 or ARM64.

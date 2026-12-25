@@ -10,6 +10,24 @@ Native Windows runs the engine, PowerShell terminals and updates without WSL. Wi
 
 Kit can check releases and branch builds, notify you, verify and install a package, and roll back.
 
+## [0.7.0] - 2026-12-25
+
+### Added
+
+- **Other programs can put a tab of their own into the right panel**, beside Files, Changes and Terminal. The first is the [skill library](https://github.com/KirillSachkov/skill-library): the skills of the thread's project, the global ones and the whole library. The tab comes with the library, not with herdr-kit. For authors: [Tabs of other mods](docs/architecture.md#tabs-of-other-mods).
+
+### Fixed
+
+- **A message sent while the agent works says whether it has been read.** It stood in the conversation like any other, though the agent looks at it only between its steps, and a long command could hold it up for minutes. Now it has “The agent hasn't read it yet” under it until then.
+- **“Full access” no longer stops for leave in a chat with Claude.** Claude Code asks about some removals even in its mode without questions, for example `rm -rf $DIR/build`; the chat now allows them by itself. Questions with options, a plan to accept and what your own rules and hooks ask about are still shown.
+- On Linux where windows get no frame from the system, such as GNOME on Wayland, the top bar has the buttons to minimize, maximize and close the window.
+
+## [0.6.1] - 2026-12-25
+
+### Changed
+
+- The question and the exclamation mark in the list stand without a ring around them, like the tick.
+
 ## [0.6.0] - 2026-12-25
 
 ### Added
@@ -104,7 +122,9 @@ The first release. Tested with Herdr 0.1.21 on macOS (Apple Silicon) and Linux.
 
 The texts of the window are in Russian.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.6.1...v0.7.0
+[0.6.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.3.0...v0.4.0

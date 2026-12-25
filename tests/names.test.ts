@@ -17,3 +17,9 @@ test("the check sees a lost import", async () => {
   expect(await strangers([lost])).toEqual(["EARLY", "GONE", "unlinked"]);
 });
 test("every name of another module is imported", async () => { expect(await strangers()).toEqual([]); });
+
+test("a view that reaches the whole chat has no `update`: Herdr would walk all of it before every new word", () => {
+  const of = (file: string, name: string) => new RegExp(`class ${name} extends View \\{\\n[\\s\\S]*?\\n\\}`).exec(readFileSync(`${dir}/${file}`, "utf8"))![0];
+  for (const [file, name] of [["turn.js", "Turn"], ["live.js", "Picture"]]) expect(of(file, name)).not.toMatch(/^  update\(/m);
+  expect(of("visual.js", "Visual")).toMatch(/^  update\(/m);
+});

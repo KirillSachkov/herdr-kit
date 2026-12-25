@@ -11,6 +11,7 @@ import { toggle as measure } from "./perf.js";
 import { measured, zoom } from "./size.js";
 import { all as sides, end as endSide, seen, typing } from "./side.js";
 import { left } from "./slots.js";
+import { folderOf } from "./where.js";
 import * as store from "./store.js";
 import { flags, unlinked, wrong } from "./talk.js";
 import { nameOf, resumeOf, startOf } from "./agents.js";
@@ -77,7 +78,7 @@ export class Bar {
       for (;;) {
         const c = await nextCommand();
         // One that fails must not take the keys of all others with it.
-        try { await (c.startsWith("go-") ? this.go(store.order()[Number(c.slice(3)) - 1]) : commands[c]?.()); } catch (e) { store.say(T("It didn't work"), unlinked(wrong(e).text) ? T("The engine is restarting, try again") : wrong(e).why); }
+        try { await (c.startsWith("tab-") ? store.guests().some(g => g.id === c.slice(4)) && this.toggle(c.slice(4)) : c.startsWith("go-") ? this.go(store.order()[Number(c.slice(3)) - 1]) : commands[c]?.()); } catch (e) { store.say(T("It didn't work"), unlinked(wrong(e).text) ? T("The engine is restarting, try again") : wrong(e).why); }
         cx.notify();
       }
     });
@@ -109,6 +110,16 @@ export class Bar {
   }
   /** What other parts ask for with `store.please`, by name. */
   acts = {
+    // The next two are for other mods, too.
+    file: r => store.openFile(null, r.path),
+    /** Words for the message field, not sent. `first`: they are a command, which stands before what is written there. */
+    words: r => {
+      if (store.chatShown()) return store.words.post(r);
+      const { pane } = this.onScreen();
+      this.cx.write_to_clipboard(r.text);
+      if (!pane) return store.say(T("Copied"), T("Paste it where your agent is"), "info");
+      store.pastes.post({ pane }); run("kit.paste");
+    },
     rename: r => store.openRename(r),
     away: r => store.putAway(r, this.engine),
     chat: r => { store.openThread({ ...r, kind: "past" }); store.end(r); },
@@ -198,6 +209,12 @@ export class Bar {
   }
   /** The new thread as it's set up on screen, only in a terminal. */
   inTerminal() { const a = store.lastAgent(); store.startHere([...startOf(a), ...flags(a, store.taste(a))]); }
+  /** The thread on screen, for the mods in the panel. `pane`: only where an agent is, pasted into a shell words would be commands. */
+  onScreen() {
+    if (store.chatShown()) { const o = store.opened(); return { cwd: (o.new ? folderOf(store.draft()) : o.cwd) ?? null, agent: o.new ? store.lastAgent() : o.agent ?? null, chat: true, pane: null }; }
+    const space = spaces().find(s => s.active), tab = space?.tabs.find(x => x.active)?.id, l = panes().filter(p => p.tab === tab && p.terminal), p = l.find(p => p.focused) ?? l.find(p => p.pane === this.pane) ?? l[0], agent = p?.program?.agent ?? null;
+    return space?.machine ? { away: true } : { cwd: p?.cwd ?? space?.folder ?? null, agent, chat: false, pane: agent && p.pane };
+  }
   toggle(id) {
     if (store.panelShown() === id) { const had = typing(); store.hidePanel(); if (had) store.backToThread(); }
     else if (id === "side") store.askSide();
@@ -207,6 +224,7 @@ export class Bar {
     const sidebar = store.node("sidebar"), w = window();
     this.follow();
     this.tidy(cx);
+    if (!checking()) store.tellHere(this.onScreen());
     const rows = this.threads(), all = rows.filter(r => r.active);
     this.visit(all);
     if (all.length) this.last = (all.find(r => r.focused) ?? all[0]).id;
@@ -228,7 +246,7 @@ export class Bar {
       .text_color(open === id ? t.foreground : t.muted).when(open === id, el => el.bg(t.selected)).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click(() => this.toggle(id))
-      .child(icon(glyph, 14)).accessibility_label(label).when(compact, el => el.tooltip(label)).when(!compact, el => el.child(label));
+      .child(typeof glyph === "string" ? icon(glyph, 14) : glyph).accessibility_label(label).when(compact, el => el.tooltip(label)).when(!compact, el => el.child(label));
     return measured(h_flex().id("kit-bar").size_full().pl(12 + lights).pr(8).gap(6).items_center(),
       // Every part of the window hears of it: told once the edge stands still.
       (s, cx) => {
@@ -251,6 +269,7 @@ export class Bar {
       .child(toggle("files", "files", T("Files")))
       .child(toggle("changes", "git-compare", T("Changes")))
       .child(toggle("side", "terminal", T("Terminal")))
+      .children(store.guests().map(g => toggle(g.id, svg(g.icon).size(14).flex_none(), g.title)))
       .when(Boolean(controls), el => el.child(h_flex().flex_none().items_center().gap(2).ml(compact ? 0 : 6)
         .child(div().w(1).h(16).mr(compact ? 2 : 8).bg(t.border))
         .child(caption("minimize", "min", T("Minimize")))

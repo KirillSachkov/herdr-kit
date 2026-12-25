@@ -200,6 +200,7 @@ impl Claude {
             let Some(c) = chat.upgrade() else { return };
             if v["type"] == "control_response" { return answered(&c, &v["response"]) }
             if v["type"] == "system" && v["subtype"] == "init" { follow(&c, v["session_id"].as_str()); }
+            if v["type"] == "control_request" { m.chosen = c.lock().meta.mode.clone(); }
             c.with(|t| m.on(t, &v, reply));
         }, move |pid, words| {
             let Some(c) = last.upgrade() else { return };
@@ -450,6 +451,9 @@ fn always(l: &Value) -> Option<String> {
     (!all.is_empty()).then(|| tr!("Always: {0}", all.join("; ")))
 }
 
+fn granted(v: &Value) -> Value {
+    json!({"type": "control_response", "response": {"subtype": "success", "request_id": v["request_id"], "response": {"behavior": "allow", "updatedInput": v["request"]["input"]}}})
+}
 /// The person's answer in the words of the protocol.
 fn reply(ask: &Value, a: &Value) -> Value {
     let input = &ask["raw"]["input"];
@@ -485,16 +489,28 @@ struct Mapper {
     held: bool,
     /// The last message was a whole answer.
     ended: bool,
+    /// The mode the CLI says it works in, and the one the person chose for this chat; None: as everywhere.
+    mode: String,
+    chosen: Option<String>,
 }
 fn thousands(v: &Value) -> Option<u64> {
     v.as_u64().map(|n| n.div_ceil(1000))
 }
 impl Mapper {
+    /// Full access: nothing needs leave. Still asked is what only the person knows, a question or a plan to accept,
+    /// and what they told the CLI to ask about: a rule, a hook, messages to other machines (`isolatePeerMachines`).
+    fn free(&self, r: &Value) -> bool {
+        let full = match &self.chosen { Some(m) => m == "full", None => self.mode == mode("full") };
+        full && r["requires_user_interaction"] != true
+            && !matches!(r["tool_name"].as_str(), Some("AskUserQuestion" | "ExitPlanMode" | "SendMessage" | "SendFile"))
+            && !matches!(r["decision_reason_type"].as_str(), Some("rule" | "hook"))
+    }
     fn on(&mut self, t: &mut Talk, v: &Value, reply: &dyn Fn(Value)) {
         // From here on a message is in the conversation; before that a stop drops it.
         if v["type"] == "command_lifecycle" && v["state"] == "started" { return t.taken(v["command_uuid"].as_str().unwrap_or("")) }
         let sub = v["parent_tool_use_id"].as_str().map(|s| self.under.get(s).cloned().unwrap_or_else(|| s.to_owned()));
         let sub = sub.as_deref();
+        if let Some(m) = v["permissionMode"].as_str().filter(|_| v["type"] == "system") { self.mode = m.into(); }
         match v["type"].as_str().unwrap_or("") {
             "stream_event" if sub.is_none() => self.stream(t, &v["event"]),
             "assistant" => self.assistant(t, v, sub),
@@ -509,6 +525,8 @@ impl Mapper {
             "user" => for b in v["message"]["content"].as_array().into_iter().flatten().filter(|b| b["type"] == "tool_result") {
                 t.edit(sub.unwrap_or(""), |i| if let Some(k) = i["tool"]["kids"].as_array_mut().into_iter().flatten().find(|k| k["id"] == b["tool_use_id"]) { k["st"] = if b["is_error"] == true { "error" } else { "ok" }.into(); });
             },
+            // Even without questions the CLI asks about some removals. Full access is the person's answer to them.
+            "control_request" if v["request"]["subtype"] == "can_use_tool" && self.free(&v["request"]) => reply(granted(v)),
             "control_request" if v["request"]["subtype"] == "can_use_tool" => t.ask(question(v, &self.cwd)),
             // The CLI waits for these: say no rather than hang. It expects silence for request_user_dialog.
             "control_request" if v["request"]["subtype"] != "request_user_dialog" => reply(json!({"type": "control_response", "response": {"subtype": "error", "request_id": v["request_id"], "error": "not supported by herdr-kit"}})),
@@ -849,5 +867,27 @@ mod tests {
         let q = question(&ask("can_use_tool", json!({"n": "Bash", "i": {"command": "ls"}})), "/r");
         assert_eq!(q["choices"].as_array().unwrap().len(), 3);
         assert_eq!((reply(&q, &json!({"choice": "always"}))["updatedPermissions"].clone(), reply(&q, &json!({"choice": "deny"}))["behavior"].as_str()), (json!([1]), Some("deny")));
+    }
+    #[test]
+    fn full_access_asks_leave_for_nothing() {
+        // The CLI's own mode, what the chat is set to, the tool: is it answered at once?
+        let free = |runs: &str, chosen: Option<&str>, tool: &str, more: Value| {
+            let (mut t, mut m) = begun();
+            m.chosen = chosen.map(Into::into);
+            let mut v = json!({"type": "control_request", "request_id": "1", "request": {"subtype": "can_use_tool", "tool_name": tool, "input": {"command": "rm -rf $S/lib"}, "decision_reason_type": "safetyCheck"}});
+            for (k, x) in more.as_object().unwrap() { v["request"][k] = x.clone(); }
+            let r = hear(&mut t, &mut m, &[sys("init", json!({"permissionMode": "default"})), sys("status", json!({"permissionMode": runs})), v]);
+            assert_eq!(r.is_empty(), t.status() == "blocked");
+            if let Some(r) = r.first() { assert_eq!((&r["response"]["request_id"], &r["response"]["response"]), (&json!("1"), &json!({"behavior": "allow", "updatedInput": {"command": "rm -rf $S/lib"}}))); }
+            !r.is_empty()
+        };
+        let no = || json!({});
+        assert!(free("bypassPermissions", None, "Bash", no()) && free("bypassPermissions", Some("full"), "Bash", no()) && free("bypassPermissions", None, "Bash", json!({"agent_id": "a"})));
+        // Chosen while the turn goes on: the new mode counts at once.
+        assert!(free("default", Some("full"), "Bash", no()) && !free("bypassPermissions", Some("ask"), "Bash", no()));
+        for m in ["default", "acceptEdits", "plan"] { assert!(!free(m, None, "Bash", no()), "{m}"); }
+        for tool in ["AskUserQuestion", "ExitPlanMode", "SendMessage"] { assert!(!free("bypassPermissions", Some("full"), tool, no()), "{tool}"); }
+        for why in ["rule", "hook"] { assert!(!free("bypassPermissions", Some("full"), "Bash", json!({"decision_reason_type": why})), "{why}"); }
+        assert!(!free("bypassPermissions", None, "mcp__x__y", json!({"requires_user_interaction": true})));
     }
 }
