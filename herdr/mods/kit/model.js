@@ -395,9 +395,9 @@ export function folderRows(files, closed = new Set()) {
   return out;
 }
 
-/** Only draw our own controls when Herdr leaves the Windows caption to the layout. */
+/** The buttons of the window are ours to draw only where Herdr says so: on Windows, and on a Linux whose system draws no frame. */
 export function captionMode(w, width) {
-  if (w?.platform !== "windows" || !w.buttons || w.fullscreen) return null;
+  if (!w?.buttons || w.fullscreen) return null;
   return width < 730 ? "compact" : "full";
 }
 

@@ -9,6 +9,7 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 ### Fixed
 
 - **“Full access” no longer stops for leave in a chat with Claude.** Claude Code asks about some removals even in its mode without questions, for example `rm -rf $DIR/build`; the chat now allows them by itself. Questions with options, a plan to accept and what your own rules and hooks ask about are still shown.
+- On Linux where windows get no frame from the system, such as GNOME on Wayland, the top bar has the buttons to minimize, maximize and close the window.
 
 ## [0.7.0] - 2026-12-25
 

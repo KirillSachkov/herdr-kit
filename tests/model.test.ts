@@ -237,14 +237,15 @@ test("a text from outside takes one line", () => {
   expect(neat("[Image #1]\nLook\nhere")).toBe("Look …");
 });
 
-test("Windows caption buttons leave room for the title and never duplicate system controls", () => {
+test("the buttons of the window leave room for the title and never duplicate system controls", () => {
   const w = { platform: "windows", buttons: true, fullscreen: false };
   expect(captionMode(w, 730)).toBe("full");
   expect(captionMode({ ...w, maximized: true }, 1200)).toBe("full");
   expect(captionMode(w, 480)).toBe("compact");
   expect(captionMode({ ...w, buttons: false }, 480)).toBeNull();
   expect(captionMode({ ...w, fullscreen: true }, 1200)).toBeNull();
-  for (const platform of ["linux", "macos"]) expect(captionMode({ ...w, platform }, 480)).toBeNull();
+  expect(captionMode({ ...w, platform: "linux" }, 1200)).toBe("full");
+  for (const platform of ["linux", "macos"]) expect(captionMode({ ...w, platform, buttons: false }, 480)).toBeNull();
   expect(captionMode(null, 480)).toBeNull();
 });
 

@@ -62,6 +62,7 @@ Pure modules draw nothing and are checked in `tests/*.test.ts`. Put new logic in
 | `live.js` | a live HTML file or video: pictures, mouse and keys |
 | `link.js` | a file or address clicked with ⌘ in a terminal |
 
+- The layout hides the system title bar, so the bar above the thread draws the buttons of the window (`captionMode` in `model.js`). Herdr says when with `window().buttons`: on Windows and on a Linux without a frame of its own, such as GNOME on Wayland. Don't ask for the name of the system.
 - After a hot reload of the mod Herdr leaves a part of the window from the previous build on screen. So `engine.js` takes the connection away only from those copies that are no longer drawn, and a copy shown again takes it back (`drawn`). Checked by `tests/engine.test.ts`.
 - A text from outside (a command, a title, a description) goes into a row of one line through `only` in `model.js`: `truncate` cuts the end of a line, not the lines after it.
 - The shared memory of the mod (`known.js`) lives while Herdr is open and survives updates. Add a new field to the list in this file: the list also completes what was left from the previous build. Checked by `tests/known.test.ts`.
