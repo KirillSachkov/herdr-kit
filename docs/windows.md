@@ -32,6 +32,7 @@ The same line updates. To remove it: `~/.local/bin/herdr-kitd remove`, in the Li
 
 ## What is different
 
+- The top right corner has the standard window controls. When the bar gets narrow, Files, Changes and Terminal keep their icons and show their names on hover.
 - **Keep projects in the Linux**, for example in `~/work`. On `/mnt/c` everything works, but git and search are many times slower.
 - **Keys** are on Ctrl and Ctrl+Shift: Ctrl+1 … Ctrl+9, Ctrl+Shift+N, Ctrl+Shift+W. Ctrl+? shows them all, the [guide](guide.md#keys) too.
 - **Files from Windows** can be dropped, picked and pasted into the chat; the agent gets their path as Linux has it.

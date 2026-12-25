@@ -6,6 +6,10 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+### Fixed
+
+- On Windows the top bar now has buttons to minimize, maximize or restore, and close the window.
+
 ## [0.3.0] - 2026-12-25
 
 ### Added
