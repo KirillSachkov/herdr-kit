@@ -2,6 +2,8 @@
 
 English · [Русский](README.ru.md)
 
+[![Test](https://github.com/KirillSachkov/herdr-kit/actions/workflows/test.yml/badge.svg)](https://github.com/KirillSachkov/herdr-kit/actions/workflows/test.yml) [![Release](https://img.shields.io/github/v/release/KirillSachkov/herdr-kit)](https://github.com/KirillSachkov/herdr-kit/releases/latest) [![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 **A calmer [Herdr](https://herdr.dev) for people who work with several coding agents at once.** Open threads on the left, one chat for Claude Code, Codex, OpenCode, Kimi and others in the middle, files and changes on the right. It is a separate layout: Herdr's own window stays as it is, one command away.
 
 ![A thread with a child under it, the chat and the changes](docs/images/changes-light.png)
@@ -11,7 +13,7 @@ The texts of the window are in Russian so far.
 ## What it does
 
 - **A thread stays until you close it.** One list, newest on top, nothing moves by itself or gets archived behind your back. Only the mark changes: working, asks you, done, failed. Closed threads are found by search.
-- **One chat for both agents.** Attachments, steps, questions, a queue, copies from any message, plan limits. The session is the same as in the terminal, and you can go on there.
+- **One chat for every agent.** Attachments, steps, questions, a queue, copies from any message, plan limits. The session is the same as in the terminal, and you can go on there.
 - **Switch the agent or the model in the middle of a chat.** The next message goes to the one you picked, and it knows what was said before. One that comes back goes on with its own session. Out of Claude? One button continues with Codex.
 - **Agents hand out work.** Ask in plain words: “let Codex check this”. A child thread appears under yours, and its answer comes back by itself.
 - **A plain terminal.** ⌘T opens one where you are, the button at the top left in any project or folder. It stands in the list beside the threads. ⌘J opens one to the right of the conversation, in the folder of the thread; there can be several, and they go on when the panel is closed.
@@ -25,17 +27,26 @@ The texts of the window are in Russian so far.
 
 ## Install
 
-You need the Herdr desktop app opened at least once (tested with 0.1.21), [Rust](https://rustup.rs) 1.92+, [Bun](https://bun.sh), and at least one [agent](#agents) with your login. It is made on macOS and also runs on Linux.
+You need the [Herdr desktop app](https://herdr.dev), opened at least once, on macOS with Apple Silicon or on Linux, and at least one [agent](#agents) with your login.
 
-HTML files and videos are shown by the Chrome, Edge, Brave or Chromium you have, in a profile of its own; some sound and rare videos need `ffmpeg`. Old Word files, RTF and Apple's own formats open on macOS only.
+**With your agent.** Tell Claude Code, Codex or any other:
+
+> Install herdr-kit for me: follow https://github.com/KirillSachkov/herdr-kit/blob/main/INSTALL.md
+
+**By yourself.**
 
 ```sh
-git clone https://github.com/KirillSachkov/herdr-kit && cd herdr-kit
-./install.sh
+curl -fsSL https://raw.githubusercontent.com/KirillSachkov/herdr-kit/main/install.sh | sh
 herdr-app do layout.switch --name kit    # back: --name main
 ```
 
-To update: `git pull && ./install.sh`.
+The script is [short](install.sh): it downloads the [release](https://github.com/KirillSachkov/herdr-kit/releases/latest), compares its checksum and puts it in place. The same line updates. Tested with Herdr 0.1.21. [From the source](CONTRIBUTING.md#building) it also builds on Intel Macs.
+
+HTML files and videos are shown by the Chrome, Edge, Brave or Chromium you have, in a profile of its own; some sound and rare videos need `ffmpeg`. Old Word files, RTF and Apple's own formats open on macOS only.
+
+## Use
+
+⌘N, a project, a task, Enter: that is a thread. The [guide](docs/guide.md) goes through the rest, from the first thread to child threads and settings.
 
 | Key | |
 | --- | --- |
@@ -46,6 +57,8 @@ To update: `git pull && ./install.sh`.
 | ⌘P, ⌘⇧E, ⌘⇧G | Find a file, files, changes |
 | ⌘J | Terminal on the right |
 | ⌘F | Search the chat |
+
+On Linux ⌘ is the Super key.
 
 ## Agents
 
@@ -74,7 +87,7 @@ They all get the same chat: models and effort, access rights, permission cards w
 - Has no account, server or telemetry. The agents run through their own programs, with your login and settings. The engine listens on `127.0.0.1` only and asks for a token.
 - A new chat takes its rights from the settings of the agent. Look at the rights under the field before you send: with full access an agent runs commands without asking.
 
-To remove it: `herdr-app do layout.switch --name main`, `~/.local/bin/herdr-kitd stop`, then delete `~/.local/bin/herdr-kitd`, `mods/kit` and `layouts/kit.json` in `~/.config/herdr-app`, the sections `layout:kit` and `mod:kit` in `keys.json` there, and `~/.local/state/herdr-kit`. Your sessions stay with the agents.
+To remove it: `~/.local/bin/herdr-kitd remove`. The list of threads stays for another time, `remove --all` forgets it too. Your sessions stay with the agents.
 
 ## Good to know
 
@@ -84,6 +97,6 @@ To remove it: `herdr-app do layout.switch --name main`, `~/.local/bin/herdr-kitd
 
 ## Working on it
 
-Start with [AGENTS.md](AGENTS.md), for people too: it leads to the [behaviour of threads](docs/threads.md), the [architecture](docs/architecture.md), the [checks](docs/testing.md) and the [decisions](docs/decisions.md). Those documents are in Russian.
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to build and check it, [AGENTS.md](AGENTS.md) is the map of the code, for people too. What changed is in the [changelog](CHANGELOG.md). A vulnerability goes [here](SECURITY.md), privately.
 
 [MIT](LICENSE). Fonts and icons: [THIRD_PARTY.md](THIRD_PARTY.md). An independent project, not affiliated with Herdr, Anthropic or OpenAI.

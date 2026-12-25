@@ -2,6 +2,8 @@
 
 [English](README.md) · Русский
 
+[![Test](https://github.com/KirillSachkov/herdr-kit/actions/workflows/test.yml/badge.svg)](https://github.com/KirillSachkov/herdr-kit/actions/workflows/test.yml) [![Release](https://img.shields.io/github/v/release/KirillSachkov/herdr-kit)](https://github.com/KirillSachkov/herdr-kit/releases/latest) [![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 **Спокойный [Herdr](https://herdr.dev) для тех, у кого работает сразу несколько агентов.** Слева открытые треды, посередине один чат для Claude Code, Codex, OpenCode, Kimi и других, справа файлы и изменения. Это отдельная раскладка: обычное окно Herdr остаётся как было, вернуться к нему можно одной командой.
 
 ![Тред с дочерним, чат и изменения](docs/images/changes-light.png)
@@ -9,7 +11,7 @@
 ## Что умеет
 
 - **Тред стоит, пока ты его не закроешь.** Один список, новые сверху, ничего не двигается и не уходит в архив само. Меняется только значок: работает, спрашивает, готово, ошибка. Закрытое находит поиск.
-- **Один чат для обоих агентов.** Вложения, шаги, вопросы, очередь, копия с любого сообщения, лимиты. Сессия та же, что в терминале, и продолжить можно там.
+- **Один чат для всех агентов.** Вложения, шаги, вопросы, очередь, копия с любого сообщения, лимиты. Сессия та же, что в терминале, и продолжить можно там.
 - **Агента и модель можно сменить посреди чата.** Следующее сообщение уйдёт выбранному, и он знает, о чём шла речь. Вернувшийся продолжает свою сессию. Кончился лимит Claude – одна кнопка продолжает с Codex.
 - **Агенты раздают работу.** Скажи словами: «пусть Codex проверит». Под твоим тредом появится дочерний, а его ответ вернётся сам.
 - **Просто терминал.** ⌘T открывает его там, где ты сейчас, кнопка слева сверху – в любом проекте или папке. Он стоит в списке рядом с тредами. ⌘J открывает терминал справа от разговора, сразу в папке треда; их может быть несколько, и они работают дальше, когда панель закрыта.
@@ -23,17 +25,26 @@
 
 ## Установка
 
-Нужны десктопный Herdr, открытый хотя бы раз (проверено на 0.1.21), [Rust](https://rustup.rs) 1.92+, [Bun](https://bun.sh) и хотя бы один [агент](#агенты), где ты уже вошёл в аккаунт. Сделано на macOS, работает и на Linux.
+Нужны [приложение Herdr](https://herdr.dev), открытое хотя бы раз, на macOS с Apple Silicon или на Linux, и хотя бы один [агент](#агенты), где ты уже вошёл в аккаунт.
 
-HTML-файлы и видео показывает установленный Chrome, Edge, Brave или Chromium, в отдельном профиле; для части звука и редких видео нужен `ffmpeg`. Старые файлы Word, RTF и форматы Apple открываются только на macOS.
+**Через своего агента.** Скажи Claude Code, Codex или любому другому:
+
+> Поставь мне herdr-kit по инструкции https://github.com/KirillSachkov/herdr-kit/blob/main/INSTALL.ru.md
+
+**Самому.**
 
 ```sh
-git clone https://github.com/KirillSachkov/herdr-kit && cd herdr-kit
-./install.sh
+curl -fsSL https://raw.githubusercontent.com/KirillSachkov/herdr-kit/main/install.sh | sh
 herdr-app do layout.switch --name kit    # обратно: --name main
 ```
 
-Обновить: `git pull && ./install.sh`.
+[Скрипт](install.sh) короткий: скачивает [выпуск](https://github.com/KirillSachkov/herdr-kit/releases/latest), сверяет контрольную сумму и ставит на место. Та же строка обновляет. Проверено на Herdr 0.1.21. [Из исходников](CONTRIBUTING.md#building) собирается и на Mac с Intel.
+
+HTML-файлы и видео показывает установленный Chrome, Edge, Brave или Chromium, в отдельном профиле; для части звука и редких видео нужен `ffmpeg`. Старые файлы Word, RTF и форматы Apple открываются только на macOS.
+
+## Как пользоваться
+
+⌘N, проект, задача, Enter – это и есть тред. Остальное, от первого треда до дочерних и настроек, – в [руководстве](docs/guide.ru.md).
 
 | Клавиша | |
 | --- | --- |
@@ -44,6 +55,8 @@ herdr-app do layout.switch --name kit    # обратно: --name main
 | ⌘P, ⌘⇧E, ⌘⇧G | Найти файл, файлы, изменения |
 | ⌘J | Терминал справа |
 | ⌘F | Поиск по чату |
+
+На Linux вместо ⌘ – Super.
 
 ## Агенты
 
@@ -72,7 +85,7 @@ herdr-app do layout.switch --name kit    # обратно: --name main
 - Аккаунта, сервера и телеметрии нет. Агенты работают через свои программы, с твоим входом и настройками. Движок слушает только `127.0.0.1` и требует токен.
 - Права нового чата берутся из настроек агента. Посмотри на них под полем, прежде чем отправить: с полным доступом агент выполняет команды без вопроса.
 
-Удалить: `herdr-app do layout.switch --name main`, `~/.local/bin/herdr-kitd stop`, затем убрать `~/.local/bin/herdr-kitd`, в `~/.config/herdr-app` – `mods/kit`, `layouts/kit.json` и разделы `layout:kit` и `mod:kit` в `keys.json`, и папку `~/.local/state/herdr-kit`. Сессии останутся у агентов.
+Удалить: `~/.local/bin/herdr-kitd remove`. Список тредов останется на будущее, `remove --all` забывает и его. Сессии остаются у агентов.
 
 ## Что стоит знать
 
@@ -82,6 +95,6 @@ herdr-app do layout.switch --name kit    # обратно: --name main
 
 ## Как это развивать
 
-Начни с [AGENTS.md](AGENTS.md), он годится и людям. Оттуда – [поведение тредов](docs/threads.md), [устройство](docs/architecture.md), [проверки](docs/testing.md) и [решения](docs/decisions.md).
+Как собрать и проверить – в [CONTRIBUTING.md](CONTRIBUTING.md), карта кода – [AGENTS.md](AGENTS.md), она годится и людям. Что изменилось – в [журнале](CHANGELOG.md). Об уязвимости сообщай [закрыто](SECURITY.md).
 
 Лицензия [MIT](LICENSE). Шрифты и значки – [THIRD_PARTY.md](THIRD_PARTY.md). Проект независимый и не связан с Herdr, Anthropic и OpenAI.

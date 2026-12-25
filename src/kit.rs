@@ -130,6 +130,9 @@ pub fn instead(name: &str, args: Vec<String>) -> ! {
     std::process::exit(126)
 }
 
+/// The open threads, one in a line: id, agent, state, project, title.
+pub fn threads() -> Result<String> { send(json!({"do": "threads"})) }
+
 /// The question of this agent, from the folder it's in.
 fn send(mut v: Value) -> Result<String> {
     let env = |k: &str| std::env::var(k).unwrap_or_default();

@@ -19,6 +19,7 @@ mod office;
 mod proc;
 mod server;
 mod sessions;
+mod setup;
 mod talk;
 mod tools;
 mod usage;
@@ -26,7 +27,7 @@ mod view;
 mod watch;
 mod web;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::{os::unix::process::CommandExt, path::PathBuf, time::Duration};
 
@@ -131,6 +132,12 @@ fn ensure() -> Result<()> {
     anyhow::bail!("Движок не запустился, причина в {}", state_dir().join("daemon.log").display())
 }
 
+fn stop() {
+    if let Some(pid) = address().filter(alive).and_then(|a| a["pid"].as_i64()) {
+        unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+    }
+}
+
 fn main() -> Result<()> {
     // An agent calls it by other names, see `agent_dir`.
     let name = std::env::args_os().next().and_then(|a| Some(std::path::Path::new(&a).file_name()?.to_string_lossy().into_owned())).unwrap_or_default();
@@ -140,15 +147,25 @@ fn main() -> Result<()> {
     match std::env::args().nth(1).as_deref() {
         Some("ensure") => ensure(),
         Some("stop") => {
-            if let Some(pid) = address().filter(alive).and_then(|a| a["pid"].as_i64()) {
-                unsafe { libc::kill(pid as i32, libc::SIGTERM) };
-            }
+            stop();
+            Ok(())
+        }
+        Some("setup") => {
+            let from = std::env::args().skip(2).find(|a| !a.starts_with("--")).context("herdr-kitd setup needs the folder of the mod: install.sh does this for you")?;
+            setup::setup(std::path::Path::new(&from), std::env::args().any(|a| a == "--now"))
+        }
+        Some("remove") => {
+            if let Some(a) = std::env::args().skip(2).find(|a| a != "--all" && a != "--now") { anyhow::bail!("herdr-kitd remove takes --all and --now, not {a}") }
+            setup::remove(std::env::args().any(|a| a == "--all"), std::env::args().any(|a| a == "--now"))
+        }
+        Some("--version" | "-V" | "version") => {
+            println!("herdr-kitd {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
         Some("kit") => kit::main(std::env::args().skip(2).collect()),
         Some("serve") => tokio::runtime::Builder::new_multi_thread().worker_threads(3).enable_all().build()?.block_on(serve()),
         _ => {
-            println!("herdr-kitd {}\n\nensure  print the daemon's address, starting it if needed\nserve   run in the foreground\nstop    end the daemon and its agents\nkit     what agents do with threads", env!("CARGO_PKG_VERSION"));
+            println!("herdr-kitd {}\n\nensure  print the daemon's address, starting it if needed\nserve   run in the foreground\nstop    end the daemon and its agents\nkit     what agents do with threads\nsetup   <folder of the mod> [--now]  put the kit into Herdr\nremove  [--all] [--now]  take it out; --all also forgets the threads", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
     }

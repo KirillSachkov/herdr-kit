@@ -120,6 +120,7 @@ impl Hub {
 #[cfg(test)]
 mod tests {
     use super::*;
+    async fn heard(c: &Client) -> Value { serde_json::from_str(&c.next().await.unwrap()).unwrap() }
     #[tokio::test]
     async fn a_slow_client_gets_the_newest_value_and_never_more_than_the_window() {
         let hub = Hub::default();
@@ -134,7 +135,7 @@ mod tests {
         }
         assert!(tokio::time::timeout(std::time::Duration::from_millis(30), c.next()).await.is_err());
         c.ack();
-        assert_eq!(c.next().await.unwrap(), r#"[{"data":99,"ev":"t"}]"#);
+        assert_eq!(heard(&c).await, json!([{"ev": "t", "data": 99}]));
     }
     #[tokio::test]
     async fn a_whole_conversation_replaces_the_changes_that_waited() {
@@ -145,6 +146,6 @@ mod tests {
         hub.publish("tt", Some("a"), json!("other"));
         hub.renew("t", json!("all"));
         hub.publish("t", Some("a"), json!("new"));
-        assert_eq!(c.next().await.unwrap(), r#"[{"data":"other","ev":"tt"},{"data":"all","ev":"t"},{"data":"new","ev":"t"}]"#);
+        assert_eq!(heard(&c).await, json!([{"ev": "tt", "data": "other"}, {"ev": "t", "data": "all"}, {"ev": "t", "data": "new"}]));
     }
 }

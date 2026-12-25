@@ -1,0 +1,30 @@
+name: Bug · Ошибка
+description: Something doesn't work · Что-то не работает
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect? · Что случилось и чего ты ждал?
+      description: Steps help, a screenshot too. Look it over for private names first · Помогут шаги и снимок окна. Проверь, что на нём нет личного
+    validations:
+      required: true
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions · Версии
+      description: "Paste the output · Вставь вывод: `~/.local/bin/herdr-kitd --version; herdr-app --version; uname -sm`"
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: Agent and its version · Агент и его версия
+      placeholder: Claude Code 2.1.0
+  - type: textarea
+    id: log
+    attributes:
+      label: Log · Журнал
+      description: "`tail -n 30 ~/.local/state/herdr-kit/daemon.log; herdr-app status`. Remove what is private · Убери личное"
+      render: text

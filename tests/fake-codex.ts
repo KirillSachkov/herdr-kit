@@ -20,6 +20,8 @@ async function turn(t: Thread, u: any, p: any) {
   for (let n = 0; n < (has("slow") ? 8 : has("steps") ? 3 : 0) && !over(); n++) { const i = { type: "commandExecution", id: id(), command: `sleep ${n}`, cwd: t.cwd, status: "inProgress", commandActions: [] }; tell("item/started", { threadId, item: i }); await Bun.sleep(900); put({ ...i, status: "completed", aggregatedOutput: "ok", exitCode: 0 }); }
   const bad = has("limit") ? { message: "usage limit", codexErrorInfo: "usageLimitExceeded" } : null;
   if (has("recall")) await say(all.length > 1 ? all[0].split("\n").filter(l => l.trim() && !l.startsWith("<")).map(l => `> ${l}`).join("\n") : "Перед сообщением ничего не было.");
+  // For the pictures, see STORY in fake-claude.ts.
+  else if (has("Проверь исправление входа")) await say("Исправление верное: ссылка открывается, в том числе с `+` в токене.\n\nОдно замечание: повторную отправку письма ничего не ограничивает, стоит добавить паузу в минуту.");
   else if (!bad && !over()) await say(`Codex на месте. Получил: «${text.split("\n")[0].slice(0, 80)}»${all.length > 1 ? ", разговор до этого тоже" : ""}.`);
   u.status = over() ? "interrupted" : bad ? "failed" : "completed"; keep(t);
   tell("thread/tokenUsage/updated", { threadId, tokenUsage: { last: { totalTokens: 21000 + t.turns.length * 900 }, modelContextWindow: 258400 } });

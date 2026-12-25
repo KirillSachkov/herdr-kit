@@ -6,6 +6,8 @@ git config --global user.name bench; git config --global user.email bench@exampl
 for p in shop site; do
   mkdir -p ~/work/$p/src; cd ~/work/$p; git init -q
   printf '# %s\n\nТекст страницы.\n' $p > README.md; echo 'export const price = 1;' > src/app.js
+  # shellcheck disable=SC2016
+  printf '%s\n' 'import { mail, site } from "./app.js";' '' 'export async function sendLink(user, token) {' '  const link = `${site}/login?token=${token}`;' '  mail.send(user.email, link);' '  return { sent: true };' '}' > src/login.js
   git add .; git commit -qm 'Начало'
 done
 rm -f /tmp/.X7-lock /tmp/.X11-unix/X7
@@ -16,7 +18,7 @@ app=~/.config/herdr-app
 for _ in $(seq 60); do [ -f $app/layouts/main.json ] && break; sleep 0.5; done
 sleep 2; echo '{"zoom":1.5,"appearance":"light"}' > $app/settings.json
 sh /repo/bench/push.sh
-cd /repo; bun herdr/layout.ts $app/layouts/main.json $app/layouts/kit.json; bun herdr/keys.ts $app/keys.json
+herdr-kitd setup /repo/herdr/mods/kit >/dev/null
 sleep 1; herdr-app do layout.switch --name kit >/dev/null
 for w in $(xdotool search --name .); do xdotool windowsize $w 2590 1470 windowmove $w 0 0 2>/dev/null || true; done
 sleep 1; herdr-app do kit.new >/dev/null

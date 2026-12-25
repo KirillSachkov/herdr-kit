@@ -4,7 +4,7 @@ A layout for the desktop app Herdr: a list of open threads, one chat for Claude 
 
 ## Language
 
-Write to people in Russian: replies, issues, commits, `docs/` and the texts of the window. Agent instructions, skills, code and comments are in English. Change `README.md` and `README.ru.md` together.
+Write to people in Russian: replies, issues, commits, `docs/` and the texts of the window. Agent instructions, skills, code, comments, `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md` and what `install.sh` prints are in English. Three texts live in both languages and change together: `README`, `INSTALL` and `docs/guide`, the Russian one with `.ru.md`.
 
 ## Where to start
 
@@ -14,6 +14,7 @@ Write to people in Russian: replies, issues, commits, `docs/` and the texts of t
 | The chat, an agent's protocol, the engine | [docs/architecture.md](docs/architecture.md), sections «Движок» and «Чат» |
 | Anything drawn in the window | [docs/architecture.md](docs/architecture.md), sections «Окно», «Движение» and «Скорость», then `~/.config/herdr-app/AGENTS.md`: Herdr's own guide to mods |
 | What agents of the chat are told | `herdr/agent/skills/`, with the `writing-for-agents` skill |
+| Installing, updating, removing | `src/setup.rs`, `install.sh`, [INSTALL.md](INSTALL.md) |
 | Which check to run, the bench | [docs/testing.md](docs/testing.md) |
 | A choice of behaviour or looks, a new feature | [docs/decisions.md](docs/decisions.md) |
 
@@ -32,10 +33,20 @@ Open work and ideas are the [GitHub issues](https://github.com/KirillSachkov/her
 
 1. Work on `main`. A big change made beside another agent's goes to a worktree.
 2. Run the checks that [docs/testing.md](docs/testing.md) names for what you touched. What is seen is also tried with a mouse on the bench: `bench/bench`. The owner's screen, mouse and running threads stay theirs.
-3. Update the document that describes the behaviour, in the same commit.
+3. Update the document that describes the behaviour, in the same commit, and `CHANGELOG.md` under Unreleased when users will notice.
 4. Commit and push to `main`, then check that the Linux job of CI is green. The macOS one may wait in GitHub's queue for hours: the same tests run on this Mac stand in for it.
-5. `./install.sh` puts it into the owner's Herdr; bring `main` up to date first. A change in `src/` restarts the engine, so the script refuses while an agent works: wait for it, `--now` needs the owner's yes. If you yourself run in a chat of Herdr, the busy one is you: finish the turn with the command for the owner. Then `herdr-app status` has empty `errors`.
+5. `./install.sh`, which builds from the source in a clone, puts it into the owner's Herdr; bring `main` up to date first. A change in `src/` restarts the engine, so the script refuses while an agent works: wait for it, `--now` needs the owner's yes. If you yourself run in a chat of Herdr, the busy one is you: finish the turn with the command for the owner. Then `herdr-app status` has empty `errors`.
 
 An assigned change includes its commit, push and install. Ask the owner before: a change of what [docs/decisions.md](docs/decisions.md) says, a new dependency on an outside service, a release, a change of the repository's settings, deleting anything in `~/.local/state/herdr-kit` or `~/.config/herdr-app`.
 
 A decision of the owner goes to [docs/decisions.md](docs/decisions.md) with its reason and date. A remark first looks for the rule that should have caught it: fix the way to it, or fix the one case; a new rule comes with the owner's word or a repeat.
+
+## Release
+
+Everybody else gets herdr-kit from the newest release, so a fix reaches them only with one. The owner says when.
+
+1. In one commit set the version in `Cargo.toml`, run `cargo build` for `Cargo.lock`, and turn Unreleased in `CHANGELOG.md` into `## [x.y.z] - date` with its link at the end.
+2. With CI green on Linux, `git tag vX.Y.Z && git push origin vX.Y.Z`. `.github/workflows/release.yml` tests, builds for the three systems and publishes.
+3. Done when the line from the README installs that version on a clean Linux with Herdr: `bench/bench sh`.
+
+A published version stays as it is; a mistake in it is fixed by the next one.

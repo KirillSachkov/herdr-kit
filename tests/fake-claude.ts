@@ -6,6 +6,13 @@ import { homedir } from "node:os";
 import { pages } from "./visuals.ts";
 /** The same words as a person would say them, for pictures. */
 const PLAIN: Record<string, string> = { edit: "Почини вход", ask: "Собери сайт", table: "Сравни ", visual: "Посчитай, ", calc: "Посчитай, " };
+/** A small story for the pictures of the README, see bench/demo.ts: what is said -> what is done and answered. */
+const LINK = ["  const link = `${site}/login?token=${token}`;\n  mail.send(user.email, link);\n", "  const link = `${site}/login?token=${encodeURIComponent(token)}`;\n  await mail.send(user.email, link);\n"];
+const STORY: Record<string, { edit?: string[]; run?: string; say: string }> = {
+  "письмо со ссылкой не приходит": { edit: LINK, say: "Нашёл две ошибки в [src/login.js](src/login.js:4):\n\n- письмо отправлялось **без ожидания**, и сервер отвечал раньше, чем почта его принимала;\n- токен попадал в ссылку как есть, и знак `+` превращался в пробел.\n\nИсправил обе, тесты проходят." },
+  "Пусть Codex проверит": { run: "kit new --report --agent codex --title 'Проверка входа' 'Проверь исправление входа в src/login.js'", say: "Codex проверяет, его ответ вернётся сюда." },
+  "Исправление верное": { say: "Codex согласен с исправлением. Добавил его замечание в задачу: ограничить повторную отправку письма." },
+};
 const arg = (n: string) => { const i = process.argv.indexOf(n); return i < 0 ? null : process.argv[i + 1]; };
 let session = arg("--session-id") ?? arg("--resume") ?? crypto.randomUUID(); const cwd = process.cwd();
 const dir = `${homedir()}/.claude/projects/${cwd.replace(/[^a-zA-Z0-9]/g, "-")}`; let file = `${dir}/${session}.jsonl`;
@@ -74,6 +81,8 @@ async function turn({ content, uuid }: any) {
   out({ type: "system", subtype: "init", session_id: session, model: "claude-opus-5-6[1m]" });
   let bad = false;
   await sleep(200);
+  const story = Object.entries(STORY).find(([w]) => text.includes(w))?.[1];
+  if (story?.run) run.push(story.run);
   if (brief) run.push(`printf '# Цель\\n\\nПочинить вход.\\n\\n## Осталось\\n\\n- прогнать тесты' | ${brief}`);
   for (const command of run) { const p = Bun.spawn(["sh", "-c", command], { cwd, stderr: "pipe" }), [o, e] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]); await tool("Bash", { command, description: "" }, o + e, 100, await p.exited !== 0); if (/ (read|threads|find) /.test(`${command} `) || await p.exited) await say(o + e); }
   if (has("retry")) for (let i = 1; i < 4 && !stop; i++) { out({ type: "system", subtype: "api_retry", attempt: i, max_retries: 10, retry_delay_ms: 3000, error_status: 529 }); await sleep(3000); }
@@ -106,7 +115,12 @@ async function turn({ content, uuid }: any) {
   if (has("question")) { const r = await ask("AskUserQuestion", { questions: [{ question: "Какой вариант взять за основу?", header: "Вариант", multiSelect: false, options: [{ label: "Простой", description: "Одна страница без настроек" }, { label: "Полный", description: "Все экраны сразу, дольше делать" }] }, { question: "Что проверить в конце?", header: "Проверка", multiSelect: true, options: [{ label: "Тесты" }, { label: "Скорость" }, { label: "Вид на телефоне" }] }] }); await say(`Ответы: ${JSON.stringify(r.updatedInput?.answers ?? r.message)}`); }
   if (has("plan")) { const plan = "# План\n\n1. Прочитать код\n2. Поправить вход\n3. Прогнать тесты\n\nВсё займёт **один** заход.", r = await ask("ExitPlanMode", { plan }); if (r.behavior === "allow") await tool("ExitPlanMode", { plan }, "ok"); await say(r.behavior === "allow" ? "Начинаю по плану." : `Доработаю: ${r.message}`); }
   if (has("ask")) { const r = await ask("Bash", { command: "rm -rf build && npm run build", description: "Пересобрать проект" }, { permission_suggestions: [{ type: "addRules", rules: [{ toolName: "Bash", ruleContent: "npm run build:*" }], behavior: "allow", destination: "localSettings" }] }); if (r.behavior === "allow") await tool("Bash", { command: "rm -rf build && npm run build", description: "Пересобрать проект" }, "built in 3s"); else await say(`Хорошо, не буду. Причина: ${r.message}`); }
-  if (has("edit")) {
+  if (story?.edit) {
+    const file_path = `${cwd}/src/login.js`, [old_string, new_string] = story.edit;
+    await tool("Grep", { pattern: "mail.send" }, "src/login.js:5"); await tool("Read", { file_path }, "…");
+    writeFileSync(file_path, readFileSync(file_path, "utf8").replace(old_string, new_string));
+    await tool("Edit", { file_path, old_string, new_string }, "ok"); await tool("Bash", { command: "npm test", description: "Прогнать тесты" }, "12 passed", 400);
+  } else if (has("edit")) {
     await tool("Read", { file_path: `${cwd}/README.md` }, "…"); await tool("Grep", { pattern: "login" }, "src/a.js:1"); await tool("Bash", { command: "ls -la", description: "Показать файлы" }, "total 4\nREADME.md");
     await tool("Read", { file_path: `${cwd}/src/app.js` }, "…"); await tool("Bash", { command: "npm test" }, "1 failed\nExpected 2", 300, true);
     mkdirSync(`${cwd}/src`, { recursive: true });
@@ -115,6 +129,7 @@ async function turn({ content, uuid }: any) {
   }
   if (has("limit")) { bad = true; out({ type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType: "five_hour", resetsAt: Math.floor(Date.now() / 1000) + 5400 } }); out({ type: "assistant", error: "rate_limit", message: { id: "x", role: "assistant", content: [{ type: "text", text: "You've hit your session limit" }] } }); }
   else if (has("fail")) bad = true;
+  else if (story) await say(story.say);
   else if (has("tell ")) await say(readFileSync(/tell (\S+)/.exec(text)![1], "utf8"), 2);
   else if (has("visual")) { for (const [k, v] of Object.entries(pages)) if (has(k)) await say(v, 4); }
   else if (has("mermaid")) await say("Так устроен вход:\n\n```mermaid\nflowchart LR\n  A[Форма входа] --> B{Пароль верный?}\n  B -->|да| C[Главная]\n  B -->|нет| D[Ошибка]\n  D --> A\n```\n\nИ порядок запросов:\n\n```mermaid\nsequenceDiagram\n  participant Б as Браузер\n  participant С as Сервер\n  Б->>С: Логин и пароль\n  С-->>Б: Токен\n  Note over Б,С: Токен живёт час\n```\n\nСломанная:\n\n```mermaid\nэто не схема\n```");

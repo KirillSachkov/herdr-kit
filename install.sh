@@ -1,25 +1,63 @@
 #!/bin/sh
-# Builds the engine and puts it, the mod and the layout in place. Safe to run again.
-# A new engine means a restart, which cuts off agents at work: then it refuses, `--now` insists. The same engine isn't touched.
-# Back to Herdr's own window: herdr-app do layout.switch --name main
+# Installs or updates herdr-kit. Repeating it is safe: threads, settings and your own keys stay.
+#   curl -fsSL https://raw.githubusercontent.com/KirillSachkov/herdr-kit/main/install.sh | sh
+#   … | sh -s -- --version 0.2.0    this version instead of the newest
+#   … | sh -s -- --now              even while agents work: their turns are cut off
+# In a clone, ./install.sh builds the engine from the source instead of downloading it.
+# Remove everything again: ~/.local/bin/herdr-kitd remove
 set -eu
-cd "$(dirname "$0")"
-app="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
-bin="$HOME/.local/bin/herdr-kitd"
-kit="${HERDR_KIT_STATE:-$HOME/.local/state/herdr-kit}/agent/bin/kit"
-cargo build --release --locked
-# Before anything is put in place: a mod that doesn't load must not reach the window.
-herdr-app check herdr/mods/kit
-mkdir -p "$HOME/.local/bin" "$app/mods/kit"
-if ! cmp -s target/release/herdr-kitd "$bin"; then
-  if [ "${1:-}" != --now ] && [ -x "$bin" ] && [ -x "$kit" ] && busy="$("$kit" threads 2>/dev/null | grep -E '^[^ ]+  [^ ]+  (working|asks the user)  ')"; then
-    printf 'Новый движок оборвёт эти треды:\n%s\nДождись их или запусти ./install.sh --now\n' "$busy" >&2; exit 1
-  fi
-  if [ -x "$bin" ]; then "$bin" stop; fi
-  # A new file, not new bytes in the old one: macOS kills a program whose signed file changed.
-  cp target/release/herdr-kitd "$bin.new" && mv "$bin.new" "$bin"
-fi
-rsync -a --delete --exclude '*.d.ts' --exclude jsconfig.json herdr/mods/kit/ "$app/mods/kit/"
-bun herdr/layout.ts "$app/layouts/main.json" "$app/layouts/kit.json"
-bun herdr/keys.ts "$app/keys.json"
-echo "Готово. Включить: herdr-app do layout.switch --name kit"
+
+stop() { printf '%s\n' "$1" >&2; exit 1; }
+need() { command -v "$1" >/dev/null 2>&1 || stop "$1 is needed: $2"; }
+
+# All of it is a function, so half a download runs nothing.
+main() {
+  releases=${HERDR_KIT_RELEASES:-https://github.com/KirillSachkov/herdr-kit/releases}
+  version='' now=''
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --version) [ $# -gt 1 ] || stop '--version needs a number'; version=${2#v}; shift ;;
+      --now) now=--now ;;
+      *) stop "install.sh takes --version and --now, not $1" ;;
+    esac
+    shift
+  done
+
+  case "$0" in
+    *install.sh)
+      here=$(cd "$(dirname "$0")" && pwd)
+      if [ -f "$here/Cargo.toml" ]; then
+        [ -z "$version" ] || stop 'In a clone the version is the one checked out: git checkout v<version>'
+        need cargo https://rustup.rs
+        (cd "$here" && cargo build --release --locked)
+        exec "${CARGO_TARGET_DIR:-$here/target}/release/herdr-kitd" setup "$here/herdr/mods/kit" $now
+      fi ;;
+  esac
+
+  need curl https://curl.se
+  need tar 'install it with the packages of your system'
+  case "$(uname -s) $(uname -m)" in
+    'Darwin arm64') name=macos-arm64 ;;
+    # A shell under Rosetta says x86_64 on Apple Silicon too.
+    'Darwin x86_64') [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || true)" = 1 ] || stop 'There is no ready build for Intel Macs. Clone the repository and run ./install.sh there: it needs Rust'
+      name=macos-arm64 ;;
+    'Linux x86_64') name=linux-x64 ;;
+    'Linux aarch64' | 'Linux arm64') name=linux-arm64 ;;
+    *) stop "There is no build for $(uname -s) $(uname -m): herdr-kit runs on macOS and Linux" ;;
+  esac
+  if [ -n "$version" ]; then from=$releases/download/v$version; else from=$releases/latest/download; fi
+
+  dir=$(mktemp -d)
+  trap 'rm -rf "$dir"' EXIT
+  trap 'exit 1' INT TERM
+  file=herdr-kit-$name.tar.gz
+  printf 'Downloading %s\n' "$from/$file"
+  curl -fsSL --retry 2 -o "$dir/$file" "$from/$file" || stop 'The download failed'
+  curl -fsSL --retry 2 -o "$dir/SHA256SUMS" "$from/SHA256SUMS" || stop 'The download of the checksums failed'
+  grep " $file\$" "$dir/SHA256SUMS" > "$dir/sum" || stop "SHA256SUMS doesn't name $file"
+  if command -v sha256sum >/dev/null 2>&1; then sum=sha256sum; else sum='shasum -a 256'; fi
+  (cd "$dir" && $sum -c sum >/dev/null 2>&1) || stop "The checksum of $file is wrong, nothing is installed"
+  tar -xzf "$dir/$file" -C "$dir"
+  "$dir/herdr-kit/herdr-kitd" setup "$dir/herdr-kit/mod" $now
+}
+main "$@"

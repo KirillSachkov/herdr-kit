@@ -200,12 +200,7 @@ test("with the last thread of a folder go its quiet terminals", () => {
   const l = sides([term(1, "/r"), term(2, "/r", run), term(3, "/r2"), term(4, "/x")] as any), slots = (closed: string[], open: string[], seen = 0) => left(l, closed, open, seen).map(x => x.slot);
   expect([slots(["/r/web"], []), slots(["/r"], ["/r/api"]), slots(["/r"], [], 1), slots(["/r", "/x"], ["/r2"])]).toEqual([[1], [], [], [1, 4]]);
 });
-test("the layout has a block for each place, waiting for the name its terminal is started with", async () => {
-  const dir = await mkdtemp(`${tmpdir()}/kit-layout-`), block = (id: string) => ({ id, type: "block" });
-  await Bun.write(`${dir}/main.json`, JSON.stringify({ id: "root", type: "row", options: { sidebar_button: {}, pane_gaps: {} }, children: [{ id: "sidebar", type: "column", children: [block("sidebar-top"), block("sidebar-lists"), block("sidebar-footer")] }, block("tabs"), { id: "sheet", type: "row", children: [block("main"), { id: "panel", type: "column", children: [{ id: "panel-body", type: "stack", children: [block("files"), block("changes")] }] }] }] }));
-  await Bun.$`bun ${import.meta.dir}/../herdr/layout.ts ${dir}/main.json ${dir}/kit.json`.quiet();
-  const find = (n: any, id: string): any => n.id === id ? n : (n.children ?? []).map((c: any) => find(c, id)).find(Boolean), kit = await Bun.file(`${dir}/kit.json`).json();
-  const names = Array.from({ length: SLOTS }, (_, i) => { const l = runs(i + 1, "/r", "/r/web"); return [blockOf(i + 1), l[l.indexOf("--name") + 1]]; });
-  expect(find(kit, "side-view").children.slice(1).map((c: any) => [c.id, c.content.terminal])).toEqual(names);
-  await rm(dir, { recursive: true });
+test("a terminal is started with the name its block in the layout waits for", () => {
+  const l = runs(3, "/r", "/r/web");
+  expect([blockOf(3), l[l.indexOf("--name") + 1], SLOTS]).toEqual(["side-3", "kit-side-3", 12]);
 });

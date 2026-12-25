@@ -17,5 +17,5 @@ await thread("site", "Тарифы на главной", "Сравни два т
 await thread("shop", "Сколько приносит подписка", "Посчитай, сколько приносит подписка за год");
 await thread("site", "Новая сборка", "Собери сайт заново", "blocked");
 const boss = await thread("shop", "Вход по почте", "Почини вход: письмо со ссылкой не приходит");
-await call("chat.send", { chat: boss, text: "$ kit new --report --title 'Проверка входа' 'Сравни вход до и после правки'\nПусть второй агент проверит", files: [] });
+await call("chat.send", { chat: boss, text: "Пусть Codex проверит", files: [] });
 await Bun.sleep(5000); process.exit(0);
