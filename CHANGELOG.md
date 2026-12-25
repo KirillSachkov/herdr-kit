@@ -6,6 +6,8 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+On your phone, tap the model below the message field to change reasoning effort and response speed for this thread.
+
 Choose the agent's model from your phone. The attachment limit is now 25 MB per message, up from 5 MB. Uploads show progress.
 
 Pair several computers through one VPS. The [mobile app](docs/mobile.md) groups threads by project, shows questions across computers and sends file attachments to the selected computer.

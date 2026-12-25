@@ -6,11 +6,11 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { WebSocket, WebSocketServer } from "ws";
 import { followDesktop } from "./desktop.js";
 import { maxBytes, partBytes } from "./limits.js";
-import { suits } from "../herdr/mods/kit/choice.js";
+import { suits, activeModel, speedsOf } from "../herdr/mods/kit/choice.js";
 
 const assets = new Map();
-for (const name of ["index.html","app.js","limits.js","style.css","sw.js","app.webmanifest","192.png","512.png","model.js","lang.js","ru.js","locale.js"]) {
-  const dir = ["model.js","lang.js","ru.js","locale.js"].includes(name) ? "../herdr/mods/kit/" : "./";
+for (const name of ["index.html","app.js","limits.js","style.css","sw.js","app.webmanifest","192.png","512.png","choice.js","model.js","lang.js","ru.js","locale.js"]) {
+  const dir = ["choice.js","model.js","lang.js","ru.js","locale.js"].includes(name) ? "../herdr/mods/kit/" : "./";
   assets.set("/" + name, readFileSync(new URL(dir + name, import.meta.url)));
 }
 const types = {html:"text/html",js:"text/javascript",css:"text/css",webmanifest:"application/manifest+json",png:"image/png"};
@@ -66,7 +66,7 @@ export function uploadBuffer() {
   return {part,finish,clear};
 }
 
-export function request({id,op,chat,text,ask,choice,answers,limit,model,agent}, chats, catalog={}) {
+export function request({id,op,chat,text,ask,choice,answers,limit,model,agent,field,value}, chats, catalog={}) {
   if (!Number.isSafeInteger(id) || id<=0) return;
   const source = chats.get(chat);
   if (!source?.open) return;
@@ -74,8 +74,22 @@ export function request({id,op,chat,text,ask,choice,answers,limit,model,agent}, 
     case "chat.models": {
       const current=source.to || source;
       const entry=catalog[current.agent];
-      if (current.agent===agent && entry?.acp && entry.installed) return {id,op:"catalog.look",agent};
+      if (current.agent!==agent || !entry?.acp || !entry.installed) return;
+      if (model===undefined) return {id,op:"catalog.look",agent};
+      const known=activeModel(current,entry.models || [],entry.now?.model);
+      if (known && known.id===model && !known.efforts) return {id,op:"catalog.look",agent,model};
       return;
+    }
+    case "chat.option": {
+      const current=source.to || source;
+      if (!current.agent || current.agent!==agent || typeof value!=="string") return;
+      const entry=catalog[agent];
+      const known=activeModel(current,entry?.models || [],entry?.now?.model);
+      if (!known || known.id!==model || model==="default") return;
+      const allowed=field==="effort" && known.efforts?.includes(value)
+        || field==="speed" && speedsOf(known).some(s=>s.id===value);
+      if (!allowed) return;
+      return {id,op:"chat.set",chat,...(source.to ? {agent} : {}),[field]:value};
     }
     case "chat.model": {
       const current=source.to || source;
@@ -133,8 +147,11 @@ function bridge(phone, key, address, follow) {
               catalog=m.data || {};
               m.ev="mobile.models";
               m.data=Object.fromEntries(Object.entries(catalog).map(([agent,a])=>[agent,{
-                model:a.now?.model,discover:!!(a.acp && a.installed),
-                models:(a.models || []).filter(x=>x.id && x.id!=="default").map(({id,name})=>({id,name:name||id}))
+                model:a.now?.model,effort:a.now?.effort,speed:a.now?.speed,discover:!!(a.acp && a.installed),
+                models:(a.models || []).filter(x=>x.id && x.id!=="default").map(({id,name,efforts,speeds})=>({
+                  id,name:name||id,efforts:efforts?.filter(e=>typeof e==="string"),
+                  speeds:speeds?.map(s=>({id:s.id,name:s.name||s.id}))
+                }))
               }]));
             }
             const state=m.data?.snapshot?.state || m.data?.state;

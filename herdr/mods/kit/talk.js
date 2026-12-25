@@ -162,14 +162,6 @@ export function pick(list, q, max = 40) {
   return list.map((x, i) => ({ x, i, s: score(x.name.toLowerCase()) })).filter(x => x.s < 9).sort((a, b) => a.s - b.s || a.i - b.i).slice(0, max).map(x => x.x);
 }
 
-/** "claude-opus-5-6[1m]" and "opus" are both "Opus 5.6". */
-export function modelName(id, models = []) {
-  if (!id) return null;
-  const known = models.find(m => m.id === id && m.id !== "default");
-  if (known) return known.name.replace(/^GPT-/, "");
-  const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?![\d])/.exec(id);
-  return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}` : id.replace(/^gpt-/, "");
-}
 /** Who had each part of a chat; the last one has it now. */
 export const agentsOf = s => [...(s?.legs ?? []).map(l => l.agent), s?.agent];
 /** Who answers the next message: the one chosen to go on, or the one of now. */
@@ -185,11 +177,7 @@ export function handover(s, items) {
   const agent = upNext(s), back = taken ? legs.at(-1).agent : s.agent, knows = legs.some(l => l.agent === agent && !l.theirs), jobs = s.jobs?.length > 0;
   return { name: nameOf(agent), back, waits: !taken && (s.status !== "idle" || jobs), how: !taken && s.status === "blocked" ? T`when ${nameOf(back)} gets an answer and finishes` : !taken && s.status !== "idle" ? T`when ${nameOf(back)} finishes` : !taken && jobs ? T`when the background work of ${nameOf(back)} ends` : knows ? T("will learn what happened without it") : T("will get a short summary of the conversation") };
 }
-export const EFFORTS = { none: "None", off: "Off", on: "On", auto: "Auto", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "XHigh", max: "Max", ultra: "Ultra", persistent: "Persistent", default: "Default" };
-
-/** The speeds of a model, the usual one first; none when there is nothing to choose. */
-export const speedsOf = model => model?.speeds?.length ? [{ id: "default", name: "Standard" }, ...model.speeds] : [];
-export { suits } from "./choice.js";
+export { suits, modelName, EFFORTS, speedsOf } from "./choice.js";
 
 /** The same choice for an agent in a terminal: { model, effort, speed, mode } as its own arguments. */
 export function flags(agent, { model, effort, speed, mode } = {}) {

@@ -1,3 +1,4 @@
+import { activeModel, speedsOf, EFFORTS } from "./choice.js";
 import { ago, badges, base } from "./model.js";
 import { maxMB, maxBytes, partBytes } from "./limits.js";
 import { T, speak } from "./lang.js";
@@ -14,6 +15,7 @@ const el = (name,text,cls="") => {
 };
 $("label").textContent = T("Access key from your computer");
 const paths = {
+  bolt:"M14 2 4 14h7l-1 8 10-12h-7z",
   feed:"M3 13l4-9h10l4 9v6H3zM3 13h5l2 3h4l2-3h5",
   projects:"M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v10H3z",
   threads:"M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6l-4 3v-3H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z",
@@ -141,14 +143,24 @@ function modelInfo(c) {
   const entry=owner(c.id)?.catalog?.[target.agent];
   const models=entry?.models || [];
   const id=target.model || target.actual_model || entry?.model;
-  return {agent:target.agent,models,id,label:models.find(m=>m.id===id)?.name || id || T("Model")};
+  const known=activeModel(target,models,entry?.model);
+  const speeds=speedsOf(known);
+  const speed=speeds.find(s=>s.id===(target.speed ?? entry?.speed)) || speeds[0];
+  const effort=target.effort ?? entry?.effort;
+  return {agent:target.agent,models,id:known?.id || id,label:known?.name || id || T("Model"),
+    known,effort,speed,speeds};
 }
 function modelButton(c) {
   const b=$("#model");
   if (!c) return;
-  const {label}=modelInfo(c);
-  b.replaceChildren(el("span",label),icon("next",14));
-  b.ariaLabel=T("Model")+" · "+label;
+  const {label,effort,speed}=modelInfo(c);
+  const level=EFFORTS[effort] ?? effort;
+  const fast=speed && speed.id!=="default";
+  b.replaceChildren(el("span",label));
+  if (level) b.append(el("small",level));
+  if (fast) b.append(icon("bolt",15));
+  b.append(icon("next",14));
+  b.ariaLabel=[T("Model"),label,level,fast && speed.name].filter(Boolean).join(" · ");
 }
 $("#model").onclick=()=>{
   const chat=current;
@@ -160,10 +172,40 @@ $("#model").onclick=()=>{
   search.placeholder=T("Find a model");
   const results=el("div","");
   results.id="models";
+  const settings=el("div","");
+  settings.id="options";
+  let requested;
+
   function draw() {
     const c=chats.get(chat);
     if (!c || chat!==current) return sheet.close();
-    const {agent,models,id}=modelInfo(c);
+    const {agent,models,id,known,effort,speeds,speed}=modelInfo(c);
+    if (known && !known.efforts && pc.catalog?.[agent]?.discover && requested!==id) {
+      requested=id;
+      call("chat.models",{agent,model:id},()=>{},chat);
+    }
+    settings.replaceChildren();
+    function group(title,field,options,selected) {
+      if (!options.length) return;
+      const row=el("div","","options");
+      row.setAttribute("role","group");
+      row.ariaLabel=title;
+      for (const {id:value,name} of options) {
+        const chip=button(name,()=>{
+          if (value===selected || chat!==current || !pc.online) return;
+          call("chat.option",{agent,model:id,field,value},()=>{},chat);
+          composer();
+        });
+        chip.setAttribute("aria-pressed",value===selected);
+        row.append(chip);
+      }
+      settings.append(el("small",title),row);
+    }
+    group(T("Effort"),"effort",(known?.efforts || []).map(e=>({id:e,name:EFFORTS[e] ?? e})),effort);
+    group(T("Speed"),"speed",speeds,speed?.id);
+    if (speeds.length) settings.append(el("small",speeds.some(s=>s.id==="fast")
+      ? T("Fast is paid from usage credits, beyond the plan") : T("A faster answer uses up the limits sooner")));
+    settings.inert=results.inert=$("#model").disabled;
     const query=search.value.trim().toLowerCase();
     results.replaceChildren();
     for (const m of models.filter(m=>(m.name+" "+m.id).toLowerCase().includes(query))) {
@@ -180,7 +222,7 @@ $("#model").onclick=()=>{
     if (!results.children.length) results.append(el("small",models.length?T("No matching models"):loading?T("Loading…"):T("The agent has not provided a list of models")));
   }
   search.oninput=draw;
-  showSheet(T("Model"),search,results);
+  showSheet(T("Model"),settings,search,results);
   draw();
   if (loading) {
     const finish=()=>{loading=false;if (results.isConnected && sheet.open) draw();};
@@ -389,8 +431,9 @@ function composer() {
     $("#file").append(remove);
   }
   $("#attach").disabled=!ready || !loaded || field.readOnly;
-  const changing=[...pending.values()].some(p=>p.id===current && p.op==="chat.model");
+  const changing=[...pending.values()].some(p=>p.id===current && (p.op==="chat.model" || p.op==="chat.option"));
   $("#model").disabled=!ready || !loaded || changing || field.readOnly;
+  if (sheet.open && $("#models")) $("#options").inert=$("#models").inert=$("#model").disabled;
   $("#compose .primary").disabled = !ready || !loaded || changing || !field.value.trim() || field.readOnly || !!(file&&transfer);
   if (!CSS.supports("field-sizing","content")) {
     field.rows = 1;
@@ -475,6 +518,7 @@ function update(d) {
   chats.set(current,c);
   ask(c.asks?.[0]);
   controls();
+  if ((d.state || d.snapshot) && sheet.open && $("#models")) $("#choices input").oninput();
   const nodes = [];
   const expanded=new Set([...document.querySelectorAll("article details[open]")].map(x=>x.dataset.step));
   for (const i of items.values()) {

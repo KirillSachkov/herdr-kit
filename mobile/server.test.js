@@ -121,3 +121,29 @@ test("origin and key precede engine access", {timeout:5000}, async t=>{
   assert.deepEqual(frames[2],{ev:"desktop.theme",data:{base:"paper"}});
   good.close();
 });
+
+test("thread options belong to the current model of the next agent",()=>{
+  const source={agent:"example",open:1};
+  const chats=new Map([["a",source]]);
+  const catalog={example:{now:{model:"one"},models:[
+    {id:"one",efforts:["high"],speeds:[{id:"priority",name:"Fast"}]},
+    {id:"two",efforts:["low"]}
+  ]}};
+  const input={id:1,op:"chat.option",chat:"a",agent:"example",model:"one",field:"effort",value:"high",speed:"priority"};
+  const change=extra=>request({...input,...extra},chats,catalog);
+  const base={id:1,op:"chat.set",chat:"a"};
+  assert.deepEqual(change({}),{...base,effort:"high"});
+  for (const speed of ["default","priority"]) assert.deepEqual(change({field:"speed",value:speed}),{...base,speed});
+  for (const bad of [{field:"mode"},{value:"low"},{agent:"other"},{model:"two"},{field:"speed",value:"fast"}])
+    assert.equal(change(bad),undefined);
+  source.model="two";
+  assert.equal(change({}),undefined);
+  assert.equal(change({model:"two",field:"speed",value:"default"}),undefined);
+  source.agent="other";
+  source.to={agent:"example",actual_model:"one"};
+  assert.deepEqual(change({}),{...base,agent:"example",effort:"high"});
+  catalog.example.acp=catalog.example.installed=true;
+  delete catalog.example.models[0].efforts;
+  assert.deepEqual(change({op:"chat.models"}),{id:1,op:"catalog.look",agent:"example",model:"one"});
+  assert.equal(change({op:"chat.models",model:"two"}),undefined);
+});
