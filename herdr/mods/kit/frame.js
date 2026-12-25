@@ -1,8 +1,9 @@
+import { nativeWindows } from "./platform.js";
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { checking, exec, nextCommand, panes, pickFolder, playSound, run, spaces, window } from "herdr";
 import { Chats } from "./chats.js";
-import { Engine } from "./engine.js";
+import { BIN, Engine } from "./engine.js";
 import { Folders } from "./folders.js";
 import { T, Tn } from "./lang.js";
 import { captionMode, ago, base, busy, closable, lastClosed, limitsOf, lookId, LOOKS, nextUp, step, only } from "./model.js";
@@ -126,7 +127,7 @@ export class Bar {
     },
     start: async r => {
       // The folder of an old thread may be gone by now.
-      if ((await exec("/bin/test", ["-d", r.folder])).code) return store.say(T("Couldn't open a terminal"), T`The folder is gone: ${r.folder}`);
+      if ((await exec(nativeWindows ? BIN : "/bin/test", [nativeWindows ? "is-dir" : "-d", r.folder])).code) return store.say(T("Couldn't open a terminal"), T`The folder is gone: ${r.folder}`);
       const folder = r.tree ? (await this.engine.call("git.new_tree", { root: r.folder, title: "terminal", from: r.tree.from ?? undefined })).path : r.folder;
       await this.start(r.project ?? await this.projectOf(folder), r.argv, folder);
     },

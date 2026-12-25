@@ -1,3 +1,4 @@
+import { absolute } from "./platform.js";
 // Files of the thread on screen: a tree with search, and in its place the open file.
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Editor, EditorState, Input, InputState, ScrollHandle, Scrollbar, TextView } from "gpui-base";
@@ -314,7 +315,7 @@ export class Files {
     const is = await this.engine.call("exists", { paths: all.map(p => fullOf(root, p)) }, true).catch(() => []), n = Math.max(0, is.findIndex(Boolean)), path = all[n];
     if (root !== this.root) return;
     const inner = path.replace(/\/+$/, "");
-    if (is[n] !== "dir" || inner.startsWith("/") && inner !== root) return this.show(path, r);
+    if (is[n] !== "dir" || absolute(inner) && inner !== root) return this.show(path, r);
     if (this.doc) { this.draft?.leave(); this.viewer.hush(); this.leave(); store.setFileOpen(false); store.fit("list"); }
     this.search.set_value(""); this.found = null;
     const open = this.folders(), up = [];

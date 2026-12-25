@@ -1,3 +1,4 @@
+import { absolute } from "./platform.js";
 // A Markdown source as blocks that are drawn and commented on one at a time. Pure: tests/markdown.test.ts runs it.
 import { fullOf, leads, place, resolve, within } from "./talk.js";
 
@@ -95,7 +96,7 @@ export function target(root, dir, url) {
   if (!file && /^[a-z-]+:\/\//i.test(url)) return { path: within(root, to.path), ...(to.line ? { line: to.line } : {}) };
   const { path, line } = place(url), more = line ? { line } : {};
   if (!path) return null;
-  if (!path.startsWith("/")) return { path: within(root, resolve(fullOf(root, dir), path)), ...more };
+  if (!absolute(path)) return { path: within(root, resolve(fullOf(root, dir), path)), ...more };
   // On a site "/" is the root of the project; on this disk it's the root of the disk.
   return file || path.startsWith(`${root}/`) ? { path: within(root, resolve("", path)), ...more } : { path: within(root, resolve(root, `.${path}`)), or: [resolve("", path)], ...more };
 }

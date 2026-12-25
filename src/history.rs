@@ -187,7 +187,7 @@ pub fn claude_live() -> HashMap<String, Live> {
             let app = o["entrypoint"].as_str().unwrap_or("cli").to_owned();
             Some((o["sessionId"].as_str()?.to_owned(), Live { pid: o["pid"].as_i64()?, app, busy: o["status"] == "busy", name }))
         })
-        .filter(|(_, l)| unsafe { libc::kill(l.pid as i32, 0) } == 0)
+        .filter(|(_, l)| crate::process_alive(l.pid as u32))
         .collect()
 }
 

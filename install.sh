@@ -44,7 +44,7 @@ main() {
       if [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || true)" = 1 ]; then name=macos-arm64; else name=macos-x64; fi ;;
     'Linux x86_64') name=linux-x64 ;;
     'Linux aarch64' | 'Linux arm64') name=linux-arm64 ;;
-    MINGW* | MSYS* | CYGWIN*) stop 'On Windows herdr-kit lives in Linux (WSL), beside your agents. Open the terminal of your Linux and run the same command there: https://github.com/KirillSachkov/herdr-kit/blob/main/docs/windows.md' ;;
+    MINGW* | MSYS* | CYGWIN*) stop 'For native Windows use install.ps1 in PowerShell. See https://github.com/KirillSachkov/herdr-kit/blob/main/docs/windows.md' ;;
     *) stop "There is no build for $(uname -s) $(uname -m): herdr-kit runs on macOS, Linux and Windows with WSL" ;;
   esac
   if [ -n "$version" ]; then from=$releases/download/v$version; else from=$releases/latest/download; fi

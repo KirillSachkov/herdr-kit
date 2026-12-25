@@ -107,7 +107,7 @@ fn set_in(v: &Value) -> Value {
 }
 
 fn command(cwd: &str) -> Command {
-    let mut cmd = Command::new("claude");
+    let mut cmd = Command::new(crate::acp::known::program("claude",&[]).unwrap_or_else(||"claude".into()));
     cmd.args(["-p", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose"]).arg("--plugin-dir").arg(crate::agent_dir());
     // A task list, and a word when the agent has nothing left to do.
     // Without a name of its own it takes itself for a script's, and gives its conversations no titles.
@@ -421,7 +421,7 @@ impl Agent for Claude {
 
 /// The plan's limits, as the CLI tells them.
 pub async fn limits() -> Result<Value> {
-    let mut c = Command::new("claude");
+    let mut c = Command::new(crate::acp::known::program("claude",&[]).unwrap_or_else(||"claude".into()));
     c.args(["-p", "--safe-mode", "--no-session-persistence", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]).current_dir(crate::home());
     proc::ask(c, json!({"type": "control_request", "request_id": "u", "request": {"subtype": "get_usage", "skip_behaviors": true}}), |v| (v["type"] == "control_response").then(|| v["response"]["response"].clone())).await
 }

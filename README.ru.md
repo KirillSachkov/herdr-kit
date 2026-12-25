@@ -28,7 +28,7 @@
 
 ## Установка
 
-Нужны [приложение Herdr](https://herdr.dev), открытое хотя бы раз, на macOS с Apple Silicon, Linux или Windows с WSL, и хотя бы один [агент](#агенты), где ты уже вошёл в аккаунт.
+Нужны [приложение Herdr](https://herdr.dev), открытое хотя бы раз, на macOS с Apple Silicon, Linux или Windows, и хотя бы один [агент](#агенты), где ты уже вошёл в аккаунт.
 
 **Через своего агента.** Скажи Claude Code, Codex или любому другому:
 
@@ -41,7 +41,7 @@ curl -fsSL https://raw.githubusercontent.com/KirillSachkov/herdr-kit/main/instal
 herdr-app do layout.switch --name kit    # обратно: --name main
 ```
 
-**На Windows** herdr-kit живёт в Linux, рядом с агентами: выполни ту же строку в его терминале. [По шагам](docs/windows.ru.md).
+**На Windows** запусти `.\install.ps1 -FromSource` в папке репозитория. [Нативная установка и вариант с WSL](docs/windows.ru.md).
 
 [Скрипт](install.sh) короткий: скачивает [выпуск](https://github.com/KirillSachkov/herdr-kit/releases/latest), сверяет контрольную сумму и ставит на место. Та же строка обновляет. В Kit нажми ↑ возле настроек, чтобы [выбрать канал или откатить обновление](INSTALL.ru.md#обновления-kit). Проверено на Herdr 0.1.21. [Из исходников](CONTRIBUTING.ru.md#сборка) собирается и на Mac с Intel.
 

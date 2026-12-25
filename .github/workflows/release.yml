@@ -23,9 +23,6 @@ jobs:
   test:
     needs: ready
     uses: ./.github/workflows/test.yml
-  windows:
-    needs: ready
-    uses: ./.github/workflows/windows.yml
   build:
     needs: ready
     strategy:
@@ -34,6 +31,8 @@ jobs:
           - { name: macos-arm64, os: macos-15 }
           - { name: macos-x64, os: macos-15 }
           # The oldest Ubuntu there is: a program built on a newer one doesn't start on older systems.
+          - { name: windows-x64, os: windows-2025, target: x86_64-pc-windows-msvc, arch: x64 }
+          - { name: windows-arm64, os: windows-2025, target: aarch64-pc-windows-msvc, arch: arm64 }
           - { name: linux-x64, os: ubuntu-22.04 }
           - { name: linux-arm64, os: ubuntu-22.04-arm }
     runs-on: ${{ matrix.os }}
@@ -45,11 +44,21 @@ jobs:
       # No cache: a release is built from the tag alone.
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - name: Identify branch builds
+        shell: bash
         if: github.ref_type == 'branch'
         run: |
           [[ "$GITHUB_REF_NAME" =~ ^[a-zA-Z0-9._-]+$ ]]
           echo "KIT_BUILD_TAG=build-$GITHUB_REF_NAME-$GITHUB_SHA" >> "$GITHUB_ENV"
+      - name: Package native Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          rustup target add ${{ matrix.target }}
+          cargo build --release --locked --target ${{ matrix.target }}
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./.github/pack-windows.ps1 -Arch ${{ matrix.arch }} -Engine target/${{ matrix.target }}/release/herdr-kitd.exe
       - name: Build and pack
+        if: runner.os != 'Windows'
         run: |
           if [ "${{ matrix.name }}" = macos-x64 ]; then
             rustup target add x86_64-apple-darwin
@@ -65,7 +74,7 @@ jobs:
           path: out/
           if-no-files-found: error
   publish:
-    needs: [test, windows, build]
+    needs: [test, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -81,11 +90,13 @@ jobs:
           pattern: "*-*64"
           path: built
       - run: |
-          mkdir out && mv built/*/*.tar.gz out/ && cat built/*/SHA256SUMS > out/SHA256SUMS
-          cd out && sha256sum -c SHA256SUMS && [ "$(wc -l < SHA256SUMS)" = 4 ]
+          mkdir out && mv built/*/*.tar.gz built/*/*.zip out/ && cat built/*/SHA256SUMS > out/SHA256SUMS
+          cd out && sha256sum -c SHA256SUMS && [ "$(wc -l < SHA256SUMS)" = 6 ]
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
-          subject-path: out/*.tar.gz
+          subject-path: |
+            out/*.tar.gz
+            out/*.zip
       - name: Publish branch build
         if: github.ref_type == 'branch'
         env:

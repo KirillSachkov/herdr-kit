@@ -15,7 +15,10 @@ mod files;
 mod git;
 mod history;
 mod hub;
+#[cfg(unix)]
 mod kin;
+#[cfg(windows)]
+#[path="kin_windows.rs"] mod kin;
 mod kit;
 mod office;
 mod proc;
@@ -34,10 +37,26 @@ mod windows;
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
-use std::{os::unix::process::CommandExt, path::PathBuf, time::Duration};
+#[cfg(unix)] use std::os::unix::process::CommandExt;
+#[cfg(windows)] use std::os::windows::process::CommandExt;
+use std::{path::PathBuf,time::Duration};
+/// Native paths passed to Git or a Markdown view use forward slashes.
+pub fn display_path(p:&std::path::Path)->String {
+    let path=p.to_string_lossy();
+    #[cfg(windows)] {
+        let s=path.replace('\\',"/");
+        if let Some(unc)=s.strip_prefix("//?/UNC/"){return format!("//{unc}")}
+        s.strip_prefix("//?/").unwrap_or(&s).to_owned()
+    }
+    #[cfg(unix)] {path.into_owned()}
+}
+fn process_alive(pid:u32)->bool{
+ #[cfg(unix)] {unsafe {libc::kill(pid as i32,0)==0}}
+ #[cfg(windows)] {kin::alive(pid)}
+}
 
 pub fn home() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").expect("HOME"))
+    PathBuf::from(std::env::var_os(if cfg!(windows) {"USERPROFILE"} else {"HOME"}).expect("home directory"))
 }
 
 /// Where the daemon keeps its address, chat list and log. The mod is told by `ensure`.
@@ -61,6 +80,16 @@ pub fn agent_dir() -> PathBuf {
         // `kit` is this same program: they never differ in what they know. So is what opens files for a person: see `kit::instead`.
         let (bin, me) = (dir.join("bin"), std::env::current_exe().unwrap_or_default());
         let _ = std::fs::create_dir_all(&bin);
+        #[cfg(windows)]
+        {
+            let to = bin.join("kit.exe");
+            let tmp = bin.join("kit-new.exe");
+            let _=std::fs::remove_file(&tmp);
+            if std::fs::hard_link(&me, &tmp).or_else(|_| std::fs::copy(&me, &tmp).map(|_| ())).is_ok() {
+                let _ = std::fs::rename(tmp, to);
+            }
+        }
+        #[cfg(unix)]
         for name in ["kit"].into_iter().chain(kit::VIEWERS) {
             let to = bin.join(name);
             if std::fs::read_link(&to).ok().as_ref() == Some(&me) { continue }
@@ -86,7 +115,8 @@ pub fn give_kit(cmd: &mut tokio::process::Command) {
     let rest = std::env::var_os("PATH").unwrap_or_default();
     let path = std::env::join_paths(std::iter::once(agent_dir().join("bin")).chain(std::env::split_paths(&rest))).unwrap_or(rest);
     // Many programs ask BROWSER first.
-    cmd.env("PATH", path).env("HERDR_KIT_STATE", state_dir()).env("BROWSER", agent_dir().join(if cfg!(target_os = "macos") { "bin/open" } else { "bin/xdg-open" }));
+    cmd.env("PATH", path).env("HERDR_KIT_STATE", state_dir());
+    #[cfg(unix)] cmd.env("BROWSER", agent_dir().join(if cfg!(target_os = "macos") { "bin/open" } else { "bin/xdg-open" }));
 }
 
 fn address() -> Option<Value> {
@@ -95,7 +125,7 @@ fn address() -> Option<Value> {
 
 /// Whether a daemon runs: it holds the lock for as long as it lives. The address alone may be of one that crashed, and the port and the pid in it somebody else's by now.
 fn held() -> bool {
-    std::fs::File::open(state_dir().join("daemon.lock")).is_ok_and(|f| unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&f), libc::LOCK_SH | libc::LOCK_NB) } != 0)
+    std::fs::File::open(state_dir().join("daemon.lock")).is_ok_and(|f| matches!(f.try_lock_shared(),Err(std::fs::TryLockError::WouldBlock)))
 }
 fn alive(a: &Value) -> bool {
     held() && a["port"].as_u64().is_some_and(|p| {
@@ -119,6 +149,8 @@ fn ensure() -> Result<()> {
     let mut cmd = std::process::Command::new(std::env::current_exe()?);
     cmd.arg("serve").current_dir(home()).stdin(std::process::Stdio::null()).stdout(log.try_clone()?).stderr(log);
     // Its own session: closing Herdr must not end agents that are still working.
+    #[cfg(windows)] cmd.creation_flags(0x08000000);
+    #[cfg(unix)]
     unsafe {
         cmd.pre_exec(|| {
             libc::setsid();
@@ -140,17 +172,29 @@ fn ensure() -> Result<()> {
 
 fn stop() {
     if let Some(pid) = address().filter(alive).and_then(|a| a["pid"].as_i64()) {
+        #[cfg(unix)]
         unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+        #[cfg(windows)]
+        let _ = std::fs::write(state_dir().join("stop"), pid.to_string());
     }
 }
 
 fn main() -> Result<()> {
+    // A long-lived child must not keep the calling CLI's output pipe open.
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::{Foundation::{SetHandleInformation,HANDLE_FLAG_INHERIT}, System::Console::*};
+        for id in [STD_INPUT_HANDLE,STD_OUTPUT_HANDLE,STD_ERROR_HANDLE] {
+            SetHandleInformation(GetStdHandle(id),HANDLE_FLAG_INHERIT,0);
+        }
+    }
     // An agent calls it by other names, see `agent_dir`.
     let name = std::env::args_os().next().and_then(|a| Some(std::path::Path::new(&a).file_name()?.to_string_lossy().into_owned())).unwrap_or_default();
     let args = || std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
-    if name == "kit" { kit::main(args()) }
+    if name == "kit.exe" || name == "kit" { kit::main(args()) }
     if kit::VIEWERS.contains(&name.as_str()) { kit::instead(&name, args()) }
     match std::env::args().nth(1).as_deref() {
+        Some("is-dir") => {anyhow::ensure!(std::env::args_os().nth(2).is_some_and(|p| PathBuf::from(p).is_dir()),"missing directory");Ok(())}
         Some("ensure") => ensure(),
         Some("update") => update::cli(std::env::args().skip(2).collect()),
         Some("stop") => {
@@ -184,6 +228,7 @@ fn main() -> Result<()> {
 }
 
 /// A Mac lets a program open 256 files; every agent, window and git takes some.
+#[cfg(unix)]
 fn room() {
     let mut l = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
     unsafe {
@@ -195,12 +240,12 @@ fn room() {
 }
 
 async fn serve() -> Result<()> {
-    room();
+    #[cfg(unix)] room();
     // One daemon per state folder: the lock goes with the process, even after a crash.
     std::fs::create_dir_all(state_dir())?;
     let lock = std::fs::File::create(state_dir().join("daemon.lock"))?;
     // Somebody may be looking whether it's held right now: that takes a moment.
-    let take = || unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+    let take = || lock.try_lock().is_ok();
     let mut tries = 1;
     while !take() {
         // Two windows opened at once: the other one's daemon serves both.
@@ -210,8 +255,9 @@ async fn serve() -> Result<()> {
     }
     // What a crashed one left: its address, and its agents at work.
     let _ = std::fs::remove_file(state_dir().join("daemon.json"));
-    kin::orphans();
-    tokio::spawn(kin::watch());
+    #[cfg(windows)] let _=std::fs::remove_file(state_dir().join("stop"));
+    #[cfg(unix)] kin::orphans();
+    #[cfg(unix)] tokio::spawn(kin::watch());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let token = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
     let app = server::App::new(token.clone());
@@ -219,10 +265,13 @@ async fn serve() -> Result<()> {
         &state_dir().join("daemon.json"),
         json!({"pid": std::process::id(), "port": listener.local_addr()?.port(), "token": token}).to_string(),
     )?;
+    #[cfg(unix)]
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    #[cfg(windows)]
+    let term = async {loop {tokio::time::sleep(Duration::from_millis(250)).await; if std::fs::read_to_string(state_dir().join("stop")).ok()==Some(std::process::id().to_string()){break}}};
     tokio::select! {
         r = server::run(app.clone(), listener) => r?,
-        _ = term.recv() => {}
+        _ = async { #[cfg(unix)] term.recv().await; #[cfg(windows)] term.await; } => {}
         _ = tokio::signal::ctrl_c() => {}
     }
     tokio::join!(app.chats.shutdown(), app.web.shutdown());

@@ -21,11 +21,14 @@ pub(crate) fn app() -> PathBuf {
 }
 /// Is it Herdr of Windows we put the kit into?
 fn abroad() -> bool { windows::is() && !app().starts_with(home()) }
-pub(crate) fn bin() -> PathBuf { home().join(".local/bin/herdr-kitd") }
+pub(crate) const ENGINE: &str = if cfg!(windows) { "herdr-kitd.exe" } else { "herdr-kitd" };
+pub(crate) fn bin() -> PathBuf { home().join(".local/bin").join(ENGINE) }
 fn herdr() -> Option<PathBuf> {
     if abroad() { return windows::folder("LOCALAPPDATA").map(|d| d.join("Programs/herdr-app/herdr-app.exe")).filter(|p| p.is_file()) }
+    #[cfg(windows)]
+    if let Some(p)=std::env::var_os("LOCALAPPDATA").map(PathBuf::from).map(|p|p.join("Programs/herdr-app/herdr-app.exe")).filter(|p|p.is_file()){return Some(p)}
     let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path).map(|d| d.join("herdr-app"))
+    std::env::split_paths(&path).map(|d| d.join(if cfg!(windows){"herdr-app.exe"}else{"herdr-app"}))
         .chain([home().join(".local/bin/herdr-app"), home().join("Applications/Herdr.app/Contents/MacOS/Herdr"), "/Applications/Herdr.app/Contents/MacOS/Herdr".into()])
         .find(|p| p.is_file())
 }
@@ -124,6 +127,19 @@ fn mirror(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Windows keeps a running executable mapped. Rename it before publishing its successor.
+pub(crate) fn replace_engine(tmp:&Path,bin:&Path)->Result<()> {
+    #[cfg(windows)]
+    if bin.exists() {
+        let old=bin.with_extension(format!("old-{}",uuid::Uuid::new_v4()));
+        std::fs::rename(bin,&old)?;
+        if let Err(e)=std::fs::rename(tmp,bin){std::fs::rename(&old,bin)?;return Err(e.into())}
+        let _=std::fs::remove_file(old);
+        return Ok(())
+    }
+    Ok(std::fs::rename(tmp,bin)?)
+}
+
 /// Threads whose agents would be cut off by a restart of the engine.
 fn at_work() -> Vec<String> {
     if !crate::address().is_some_and(|a| crate::alive(&a)) { return vec![] }
@@ -178,7 +194,7 @@ pub fn setup(from: &Path, now: bool) -> Result<()> {
         // A new file, not new bytes in the old one: macOS kills a program whose signed file changed.
         let tmp = bin.with_extension("new");
         std::fs::copy(&me, &tmp)?;
-        std::fs::rename(&tmp, &bin)?;
+        replace_engine(&tmp,&bin)?;
         // After the new one is in place: the window starts it again at once.
         stop()?;
     }
@@ -210,7 +226,12 @@ pub fn remove(all: bool, now: bool) -> Result<()> {
         if let Some(l) = v.as_object_mut() { l.shift_remove("layout:kit"); l.shift_remove("mod:kit"); }
         put(&file, &v)?;
     }
-    gone(bin())?;
+    #[cfg(unix)] gone(bin())?;
+    #[cfg(windows)] if bin().exists(){
+        let old=bin().with_extension(format!("old-{}",uuid::Uuid::new_v4()));
+        std::fs::rename(bin(),&old)?;
+        let _=std::fs::remove_file(old);
+    }
     stop()?;
     let state = state_dir();
     // Made anew at each start, with links to the program that is gone.

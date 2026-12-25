@@ -17,13 +17,16 @@ impl Proc {
     /// `on` gets every message it prints and a way to answer; `over` gets its pid and last complaints once it has ended.
     pub fn start(mut cmd: Command, mut on: impl FnMut(Value, &dyn Fn(Value)) + Send + 'static, over: impl FnOnce(i32, String) + Send + 'static) -> Result<Self> {
         clean_env(&mut cmd);
-        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
+        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        #[cfg(unix)] cmd.process_group(0);
+        #[cfg(windows)] cmd.creation_flags(0x08000000).kill_on_drop(true);
         let name = cmd.as_std().get_program().to_string_lossy().into_owned();
         let mut child = cmd.spawn().with_context(|| said!("Couldn't start {0}", name))?;
         let (tx, mut rx) = mpsc::unbounded_channel::<Value>();
         let (mut stdin, mut stderr) = (child.stdin.take().context("stdin")?, child.stderr.take().context("stderr")?);
         let me = Self { pid: child.id().context("pid")? as i32, up: Arc::new(AtomicBool::new(true)), clear: Default::default(), tx };
-        kin::begun(me.pid);
+        #[cfg(unix)] kin::begun(me.pid);
+        #[cfg(windows)] kin::begun(me.pid)?;
         tokio::spawn(async move {
             while let Some(v) = rx.recv().await {
                 if stdin.write_all(format!("{v}\n").as_bytes()).await.is_err() { break }
@@ -68,6 +71,8 @@ impl Proc {
     fn stop(&self) {
         if !self.alive() { return }
         // Once it's gone nobody knows whose they were.
+        #[cfg(windows)] kin::over(self.pid);
+        #[cfg(unix)] {
         kin::see();
         unsafe { libc::killpg(self.pid, libc::SIGTERM) };
         let (up, pid) = (self.up.clone(), self.pid);
@@ -76,6 +81,7 @@ impl Proc {
                 tokio::time::sleep(Duration::from_secs(4)).await;
                 if up.load(Ordering::Relaxed) { unsafe { libc::killpg(pid, libc::SIGKILL) }; }
             });
+        }
         }
     }
     /// Ends it and waits until it let go of its files, and what it started is gone: two agents in one session would spoil it.
@@ -145,7 +151,7 @@ fn clean_env(c: &mut Command) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test,unix))]
 mod tests {
     use super::*;
     use serde_json::json;
@@ -198,5 +204,31 @@ mod tests {
         assert_eq!(ask(sh(r#"read l; echo '{"x":1}'; echo '{"r":7}'; sleep 300"#), json!({}), pick).await.unwrap(), 7);
         assert_eq!(ask(sh("echo net >&2; exit 1"), json!({}), pick).await.unwrap_err().to_string(), "sh: net");
         assert_eq!(ask(sh("exit 0"), json!({}), pick).await.unwrap_err().to_string(), "sh didn't answer");
+    }
+}
+
+#[cfg(all(test,windows))]
+mod windows_tests {
+    use super::*;
+    #[tokio::test]
+    async fn a_native_agent_exchanges_json_and_ends_with_its_children() {
+        let mut cmd = Command::new("node.exe");
+        cmd.args(["-e", r#"process.stdin.once("data", data => {
+          const child = require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(()=>{},30000)"], {stdio:"ignore", windowsHide:true});
+          console.log(JSON.stringify({child:child.pid,echo:JSON.parse(data)}));
+        })"#]);
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let p=Proc::start(cmd,move |v,_| {let _=tx.send(v);},|_,_|{}).unwrap();
+        p.write(serde_json::json!({"id":7})).unwrap();
+        let answer=tokio::time::timeout(Duration::from_secs(8),rx.recv()).await.unwrap().unwrap();
+        assert_eq!(answer["echo"]["id"],7);
+        let child=answer["child"].as_u64().unwrap() as u32;
+        assert!(kin::alive(child));
+        p.end().await;
+        for _ in 0..50 {
+            if !kin::alive(child) {return}
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("child still running");
     }
 }

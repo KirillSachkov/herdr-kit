@@ -3,8 +3,8 @@
 use crate::{cache, home, hub::Hub};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
-use std::{collections::HashMap, os::fd::{AsRawFd, OwnedFd}, path::{Path, PathBuf}, process::Stdio, sync::{Arc, Mutex, Weak, atomic::{AtomicBool, AtomicU64, Ordering}}, time::{Duration, Instant}};
-use tokio::{io::{AsyncBufReadExt, AsyncWriteExt, BufReader}, net::unix::pipe, sync::{mpsc, oneshot}};
+use std::{collections::HashMap, path::{Path, PathBuf}, process::Stdio, sync::{Arc, Mutex, Weak, atomic::{AtomicBool, AtomicU64, Ordering}}, time::{Duration, Instant}};
+use tokio::{io::{AsyncBufReadExt, AsyncWriteExt, BufReader}, sync::{mpsc, oneshot}};
 
 /// Pictures that stay on the disk: the window may still be drawing one that isn't the newest.
 const KEEP: u64 = 12;
@@ -16,12 +16,19 @@ const IDLE: Duration = Duration::from_secs(15 * 60);
 /// What a page asks for by itself is not what the person asked for.
 const TOUCH: Duration = Duration::from_secs(3);
 
+#[cfg(unix)] use std::os::fd::{AsRawFd,OwnedFd};
+#[cfg(unix)] use tokio::net::unix::pipe;
+#[cfg(unix)]
 fn browser() -> Option<PathBuf> {
     let apps = ["Google Chrome", "Chromium", "Microsoft Edge", "Brave Browser", "Google Chrome Canary"];
     let mac = [PathBuf::from("/Applications"), home().join("Applications")].into_iter().flat_map(|d| apps.map(|a| d.join(format!("{a}.app/Contents/MacOS/{a}"))));
     let path = std::env::var_os("PATH").unwrap_or_default();
     let names = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "brave-browser"];
     mac.chain(std::env::split_paths(&path).flat_map(|d| names.map(|n| d.join(n))).collect::<Vec<_>>()).find(|p| p.is_file())
+}
+#[cfg(windows)]
+fn browser() -> Option<PathBuf> {
+    ["ProgramFiles","ProgramFiles(x86)","LOCALAPPDATA"].into_iter().filter_map(std::env::var_os).flat_map(|d|["Google/Chrome/Application/chrome.exe","Microsoft/Edge/Application/msedge.exe","BraveSoftware/Brave-Browser/Application/brave.exe"].map(|p|PathBuf::from(&d).join(p))).find(|p|p.is_file())
 }
 
 // The browser: questions with answers, words without, and what it tells by itself
@@ -49,6 +56,7 @@ impl Browser {
 }
 
 /// Starts it and hands over the ends of its two pipes.
+#[cfg(unix)]
 fn spawn(bin: &Path, profile: &Path, scale: f64) -> Result<(tokio::process::Child, OwnedFd, OwnedFd)> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(profile)?;
@@ -71,6 +79,20 @@ fn spawn(bin: &Path, profile: &Path, scale: f64) -> Result<(tokio::process::Chil
         });
     }
     Ok((cmd.spawn()?, ours_in.into(), ours_out.into()))
+}
+#[cfg(windows)]
+fn spawn(bin: &Path, profile: &Path, scale: f64) -> Result<(tokio::process::Child, tokio::process::ChildStdout, tokio::process::ChildStdin)> {
+    std::fs::create_dir_all(profile)?;
+    let mut cmd=tokio::process::Command::new("node.exe");
+    cmd.creation_flags(0x08000000).arg("-e").arg(r#"const c=require('node:child_process').spawn(process.argv[1],process.argv.slice(2),{windowsHide:true,stdio:['ignore','ignore','ignore','pipe','pipe']});process.stdin.pipe(c.stdio[3]);c.stdio[4].pipe(process.stdout);c.on('exit',()=>process.exit());process.stdin.on('end',()=>c.kill())"#).arg(bin);
+    cmd.args(["--headless=new", "--remote-debugging-pipe", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking", "--disable-component-update", "--disable-default-apps", "--disable-sync", "--no-startup-window", "--autoplay-policy=user-gesture-required"]);
+    // In a container there is nobody else, and Chrome refuses to run as root otherwise.
+    if cfg!(test) { cmd.args(["--use-mock-keychain", "--mute-audio"]); }
+    if cfg!(not(target_os = "macos")) { cmd.arg("--password-store=basic"); }
+    cmd.arg(format!("--force-device-scale-factor={scale}")).arg(format!("--user-data-dir={}", profile.display())).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
+    let mut child=cmd.spawn()?;
+    let from=child.stdout.take().unwrap();let to=child.stdin.take().unwrap();
+    Ok((child,from,to))
 }
 
 // Tabs
@@ -126,7 +148,10 @@ impl Web {
     }
     fn start(&self, bin: &Path, scale: f64) -> Result<Arc<Browser>> {
         let (child, from, to) = spawn(bin, &self.home, scale)?;
+        #[cfg(unix)]
         let (mut from, mut to) = (BufReader::with_capacity(1 << 18, pipe::Receiver::from_owned_fd(from)?), pipe::Sender::from_owned_fd(to)?);
+        #[cfg(windows)]
+        let (mut from,mut to)=(BufReader::with_capacity(1<<18,from),to);
         let (out, mut words) = mpsc::unbounded_channel::<String>();
         let b = Arc::new(Browser { out, waiting: Mutex::default(), n: AtomicU64::new(0), child: tokio::sync::Mutex::new(child), sessions: Mutex::default(), loads: Mutex::default(), scale, png: AtomicBool::new(false) });
         let (me, it) = (self.me.clone(), Arc::downgrade(&b));
@@ -462,8 +487,11 @@ fn said(code: &str) -> String {
 /// The address of a file.
 fn address(path: &str) -> Result<String> {
     use std::fmt::Write;
-    if !path.starts_with('/') { bail!(said!("This isn't a file: {0}", path)) }
-    Ok(path.bytes().fold("file://".into(), |mut s, b| { if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) { s.push(b as char) } else { let _ = write!(s, "%{b:02X}"); } s }))
+    if !Path::new(path).is_absolute() { bail!(said!("This isn't a file: {0}", path)) }
+    #[cfg(unix)]
+    { Ok(path.bytes().fold("file://".into(), |mut s, b| { if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) { s.push(b as char) } else { let _ = write!(s, "%{b:02X}"); } s })) }
+    #[cfg(windows)]
+    Ok(path.replace(char::from(92),"/").bytes().fold("file:///".into(), |mut s, b| { if b.is_ascii_alphanumeric() || b"/:-_.~".contains(&b) { s.push(b as char) } else { let _ = write!(s, "%{b:02X}"); } s }))
 }
 
 /// A page around a video, for its player. Told where it is.
@@ -538,7 +566,8 @@ mod tests {
     use crate::hub::Client;
     #[test]
     fn a_path_becomes_an_address() {
-        assert_eq!(address("/a b/ж#1.html").unwrap(), "file:///a%20b/%D0%B6%231.html");
+        #[cfg(windows)] assert_eq!(address("C:/a b/a.html").unwrap(),"file:///C:/a%20b/a.html");
+        #[cfg(unix)] assert_eq!(address("/a b/ж#1.html").unwrap(), "file:///a%20b/%D0%B6%231.html");
         for bad in ["https://x.y", "javascript:alert(1)", "chrome://settings", "a.html", ""] { assert!(address(bad).is_err(), "{bad}"); }
     }
     #[test]

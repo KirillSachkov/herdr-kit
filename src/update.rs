@@ -23,6 +23,11 @@ fn save(p: &Path, v: &Value) -> Result<()> {
     cache::write_down(p, serde_json::to_vec_pretty(v)?)
 }
 fn run(c: &mut Command) -> Result<String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x08000000);
+    }
     let o = c
         .output()
         .with_context(|| format!("cannot start {:?}", c.get_program()))?;
@@ -59,7 +64,10 @@ fn platform(os: &str, arch: &str) -> Result<String> {
         "aarch64" => "arm64",
         _ => bail!("unsupported CPU"),
     };
-    ensure!(matches!(os, "linux" | "macos"), "use Linux, WSL or macOS");
+    if os == "windows" {
+        return Ok(format!("herdr-kit-windows-{a}.zip"));
+    }
+    ensure!(matches!(os, "linux" | "macos"), "unsupported OS");
     Ok(format!("herdr-kit-{os}-{a}.tar.gz"))
 }
 fn clean(s: &str) -> bool {
@@ -168,7 +176,9 @@ fn check(s: &mut Value) -> Result<()> {
     Ok(())
 }
 fn verified(a: &Value, p: &Path) -> Result<()> {
-    let sum = if cfg!(target_os = "macos") {
+    let sum = if cfg!(windows) {
+        run(Command::new("powershell.exe").args(["-NoProfile","-NonInteractive","-Command","[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::OpenRead($env:KIT_ARCHIVE))).Replace('-','')"]).env("KIT_ARCHIVE",p))?.to_ascii_lowercase()
+    } else if cfg!(target_os = "macos") {
         run(Command::new("shasum").args(["-a", "256"]).arg(p))?
     } else {
         run(Command::new("sha256sum").arg(p))?
@@ -186,7 +196,11 @@ fn download(root: &Path, a: &Value) -> Result<PathBuf> {
         a["tag"].as_str().unwrap(),
         a["file"].as_str().unwrap()
     );
-    let p = root.join("package.tar.gz");
+    let p = root.join(if cfg!(windows) {
+        "package.zip"
+    } else {
+        "package.tar.gz"
+    });
     if !p.exists() || verified(a, &p).is_err() {
         let tmp = root.join("package.part");
         fetch(&url, Some(&tmp))?;
@@ -197,8 +211,38 @@ fn download(root: &Path, a: &Value) -> Result<PathBuf> {
 }
 fn copy(from: &Path, to: &Path) -> Result<()> {
     ensure!(!to.exists(), "snapshot already exists");
-    run(Command::new("cp").arg("-R").arg(from).arg(to))?;
+    ensure!(
+        !from.symlink_metadata()?.is_symlink(),
+        "cannot back up symlinks"
+    );
+    if from.is_dir() {
+        fs::create_dir(to)?;
+        for entry in fs::read_dir(from)? {
+            let entry = entry?;
+            copy(&entry.path(), &to.join(entry.file_name()))?;
+        }
+    } else {
+        fs::copy(from, to)?;
+    }
     Ok(())
+}
+fn equal(a: &Path, b: &Path) -> Result<bool> {
+    if !a.exists() || !b.exists() {
+        return Ok(false);
+    }
+    if a.is_file() {
+        return Ok(b.is_file() && fs::read(a)? == fs::read(b)?);
+    }
+    if !b.is_dir() || fs::read_dir(a)?.count() != fs::read_dir(b)?.count() {
+        return Ok(false);
+    }
+    for entry in fs::read_dir(a)? {
+        let entry = entry?;
+        if !equal(&entry.path(), &b.join(entry.file_name()))? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 fn backups(root: &Path) -> Result<Vec<PathBuf>> {
     let mut v: Vec<_> = fs::read_dir(root)?
@@ -244,7 +288,7 @@ fn restore(p: &Path, keys: bool) -> Result<()> {
     let bin = setup::bin();
     let tmp = bin.with_extension("restore");
     fs::copy(p.join("engine"), &tmp)?;
-    fs::rename(tmp, bin)?;
+    setup::replace_engine(&tmp, &bin)?;
     setup::stop()?;
     let app = setup::app();
     let target = app.join("mods/kit");
@@ -305,14 +349,13 @@ fn apply(root: &Path, s: &mut Value, rollback: bool, local: Option<&str>) -> Res
         }
         run(&mut gh)?;
         fs::create_dir(&stage)?;
-        run(Command::new("tar")
-            .arg("-xzf")
-            .arg(&p)
-            .arg("-C")
-            .arg(&stage))?;
+        #[cfg(windows)]
+        zip::ZipArchive::new(fs::File::open(&p)?)?.extract(stage)?;
+        #[cfg(unix)]
+        run(Command::new("tar").arg("-xzf").arg(&p).arg("-C").arg(stage))?;
         let target = stage.join("herdr-kit");
         ensure!(
-            target.join("mod/main.js").is_file() && target.join("herdr-kitd").is_file(),
+            target.join("mod/main.js").is_file() && target.join(setup::ENGINE).is_file(),
             "incomplete package"
         );
         target
@@ -329,7 +372,7 @@ fn apply(root: &Path, s: &mut Value, rollback: bool, local: Option<&str>) -> Res
     let result = if rollback {
         restore(&target, false)
     } else {
-        run(Command::new(target.join("herdr-kitd"))
+        run(Command::new(target.join(setup::ENGINE))
             .arg("setup")
             .arg(target.join("mod")))
         .and_then(|_| health())
@@ -338,11 +381,7 @@ fn apply(root: &Path, s: &mut Value, rollback: bool, local: Option<&str>) -> Res
         // A preflight rejection must never restart the existing daemon.
         if !rollback
             && fs::read(setup::bin())? == fs::read(previous.join("engine"))?
-            && run(Command::new("diff")
-                .arg("-qr")
-                .arg(setup::app().join("mods/kit"))
-                .arg(previous.join("mod")))
-            .is_ok()
+            && equal(&setup::app().join("mods/kit"), &previous.join("mod"))?
         {
             return Err(e);
         }
@@ -581,7 +620,10 @@ mod tests {
             platform("macos", "aarch64").unwrap(),
             "herdr-kit-macos-arm64.tar.gz"
         );
-        assert!(platform("windows", "x86_64").is_err());
+        assert_eq!(
+            platform("windows", "x86_64").unwrap(),
+            "herdr-kit-windows-x64.zip"
+        );
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("archive");
         fs::write(&p, b"abc").unwrap();
