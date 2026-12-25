@@ -18,10 +18,12 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 ### Changed
 
 - The window is in English when the system isn't in Russian. It used to be in Russian only.
+- Threads open more than a third faster, and the window no longer stops for a moment on a very long one.
 - On Linux an update takes away the kit's old keys with Super. Those you set yourself stay.
 
 ### Fixed
 
+- ⌘⌥↓ and ⌘⌥↑ go on from thread to thread: after the first press the message field used to take the key for itself.
 - ⌘1 … ⌘9 no longer end with “tab.select failed: no such tab”.
 - A command of many lines no longer spills over its card above the message field. The same holds for the names of threads, steps and questions.
 - `/` works in a new thread before a project is chosen, says that it is reading the commands, and finds a skill added a minute ago.

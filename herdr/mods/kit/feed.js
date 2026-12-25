@@ -8,6 +8,8 @@ export const HEAD = PAD.top + PAD.more + PAD.gap;
 
 /** Parts of one turn drawn at once: an agent makes a thousand steps in one. */
 export const PARTS = 40;
+/** Of those never drawn before, how many are made in one frame while nobody sees the page. */
+export const FEW = 20;
 /** The first of `n` parts to draw. `from`: the one before. It moves by leaps, and only for one who follows the end: nothing slides under a reader. */
 export function since(n, from, { follow, hit = -1 }) {
   let f = from ?? Math.max(0, n - PARTS);
@@ -18,6 +20,18 @@ export function since(n, from, { follow, hit = -1 }) {
 export function span(n, { shown, tail = 0 }) { return { from: Math.max(0, n - shown), to: tail < n ? n - tail : n }; }
 /** The same numbers for a place far back: some turns from it on, not everything up to the end. */
 export const around = (n, at, some) => ({ shown: Math.max(some, n - at), tail: Math.max(0, n - at - some) });
+
+/** Which of the turns that have no view yet get one now, the last first: as many as fit in one frame, at least one. The rest wait for the next.
+ *  Until it's measured a turn is drawn whole, and ten long ones at once hold the window for a sixth of a second. */
+export function portion(list, room = FEW) {
+  const out = new Set();
+  for (const w of [...list].reverse()) {
+    room -= 1 + Math.min(FEW, w.x.answer.length);
+    if (out.size && room < 0) break;
+    out.add(w);
+  }
+  return out;
+}
 
 /** The stretch of a conversation worth drawing: the screen and one and a half more on both sides. `was` holds until the screen comes near its edge. */
 export function aim(was, { off, vh, total }) {
@@ -49,8 +63,9 @@ export function plan(all, { shown, tail, older: unread = 0, mark, range, height 
 }
 
 /** The pieces of a turn, from top to bottom, each with `skip`: null for one to draw, else the height of the empty box in its place. `rows`: [{ key }], or { inner: rows } for those that unfold in one box.
- *  `near`: what `nearby` said; `tall`: heights by key. Herdr lays out everything there is on every frame, so only what is near the screen is worth making. */
-export function laid(rows, near, tall) {
+ *  `near`: what `nearby` said; `tall`: heights by key. Herdr lays out everything there is on every frame, so only what is near the screen is worth making.
+ *  `few`: how many that were never measured may be made at once, the last first; with more of them `short` is true, and the next drawing goes on. */
+export function laid(rows, near, tall, few = Infinity) {
   const n = !near || near === "-" ? near : near.split(" ").map(Number);
   let y = 0;
   const walk = l => l.map(r => {
@@ -59,5 +74,9 @@ export function laid(rows, near, tall) {
     y += (h ?? 0) + PAD.piece;
     return { ...r, skip: here ? null : h };
   });
-  return walk(rows);
+  const all = walk(rows);
+  let short = false;
+  const spare = l => { for (const r of [...l].reverse()) if (r.inner) spare(r.inner); else if (r.skip === null && !tall.has(r.key) && few-- <= 0) { r.skip = 0; short = true; } };
+  if (few < Infinity) spare(all);
+  return { rows: all, short };
 }

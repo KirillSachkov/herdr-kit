@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { Chats } from "../herdr/mods/kit/chats.js";
-import { asOfNow, Conversation, outgoing } from "../herdr/mods/kit/conversation.js";
-import { aim, around, laid, markAt, nearby, PAD, plan, since, span } from "../herdr/mods/kit/feed.js";
+import { alike, asOfNow, Conversation, outgoing } from "../herdr/mods/kit/conversation.js";
+import { aim, around, laid, markAt, nearby, PAD, plan, portion, since, span } from "../herdr/mods/kit/feed.js";
 const user = (id: string, ts = 1000) => ({ id, kind: "user", text: id, ts }), text = (id: string, more = {}) => ({ id, kind: "text", text: id, ts: 5000, ...more });
 const tool = (id: string, more = {}) => ({ id, kind: "tool", tool: { icon: "terminal", title: id, st: "ok", ...more }, ts: 3000 });
 
@@ -44,16 +44,21 @@ test("only what is near the screen is drawn, and the edge moves by leaps", () =>
   expect(nearby(r, 3000, 2000)).toBe("400 Infinity");
 });
 const tall = (o: any) => new Map(Object.entries(o)) as any, blank = (l: any[]): any[] => l.map(r => r.inner ? blank(r.inner) : r.skip === null ? r.key : `(${r.key})`);
+const rowsOf = (...a: Parameters<typeof laid>) => laid(...a).rows;
 test("pieces of a turn stand from top to bottom, the unfolded ones in their place", () => {
   const rows = [{ key: "me" }, { key: "worked" }, { inner: [{ key: "s1" }, { key: "s2" }, { key: "s3" }] }, { key: "answer" }], h = tall({ me: 40, worked: 26, s1: 1000, s2: 1000, s3: 1000, answer: 50 });
   // The top of the turn is on screen: its message is drawn, however long the way under it.
-  expect(blank(laid(rows, "0 1500", h))).toEqual(["me", "worked", ["s1", "s2", "(s3)"], "(answer)"]);
-  expect(blank(laid(rows, "2600 Infinity", h))).toEqual(["(me)", "(worked)", ["(s1)", "(s2)", "s3"], "answer"]);
-  expect(laid(rows, "2600 Infinity", h)[0].skip).toBe(40);
+  expect(blank(rowsOf(rows, "0 1500", h))).toEqual(["me", "worked", ["s1", "s2", "(s3)"], "(answer)"]);
+  expect(blank(rowsOf(rows, "2600 Infinity", h))).toEqual(["(me)", "(worked)", ["(s1)", "(s2)", "s3"], "answer"]);
+  expect(rowsOf(rows, "2600 Infinity", h)[0].skip).toBe(40);
   // All of it is near; nothing is; one not measured yet has to be drawn.
-  expect(blank(laid(rows, "", h))).toEqual(["me", "worked", ["s1", "s2", "s3"], "answer"]);
-  expect(blank(laid(rows, "-", h))).toEqual(["(me)", "(worked)", ["(s1)", "(s2)", "(s3)"], "(answer)"]);
-  expect(blank(laid(rows, "-", tall({ me: 40 })))).toEqual(["(me)", "worked", ["s1", "s2", "s3"], "answer"]);
+  expect(blank(rowsOf(rows, "", h))).toEqual(["me", "worked", ["s1", "s2", "s3"], "answer"]);
+  expect(blank(rowsOf(rows, "-", h))).toEqual(["(me)", "(worked)", ["(s1)", "(s2)", "(s3)"], "(answer)"]);
+  expect(blank(rowsOf(rows, "-", tall({ me: 40 })))).toEqual(["(me)", "worked", ["s1", "s2", "s3"], "answer"]);
+  // Out of sight only a few new ones are made at once, the last first; the next drawing goes on from what is measured.
+  const half = laid(rows, "", tall({ me: 40 }), 2);
+  expect([blank(half.rows), half.short]).toEqual([["me", "(worked)", ["(s1)", "(s2)", "s3"], "answer"], true]);
+  expect(laid(rows, "", h, 0).short).toBe(false);
 });
 const talk = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `t${i}`, user: user(`t${i}`), rest: [text(`a${i}`), text(`b${i}`)] }));
 const keys = (l: any[]) => l.map(w => w.key);
@@ -82,6 +87,13 @@ test("earlier turns come over a mark, a place found by a search cuts its turn th
 
 // What happens in it
 
+test("the turns of a new page are made a few in a frame, from the end", () => {
+  const w = (n: number) => ({ x: { answer: Array(n).fill(0) } }), long = w(100), mid = w(5), low = w(5), end = w(2);
+  expect([...portion([mid, low, end], 12)]).toEqual([end, low]);
+  expect([...portion([mid, long], 12)]).toEqual([long]);
+  expect([...portion([])]).toEqual([]);
+});
+
 const state = (status: string, more = {}) => ({ status, asks: [], ...more });
 test("a conversation follows what the engine tells", () => {
   const c = new Conversation();
@@ -95,6 +107,13 @@ test("a conversation follows what the engine tells", () => {
   // The end of a turn is told once: its way folds then.
   expect(c.hear({ state: state("idle") })).toEqual({ first: false, done: "u" });
   expect([c.hear({ state: state("idle") }).done, c.turns[0].live]).toEqual([null, false]);
+});
+test("what didn't change while a thread was off screen stays the same thing", () => {
+  const c = new Conversation(), say = (words: string) => c.hear({ snapshot: { items: [user("u"), tool("a", { diff: [{ k: "+", s: "x" }] }), text("t", { text: words })], older: 0, state: state("idle") } });
+  say("one"); const [u, a, t] = c.items;
+  say("two");
+  expect([c.items[0] === u, c.items[1] === a, c.items[2] === t, c.items[2].text]).toEqual([true, true, false, "two"]);
+  expect([alike({ a: [1, 2] }, { a: [1, 2] }), alike({ a: 1 }, { a: 1, b: 2 }), alike([], {}), alike({ a: null }, { a: {} })]).toEqual([true, false, false, false]);
 });
 test("a message on its way to a new chat stands there until the chat has its own", () => {
   const c = new Conversation();

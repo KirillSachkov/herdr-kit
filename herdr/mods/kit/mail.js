@@ -18,8 +18,17 @@ export const mail = (get, set, fresh = 5000, clock = Date.now) => ({
   },
 });
 
-/** `write` one after another: the next starts once the last is through, whether it went well or not. Each caller hears of its own. */
-export function inTurn(write) {
-  let last = Promise.resolve();
-  return x => last = last.then(() => write(x), () => write(x));
+/** `write` in order, no more than `room` on their way: the next starts once one of them is through, whether it went well or not. Each caller hears of its own.
+ *  Herdr takes eight at a time and says that one is through only with the next frame: one by one, three questions in a row took as many frames. */
+export function inTurn(write, room = 4) {
+  const line = [];
+  let busy = 0;
+  const next = () => {
+    while (busy < room && line.length) {
+      const { x, done, fail } = line.shift(), over = () => { busy--; next(); };
+      busy++;
+      Promise.resolve().then(() => write(x)).then(done, fail).then(over);
+    }
+  };
+  return x => new Promise((done, fail) => { line.push({ x, done, fail }); next(); });
 }

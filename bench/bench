@@ -5,6 +5,7 @@
 #   bench/bench engine     the engine after an edit in src/
 #   bench/bench do <<'S'   steps with a mouse and keys, see bench/steps.sh; pictures land in bench/shots/
 #   bench/bench demo       a few threads that look like work
+#   bench/bench speed      what the window and the engine cost, in numbers: about a minute
 #   bench/bench sh '…'     any command inside
 #   bench/bench log        what the window complains about
 #   bench/bench down       take the container away; `down all` also takes the image and the build cache
@@ -26,10 +27,11 @@ case "${1:-}" in
   engine) engine ;;
   do) { echo '. /repo/bench/steps.sh'; cat; } | in_ bash -s ;;
   demo) in_ bun /repo/bench/demo.ts ;;
+  speed) in_ bun /repo/bench/speed.ts ${2:+"$2"} ;;
   sh) shift; in_ bash -c "$*" ;;
   log) in_ sh -c 'grep -a "ERROR\|script" /tmp/app.log | grep -v xinput | tail -n 20' ;;
   down)
     docker rm -f $name >/dev/null 2>&1 || true
     [ "${2:-}" != all ] || { docker volume rm $name-cargo $name-target; docker image rm $name; } ;;
-  *) sed -n '2,12p' "$0" | cut -c3- ;;
+  *) sed -n '2,13p' "$0" | cut -c3- ;;
 esac

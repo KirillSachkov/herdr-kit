@@ -1,6 +1,6 @@
 // Projects or threads, the plan limits, the bar above the thread, the chat, files and changes. One mod, one part per copy.
 import { View } from "gpui-kit";
-import { props, theme } from "herdr";
+import { props, run, theme } from "herdr";
 import { Sidebar, Top } from "./lists.js";
 import { Arrival, askStill } from "./motion.js";
 import { Bar, Foot } from "./frame.js";
@@ -13,7 +13,7 @@ import { Bare, Side } from "./side.js";
 import * as store from "./store.js";
 import { measuring, Meter } from "./perf.js";
 import { Keys, Menu, Rename, Search } from "./dialogs.js";
-import { watchHold } from "./keys.js";
+import { heldKeys, watchHold } from "./keys.js";
 
 const PARTS = { top: Top, list: Sidebar, foot: Foot, bar: Bar, chat: Chat, files: Files, changes: Changes, side: Side, "side-none": Bare, menu: Menu, look: Look, rename: Rename, search: Search, keys: Keys };
 /** Whose side of the window a part is in, and where from it comes in with it. */
@@ -27,6 +27,7 @@ export default class Kit extends View {
     if (this.overlay = props()?.overlay) store.came(this.overlay);
     this.part = new (PARTS[this.name] ?? Search)(cx);
     this.part.engine?.recall();
+    this.held = [...new Set(heldKeys().map(k => k.name))];
     this.meter = new Meter(this.name);
     this.arrival = new Arrival();
   }
@@ -38,7 +39,11 @@ export default class Kit extends View {
     return this.meter.time("draw", () => this.draw(cx));
   }
   draw(cx) {
-    const el = this.part.render(theme(), cx).font_family(face()).on_modifiers_changed(watchHold), side = SIDES[this.name];
+    let el = this.part.render(theme(), cx).font_family(face()).on_modifiers_changed(watchHold);
+    // The chat has a context of its own.
+    if (this.name !== "chat") el = el.key_context("KitPart");
+    for (const k of this.held) el = el.on_action(`kit_key_${k}`, () => run(`kit.${k}`));
+    const side = SIDES[this.name];
     return side ? this.arrival.put(el, cx, store.cameAt(side[0]), side[1]) : el;
   }
   async close() {

@@ -33,6 +33,7 @@ bench/bench up            # первый раз несколько минут
 bench/bench demo          # несколько тредов, похожих на работу
 bench/bench push          # после правки в herdr/ или tests/
 bench/bench engine        # после правки в src/
+bench/bench speed         # минута: чего стоят окно и движок при тысяче сессий; `speed switching` – одна часть
 bench/bench do <<'S'
 at 610 640                # клик по точке снимка
 say 'ask'                 # вставить текст

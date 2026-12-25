@@ -11,6 +11,8 @@ for p in shop site; do
   git add .; git commit -qm 'Initial commit'
 done
 rm -f /tmp/.X7-lock /tmp/.X11-unix/X7
+# The keys belong to the window under test, not to the manager of windows.
+mkdir -p ~/.config/openbox; python3 -c 'import re, sys; sys.stdout.write(re.sub("(?s)<keyboard>.*?</keyboard>", "<keyboard/>", open("/etc/xdg/openbox/rc.xml").read()))' > ~/.config/openbox/rc.xml
 (setsid Xvfb :7 -screen 0 2600x1500x24 >/dev/null 2>&1 &); sleep 1; (setsid openbox >/dev/null 2>&1 &); sleep 0.5
 sh /repo/bench/push.sh
 cd ~/work/shop; (setsid herdr-app >>/tmp/app.log 2>&1 &)

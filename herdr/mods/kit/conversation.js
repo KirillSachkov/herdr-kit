@@ -25,6 +25,14 @@ const keyOf = ({ ask, of }) => `${of?.id ?? ""} ${ask.id}`;
 /** How long a press after a change of the card still belongs to the card before, in milliseconds. */
 const EARLY = 350;
 
+/** Whether two things the engine told say the same. */
+export function alike(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
+  const k = Object.keys(a);
+  return k.length === Object.keys(b).length && k.every(x => alike(a[x], b[x]));
+}
+
 export class Conversation {
   items = [];
   index = new Map();
@@ -54,7 +62,10 @@ export class Conversation {
   hear(d) {
     const said = { first: false, done: null };
     if (d.snapshot) {
+      const had = this.index, was = this.items;
       ({ items: this.items, older: this.older, state: this.state } = d.snapshot);
+      // What hasn't changed stays the same thing: what is drawn of it stays, too.
+      this.items = this.items.map(x => { const i = had.get(x.id); return i !== undefined && alike(was[i], x) ? was[i] : x; });
       this.index = new Map(this.items.map((x, i) => [x.id, i]));
       this.ready = true;
     } else if (d.item) {

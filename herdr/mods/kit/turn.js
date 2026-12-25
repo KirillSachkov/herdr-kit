@@ -5,7 +5,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { theme } from "herdr";
 import { action } from "./comments.js";
 import { chip } from "./composer.js";
-import { laid, PAD, PARTS, since } from "./feed.js";
+import { FEW, laid, PAD, PARTS, since } from "./feed.js";
 import { T } from "./lang.js";
 import { base, only } from "./model.js";
 import { FADE, Motion } from "./motion.js";
@@ -108,7 +108,10 @@ export class Turn extends View {
       if (side === "before" && cut < 0) return null;
       all = side === "before" ? all.slice(0, cut) : all.slice(Math.max(0, cut));
     }
-    return this.pieces(laid(all, this.seat.near, this.tall));
+    // Out of sight a long turn is made over several frames, and the page on screen goes on moving.
+    const { rows, short } = laid(all, this.seat.near, this.tall, this.chat.at === p.id ? Infinity : FEW);
+    if (short) { this.seat.waits = true; this.motion.cx.spawn(async cx => { await cx.sleep(1); if (!this.seat.over) cx.notify(); }); }
+    return this.pieces(rows);
   }
   /** The turn piece by piece, from top to bottom, as `laid` takes it. Each is made only if it's near the screen: { key, make }. */
   body(t, p, x, last, { open, words, flip, copy, piece }) {

@@ -81,6 +81,7 @@ There is one table, `bindings.js`: `mac` for macOS and `other` for Linux and Win
 - **⌘W closes the top thing**: first what is open over it (search, menu, file, terminal on the right), then the thread. While the agent works, the first press only warns; a second one within five seconds stops it and closes the thread. The session stays on disk, the neighbour comes on screen (`heir` in `model.js`). A held key closes no more often than four times a second.
 - **The order for ⌘1–9 and "next one below"** is the one that is drawn: `lists.js` assembles it and hands it to `store.setOrder`. What is collapsed does not count. While ⌘ or Ctrl is held, digits are visible in the rows (`watchHold` in `keys.js`).
 - **What must not be taken.** In a terminal Ctrl with a letter belongs to the program, on a Mac Option types characters, on Windows Ctrl+Alt does the same. So on Linux and Windows we have Ctrl+Shift with a letter, and the short Ctrl+W and others work only when the keyboard is not in a terminal (the `mod:kit` section).
+- **Keys that a text field keeps for itself** (⌘⌥↓ puts a second cursor in it) are bound once more at the field: the `FIELD` table and `bindTaken` in `keys.js`. A new key of Herdr's field that is also in `bindings.js` goes there.
 
 ## Language
 
@@ -175,7 +176,9 @@ On every frame Herdr lays out everything there is in the window, and it runs the
 
 - every turn of the conversation is a separate view (`turn.js`): a new word redraws one turn, not the chat; the engine's `on` returns `false` when there is nothing to draw;
 - the screen and one and a half around it are drawn, beyond that stand empty places of the same height (`plan`, `laid` in `feed.js`); a long turn shows the last 40 parts (`PARTS`);
+- a page nobody sees yet is made in portions, from its end, a frame each (`portion`, `laid`, `FEW`): the page on screen goes on moving. What the engine tells once more and what hasn't changed stays the same object (`alike` in `conversation.js`), so a thread come back to isn't drawn anew;
+- questions to the engine go four at a time (`inTurn` in `mail.js`): Herdr says that one is sent only with the next frame, and takes no more than eight at once;
 - code is coloured in layers: one text per colour, not a block per word (`layers` in `code.js`); a table cell without markup is plain text;
 - a hidden panel reads nothing and watches nothing, except for one read ahead after moving to a thread.
 
-Measuring in the window itself: `herdr-app do kit.perf` turns it on and off, the numbers are the `kit-perf` lines in the app log (`draw` is the render of a part, `turn` of a turn, `stall` how long the window stood). To fill an empty home with sessions use `bun tests/seed.ts <home>`, an agent given the word `storm` talks without stopping.
+Before and after a change that may touch speed run `bench/bench speed`, see [testing](testing.md#the-bench). Measuring in the window itself: `herdr-app do kit.perf` turns it on and off, the numbers are the `kit-perf` lines in the app log (`draw` is the render of a part, `turn` of a turn, `stall` how long the window stood). To fill an empty home with sessions use `bun tests/seed.ts <home>`, an agent given the word `storm` talks without stopping.

@@ -31,3 +31,10 @@ test("the person's own keys are the ones that are told of, in the order of the t
   const by = keys.byAction(mine, true);
   expect([by["kit.new"], by["kit.down"][0], by["kit.terminal"], by["kit.go-3"]]).toEqual([["cmd-shift-n"], "ctrl-tab", ["cmd-t"], ["cmd-3"]]);
 });
+test("keys that a text field keeps for itself are bound at the field too", () => {
+  const of = (list: any[], onMac: boolean) => keys.taken(list, onMac).map((k: any) => `${k.keystroke} ${k.name}`);
+  expect(of(all("mac"), true)).toEqual(["cmd-alt-down below", "cmd-alt-up above"]);
+  expect(of(all("other"), false)).toEqual([]);
+  // However the person writes it; one that was turned off stays so.
+  expect(of([{ section: "layout:kit", keys: "alt-cmd-up", action: "kit.new" }, { section: "global", keys: "cmd-alt-down", action: "pane.go:down" }, { section: "layout:kit", keys: "cmd-.", action: null }], true)).toEqual(["alt-cmd-up new"]);
+});

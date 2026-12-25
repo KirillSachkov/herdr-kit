@@ -33,6 +33,7 @@ bench/bench up            # a few minutes the first time
 bench/bench demo          # a few threads that look like work
 bench/bench push          # after an edit in herdr/ or tests/
 bench/bench engine        # after an edit in src/
+bench/bench speed         # a minute: what the window and the engine cost with a thousand sessions; `speed switching` runs one part
 bench/bench do <<'S'
 at 610 640                # a click at a point of the picture
 say 'ask'                 # paste a text

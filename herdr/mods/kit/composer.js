@@ -2,6 +2,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Textarea, TextareaState } from "gpui-base";
 import bindings from "./bindings.js";
+import { bindTaken } from "./keys.js";
 import { unbroken } from "./code.js";
 import { Hints } from "./hints.js";
 import { T } from "./lang.js";
@@ -13,6 +14,7 @@ const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 
 /** The field takes arrows and Enter before anyone; a binding around it comes first. Once per window. */
 export function bindKeys(cx) {
+  bindTaken(cx);
   const list = ["up", "down", "enter", "tab", "escape"].map(k => ({ keystroke: k, action: `kit_list_${k}`, context: "KitList > Input" }));
   cx.bind_keys([...list, ...["KitWrite", "KitRecall"].map(c => ({ keystroke: "escape", action: "kit_escape", context: `${c} > Input` })), ...["up", "down"].map(k => ({ keystroke: k, action: `kit_recall_${k}`, context: "KitRecall > Input" })),
     { keystroke: bindings.local.find, action: "kit_find", context: "KitChat" }, { keystroke: "escape", action: "kit_find_close", context: "KitFind > Input" }, { keystroke: "enter", action: "kit_find_next", context: "KitFind > Input" }, { keystroke: "shift-enter", action: "kit_find_back", context: "KitFind > Input" }]);

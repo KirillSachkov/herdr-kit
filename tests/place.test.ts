@@ -10,12 +10,12 @@ import { folderOf, startOf, there, where } from "../herdr/mods/kit/where.js";
 
 // The link
 
-test("a burst of questions goes one after another, and one refused doesn't stop the rest", async () => {
-  const sent: string[] = []; let busy = 0;
-  // Like Herdr's socket: a write on top of another is refused.
-  const send = inTurn(async (x: string) => { if (busy) throw new Error("queue is full"); busy++; await Bun.sleep(1); busy--; if (x === "bad") throw new Error("bad"); sent.push(x); });
-  const l = await Promise.allSettled(["a", "bad", "b", "c"].map(send));
-  expect([sent, l.map(x => x.status)]).toEqual([["a", "b", "c"], ["fulfilled", "rejected", "fulfilled", "fulfilled"]]);
+test("a burst of questions goes in order, a few at a time, and one refused doesn't stop the rest", async () => {
+  const sent: string[] = []; let busy = 0, most = 0;
+  // Like Herdr's socket: with too many on their way a write is refused.
+  const send = inTurn(async (x: string) => { if (busy >= 2) throw new Error("queue is full"); most = Math.max(most, ++busy); sent.push(x); await Bun.sleep(1); busy--; if (x === "bad") throw new Error("bad"); }, 2);
+  const l = await Promise.allSettled(["a", "bad", "b", "c", "d"].map(send));
+  expect([sent, most, l.map(x => x.status)]).toEqual([["a", "bad", "b", "c", "d"], 2, ["fulfilled", "rejected", "fulfilled", "fulfilled", "fulfilled"]]);
 });
 
 // Folders

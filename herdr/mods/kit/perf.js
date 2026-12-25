@@ -22,16 +22,19 @@ export class Meter {
     this.watching = true;
     cx.spawn(async cx => {
       this.clear();
+      const tell = () => {
+        const l = Object.entries(this.of).map(([k, s]) => `${k} n=${s.n} avg=${(s.sum / s.n).toFixed(1)} max=${s.max} slow=${s.slow}`);
+        if (l.length || this.stall) console.info(`kit-perf ${this.name}: ${l.join("; ")}${this.name === "bar" ? `; stall=${this.stall}` : ""}`);
+        this.clear();
+      };
       while (measuring()) {
         await cx.sleep(this.name === "bar" ? TICK : 500);
         const now = Date.now();
         if (this.last) this.stall = Math.max(this.stall, now - this.last - TICK);
         this.last = this.name === "bar" ? now : 0;
-        if (now - this.since < EVERY) continue;
-        const l = Object.entries(this.of).map(([k, s]) => `${k} n=${s.n} avg=${(s.sum / s.n).toFixed(1)} max=${s.max} slow=${s.slow}`);
-        if (l.length || this.stall) console.info(`kit-perf ${this.name}: ${l.join("; ")}${this.name === "bar" ? `; stall=${this.stall}` : ""}`);
-        this.clear();
+        if (now - this.since >= EVERY) tell();
       }
+      tell();
       this.watching = false;
     });
   }

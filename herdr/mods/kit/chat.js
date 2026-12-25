@@ -7,7 +7,7 @@ import { action } from "./comments.js";
 import { bindKeys, chip, Composer } from "./composer.js";
 import { asOfNow, Conversation, outgoing } from "./conversation.js";
 import { Engine } from "./engine.js";
-import { aim, around, HEAD, markAt, PAD, plan } from "./feed.js";
+import { aim, around, HEAD, markAt, PAD, plan, portion } from "./feed.js";
 import { Folders } from "./folders.js";
 import { fontKey } from "./font.js";
 import { ahead } from "./changes.js";
@@ -171,7 +171,7 @@ export class Chat {
   async drawn(cx, p) {
     this.settle(p); cx.notify();
     const made = s => s.near === "-" || s.h !== undefined && !s.waits && ![...s.visuals.values()].some(v => v.hold.waits?.());
-    while (this.next === p.id && !(p.foot !== undefined && [...p.seats.values()].every(made) && p.scroll.content_size().height && under(p.scroll) <= 1)) {
+    while (this.next === p.id && !(p.whole && p.foot !== undefined && [...p.seats.values()].every(made) && p.scroll.content_size().height && under(p.scroll) <= 1)) {
       if (under(p.scroll) > 1) { p.scroll.scroll_to_item(END); cx.notify(); }
       await cx.sleep(4);
     }
@@ -286,12 +286,16 @@ export class Chat {
   settle(p) {
     for (const s of p.gone.splice(0)) drop(s);
     this.watched(p);
-    const { older, body } = this.plan(p), on = new Set();
+    const { older, body } = this.plan(p), on = new Set(), all = [...older, ...body], none = all.filter(w => !p.seats.has(w.key));
+    // A page nobody sees yet is made over several frames, and the one on screen goes on moving.
+    const now = this.next === p.id ? portion(none) : new Set(none);
+    p.whole = now.size === none.length;
     let moved = false;
-    for (const w of [...older, ...body]) {
+    for (const w of all) {
       on.add(w.key);
       const s = p.seats.get(w.key);
-      if (!s) { const seat = { chat: this, p, ...w }; seat.view = this.cx.new(Turn, { seat }); p.seats.set(w.key, seat); moved = true; }
+      if (!s && !now.has(w)) moved = true;
+      else if (!s) { const seat = { chat: this, p, ...w }; seat.view = this.cx.new(Turn, { seat }); p.seats.set(w.key, seat); moved = true; }
       else if (!same(s, w)) { Object.assign(s, w); s.view.set_props({ seat: s }); }
     }
     // Still in the last drawing: let go of after the next one.

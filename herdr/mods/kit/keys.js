@@ -33,6 +33,18 @@ export function byAction(list, onMac) {
   }
   return out;
 }
+/** What a text field of Herdr keeps for itself (gpui-base, input/state.rs): more cursors, a menu of its own, a selection by lines. Its keys come before those of keys.json. */
+const FIELD = { mac: ["cmd-alt-down", "cmd-alt-up", "cmd-.", "cmd-shift-f", "ctrl-shift-a", "ctrl-shift-e"], other: ["alt-shift-down", "alt-shift-up", "ctrl-.", "ctrl-shift-home", "ctrl-shift-end"] };
+const same = stroke => { const { mods, key } = parse(stroke, false); return [...mods.sort(), key].join("-"); };
+/** Keys of ours that a field would keep: [{ keystroke, name }]. */
+export function taken(list, onMac) {
+  const field = new Set(FIELD[onMac ? "mac" : "other"].map(same)), out = new Map();
+  for (const section of ["layout:kit", "mod:kit"]) for (const k of list) if (k.section === section && k.action?.startsWith("kit.") && field.has(same(k.keys))) out.set(same(k.keys), { keystroke: k.keys, name: k.action.slice(4) });
+  return [...out.values()];
+}
+export const heldKeys = () => taken(keys() ?? [], mac());
+/** They are bound once more, at the field itself: the last binding wins there. The contexts are those that stand right around a field: ">" means the nearest one. main.js hears them. */
+export const bindTaken = cx => { const l = heldKeys().flatMap(k => ["KitPart", "KitWrite", "KitRecall", "KitList", "KitFind"].map(c => ({ keystroke: k.keystroke, action: `kit_key_${k.name}`, context: `${c} > Input` }))); if (l.length) cx.bind_keys(l); };
 let read = null, at = 0;
 /** Herdr reads its file for every question, and a tooltip is made at each drawing. */
 function mine() {
