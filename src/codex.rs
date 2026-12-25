@@ -82,12 +82,12 @@ fn mode_in(approval: Option<&str>, sandbox: Option<&str>) -> Option<&'static str
 pub fn dir() -> PathBuf {
     std::env::var_os("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| crate::home().join(".codex"))
 }
-/// What the person set Codex to use everywhere.
+/// What the person set Codex to use everywhere. It took "fast" for a speed before each model had a list of its own.
 pub fn settings() -> Value {
     set_in(&std::fs::read_to_string(dir().join("config.toml")).unwrap_or_default())
 }
 fn set_in(s: &str) -> Value {
-    json!({"model": toml(s, "model"), "effort": toml(s, "model_reasoning_effort"), "mode": mode_in(toml(s, "approval_policy").as_deref(), toml(s, "sandbox_mode").as_deref())})
+    json!({"model": toml(s, "model"), "effort": toml(s, "model_reasoning_effort"), "speed": toml(s, "service_tier").map(|t| if t == "fast" { "priority".into() } else { t }), "mode": mode_in(toml(s, "approval_policy").as_deref(), toml(s, "sandbox_mode").as_deref())})
 }
 /// Top-level `key = "value"` of a TOML file; tables start at the first `[`.
 fn toml(s: &str, key: &str) -> Option<String> {
@@ -148,6 +148,7 @@ impl Codex {
         tokio::spawn(async move {
             if let Ok(r) = l2.call("model/list", json!({})).await {
                 catalog.learn("codex", r["data"].as_array().into_iter().flatten().filter(|m| m["hidden"] != true).map(|m| json!({"id": m["model"], "name": m["displayName"], "about": m["description"],
+                    "speeds": m["serviceTiers"].as_array().into_iter().flatten().map(|t| json!({"id": t["id"], "name": t["name"]})).collect::<Vec<_>>(),
                     "efforts": m["supportedReasoningEfforts"].as_array().into_iter().flatten().map(|e| e["reasoningEffort"].clone()).collect::<Vec<_>>()})).collect());
             }
         });
@@ -276,6 +277,8 @@ impl Agent for Codex {
                 }
             }
             let mut p = json!({"threadId": meta.session, "clientUserMessageId": m.id, "input": input, "model": meta.model, "effort": meta.effort, "summary": "auto"});
+            // Without one the thread keeps the speed it had.
+            if let Some(s) = &meta.speed { p["serviceTier"] = s.clone().into(); }
             if let Some((approval, sandbox)) = rights(meta.mode.as_deref()) { (p["approvalPolicy"], p["sandboxPolicy"]) = (approval.into(), sandbox); }
             let r = match l.call("turn/start", p).await {
                 Err(e) if e.is::<Silence>() => { c.with(|t| { t.taken(m.id); t.done(Some(problem(unsure))) }); return Ok(()) }
@@ -689,7 +692,8 @@ mod tests {
     #[test]
     fn reads_what_it_is_set_to_and_modes_come_back_as_given() {
         let v = set_in("model = \"gpt\" # best\nsandbox_mode = \"danger-full-access\"\napproval_policy = 'never'\n[x]\nmodel_reasoning_effort = \"low\"\n");
-        assert_eq!(v, json!({"model": "gpt", "effort": null, "mode": "full"}));
+        assert_eq!(v, json!({"model": "gpt", "effort": null, "speed": null, "mode": "full"}));
+        assert_eq!(["fast", "ultrafast", "default"].map(|t| set_in(&format!("service_tier = \"{t}\""))["speed"].clone()), [json!("priority"), json!("ultrafast"), json!("default")]);
         for (m, a, s) in MODES { assert!(mode_in(Some(a), Some(s)) == Some(m) && rights(Some(m)).unwrap().0 == a); }
         assert_eq!((mode_in(None, Some("workspace-write")), mode_in(None, None), rights(None).is_none()), (Some("edits"), None, true));
     }

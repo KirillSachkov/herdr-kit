@@ -26,9 +26,9 @@ struct Held {
     asked: HashMap<String, oneshot::Sender<Result<Value>>>,
 }
 #[derive(Default, Clone, PartialEq)]
-struct Choice { model: Option<String>, effort: Option<String>, mode: Option<String> }
+struct Choice { model: Option<String>, effort: Option<String>, fast: bool, mode: Option<String> }
 impl Choice {
-    fn of(m: &Meta) -> Self { Self { model: m.model.clone(), effort: m.effort.clone(), mode: m.mode.clone() } }
+    fn of(m: &Meta) -> Self { Self { model: m.model.clone(), effort: m.effort.clone(), fast: m.speed.as_deref() == Some(FAST), mode: m.mode.clone() } }
 }
 impl Hold {
     fn lock(&self) -> MutexGuard<'_, Held> { self.held.lock().unwrap() }
@@ -63,8 +63,25 @@ impl Known {
         let commands: Value = r["commands"].as_array().into_iter().flatten().filter(|m| { let w = |k: &str| m[k].as_str().unwrap_or(""); !w("name").starts_with("__") && !w("description").starts_with("(removed)") })
             .map(|m| { let mut c = json!({"name": m["name"], "about": m["description"]}); if m["builtin"] == true { c["first"] = true.into(); } c }).collect();
         self.commands.lock().unwrap().insert(cwd.into(), (Instant::now(), commands.clone()));
-        self.catalog.learn("claude", r["models"].as_array().into_iter().flatten().map(|m| json!({"id": m["value"], "name": m["displayName"], "about": m["description"], "efforts": m["supportedEffortLevels"]})).collect());
+        self.catalog.learn("claude", r["models"].as_array().into_iter().flatten().map(|m| json!({"id": m["value"], "name": m["displayName"], "about": m["description"], "efforts": m["supportedEffortLevels"], "speeds": speeds(m)})).collect());
         commands
+    }
+}
+/// Its fast mode. Paid from usage credits, so it is on only where the person has chosen it: https://code.claude.com/docs/en/fast-mode
+const FAST: &str = "fast";
+fn speeds(m: &Value) -> Value {
+    // The CLI still names Opus 4.8, and the API refuses it since 30.11.2026.
+    let has = m["supportsFastMode"] == true && !m["value"].as_str().unwrap_or("").contains("opus-4-8");
+    if has { json!([{"id": FAST, "name": "Fast"}]) } else { json!([]) }
+}
+/// Why the answers go at the usual speed though fast mode is chosen. `v`: what tells of it, the beginning of a turn or its end.
+fn slow(v: &Value) -> Option<String> {
+    if v["fast_mode_state"] == "cooldown" { return Some(tr!("Fast mode has reached its limit: until it is back, the answers come at the usual speed").into()) }
+    match v["fast_mode_disabled_reason"].as_str().filter(|_| v["fast_mode_state"] == "off")? {
+        // Nobody has asked for it.
+        "sdk_opt_in_required" => None,
+        "extra_usage_disabled" => Some(tr!("Fast mode is paid from usage credits, and they are off: the answers come at the usual speed. Turn the credits on at claude.ai, Settings, Usage").into()),
+        why => Some(tr!("Fast mode didn't turn on ({0}): the answers come at the usual speed", why).into()),
     }
 }
 /// How old a list of commands may get.
@@ -133,6 +150,10 @@ impl Claude {
             request(c, json!({"subtype": "apply_flag_settings", "settings": {"effortLevel": to.effort}})).await?;
             c.claude.lock().runs.effort = to.effort.clone();
         }
+        if to.fast != was.fast {
+            request(c, json!({"subtype": "apply_flag_settings", "settings": {"fastMode": to.fast}})).await?;
+            c.claude.lock().runs.fast = to.fast;
+        }
         if to.mode != was.mode {
             let usual = settings()["mode"].as_str().unwrap_or("ask").to_owned();
             request(c, json!({"subtype": "set_permission_mode", "mode": mode(to.mode.as_deref().unwrap_or(&usual))})).await?;
@@ -148,6 +169,7 @@ impl Claude {
         cmd.args(["--include-partial-messages", "--permission-prompt-tool", "stdio", "--thinking-display", "summarized"]);
         if let Some(m) = &meta.model { cmd.args(["--model", m]); }
         if let Some(e) = &meta.effort { cmd.args(["--effort", e]); }
+        if Choice::of(&meta).fast { cmd.args(["--settings", r#"{"fastMode":true}"#]); }
         if let Some(m) = &meta.mode {
             cmd.args(["--permission-mode", mode(m)]);
         }
@@ -497,6 +519,7 @@ impl Mapper {
                     for m in v["mcp_servers"].as_array().into_iter().flatten().filter(|m| m["status"] == "failed") {
                         t.note_once(&tr!("The MCP server {0} didn't start: the agent doesn't have its tools", m["name"].as_str().unwrap_or("?")));
                     }
+                    if let Some(why) = slow(v) { t.note_once(&why); }
                     // A turn the CLI began itself (a background task reported back).
                     t.begin();
                     t.changed();
@@ -525,6 +548,7 @@ impl Mapper {
             "rate_limit_event" => self.limit = v["rate_limit_info"]["resetsAt"].as_u64().filter(|_| v["rate_limit_info"]["status"] == "rejected").map(|s| s * 1000),
             "result" => {
                 self.ended = false;
+                if let Some(why) = slow(v) { t.note_once(&why); }
                 // A helper of another kind may have a larger one.
                 let own = t.model.as_deref().and_then(|m| v["modelUsage"][m]["contextWindow"].as_u64());
                 if let Some(w) = own.or_else(|| v["modelUsage"].as_object().and_then(|m| m.values().filter_map(|u| u["contextWindow"].as_u64()).max())) {
@@ -681,6 +705,16 @@ mod tests {
     fn begun() -> (Talk, Mapper) { let mut t = Talk::new(0); t.said("u", &json!({"text": "x"})); t.taken("u"); t.news(); (t, Mapper { cwd: "/r".into(), ..Default::default() }) }
     fn st<'a>(t: &'a Talk, id: &str) -> &'a str { t.item(id).unwrap()["tool"]["st"].as_str().unwrap() }
 
+    #[test]
+    fn fast_mode_is_offered_where_it_works_and_says_why_it_does_not() {
+        assert_eq!([json!({"value": "fable", "supportsFastMode": true}), json!({"value": "claude-opus-4-8", "supportsFastMode": true}), json!({"value": "sonnet"})].map(|m| speeds(&m).as_array().unwrap().len()), [1, 0, 0]);
+        let (mut t, mut m) = begun();
+        let state = |st: &str, why: Value| json!({"fast_mode_state": st, "fast_mode_disabled_reason": why});
+        hear(&mut t, &mut m, &[sys("init", state("off", json!("sdk_opt_in_required"))), sys("init", state("on", Value::Null)), sys("init", state("off", Value::Null))]);
+        assert!(!t.items().iter().any(|i| i["kind"] == "note"));
+        hear(&mut t, &mut m, &[sys("init", state("off", json!("extra_usage_disabled"))), sys("init", state("off", json!("extra_usage_disabled"))), sys("init", state("cooldown", Value::Null))]);
+        assert_eq!(t.items().iter().filter(|i| i["kind"] == "note").count(), 2);
+    }
     #[test]
     fn modes_read_back_as_they_were_given() {
         for (m, _) in MODES { assert_eq!(set_in(&json!({"permissions": {"defaultMode": mode(m)}}))["mode"], m); }

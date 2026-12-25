@@ -98,6 +98,12 @@ try {
   check(of(both).agent === "codex" && of(both).status === "working", "a busy agent ends its work first");
   check(await until(() => of(both).agent === "claude" && of(both).status === "idle", 15000) && (await last()).includes("your turn now"), "and then the waiting message goes to the other one", await last());
 
+  const { chat: quick } = await call("chat.new", { agent: "claude", cwd: other, title: "In a hurry", model: "fable", speed: "fast" }), end = async () => (await items(quick)).map(i => i.text ?? "").join("\n");
+  await tell(quick, "speed"); check((await end()).includes("Fast mode: true") && (await end()).includes("usage credits"), "fast mode is on from the start, and a refusal is told", await end());
+  await call("chat.set", { chat: quick, speed: "default" }); await tell(quick, "speed"); check((await end()).includes("Fast mode: false"), "it goes off in the middle", await end());
+  await call("chat.set", { chat: quick, agent: "codex", model: "gpt-5.6", speed: "ultrafast" }); await tell(quick, "speed"); check((await end()).includes("Speed: ultrafast"), "Codex gets a speed of its own", await end());
+  await call("chat.set", { chat: quick, speed: "default" }); await tell(quick, "speed"); check((await end()).includes("Speed: default"), "and goes back to the usual one", await end());
+
   const alone = Bun.spawnSync([join(state, "agent/bin/kit"), "threads"], { env }).stdout.toString(); check(alone.includes("Lead"), "a person may call it too");
   const lost = Bun.spawnSync([join(state, "agent/bin/kit"), "new", "x"], { env: { ...env, HERDR_KIT_CHAT: "gone" } }); check(lost.exitCode === 1 && lost.stderr.toString().includes("no thread in Herdr"), "a stranger may not");
 } finally {

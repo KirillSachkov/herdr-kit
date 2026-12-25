@@ -11,6 +11,8 @@ pub struct Leg {
     pub model: Option<String>,
     #[serde(default)]
     pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<String>,
     /// Its first message. None: it begins with the session.
     #[serde(default)]
     pub since: Option<String>,
@@ -29,6 +31,8 @@ pub struct Next {
     pub model: Option<String>,
     #[serde(default)]
     pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<String>,
 }
 
 impl Meta {
@@ -46,11 +50,11 @@ impl Meta {
     }
     /// A copy of the chat up to a message of a leg: the legs before it are read where they are, the session of that one is copied.
     pub(super) fn copied(&self, leg: usize, before: Option<String>) -> Option<Meta> {
-        let last = Leg { agent: self.agent.clone(), session: self.session.clone().unwrap_or_default(), model: self.model.clone(), effort: self.effort.clone(), since: self.since.clone(), ..Default::default() };
+        let last = Leg { agent: self.agent.clone(), session: self.session.clone().unwrap_or_default(), model: self.model.clone(), effort: self.effort.clone(), speed: self.speed.clone(), since: self.since.clone(), ..Default::default() };
         let l = self.legs.get(leg).or(Some(&last).filter(|_| leg == self.legs.len())).filter(|l| !l.session.is_empty())?;
         let end = if leg < self.legs.len() { self.end_of(leg).map(str::to_owned) } else { None };
         let legs = (0..leg).map(|n| Leg { until: self.end_of(n).map(str::to_owned), theirs: true, ..self.legs[n].clone() }).collect();
-        Some(Meta { agent: l.agent.clone(), fork: Some(l.session.clone()), before: before.or(end), since: l.since.clone(), model: l.model.clone(), effort: l.effort.clone(), mode: self.mode.clone(), legs, ..Default::default() })
+        Some(Meta { agent: l.agent.clone(), fork: Some(l.session.clone()), before: before.or(end), since: l.since.clone(), model: l.model.clone(), effort: l.effort.clone(), speed: l.speed.clone(), mode: self.mode.clone(), legs, ..Default::default() })
     }
 }
 
@@ -130,7 +134,7 @@ impl Chats {
             m.mode = m.mode.take().or_else(|| self.catalog.read()[&m.agent]["now"]["mode"].as_str().map(str::to_owned)).or(Some("ask".into()));
             if said {
                 let (session, theirs, until) = match m.session.take() { Some(s) => (s, false, undone), None => (m.fork.take().unwrap_or_default(), true, undone.or(m.before.take())) };
-                m.legs.push(Leg { agent: m.agent.clone(), session, model: m.model.take().or(actual), effort: m.effort.take(), since: m.since.take(), until, theirs });
+                m.legs.push(Leg { agent: m.agent.clone(), session, model: m.model.take().or(actual), effort: m.effort.take(), speed: m.speed.take(), since: m.since.take(), until, theirs });
             } else if undone.is_some() && let Some(l) = m.legs.iter_mut().rev().find(|l| Some(&l.session) == m.session.as_ref()) { l.until = undone; }
             // What was undone is still in its session: it would remember it.
             let undone: HashSet<String> = m.legs.iter().filter(|l| l.until.is_some()).map(|l| l.session.clone()).collect();
@@ -143,7 +147,7 @@ impl Chats {
                 (m.session, m.since) = (m.legs.iter().rev().find(|l| goes_on(l)).map(|l| l.session.clone()), None);
             }
             (m.fork, m.before, m.to) = (None, None, None);
-            (m.agent, m.model, m.effort) = (to.agent, to.model, to.effort);
+            (m.agent, m.model, m.effort, m.speed) = (to.agent, to.model, to.effort, to.speed);
             // What the next one would call it is made of the middle.
             m.named |= !m.title.is_empty();
             let now = m.legs.len();
@@ -155,7 +159,7 @@ impl Chats {
             let _ = next.leave(c).await;
             let mut i = c.lock();
             let m = &mut i.meta;
-            (m.agent, m.session, m.since, m.legs, m.fork, m.before, m.model, m.effort, m.mode, m.named, m.to) = (was.agent, was.session, was.since, was.legs, was.fork, was.before, was.model, was.effort, was.mode, was.named, was.to);
+            (m.agent, m.session, m.since, m.legs, m.fork, m.before, m.model, m.effort, m.speed, m.mode, m.named, m.to) = (was.agent, was.session, was.since, was.legs, was.fork, was.before, was.model, was.effort, was.speed, was.mode, was.named, was.to);
             c.drive(old.clone());
             c.tell(&mut i);
             drop(i);
@@ -173,14 +177,14 @@ impl Chats {
         c.with(Talk::gone);
         let mut i = c.lock();
         let m = &mut i.meta;
-        let to = m.to.take().unwrap_or(Next { agent: m.agent.clone(), model: m.model.clone(), effort: m.effort.clone() });
+        let to = m.to.take().unwrap_or(Next { agent: m.agent.clone(), model: m.model.clone(), effort: m.effort.clone(), speed: m.speed.clone() });
         // An agent that came back later has in its session what is undone now.
         let ends: Vec<Option<String>> = (0..leg).map(|n| m.end_of(n).filter(|_| m.legs[n].session != l.session).map(str::to_owned)).collect();
         m.legs.truncate(leg);
         for (l, end) in m.legs.iter_mut().zip(ends) { l.until = end; }
         (m.agent, m.since) = (l.agent, l.since);
         (m.session, m.fork, m.before) = if l.theirs { (None, Some(l.session), l.until) } else { (Some(l.session), None, None) };
-        if to.agent == m.agent { (m.model, m.effort) = (to.model, to.effort); } else { (m.model, m.effort, m.to) = (l.model, l.effort, Some(to)); }
+        if to.agent == m.agent { (m.model, m.effort, m.speed) = (to.model, to.effort, to.speed); } else { (m.model, m.effort, m.speed, m.to) = (l.model, l.effort, l.speed, Some(to)); }
         c.drive(agent.clone());
         drop(i);
         agent.seen(c);
@@ -308,12 +312,13 @@ mod tests {
     async fn one_that_comes_back_works_as_it_did_here() {
         let b = two();
         let c = b.chat();
-        b.all.set(&c, &json!({"model": "small", "effort": "low"})).unwrap();
+        b.all.set(&c, &json!({"model": "small", "effort": "low", "speed": "fast"})).unwrap();
         b.turn(&c, "раз").await;
         b.choose(&c, "codex");
         b.turn(&c, "два").await;
         b.all.set(&c, &json!({"agent": "claude"})).unwrap();
-        assert_eq!(meta(&c).to.map(|t| (t.model, t.effort)), Some((Some("small".into()), Some("low".into()))));
+        assert_eq!(meta(&c).to.map(|t| (t.model, t.effort, t.speed)), Some((Some("small".into()), Some("low".into()), Some("fast".into()))));
+        assert_eq!(meta(&c).speed, None);
     }
     #[tokio::test]
     async fn an_agent_chosen_and_left_before_a_word_changes_nothing() {

@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Claude Code's protocol without a model, to try the chat in a window: put it on PATH as `claude`.
-// Words in a message choose what it does: ask, question, plan, edit, long, slow, fail, table, mixed, agent, back, wake, heredoc, tasks, picture, mermaid, visual (calc, charts, more, map, heavy, bad), tell <file>, retry, limit, squeeze, shell, stiff; a line `$ command` is run; `/clear` begins a new session.
+// Words in a message choose what it does: ask, question, plan, edit, long, slow, fail, table, mixed, agent, back, wake, heredoc, tasks, picture, mermaid, visual (calc, charts, more, map, heavy, bad), tell <file>, retry, limit, squeeze, shell, speed, stiff; a line `$ command` is run; `/clear` begins a new session.
 import { appendFileSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { pages } from "./visuals.ts";
@@ -24,7 +24,7 @@ if (arg("--fork-session") !== null && process.argv.includes("--fork-session")) {
 if (!parent && existsSync(file)) parent = JSON.parse(readFileSync(file, "utf8").trim().split("\n").at(-1)!).uuid;
 const tasks = new Map<string, () => void>();
 const waiting = new Map<string, (v: any) => void>();
-let stop = false, busy = false, stiff = false, n = 0;
+let stop = false, busy = false, stiff = false, n = 0, fast = (arg("--settings") ?? "").includes(`"fastMode":true`);
 const life = (uuid: string, state: string) => out({ type: "command_lifecycle", command_uuid: uuid, state });
 const queue: any[] = [], sleep = (ms: number) => Bun.sleep(ms);
 const say = async (text: string, ms = 12, stop_reason: string | null = null) => {
@@ -129,6 +129,7 @@ async function turn({ content, uuid }: any) {
     writeFileSync(`${cwd}/src/app.js`, "export const a = 2;\nexport const b = 3;\n");
     await tool("Edit", { file_path: `${cwd}/src/app.js`, old_string: "export const a = 1;\n", new_string: "export const a = 2;\nexport const b = 3;\n" }, "ok");
   }
+  if (has("speed")) await say(`Fast mode: ${fast}.`);
   if (has("limit")) { bad = true; out({ type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType: "five_hour", resetsAt: Math.floor(Date.now() / 1000) + 5400 } }); out({ type: "assistant", error: "rate_limit", message: { id: "x", role: "assistant", content: [{ type: "text", text: "You've hit your session limit" }] } }); }
   else if (has("fail")) bad = true;
   else if (story) await say(story.say);
@@ -140,7 +141,7 @@ async function turn({ content, uuid }: any) {
   else if (has("table")) await say("## Comparison\n\n| Tier | Setup | Price per month |\n|---|---|---|\n| Starter | a few minutes | $9 |\n| Team | about an hour | $29 |\n\nTo preview the page:\n\n```sh\nnpm run dev -- --port 3000\n```\n\nThe prices live in [src/app.js](src/app.js:2), the reference is [example](https://example.com).\n\n- Starter covers one project\n- Team adds **shared** threads\n\n> Start with Starter, upgrading takes one click.");
   else if (has("long")) await say(Array.from({ length: 40 }, (_, i) => `Paragraph ${i + 1}. ${["This is a long answer to check scrolling and how the feed stays at the end while the text grows.", "Every next one differs from the previous in words and length.", "Signing in checks the password, then the age of the link, and then opens the home page, where the list updates with no extra requests to the server and no delay.", "Briefly about the tests.", "Next it is worth looking at payments: two buttons, one check and an email that goes out once the money has arrived."][i * 7 % 5]}`).join("\n\n"), 6);
   else if (!stop && text !== "/clear") await say(`Done. Got: "${text.split("\n")[0].slice(0, 80)}", images attached: ${content.filter(b => b.type === "image").length}.`);
-  out({ type: "result", is_error: bad, result: bad ? "API Error: 529 overloaded" : "", terminal_reason: stop ? "aborted" : "completed", modelUsage: { x: { contextWindow: 200000 } } });
+  out({ type: "result", ...speed(), is_error: bad, result: bad ? "API Error: 529 overloaded" : "", terminal_reason: stop ? "aborted" : "completed", modelUsage: { x: { contextWindow: 200000 } } });
   if (has("wake") && !stop) {
     // A background task has come back: the agent goes on with no message of the person.
     state("idle"); await sleep(1500);
@@ -153,14 +154,16 @@ async function turn({ content, uuid }: any) {
   busy = false;
   if (queue.length) turn(queue.shift()); else state("idle");
 }
-const effort = ["low", "medium", "high", "xhigh", "max"], model = (value: string, displayName: string) => ({ value, displayName, description: "", supportedEffortLevels: effort });
+// Fast mode as with the credits off: asked for, it stays off and says why.
+function speed() { return { fast_mode_state: "off", fast_mode_disabled_reason: fast ? "extra_usage_disabled" : "sdk_opt_in_required" }; }
+const effort = ["low", "medium", "high", "xhigh", "max"], model = (value: string, displayName: string) => ({ value, displayName, description: "", supportedEffortLevels: effort, ...(/Fable|Opus 5\.5|Opus 5$/.test(displayName) ? { supportsFastMode: true } : {}) });
 for await (const l of console) {
   let v: any; try { v = JSON.parse(l); } catch { continue; }
   if (v.type === "control_request" && v.request.subtype === "initialize") out({ type: "control_response", response: { subtype: "success", request_id: v.request_id, response: {
     models: [model("default", "Default (recommended)"), model("opus", "Opus 5.6"), model("fable", "Fable 5.2"), model("sonnet", "Sonnet 5.6"), model("haiku", "Haiku 5.5"), model("claude-opus-5-5", "Opus 5.5"), model("claude-sonnet-5-5", "Sonnet 5.5"), model("claude-opus-5", "Opus 5")],
     commands: [["review", "Review the changes"], ["code-review", "Two-axis code review"], ["compact", "Compact the context"], ["init", "Create CLAUDE.md"], ["research", "Research a question"]].map(([name, description]) => ({ name, description, ...(["compact", "init"].includes(name) ? { builtin: true } : {}) })) } } });
   else if (v.type === "control_request" && v.request.subtype === "stop_task") { tasks.get(v.request.task_id)?.(); out({ type: "control_response", response: { subtype: "success", request_id: v.request_id } }); }
-  else if (v.type === "control_request" && v.request.subtype !== "interrupt") out({ type: "control_response", response: stiff ? { subtype: "error", request_id: v.request_id, error: "not now" } : { subtype: "success", request_id: v.request_id } });
+  else if (v.type === "control_request" && v.request.subtype !== "interrupt") { if (!stiff && "fastMode" in (v.request.settings ?? {})) fast = v.request.settings.fastMode; out({ type: "control_response", response: stiff ? { subtype: "error", request_id: v.request_id, error: "not now" } : { subtype: "success", request_id: v.request_id } }); }
   else if (v.type === "control_request") { stop = true; if (v.request.cancel_queued) for (const m of queue.splice(0)) life(m.uuid, "cancelled"); for (const f of waiting.values()) f({ behavior: "deny", message: "stop" }); waiting.clear(); out({ type: "control_response", response: { subtype: "success", request_id: v.request_id } }); }
   else if (v.type === "control_response") { const id = v.response.request_id; waiting.get(id)?.(v.response.response); waiting.delete(id); }
   else if (v.type === "user") { const m = { content: v.message.content, uuid: v.uuid }; life(v.uuid, "queued"); if (busy) queue.push(m); else turn(m); }

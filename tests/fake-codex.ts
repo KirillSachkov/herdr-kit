@@ -1,11 +1,11 @@
 #!/usr/bin/env bun
 // `codex app-server` without a model, to try two agents in one chat: put it on PATH as `codex`. Threads live in ~/.codex/sessions/<id>.json.
-// Words in a message choose what it does: slow, steps, plan, limit, recall (tells what came in front of the message); otherwise it answers.
+// Words in a message choose what it does: slow, speed, steps, plan, limit, recall (tells what came in front of the message); otherwise it answers.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 const dir = `${homedir()}/.codex/sessions`; mkdirSync(dir, { recursive: true });
 const out = (v: any) => process.stdout.write(JSON.stringify(v) + "\n"), id = () => crypto.randomUUID(), tell = (method: string, params: any) => out({ method, params });
-type Thread = { id: string; cwd: string; name?: string; createdAt: number; updatedAt: number; turns: any[] };
+type Thread = { id: string; cwd: string; name?: string; tier?: string; createdAt: number; updatedAt: number; turns: any[] };
 const loaded = new Map<string, Thread>(), stops = new Set<string>(), file = (t: string) => `${dir}/${t}.json`, now = () => Math.floor(Date.now() / 1000);
 const read = (t: string): Thread => { if (loaded.has(t)) return loaded.get(t)!; if (!existsSync(file(t))) throw new Error(`no rollout found for thread id ${t}`); return JSON.parse(readFileSync(file(t), "utf8")); };
 const keep = (t: Thread) => { t.updatedAt = now(); if (t.turns.length) writeFileSync(file(t.id), JSON.stringify(t)); };
@@ -20,6 +20,7 @@ async function turn(t: Thread, u: any, p: any) {
   for (let n = 0; n < (has("slow") ? 8 : has("steps") ? 3 : 0) && !over(); n++) { const i = { type: "commandExecution", id: id(), command: `sleep ${n}`, cwd: t.cwd, status: "inProgress", commandActions: [] }; tell("item/started", { threadId, item: i }); await Bun.sleep(900); put({ ...i, status: "completed", aggregatedOutput: "ok", exitCode: 0 }); }
   const bad = has("limit") ? { message: "usage limit", codexErrorInfo: "usageLimitExceeded" } : null;
   if (has("recall")) await say(all.length > 1 ? all[0].split("\n").filter(l => l.trim() && !l.startsWith("<")).map(l => `> ${l}`).join("\n") : "There was nothing before the message.");
+  else if (has("speed")) await say(`Speed: ${t.tier ?? "as set"}.`);
   // For the pictures, see STORY in fake-claude.ts.
   else if (has("Check the login fix")) await say("The fix is right: the link opens, including with a `+` in the token.\n\nOne remark: nothing throttles resending the email, a one-minute pause is worth adding.");
   else if (!bad && !over()) await say(`Codex here. Got: "${text.split("\n")[0].slice(0, 80)}"${all.length > 1 ? ", the earlier conversation too" : ""}.`);
@@ -29,7 +30,7 @@ async function turn(t: Thread, u: any, p: any) {
 }
 const fork = (p: any) => { const from = read(p.threadId), n = p.beforeTurnId ? from.turns.findIndex(u => u.id === p.beforeTurnId) : from.turns.length; if (n < 0) throw new Error("no such turn"); const t = { ...structuredClone(from), id: id(), createdAt: now(), turns: structuredClone(from.turns.slice(0, n)) }; loaded.set(t.id, t); keep(t); return { thread: shown(t), model: "gpt-5.6" }; };
 const does: Record<string, (p: any) => any> = {
-  "model/list": () => ({ data: [["gpt-5.6", "GPT-5.6"], ["gpt-5.6-mini", "GPT-5.6 Mini"], ["gpt-5.5-codex", "GPT-5.5 Codex"]].map(([model, displayName]) => ({ model, displayName, description: "", hidden: false, supportedReasoningEfforts: ["low", "medium", "high", "xhigh"].map(reasoningEffort => ({ reasoningEffort })) })) }),
+  "model/list": () => ({ data: [["gpt-5.6", "GPT-5.6"], ["gpt-5.6-mini", "GPT-5.6 Mini"], ["gpt-5.5-codex", "GPT-5.5 Codex"]].map(([model, displayName]) => ({ model, displayName, description: "", hidden: false, serviceTiers: [{ id: "priority", name: "Fast" }, ...(model === "gpt-5.6" ? [{ id: "ultrafast", name: "Ultrafast" }] : [])], supportedReasoningEfforts: ["low", "medium", "high", "xhigh"].map(reasoningEffort => ({ reasoningEffort })) })) }),
   "thread/start": p => { const t: Thread = { id: id(), cwd: p.cwd, createdAt: now(), updatedAt: now(), turns: [] }; loaded.set(t.id, t); return { thread: shown(t), model: p.model ?? "gpt-5.6" }; },
   "thread/resume": p => { if (loaded.has(p.threadId)) loaded.delete(p.threadId); const t = read(p.threadId); loaded.set(t.id, t); return { thread: shown(t), model: "gpt-5.6" }; },
   "thread/fork": fork,
@@ -42,7 +43,7 @@ const does: Record<string, (p: any) => any> = {
   "skills/list": p => ({ data: [{ cwd: p.cwds[0], skills: [["review", "Review the changes"], ["docs", "Write the docs"]].map(([name, description]) => ({ name, description, enabled: true })) }] }),
   "account/rateLimits/read": () => ({ rateLimits: { primary: { usedPercent: 23, windowDurationMins: 300, resetsAt: now() + 7200 } } }),
   "turn/interrupt": p => { stops.add(p.turnId); return {}; },
-  "turn/start": p => { const t = loaded.get(p.threadId); if (!t) throw new Error(`thread not found: ${p.threadId}`); const u = { id: id(), status: "inProgress", items: [{ type: "userMessage", id: id(), clientId: p.clientUserMessageId, content: p.input }] }; t.turns.push(u); keep(t); setTimeout(() => turn(t, u, p)); return { turn: { id: u.id } }; },
+  "turn/start": p => { const t = loaded.get(p.threadId); if (!t) throw new Error(`thread not found: ${p.threadId}`); t.tier = p.serviceTier ?? t.tier; const u = { id: id(), status: "inProgress", items: [{ type: "userMessage", id: id(), clientId: p.clientUserMessageId, content: p.input }] }; t.turns.push(u); keep(t); setTimeout(() => turn(t, u, p)); return { turn: { id: u.id } }; },
   "turn/steer": () => { throw new Error("no active turn to steer"); },
 };
 for await (const l of console) {
