@@ -32,8 +32,8 @@ impl App {
 
 /// The agents in the order the window lists them.
 fn about() -> Vec<(&'static str, About)> {
-    let two: [(&str, &str, fn() -> Value); 2] = [("claude", "Claude", claude::settings), ("codex", "Codex", codex::settings)];
-    let ours = two.map(|(id, name, now)| (id, Box::new(move || json!({"name": name, "installed": acp::known::program(id, &["~/.local/bin"]).is_some(), "now": now()})) as About));
+    let two: [(&str, &str, &str, fn() -> Value); 2] = [("claude", "Claude", "curl -fsSL https://claude.ai/install.sh | bash", claude::settings), ("codex", "Codex", "curl -fsSL https://chatgpt.com/codex/install.sh | sh", codex::settings)];
+    let ours = two.map(|(id, name, install, now)| (id, Box::new(move || json!({"name": name, "install": install, "installed": acp::known::program(id, &["~/.local/bin"]).is_some(), "now": now()})) as About));
     ours.into_iter().chain(acp::known::ROWS.iter().map(|r| (r.id, Box::new(|| r.about()) as About))).collect()
 }
 
@@ -288,4 +288,13 @@ async fn kit(app: &Arc<App>, v: &Value) -> Result<Value> {
         app.chats.create(&json!({"agent": "codex", "session": id, "cwd": x["cwd"], "title": x["title"], "updated": x["updated"], "open": false}))?;
     }
     app.chats.kit(by, v, app.sessions.projects(), &trees_dir()).await.map(Value::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn any_agent_that_isnt_here_can_be_installed() {
+        for (id, about) in about() { let a = about(); assert!(a["name"].is_string() && a["install"].as_str().is_some_and(|s| !s.is_empty()), "{id}"); }
+    }
 }

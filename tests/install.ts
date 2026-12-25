@@ -57,7 +57,7 @@ try {
   const gone = kitd("remove");
   ok(!gone.exitCode && !await exists(`${home}/.local/bin/herdr-kitd`) && !await exists(`${app}/mods/kit`) && !await exists(`${app}/layouts/kit.json`), "it goes", gone.stderr.toString());
   ok(Bun.deepEquals(await json(`${app}/keys.json`), { global: mine.global }) && await exists(`${app}/layouts/main.json`), "and leaves Herdr as it was");
-  ok(await exists(`${dir}/state`), "the threads stay for the next time");
+  ok(await exists(`${dir}/state/daemon.log`) && !await exists(`${dir}/state/agent`), "the threads stay for the next time, links to the program don't");
   await sh("--version 9.9.9");
   kitd("remove", "--all");
   ok(!await exists(`${dir}/state`), "--all forgets them too");

@@ -719,10 +719,10 @@ export class Chat {
   }
   pickModel(t, p, set, now) {
     const agent = p.id === "new" ? p.agent : upNext(p.state) ?? p.agent, models = (this.catalog[agent]?.models ?? []).filter(m => m.id !== "default"), id = set.model ?? (agent === p.agent ? p.state?.actual_model : null) ?? now.model;
-    const name = modelName(id, models) ?? "Модель", known = models.find(m => m.id === id) ?? models.find(m => modelName(m.id, models) === name), effort = set.effort ?? now.effort;
-    const label = [programIcon(t, { agent }, 13), div().min_w(0).truncate().text_color(t.foreground).child(name), ...(effort && this.wide >= 330 ? [div().flex_none().text_color(t.dim).child(EFFORTS[effort] ?? effort)] : []), down(t)];
+    const none = !here().length, name = none ? "Поставить агента" : modelName(id, models) ?? "Модель", known = models.find(m => m.id === id) ?? models.find(m => modelName(m.id, models) === name), effort = set.effort ?? now.effort;
+    const label = [...(none ? [] : [programIcon(t, { agent }, 13)]), div().min_w(0).truncate().text_color(t.foreground).child(name), ...(effort && this.wide >= 330 ? [div().flex_none().text_color(t.dim).child(EFFORTS[effort] ?? effort)] : []), down(t)];
     return this.menus.menu(t, "model", label, { about: "Агент и модель", width: 290, anchor: "bottom_right", opened: cx => { this.every = this.more = false; this.models.set_value(""); this.recount(cx); this.offer(cx, agent); if (known) this.offer(cx, agent, known.id); }, items: () => {
-      if (this.more) return this.others(t);
+      if (this.more || !here().length) return this.others(t);
       const q = this.every ? this.models.value().trim().toLowerCase() : "", fit = models.filter(m => m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q)), few = this.every ? fit.slice(0, 80) : models.filter((m, i) => i < 5 || m === known), efforts = known?.efforts ?? [], said = this.offered?.get(`${agent}:`);
       return [
         this.team(t, p, agent),
@@ -751,9 +751,9 @@ export class Chat {
   /** Those that aren't here yet. The person's own terminal runs what their makers tell to run. */
   others(t) {
     return [
-      h_flex().id("kit-agent-back").h(30).px(7).gap(7).flex_none().items_center().rounded(8).cursor_pointer().text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { this.more = false; cx.notify(); }).child(icon("chevron-left", 13)).child("Поставить в терминале"),
+      !here().length ? div().px(9).pt(6).pb(5).flex_none().line_height("18px").text_color(t.dim).child("Ни одного агента пока нет. Выбери, какого поставить: откроется терминал") : h_flex().id("kit-agent-back").h(30).px(7).gap(7).flex_none().items_center().rounded(8).cursor_pointer().text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { this.more = false; cx.notify(); }).child(icon("chevron-left", 13)).child("Поставить в терминале"),
       line(t),
-      ...absent().map(a => this.menus.item(t, `kit-install-${a.id}`, false, a.name, null, () => store.start(null, a.install ? inShell(a.install) : null, home()), programIcon(t, { agent: a.id }, 14)).tooltip(a.install)),
+      ...absent().map(a => this.menus.item(t, `kit-install-${a.id}`, false, a.name, null, () => store.start(null, a.install ? inShell(a.install) : null, home()), programIcon(t, { agent: a.id }, 14)).tooltip(a.install ?? a.name)),
     ];
   }
 

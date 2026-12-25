@@ -175,6 +175,8 @@ pub fn remove(all: bool, now: bool) -> Result<()> {
         match r { Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e).with_context(|| format!("can't remove {}", p.display())), _ => Ok(()) }
     };
     gone(app.join("layouts/kit.json"))?;
+    // What Herdr remembers of the layout.
+    gone(app.join("layouts/.state/kit.json"))?;
     gone(app.join("mods/kit"))?;
     let file = app.join("keys.json");
     if let Ok(mut v) = read(&file) {
@@ -184,6 +186,8 @@ pub fn remove(all: bool, now: bool) -> Result<()> {
     gone(bin())?;
     stop()?;
     let state = state_dir();
+    // Made anew at each start, with links to the program that is gone.
+    gone(state.join("agent"))?;
     if all { gone(state)?; gone(app.join("data/kit"))?; println!("herdr-kit is removed with everything it remembered. The sessions of your agents stay with them"); }
     else { println!("herdr-kit is removed. The list of threads and its own copies of chats stay in {}: a new installation goes on from there", state.display()); }
     Ok(())

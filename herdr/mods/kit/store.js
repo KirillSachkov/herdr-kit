@@ -1,5 +1,6 @@
 // Pins, the chosen project and the way from a click to an open thread.
 import { closeOverlay, openOverlay, agents, exec, home, layout, notify, panes, pickFolder, props, run, setShared, shared, spaces, terminals, window } from "herdr";
+import { ready } from "./agents.js";
 import { buildProjects, buildThreads, LOOK, UNREAD } from "./model.js";
 import { format } from "./code.js";
 import { mail } from "./mail.js";
@@ -33,7 +34,7 @@ export const setOnly = path => setShared(FOCUS, path);
 export const folds = () => shared(FOLDS) ?? {};
 export const setFold = (path, open) => setShared(FOLDS, { ...folds(), [path]: open });
 /** What the last new thread was started with. */
-export const lastAgent = () => shared(AGENT) ?? "claude";
+export const lastAgent = () => ready(shared(AGENT) ?? "claude");
 export const setAgent = a => setShared(AGENT, a);
 
 export function togglePinnedProject(path) {

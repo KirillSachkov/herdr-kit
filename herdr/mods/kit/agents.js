@@ -10,6 +10,8 @@ const listed = on => Object.entries({ ...FIRST, ...catalog() }).map(([id, a]) =>
 /** The ones a person can choose, in the order of the engine. */
 export const here = () => listed(true);
 export const absent = () => listed(false);
+/** The one a new thread begins with: `id`, or the first that is here when that one isn't. */
+export const ready = id => agentOf(id).installed ? id : here()[0]?.id ?? id;
 /** Another one to go on with instead of `id`; null when it's the only one. */
 export const other = id => here().find(a => a.id !== id)?.id ?? null;
 

@@ -4,6 +4,13 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-25
+
+- Without any agent on the computer the model button offers to install one; it used to look for models for ever.
+- The list of agents to install no longer breaks the chat when Claude Code or Codex is missing.
+- A new thread begins with an agent that is installed, not always with Claude.
+- `herdr-kitd remove` also takes the links to itself and what Herdr remembered of the layout.
+
 ## [0.1.0] - 2026-12-25
 
 The first release. Tested with Herdr 0.1.21 on macOS (Apple Silicon) and Linux.
@@ -18,5 +25,6 @@ The first release. Tested with Herdr 0.1.21 on macOS (Apple Silicon) and Linux.
 
 The texts of the window are in Russian.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/KirillSachkov/herdr-kit/releases/tag/v0.1.0
