@@ -363,11 +363,11 @@ export class Limits {
         }))
         .when(Boolean(error), el => el.child(row().id("problem-" + id).tooltip(error).text_color(t.blocked).child(T("Limits unavailable"))))
         .child(row().mt(3).child(stretch().child(T("Tokens · 7 days"))).child(counts ? grouped(counts.reduce((a, b) => a + b, 0)) : this.failed ? T("Unavailable##tokens") : "…"))
-        .when(Boolean(counts), el => el.child(h_flex().gap(7).children(counts.map((n, i) => {
+        .when(Boolean(counts), el => el.child(h_flex().w_full().justify_center().children(counts.map((n, i) => {
           const d = this.days[i], label = T`${day(d)} · Tokens: ${grouped(n)}`;
-          return v_flex().id(`tokens-${id}-${i}`).w(35).gap(3).items_center().tooltip(label).accessibility_label(label)
-            .child(div().size(24).rounded(5).bg(n ? t.ansi2 : t.border).opacity(n ? 0.25 + 0.75 * Math.sqrt(n / peak) : 1))
-            .child(div().text_size(11).child(String(d.getDate())));
+          return v_flex().id(`tokens-${id}-${i}`).w(17).gap(3).items_center().tooltip(label).accessibility_label(label)
+            .child(div().size(14).rounded(2).bg(n ? t.ansi2 : t.border).opacity(n ? 0.25 + 0.75 * Math.sqrt(n / peak) : 1))
+            .child(div().text_size(10).child(String(d.getDate())));
         }))));
     };
     const auto = store.autoLimits();
