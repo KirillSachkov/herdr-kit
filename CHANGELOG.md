@@ -6,6 +6,10 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+Pair several computers through one VPS. The [mobile app](docs/mobile.md) groups threads by project, shows questions across computers and sends file attachments to the selected computer.
+
+The phone app follows the desktop palette by default. You can also follow the phone's appearance or choose Graphite, Paper or Catppuccin Mocha. Filter threads by activity or pending questions and search the latest replies.
+
 ## [0.7.0] - 2026-12-25
 
 ### Added

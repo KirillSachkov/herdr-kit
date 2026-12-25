@@ -1,0 +1,619 @@
+import { ago, badges, base } from "./model.js";
+import { T, speak } from "./lang.js";
+speak(navigator.language.split("-")[0]);
+document.documentElement.lang = navigator.language;
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js");
+
+const $ = s => document.querySelector(s);
+const el = (name,text,cls="") => {
+  const x = document.createElement(name);
+  x.textContent = text;
+  x.className = cls;
+  return x;
+};
+$("label").textContent = T("Access key from your computer");
+const paths = {
+  feed:"M3 13l4-9h10l4 9v6H3zM3 13h5l2 3h4l2-3h5",
+  projects:"M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v10H3z",
+  threads:"M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6l-4 3v-3H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z",
+  activity:"M3 13h4l3-9 4 16 3-7h4",
+  plus:"M12 5v14M5 12h14",next:"M9 6l6 6-6 6",
+  copy:"M8 8h12v13H8zM4 16V4h11",
+  computer:"M3 4h18v13H3zM12 17v3m-4 0h8",
+  dots:"M5 12h.2M12 12h.2M19 12h.2",
+  logo:"M4 5v14M20 5v14M4 14l16-4M9 4v5m6 6v5",
+  settings:"M3 7h3m4 0h11M3 17h11m4 0h3M10 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0m8 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
+  back:"M15 5l-7 7 7 7", close:"M6 6l12 12M6 18 18 6", send:"M12 19V5m-6 6 6-6 6 6",
+  stop:"M6 6h12v12H6z", new:"M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6M10 14l1-4 7-7 3 3-7 7z",
+  search:"M16 16l5 5M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0",
+  key:"M14 13a5.5 5.5 0 1 0-3-3L3 18v3h4v-3h3z",
+  eye:"M2 12Q12-4 22 12 12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+  done:"M5 12l5 5L20 6", working:"M12 3a9 9 0 1 1-8 5",
+  blocked:"M8 7a4 4 0 1 1 6 3.5Q12 12 12 15M12 19v.5",failed:"M12 4v11m0 4v.5",
+  tool:"M4 6l6 6-6 6m9 0h7",logout:"M10 4H4v16h6M10 12h11m-5-5 5 5-5 5"
+};
+function icon(name,size=20) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns,"svg"), line = document.createElementNS(ns,"path");
+  for (const [k,v] of Object.entries({viewBox:"0 0 24 24",width:size,height:size,fill:"none",stroke:"currentColor","stroke-linecap":"round","stroke-linejoin":"round","stroke-width":name==="logo"?2.5:1.75,"aria-hidden":true})) svg.setAttribute(k,v);
+  line.setAttribute("d",paths[name]);
+  svg.append(line);
+  return svg;
+}
+for (const node of document.querySelectorAll("[data-icon]")) node.append(icon(node.dataset.icon));
+const dialog = $("dialog"), system = matchMedia("(prefers-color-scheme: dark)");
+const themes = {desktop:T("Match desktop"),auto:T("System theme"),graphite:"Graphite",paper:"Paper",mocha:"Catppuccin Mocha"};
+let desktop = null;
+try { desktop = JSON.parse(localStorage.getItem("desktopPalette")); } catch {}
+const tokens = "chrome surface raised hover border fg muted accent solid inverse working blocked done selected red green orange blue".split(" ");
+function paint(node,id) {
+  const synced = id === "desktop" && desktop;
+  const base = synced ? desktop.base : id;
+  node.dataset.theme = ["graphite","paper","mocha"].includes(base) ? base : system.matches ? "graphite" : "paper";
+  for (const token of tokens) {
+    const color = synced && desktop.colors?.[token];
+    if (typeof color === "string" && /^#[\da-f]{6}([\da-f]{2})?$/i.test(color)) node.style.setProperty("--"+token,color);
+    else node.style.removeProperty("--"+token);
+  }
+}
+function applyTheme() {
+  const selected = localStorage.getItem("theme") || "desktop";
+  paint(document.documentElement,selected);
+  $("meta[name=theme-color]").content = getComputedStyle(document.documentElement).getPropertyValue("--chrome").trim();
+  $("#themes").replaceChildren(...Object.entries(themes).map(([id,name])=>{
+    const button = el("button",name), sample = el("span","","sample "+id);
+    paint(sample,id);
+    button.prepend(sample);
+    button.setAttribute("aria-pressed",id===selected);
+    if (id===selected) button.append(icon("done"));
+    button.onclick = () => { localStorage.setItem("theme",id); applyTheme(); dialog.close(); };
+    return button;
+  }));
+}
+system.onchange = applyTheme;
+applyTheme();
+$("h2").textContent = T("Theme");
+$("#settings").ariaLabel = T("Settings");
+$("#settings").onclick = () => dialog.showModal();
+$("#close").ariaLabel = T("Close");
+$("#close").onclick = () => dialog.close();
+dialog.onclick = e => { if (e.target === dialog) dialog.close(); };
+$("#reveal").ariaLabel = T("Show key");
+$("#reveal").onclick = () => {
+  const hidden = $("#key").type === "password";
+  $("#key").type = hidden ? "text" : "password";
+  $("#reveal").ariaLabel = hidden ? T("Hide key") : T("Show key");
+};
+$("#login .primary").textContent = T("Connect");
+$("#logout").textContent = T("Sign out");
+$("#logout").prepend(icon("logout"));
+
+$("#search").placeholder = T("Search or start");
+$("#more").textContent = T("Earlier messages");
+$("#create").ariaLabel = $("#start").ariaLabel = T("New thread");
+$("#stop").ariaLabel = T("Stop");
+$("textarea").placeholder = T("Message");
+$("#compose .primary").ariaLabel = T("Send");
+$("#back").ariaLabel = T("Back");
+const chats = new Map(), pending = new Map(), drafts = new Map(), items = new Map(), computers = new Map();
+const attachments = new Map();
+$("#attach").ariaLabel=T("Attach");
+$("#attach").onclick=()=>$("#upload").click();
+$("#upload").onchange=()=>{
+  const file=$("#upload").files[0], id=current;
+  $("#upload").value="";
+  if (!file || !id) return;
+  if (!file.size || file.size>5*1024*1024) {
+    $("#error").textContent=T("Choose a non-empty file up to 5 MB");
+    return;
+  }
+  const reader=new FileReader();
+  const pendingFile={name:file.name};
+  attachments.set(id,pendingFile);
+  composer();
+  reader.onload=()=>{
+    pendingFile.data=reader.result.split(",")[1];
+    if (current===id) { $("#error").textContent="";composer(); }
+  };
+  reader.onerror=()=>{
+    if (attachments.get(id)===pendingFile) attachments.delete(id);
+    if (current===id) { $("#error").textContent=T("Could not read the file");composer(); }
+  };
+  reader.readAsDataURL(file);
+};
+let seq = 0, current, ready, limit, loaded, question, tab = "feed", machine, filter = 0;
+const labels = {feed:T("Feed"),projects:T("Projects"),threads:T("Threads"),activity:T("Activity")};
+const owner = id => computers.get(id?.split(":")[0]);
+const local = id => id.slice(id.indexOf(":")+1);
+const full = (pc,id) => pc.id+":"+id;
+const status = c => c.status === "working" ? T("Working") : c.status === "blocked" ? T("Needs a reply") : T("Idle");
+const project = c => (c.project || c.cwd || "").replaceAll("\\","/");
+const title = c => c.title || T("New thread");
+const active = c => c.status==="working" || c.jobs?.length;
+const waiting = c => c.status==="blocked" || c.asks?.length;
+const openChats = () => [...chats.values()].filter(c=>c.open && owner(c.id)?.online);
+function call(op,fields={},done=()=>{},id=current) {
+  const pc = owner(id);
+  if (!pc?.online || pc.ws.readyState !== 1) return;
+  pending.set(++seq,{op,done,pc,id});
+  pc.ws.send(JSON.stringify({id:seq,op,chat:local(id),...fields}));
+}
+function button(text,action,symbol,cls="") {
+  const b = el("button",text,cls);
+  if (symbol) b.prepend(icon(symbol));
+  b.onclick = action;
+  return b;
+}
+const sheet = $("#sheet");
+$("#sheet button").ariaLabel = T("Close");
+$("#sheet button").onclick = ()=>sheet.close();
+function showSheet(name,...nodes) {
+  $("#sheet h2").textContent = name;
+  $("#choices").replaceChildren(...nodes);
+  if (!sheet.open) sheet.showModal();
+}
+function pair() {
+  const form = el("form",""), input = el("input","");
+  input.type="password";
+  input.required=true;
+  input.placeholder=T("Access key from your computer");
+  form.append(input,el("button",T("Connect"),"primary"));
+  form.onsubmit=e=>{e.preventDefault();sheet.close();add(input.value.trim());};
+  showSheet(T("Pair computer"),form);
+}
+function manage(pc) {
+  const field = el("input","");
+  field.value = pc.name || "";
+  field.maxLength=48;
+  field.placeholder=T("Name");
+  showSheet(pc.name||T("Computer"),field,button(T("Rename"),()=>{
+    if (!field.value.trim()) return;
+    pc.name=field.value.trim();save();sheet.close();list();
+  }),button(T("Forget computer"),()=>{
+    if (!confirm(T("Remove this computer from this phone?"))) return;
+    computers.delete(pc.id);
+    clearTimeout(pc.retry);
+    pc.ws?.close();
+    dropChats(pc);
+    save();
+    sheet.close();
+    if (![...computers.values()].some(p=>p.saved)) return location.reload();
+    navigate("feed");
+  },"logout","failed"));
+}
+function newThread(id) {
+  const source = chats.get(id);
+  if (!source || !owner(id)?.online) return;
+  call("chat.new",{},({chat})=>{
+    const pc=owner(id);
+    if (!pc) return;
+    const next=full(pc,chat);
+    if (!chats.has(next)) chats.set(next,{...source,id:next,title:"",line:"",status:"idle",asks:[],jobs:[],open:Date.now()});
+    openThread(next);
+  },id);
+}
+function start() {
+  const choices = new Map();
+  for (const c of openChats()) {
+    const pc = owner(c.id);
+    if (machine && pc.id!==machine) continue;
+    const name = [pc.name,base(project(c)),c.cwd && base(c.cwd.replaceAll("\\","/"))!==base(project(c))?base(c.cwd.replaceAll("\\","/")):"",c.agent,c.model].filter(Boolean).join(" · ");
+    const key = JSON.stringify([pc.id,c.cwd,c.agent,c.model]);
+    if (!choices.has(key)) choices.set(key,button(name,()=>{sheet.close();newThread(c.id);},"plus"));
+  }
+  showSheet(T("New thread"),el("small",choices.size?T("Choose an open project and agent"):T("No open projects")),...choices.values());
+}
+$("#start").onclick = start;
+function state() { return {tab,machine,chat:current,search:$("#search").value,filter}; }
+function openThread(id) {
+  if (!owner(id)?.online) return;
+  history.replaceState(state(),"");
+  history.pushState({...state(),chat:id},"");
+  select(id);
+}
+function navigate(next,pc) {
+  history.replaceState(state(),"");
+  tab=next;machine=pc;filter=0;
+  $("#search").value="";
+  history.pushState({...state(),chat:null},"");
+  select(null);
+  $("#home").scrollTop=0;
+}
+for (const [id,label] of Object.entries(labels)) {
+  const b=button(label,()=>navigate(id),id);
+  b.dataset.tab=id;
+  $("#tabs").append(b);
+}
+const filters = [T("All"),T("Active"),T("Awaiting reply")].map((name,i)=>{
+  const b = button(name,()=>{filter=i;list();});
+  $("#filters").append(b);
+  return b;
+});
+const folded = new Set();
+function list() {
+  if (current) return;
+  const pc=computers.get(machine);
+  const query=$("#search").value.trim().toLowerCase();
+  const search = query.length>0;
+  const rows=openChats().filter(c=>(!pc || owner(c.id)===pc) &&
+    [title(c),owner(c.id).name,c.agent,base(project(c)),c.line].join(" ").toLowerCase().includes(query));
+  const projects=badges([],rows.map(project));
+  const nav=$("nav");
+  nav.replaceChildren();
+  $("#title").textContent=pc?.name || labels[tab];
+  $("#status").textContent=pc?[pc.online?T("Online"):T("Offline"),pc.platform].filter(Boolean).join(" · "):"";
+  $("#back").hidden=!pc;
+  $("#brand").hidden=true;
+  $("#filters").hidden=tab!=="threads";
+  $("#tabs").hidden=!!pc;
+  $("#settings").replaceChildren(icon(pc?"dots":"settings"));
+  $("#settings").onclick=()=>pc?manage(pc):dialog.showModal();
+  $("#start").disabled=!rows.length && !search;
+  for (const b of $("#tabs").children) b.setAttribute("aria-pressed",b.dataset.tab===tab);
+  filters.forEach((b,i)=>b.setAttribute("aria-pressed",filter===i));
+  function row(c,compact=false) {
+    const node=button("",()=>openThread(c.id),null,"thread"+(compact?" compact":""));
+    const meta=el("div","","meta"), badge=projects.get(project(c));
+    if (!compact) meta.append(el("b",badge.text,"h"+badge.hue));
+    meta.append(el("span",[!pc&&!compact&&owner(c.id).name,!compact&&base(project(c)),c.agent].filter(Boolean).join(" · ")),el("time",ago(c.updated||c.open,Date.now())));
+    const mark=waiting(c)?"blocked":active(c)?"working":c.end==="error"?"failed":c.end==="ok"?"done":"";
+    if (mark) {
+      const symbol=icon(mark,17);
+      symbol.classList.add(mark);
+      meta.append(symbol);
+    }
+    node.ariaLabel=[owner(c.id).name,title(c),status(c),c.line].filter(Boolean).join(", ");
+    node.append(meta,el("strong",title(c)));
+    if (c.line) node.append(el("span",c.line,"preview"));
+    return node;
+  }
+  const recent = rows.sort((a,b)=>b.updated-a.updated);
+  const empty = text=>nav.append(el("div",text,"empty"));
+  if (tab==="feed" && !search) {
+    const questions=recent.filter(waiting);
+    if (questions.length) nav.append(el("h3",T("Awaiting reply")),...questions.map(c=>row(c)));
+    else empty(T("No pending questions"));
+    nav.append(el("h3",T("Computers")));
+    for (const p of computers.values()) {
+      if (!p.saved) continue;
+      const b=button("",()=>navigate("projects",p.id),null,"machine");
+      const info=el("div","");
+      info.append(el("strong",p.name||T("Computer")),el("small",p.online?p.platform:p.connecting?T("Connecting…"):T("Open Herdr Kit on the computer and check the connection.")));
+      b.append(el("i","",p.online?"online":"offline"),info,el("span",p.online?T("Online"):T("Offline")),icon("next",16));
+      nav.append(b);
+    }
+    nav.append(button(T("Pair computer"),pair,"plus","pair"));
+    const busy=recent.filter(c=>active(c)&&!waiting(c));
+    if (busy.length) nav.append(el("h3",T("Active")),...busy.map(c=>row(c)));
+  } else if (tab==="projects") {
+    if (pc && !pc.online) return empty(T("Open Herdr Kit on the computer and check the connection."));
+    const groups=new Map();
+    for (const c of recent) {
+      const key=owner(c.id).id+":"+project(c);
+      if (!groups.has(key)) groups.set(key,[]);
+      groups.get(key).push(c);
+    }
+    for (const [key,group] of groups) {
+      const first=group[0], expanded=search||!folded.has(key);
+      const heading=button("",()=>{if (!search) {folded.has(key)?folded.delete(key):folded.add(key);list();}},null,"project");
+      heading.setAttribute("aria-expanded",expanded);
+      heading.append(el("strong",base(project(first))),el("small",pc?group.length:owner(first.id).name),icon("next",17));
+      nav.append(heading);
+      if (expanded) nav.append(...group.map(c=>row(c,true)));
+    }
+  } else {
+    const matches=recent.filter(c=>tab==="activity"?active(c)||waiting(c)||c.end==="error":tab!=="threads"||!filter||(filter===1?active(c):waiting(c)));
+    nav.append(...matches.map(c=>row(c)));
+  }
+  if (!nav.children.length) empty(tab==="activity"?T("No active tasks"):T("No threads found"));
+}
+function select(id) {
+  if (current) {
+    drafts.set(current,$("textarea").value);
+    if (current !== id) call("unsub");
+  }
+  current = id;
+  ready = !!owner(id)?.online;
+  $("#dock").hidden=!!id;
+  $("body").classList.toggle("overview",!id);
+  $("#settings").replaceChildren(icon("settings"));
+  $("#settings").onclick=()=>dialog.showModal();
+  syncTheme();
+  $("textarea").readOnly=[...pending.values()].some(p=>p.id===id && p.op==="chat.send");
+  limit = 120;
+  loaded = false;
+  question = null;
+  $("#ask").replaceChildren();
+  $("#error").textContent = "";
+  $("textarea").value = drafts.get(id) || "";
+  $("article").replaceChildren();
+  $("#home").hidden = !!id;
+  for (const s of ["main","footer","#back"]) $(s).hidden = !id;
+  $("#more").hidden = true;
+  if (id) call("chat.open",{limit});
+  controls();
+  if (!id) list();
+}
+function composer() {
+  const field = $("textarea");
+  const file=attachments.get(current);
+  $("#file").replaceChildren();
+  if (file) {
+    const remove=button(file.name,()=>{attachments.delete(current);composer();},"close");
+    remove.type="button";
+    remove.disabled=field.readOnly;
+    $("#file").append(remove);
+  }
+  $("#attach").disabled=!ready || !loaded || field.readOnly;
+  $("#compose .primary").disabled = !ready || !loaded || !field.value.trim() || field.readOnly || !!(file&&!file.data);
+  if (!CSS.supports("field-sizing","content")) {
+    field.rows = 1;
+    field.rows = Math.min(7,Math.max(1,Math.round(field.scrollHeight/parseFloat(getComputedStyle(field).lineHeight))));
+  }
+}
+$("textarea").oninput = composer;
+function controls() {
+  if (!current) { $("#create").hidden=true;return; }
+  $("#brand").hidden = true;
+  $("#create").hidden = !current;
+  $("#create").disabled = !ready || !loaded;
+  const c = chats.get(current);
+  $("#title").textContent = c ? title(c) : "Herdr Kit";
+  $("#status").textContent = !ready ? T("No connection") : c ? [owner(current)?.name,c.agent,status(c)].join(" · ") : "";
+  $("#stop").hidden = !c || c.status === "idle";
+  $("textarea").disabled = !ready || !loaded;
+  for (const button of document.querySelectorAll("footer button")) button.disabled = !ready || !loaded;
+  $("#model").textContent = c ? [base(project(c)),c.actual_model || c.model || c.agent].join("  ·  ") : "";
+  $("textarea").hidden = !!c?.asks?.length;
+  $("#attach").hidden = $("#file").hidden = !!c?.asks?.length;
+  $("#compose .primary").hidden = !!c?.asks?.length;
+  composer();
+}
+function ask(a) {
+  if (question === a?.id) return;
+  question = a?.id;
+  const box = $("#ask");
+  box.replaceChildren();
+  if (!a) return;
+  const answer = fields => call("chat.answer",{ask:a.id,...fields});
+  if (a.kind === "question") {
+    const form = el("form","");
+    const fields = a.questions.map(q => {
+      const field = el("fieldset","");
+      field.append(el("legend",q.text));
+      const options = (q.options||[]).map(o => {
+        const label = el("label",o.label+" "+(o.description||""));
+        const input = el("input","");
+        input.type = q.multi ? "checkbox" : "radio";
+        input.name = q.id;
+        input.value = o.label;
+        label.prepend(input);
+        field.append(label);
+        return input;
+      });
+      const other = el("input","");
+      other.placeholder = T("Reply");
+      field.append(other);
+      form.append(field);
+      return () => [q.id,other.value.trim() ? [other.value.trim()] : options.filter(i=>i.checked).map(i=>i.value)];
+    });
+    form.onsubmit = e => {
+      e.preventDefault();
+      const answers = Object.fromEntries(fields.map(f=>f()));
+      if (Object.values(answers).every(v=>v.length)) answer({choice:"allow",answers});
+      else $("#error").textContent = T("Answer each question");
+    };
+    form.append(el("button",T("Reply"),"primary"));
+    box.append(form);
+  } else {
+    box.append(el("p",[a.title,a.detail,a.about,a.diff?.length && JSON.stringify(a.diff,null,2)].filter(Boolean).join("\n")));
+    for (const c of a.choices || []) {
+      const b = el("button",c.label);
+      b.onclick = () => answer({choice:c.id});
+      box.append(b);
+    }
+  }
+}
+function update(d) {
+  const pane = $("main"), before = pane.scrollHeight, top = pane.scrollTop;
+  const follow = !loaded || before-top-pane.clientHeight < 70;
+  if (d.snapshot) {
+    loaded = true;
+    items.clear();
+    $("#more").hidden = !d.snapshot.older || limit >= 2000;
+    for (const i of d.snapshot.items) items.set(i.id,i);
+  }
+  if (d.item) items.set(d.item.id,d.item);
+  const c = d.state || d.snapshot?.state || chats.get(current);
+  c.id=current;
+  chats.set(current,c);
+  ask(c.asks?.[0]);
+  controls();
+  const nodes = [];
+  const expanded=new Set([...document.querySelectorAll("article details[open]")].map(x=>x.dataset.step));
+  for (const i of items.values()) {
+    const body = [i.text || i.tool?.title,i.files?.map(f=>f.name).join(", ")].filter(Boolean).join("\n");
+    if (!body) continue;
+    const node = el("p",body,i.kind);
+    if (i.kind === "tool") node.prepend(icon("tool",16));
+    if (i.kind === "text") {
+      node.replaceChildren();
+      for (const part of body.split(/(\x60{3}[\s\S]*?\x60{3}|\x60[^\x60\n]+\x60|\*\*[^*\n]+\*\*)/g)) {
+        if (part.startsWith("\x60\x60\x60") && part.endsWith("\x60\x60\x60")) node.append(el("pre",part.slice(3,-3).replace(/^[\w+-]*\n/,"")));
+        else if (part.length>2 && part.startsWith("\x60") && part.endsWith("\x60")) node.append(el("code",part.slice(1,-1)));
+        else if (part.length>4 && part.startsWith("**") && part.endsWith("**")) node.append(el("b",part.slice(2,-2)));
+        else node.append(part);
+      }
+    }
+    if (i.kind==="tool" || i.kind==="think") {
+      let group=nodes.at(-1);
+      if (group?.tagName!=="DETAILS") {
+        group=el("details","");
+        group.dataset.step=i.id;
+        group.open=expanded.has(String(i.id));
+        group.append(el("summary",T("Work steps")));
+        nodes.push(group);
+      }
+      group.append(node);
+    } else {
+      nodes.push(node);
+      if (i.kind==="text") {
+        const copy=button("",async()=>{
+          try {
+            await navigator.clipboard.writeText(body);
+            copy.replaceChildren(icon("done",16));
+            copy.ariaLabel=T("Copied");
+          } catch { $("#error").textContent=T("Copy failed"); }
+        }, "copy","copy");
+        copy.ariaLabel=T("Copy");
+        nodes.push(copy);
+      }
+    }
+  }
+  for (const q of c.queue || []) nodes.push(el("p",T("Queued")+ " · "+q.text,"queue"));
+  $("article").replaceChildren(...nodes);
+  pane.scrollTop = follow ? pane.scrollHeight : d.snapshot ? top+pane.scrollHeight-before : top;
+}
+function save() {
+  const saved=[...computers.values()].filter(p=>p.saved).map(({id,name,key,platform})=>({id,name,key,platform}));
+  localStorage.setItem("computers",JSON.stringify(saved));
+  localStorage.removeItem("key");
+}
+function syncTheme() {
+  const pc=owner(current)||computers.get(machine)||[...computers.values()].find(p=>p.online&&p.palette);
+  if (!pc || pc.palette===undefined) return;
+  desktop=pc.palette;
+  localStorage.setItem("desktopPalette",JSON.stringify(desktop));
+  applyTheme();
+}
+function dropChats(pc) {
+  for (const id of chats.keys()) if (id.startsWith(pc.id+":")) chats.delete(id);
+}
+function connect(pc) {
+  clearTimeout(pc.retry);
+  pc.ws?.close();
+  const ws = pc.ws = new WebSocket(location.origin.replace(/^http/,"ws")+"/socket");
+  pc.connecting=true;
+  const timeout=setTimeout(()=>ws.close(),12000);
+  ws.onopen = () => ws.send(pc.key);
+  ws.onmessage = event => {
+    if (ws!==pc.ws || !computers.has(pc.id)) return;
+    const batch=JSON.parse(event.data);
+    if (batch[0]?.ev==="desktop.theme") {
+      pc.palette=batch[0].data;
+      syncTheme();
+      return;
+    }
+    ws.send('{"ack":1}');
+    for (const m of batch) {
+      if (m.id===0 && m.ok) {
+        clearTimeout(timeout);
+        pc.online=true;
+        pc.connecting=false;
+        pc.saved=true;
+        pc.name ||= m.computer?.name || T("Computer");
+        pc.platform=({win32:"Windows",linux:"Linux",darwin:"macOS"})[m.computer?.platform] || m.computer?.platform || "";
+        save();
+        $("#error").textContent="";
+        $("#key").value="";
+        dropChats(pc);
+        for (const c of m.data) {
+          c.id=full(pc,c.id);
+          chats.set(c.id,c);
+        }
+        if (!$("#login").hidden) enter();
+        else if (owner(current)===pc) select(chats.get(current)?.open?current:null);
+        else list();
+      } else if (m.ev==="chats" && m.data.one) {
+        const c=m.data.one;
+        c.id=full(pc,c.id);
+        chats.set(c.id,c);
+        if (!current) list();
+        else if (current===c.id && !c.open) select(null);
+      } else if (owner(current)===pc && m.ev==="chat:"+local(current)) update(m.data);
+      else if (pending.get(m.id)?.pc===pc) {
+        const {op,done,id}=pending.get(m.id);
+        pending.delete(m.id);
+        if (op==="chat.send" && current===id) $("textarea").readOnly=false;
+        $("#error").textContent=m.ok?"":m.error||T("Request failed");
+        if (m.ok) done(m.data);
+        composer();
+      }
+    }
+  };
+  ws.onclose=e=>{
+    clearTimeout(timeout);
+    if (ws!==pc.ws || !computers.has(pc.id)) return;
+    pc.online=false;
+    pc.connecting=false;
+    for (const [n,entry] of pending) if (entry.pc===pc) pending.delete(n);
+    if (!pc.saved) {
+      computers.delete(pc.id);
+      $("#error").textContent=e.code===4001?T("Check the access key"):T("No connection");
+      $("#status").textContent="";
+      return;
+    }
+    if (owner(current)===pc) {
+      ready=false;
+      $("textarea").readOnly=false;
+      controls();
+    } else { syncTheme();list(); }
+    pc.retry=setTimeout(()=>connect(pc),5000);
+  };
+}
+function enter() {
+  $("#login").hidden=true;
+  $("#logout").hidden=false;
+  select(null);
+}
+function add(key) {
+  const old=[...computers.values()].find(p=>p.key===key);
+  if (old) {
+    if (old.online) navigate("projects",old.id);
+    else connect(old);
+    return;
+  }
+  const pc={id:crypto.randomUUID(),key};
+  computers.set(pc.id,pc);
+  if (!$("#login").hidden) $("#status").textContent=T("Connecting…");
+  connect(pc);
+}
+$("#login").onsubmit=e=>{e.preventDefault();add($("#key").value.trim());};
+$("#logout").onclick=()=>{
+  for (const k of ["key","computers","desktopPalette"]) localStorage.removeItem(k);
+  location.reload();
+};
+$("#search").oninput=list;
+$("#back").onclick=()=>history.back();
+window.onpopstate=e=>{
+  if (!$("#login").hidden) return;
+  const next=e.state||{};
+  tab=next.tab||"feed";
+  machine=computers.has(next.machine)?next.machine:null;
+  filter=next.filter||0;
+  $("#search").value=next.search||"";
+  select(chats.has(next.chat)?next.chat:null);
+};
+$("#more").onclick=()=>call("chat.open",{limit:limit+=120});
+$("#stop").onclick=()=>call("chat.stop");
+$("#create").onclick=()=>newThread(current);
+$("#compose").onsubmit = e => {
+  e.preventDefault();
+  const input = $("textarea"), text = input.value, id = current;
+  if (!ready || !text.trim() || input.readOnly) return;
+  input.readOnly = true;
+  composer();
+  call("chat.send",{text,upload:attachments.get(id)},()=>{
+    attachments.delete(id);
+    if (current === id && input.value === text) input.value = "";
+    drafts.delete(id);
+  });
+};
+
+const saved=JSON.parse(localStorage.getItem("computers")||"[]");
+if (!saved.length && localStorage.getItem("key")) saved.push({id:crypto.randomUUID(),key:localStorage.getItem("key")});
+for (const record of saved) computers.set(record.id,{...record,saved:true});
+if (computers.size) {
+  for (const pc of computers.values()) connect(pc);
+  enter();
+}

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#101114"><title>Herdr Kit</title>
+<link rel="manifest" href="/app.webmanifest"><link rel="apple-touch-icon" href="/192.png">
+<link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script>
+</head><body>
+<header>
+  <button id="back" hidden data-icon="back"></button>
+  <span id="brand" data-icon="logo"></span>
+  <div><strong id="title">Herdr Kit</strong><small id="status"></small></div>
+  <button id="create" hidden data-icon="new"></button>
+  <button id="settings" data-icon="settings"></button>
+</header>
+<aside id="error" role="alert"></aside>
+<form id="login">
+  <div class="art" aria-hidden="true">
+    <svg viewBox="0 0 220 124" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+      <g transform="rotate(-9 96 62)"><rect x="30" y="12" width="136" height="84" rx="14" class="window"/>
+      <path d="M31 33h134M61 33v62M42 46h8m-8 9h8m-8 9h8"/><path stroke-width="3" d="M44 23h.1m7 0h.1m7 0h.1"/></g>
+      <g transform="rotate(6 132 72)"><rect x="77" y="38" width="118" height="72" rx="15" class="sheet"/>
+      <path class="ink" d="m93 54 6 5-6 5m10 0h10"/><path d="M93 78h70M93 89h43"/>
+      <circle cx="175" cy="90" r="11" class="solid"/><path class="inverse" d="M175 95V85m-4 4 4-4 4 4"/></g>
+    </svg>
+  </div>
+  <h1>Herdr Kit</h1><label for="key"></label>
+  <div class="field"><span data-icon="key"></span><input id="key" type="password" autocomplete="current-password" placeholder="•••• •••• ••••" required><button type="button" id="reveal" data-icon="eye"></button></div>
+  <button class="primary" type="submit"></button>
+</form>
+<section id="home" hidden><div id="filters"></div><nav></nav></section>
+<div id="dock" hidden>
+  <div class="tools"><div class="field"><span data-icon="search"></span><input type="search" id="search"></div><button id="start" data-icon="plus"></button></div>
+  <div id="tabs"></div>
+</div>
+<main hidden><button id="more" hidden></button><article></article></main>
+<footer hidden>
+  <div id="ask"></div>
+  <form id="compose"><div id="file"></div><textarea rows="1" maxlength="120000"></textarea>
+    <div id="actions"><input id="upload" type="file" hidden><button type="button" id="attach" data-icon="plus"></button><small id="model"></small><button type="button" id="stop" data-icon="stop"></button><button class="primary" data-icon="send"></button></div>
+  </form>
+</footer>
+<dialog><div class="heading"><h2></h2><button id="close" data-icon="close"></button></div><div id="themes"></div><button id="logout" hidden></button></dialog>
+<dialog id="sheet"><div class="heading"><h2></h2><button data-icon="close"></button></div><div id="choices"></div></dialog>
+</body></html>
