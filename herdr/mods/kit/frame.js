@@ -216,11 +216,13 @@ export class Bar {
     const controls = captionMode(w, this.room), compact = controls === "compact";
     const caption = (action, glyph, label) => h_flex().id("kit-window-" + action)
       .w(compact ? 28 : 36).h(30).flex_none().items_center().justify_center().rounded(6)
-      .text_color(t.muted).hover(s => action === "close" ? s.bg("#c42b1c").text_color("#ffffff") : s.bg(t.hover).text_color(t.foreground))
+      .hover(s => s.bg(action === "close" ? "#c42b1c" : t.hover))
+      // A picture doesn't take the colour its button gets under the pointer.
+      .on_hover((over, cx) => { if (over) this.over = action; else if (this.over === action) this.over = null; cx.notify(); })
       .active(s => s.opacity(0.7)).cursor_pointer().tooltip(label).accessibility_label(label)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => { cx.stop_propagation(); run("window." + action); })
-      .child(svg("mods/tabs/win-" + glyph + ".svg").size(compact ? 14 : 16));
+      .child(svg("mods/tabs/win-" + glyph + ".svg").size(compact ? 14 : 16).text_color(this.over !== action ? t.muted : action === "close" ? "#ffffff" : t.foreground));
     const toggle = (id, glyph, label) => h_flex().id(`kit-${id}`).h(28).px(9).gap(6).flex_none().items_center().rounded(7).text_size(12.5).cursor_pointer()
       .text_color(open === id ? t.foreground : t.muted).when(open === id, el => el.bg(t.selected)).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
