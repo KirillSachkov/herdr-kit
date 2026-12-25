@@ -223,7 +223,8 @@ export class Bar {
     const sidebar = store.node("sidebar"), w = window();
     this.follow();
     this.tidy(cx);
-    if (!checking()) store.tellHere(this.onScreen());
+    // Only while somebody is there to hear: a value set has the list drawn once more at every switch.
+    if (!checking() && store.guests().length) store.tellHere(this.onScreen());
     const rows = this.threads(), all = rows.filter(r => r.active);
     this.visit(all);
     if (all.length) this.last = (all.find(r => r.focused) ?? all[0]).id;

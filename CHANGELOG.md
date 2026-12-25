@@ -6,6 +6,12 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+### Fixed
+
+- The window no longer stops for a moment while an agent writes or works in the background. Before each new word Herdr went through everything the conversation could reach.
+- Changes in many files and long Markdown pages open and scroll with about half the work: only what is near the screen is drawn.
+- With many sessions the list of threads is drawn about twice as fast.
+
 ## [0.7.0] - 2026-12-25
 
 ### Added
