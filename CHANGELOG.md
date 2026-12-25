@@ -6,6 +6,12 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-25
+
+### Added
+
+- **Other programs can put a tab of their own into the right panel**, beside Files, Changes and Terminal. The first is the [skill library](https://github.com/KirillSachkov/skill-library): the skills of the thread's project, the global ones and the whole library. The tab comes with the library, not with herdr-kit. For authors: [Tabs of other mods](docs/architecture.md#tabs-of-other-mods).
+
 ## [0.6.1] - 2026-12-25
 
 ### Changed
@@ -106,7 +112,8 @@ The first release. Tested with Herdr 0.1.21 on macOS (Apple Silicon) and Linux.
 
 The texts of the window are in Russian.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.4.0...v0.5.0

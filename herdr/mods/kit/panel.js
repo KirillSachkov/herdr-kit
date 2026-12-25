@@ -86,8 +86,6 @@ export class Repo {
   wake() { if (this.late && !this.busy) this.load(); }
 }
 
-/** How long after a turn of the wheel a list is still moving, in milliseconds. */
-const STILL = 120;
 /** A long list with rows that take clicks: Herdr's own virtual list allows no handlers inside.
  *  Rows near the screen are real, the rest is empty space of the same height. */
 export class Rows {
@@ -107,14 +105,6 @@ export class Rows {
     this.top = top; this.view = view;
     const [a, b] = near(this.heights, top, view, view * 0.5);
     if (a < this.range[0] || b > this.range[1]) cx.notify();
-  }
-  /** A row under a still pointer changes with every turn of the wheel: what it shows there waits until the list stands. */
-  settled(cx) {
-    if (Date.now() - (this.wheel ?? 0) > STILL) { cx.notify(); return; }
-    if (this.waits) return;
-    this.waits = true;
-    const look = cx => { const left = this.wheel + STILL - Date.now(); if (left > 0) cx.timer.after(left + 5, look); else { this.waits = false; cx.notify(); } };
-    look(cx);
   }
   reveal(i) { if (this.whole) this.scroll.scroll_to_item(i + 1); }
   /** Puts a row at the top. Herdr scrolls only as far as needed to show a child, so it's shown
@@ -137,7 +127,7 @@ export class Rows {
     const rows = [];
     for (let i = a; i < b; i++) rows.push(row(i));
     return div().flex_1().min_h(0).relative()
-      .child(v_flex().id(this.id).absolute().inset_0()[this.own ? "overflow_y_scroll" : "overflow_scroll"]().track_scroll(this.scroll).on_scroll_wheel((_e, cx) => { this.wheel = Date.now(); this.check(cx); })
+      .child(v_flex().id(this.id).absolute().inset_0()[this.own ? "overflow_y_scroll" : "overflow_scroll"]().track_scroll(this.scroll).on_scroll_wheel((_e, cx) => this.check(cx))
         .children([this.mark == null ? div().absolute().size(0) : div().absolute().top(this.mark).left(0).w(1).h(Math.max(1, this.scroll.viewport_size().height)), ...(a ? [div().flex_none().h(sum(0, a))] : []), ...rows, ...(b < heights.length ? [div().flex_none().h(sum(b, heights.length))] : [])]))
       .children(this.own ? [Scrollbar.vertical(this.id).absolute().inset_0()] : []);
   }

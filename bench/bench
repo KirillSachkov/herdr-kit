@@ -27,7 +27,7 @@ case "${1:-}" in
   engine) engine ;;
   do) { echo '. /repo/bench/steps.sh'; cat; } | in_ bash -s ;;
   demo) in_ bun /repo/bench/demo.ts ;;
-  speed) in_ bun /repo/bench/speed.ts ${2:+"$2"} ${3:+"$3"} ;;
+  speed) in_ bun /repo/bench/speed.ts ${2:+"$2"} ;;
   sh) shift; in_ bash -c "$*" ;;
   log) in_ sh -c 'grep -a "ERROR\|script" /tmp/app.log | grep -v xinput | tail -n 20' ;;
   down)

@@ -83,6 +83,10 @@ fn layout(mut root: Value, was: Option<Value>) -> Result<Value> {
             let (Some(old), Some(now)) = (find(&mut was, id), find(&mut root, id)) else { continue };
             for k in ["size", "hidden"] { if let Some(x) = old.get(k) { now[k] = x.clone(); } }
         }
+        // Tabs other mods have put into the panel: the window draws a button for each (model.js, `guestsOf`).
+        let guests: Vec<Value> = find(&mut was, "panel-body").and_then(|p| p["children"].as_array()).into_iter().flatten().filter(|n| n["content"]["props"]["tab"].is_object() && n["content"]["mod"] != "kit").cloned().collect();
+        let panel = need(&mut root, "panel-body")?["children"].as_array_mut().context("the panel has no children")?;
+        for g in guests { if !panel.iter().any(|n| n["id"] == g["id"]) { panel.push(g) } }
     }
     Ok(root)
 }
@@ -244,6 +248,14 @@ mod tests {
         let mut again = layout(main(), Some(l)).unwrap();
         assert_eq!(find(&mut again, "sidebar").unwrap()["size"], json!({"px": 333}));
         assert_eq!(find(&mut again, "panel").unwrap()["hidden"], true);
+        // So does a tab of another mod, once; what else stood there is made anew.
+        let tab = json!({"id": "notes", "type": "block", "content": {"mod": "notes", "props": {"tab": {"title": "Notes"}}}});
+        find(&mut again, "panel-body").unwrap()["children"].as_array_mut().unwrap().extend([tab.clone(), json!({"id": "stray", "type": "block", "content": {"mod": "stray"}})]);
+        let twice = layout(main(), Some(again)).unwrap();
+        let mut l = layout(main(), Some(twice)).unwrap();
+        let ids: Vec<_> = find(&mut l, "panel-body").unwrap()["children"].as_array().unwrap().iter().map(|n| n["id"].clone()).collect();
+        assert_eq!(ids, ["files", "changes", "side", "notes"]);
+        assert_eq!(find(&mut l, "notes").unwrap(), &tab);
         let mut other = main();
         other["children"].as_array_mut().unwrap().remove(1);
         assert!(layout(other, None).unwrap_err().to_string().contains("\"tabs\""));

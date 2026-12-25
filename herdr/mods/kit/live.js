@@ -28,9 +28,10 @@ export function put(line, e) {
   return line;
 }
 
-/** Only the picture: it changes up to forty times a second, and nothing around it has to be drawn again. Without `update`, like a turn. */
+/** Only the picture: it changes up to forty times a second, and nothing around it has to be drawn again. */
 class Picture extends View {
   init({ live }, cx) { this.live = live; this.cx = cx; }
+  update({ live }) { this.live = live; }
   render() {
     const l = this.live, el = div().id(`kit-live-${l.tab}`).size_full().relative().overflow_hidden().track_focus(l.focus)
       .children(l.frames.map(f => image(`cache/kit/${f.name}`).absolute().top(0).left(0).w(f.w).h(f.h)));

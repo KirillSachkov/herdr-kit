@@ -6,6 +6,12 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-25
+
+### Добавлено
+
+- **Другие программы могут ставить свою вкладку в правую панель**, рядом с файлами, изменениями и терминалом. Первая – [библиотека скиллов](https://github.com/KirillSachkov/skill-library): скиллы проекта этого треда, глобальные и вся библиотека. Вкладка приходит с библиотекой, а не с herdr-kit. Для авторов: [Вкладки других модов](docs/architecture.ru.md#вкладки-других-модов).
+
 ## [0.6.1] - 2026-12-25
 
 ### Изменено
@@ -106,7 +112,8 @@
 
 Тексты окна – на русском.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.4.0...v0.5.0

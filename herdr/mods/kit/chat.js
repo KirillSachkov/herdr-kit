@@ -67,7 +67,7 @@ export class Chat {
     this.folders = new Folders(this.engine);
     this.fresh = new Fresh(this);
     this.focus = store.keyboard.feed = cx.focus_handle();
-    this.said = store.said.reader(false);
+    this.said = store.said.reader(false); this.words = store.words.reader(false);
     if (checking()) { this.sample(cx); return; }
     bindKeys(cx);
     this.fresh.fields();
@@ -630,6 +630,8 @@ export class Chat {
     if (p && p.id === "new") { p.agent = store.lastAgent(); p.cwd = folderOf(store.draft()); this.warm(cx, p); if (agentOf(p.agent).acp && !agentOf(p.agent).models) this.offer(cx, p.agent); }
     // "Send" beside the code is about all of them, also those taken off here before.
     if (say && p) cx.spawn(async cx => { await cx.sleep(1); p.quiet(null); this.send(cx, p, false, say.root ?? null); });
+    const w = this.words(() => Boolean(p));
+    if (w) cx.spawn(async cx => { await cx.sleep(1); if (w.first) { p.composer.set(w.text + p.composer.held.text); p.composer.focus(); this.again(); } else this.say(p, w.text); cx.notify(); });
     const root = measured(v_flex().id("kit-chat").size_full().min_h(0).relative().bg(t.background).text_color(t.foreground).text_size(13).track_focus(this.focus)
       // A press on the text leaves the keyboard here: what is typed next still belongs in the field.
       .key_context("KitChat").on_action("kit_find", (_e, cx) => { this.look(cx); cx.notify(); })

@@ -33,7 +33,7 @@ bench/bench up            # a few minutes the first time
 bench/bench demo          # a few threads that look like work
 bench/bench push          # after an edit in herdr/ or tests/
 bench/bench engine        # after an edit in src/
-bench/bench speed         # a minute: what the window and the engine cost with a thousand sessions; `speed switching` runs one part, `speed switching 5` five times and gives the middle
+bench/bench speed         # a minute: what the window and the engine cost with a thousand sessions; `speed switching` runs one part
 bench/bench do <<'S'
 at 610 640                # a click at a point of the picture
 say 'ask'                 # paste a text
@@ -43,7 +43,7 @@ S
 bench/bench down
 ```
 
-Coordinates are pixels of the picture. `theme dark` and `theme light` change the theme, `again` reopens the window, the other steps are in `bench/steps.sh`. `BENCH=<name>` before any of these commands gives a second bench beside the first. The keys on the bench are those of Linux: `key ctrl+shift+n`.
+Coordinates are pixels of the picture. `theme dark` and `theme light` change the theme, `again` reopens the window, the other steps are in `bench/steps.sh`. The keys on the bench are those of Linux: `key ctrl+shift+n`. Two agents at once need benches with names of their own: `BENCH=my-bench bench/bench up`.
 
 ### Filming transitions
 

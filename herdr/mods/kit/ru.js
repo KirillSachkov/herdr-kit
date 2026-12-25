@@ -82,6 +82,7 @@ export default {
   "A folder and a branch of its own from {0}.\nWhat isn't committed stays here": "Отдельная папка и своя ветка от {0}.\nНезакоммиченное останется здесь",
   "Remove": "Убрать",
   "Copied": "Скопировано",
+  "Paste it where your agent is": "Вставь туда, где твой агент",
   "Comment on the line": "Комментарий к строке",
   "Working": "Работает",
   "Needs you": "Ждёт тебя",
