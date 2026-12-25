@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-25
+
 ### Исправлено
 
 - Окно больше не замирает на миг, пока агент пишет или работает в фоне. Перед каждым новым словом Herdr обходил всё, до чего дотягивался разговор.
@@ -124,7 +126,8 @@
 
 Тексты окна – на русском.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.5.0...v0.6.0

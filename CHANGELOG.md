@@ -6,6 +6,8 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-25
+
 ### Fixed
 
 - The window no longer stops for a moment while an agent writes or works in the background. Before each new word Herdr went through everything the conversation could reach.
@@ -124,7 +126,8 @@ The first release. Tested with Herdr 0.1.21 on macOS (Apple Silicon) and Linux.
 
 The texts of the window are in Russian.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.5.0...v0.6.0
