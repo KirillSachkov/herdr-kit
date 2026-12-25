@@ -44,10 +44,10 @@ export function drop(seat) {
   seat.view.release();
 }
 
-/** Its place in the feed, kept by the chat: { chat, p } and what `plan` said of it. It changes there, then `set_props` draws it anew. */
+/** Its place in the feed, kept by the chat: { chat, p } and what `plan` said of it. It changes there, then `set_props` draws it anew.
+ *  No `update` here: for a view that has one Herdr first walks everything it can reach, and from here that is every chat there is. */
 export class Turn extends View {
   init({ seat }) { this.seat = seat; this.chat = seat.chat; seat.visuals = new Map(); this.drawing = new Set(); this.motion = seat.motion = new Motion(); this.from = new Map(); this.tall = new Map(); }
-  update({ seat }) { this.seat = seat; }
   render(cx) {
     const seat = this.seat, { p, x, last, next, side } = seat, meter = this.chat.engine.meter, room = `${this.chat.wide} ${zoom()} ${fontKey()}`;
     if (this.room !== room) { this.room = room; this.tall.clear(); }
@@ -59,7 +59,7 @@ export class Turn extends View {
 
   /** The view of one visual; null while it's being made. What the person set there stays with the page. */
   visual(p, key, source, width) {
-    const seat = this.seat, all = seat.visuals, type = fontKey(), have = all.get(key), kept = p.set.get(key) ?? p.set.set(key, {}).get(key), props = { key, source, width, kept, host: seat.host ??= { engine: this.chat.engine, go: url => this.chat.go(p, url), say: text => this.chat.say(p, text), still: () => this.chat.still(p) } };
+    const seat = this.seat, all = seat.visuals, type = fontKey(), have = all.get(key), kept = p.set.get(key) ?? p.set.set(key, {}).get(key), props = { key, source, width, kept, host: seat.host ??= { get engine() { return seat.chat.engine; }, go: url => this.chat.go(p, url), say: text => this.chat.say(p, text), still: () => this.chat.still(p) } };
     if (have?.source === source && have.width === width && have.type === type) return have.view;
     if (!this.drawing.has(key)) {
       this.drawing.add(key);

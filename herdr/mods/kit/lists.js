@@ -7,7 +7,7 @@ import { Folders } from "./folders.js";
 import { cap, holding, tip } from "./keys.js";
 import { known } from "./known.js";
 import { T } from "./lang.js";
-import { ago, appName, badges, base, checkouts, closable, lively, loudest, saying, sections, tally, unfolded, whereOf } from "./model.js";
+import { ago, appName, badges, base, checkouts, closable, lively, loudest, saying, sections, tally, unfolded, usedOf, whereOf } from "./model.js";
 import { measured, pointer, zoom } from "./size.js";
 import * as store from "./store.js";
 import { Motion } from "./motion.js";
@@ -108,6 +108,13 @@ export class Sidebar {
   }
   /** Folded away already, it still has a place in the list until the engine says it's closed. */
   leaving(r, el) { return this.going.has(r.id) ? this.motion.fold(`t-${r.id}`, false, () => el) ?? div() : el; }
+
+  /** Letters and colours of the projects; the same while the projects are. */
+  badgesOf(own, rest) {
+    const key = `${own.join("\n")}\n\n${rest.join("\n")}`;
+    if (this.badged?.key !== key) this.badged = { key, all: badges(own, rest) };
+    return this.badged.all;
+  }
 
   /** `open`: its threads are under it; undefined where projects stand on their own and a press picks one. */
   project(t, p, open) {
@@ -263,9 +270,9 @@ export class Sidebar {
     this.tab = active?.id;
     // Where the threads have no list of their own, a project outside the person's list shows up while something goes on in it.
     const list = store.projects(all, this.sessions, L.list === "projects"), own = [...new Set([...store.pinnedProjects(), ...store.addedProjects()])];
-    this.badges = badges(own, [...this.sessions, ...all].map(r => r.project).sort());
+    this.badges = this.badgesOf(own, [...new Set([...usedOf(this.sessions), ...all].map(r => r.project))].sort());
     // One taken out of the list, with no threads either: nothing to start there.
-    if (ready && this.sessions.length && store.chosen() && ![...list, ...all, ...this.sessions].some(x => (x.path ?? x.project) === store.chosen())) store.choose(null);
+    if (ready && this.sessions.length && store.chosen() && ![...list, ...all, ...usedOf(this.sessions)].some(x => (x.path ?? x.project) === store.chosen())) store.choose(null);
     const split = L.list === "split", picks = L.list === "both" || split && L.under === "none";
     this.only = picks && list.some(p => p.path === store.only()) ? store.only() : null;
     const of = new Map(list.map(p => [p.path, p])), chosen = this.only ? all.filter(r => r.project === this.only) : all, part = split && L.lower === "live" ? lively(chosen, this.held) : chosen;

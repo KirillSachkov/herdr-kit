@@ -177,6 +177,8 @@ Herdr traps: `on_size_change` tells elements of one kind apart only by their id,
 On every frame Herdr lays out everything there is in the window, and it runs the mod's code without JIT. So:
 
 - every turn of the conversation is a separate view (`turn.js`): a new word redraws one turn, not the chat; the engine's `on` returns `false` when there is nothing to draw;
+- a view inside a view that reaches much has no `update`: for one that has it Herdr walks every object the view can reach before each `set_props`, to be able to take it back, and gives up at 10,000. A turn and the picture of a live page keep an object that changes in place; a drawing in an answer, which needs `update`, gets the engine through a getter, where the walk stops;
+- what a long list is asked at every drawing is kept with the list (`usedOf` in `model.js`), the coloured pieces of a line of a diff with the line (`inked` in `changes.js`);
 - the screen and one and a half around it are drawn, beyond that stand empty places of the same height (`plan`, `laid` in `feed.js`); a long turn shows the last 40 parts (`PARTS`);
 - a page nobody sees yet is made in portions, from its end, a frame each (`portion`, `laid`, `FEW`): the page on screen goes on moving. What the engine tells once more and what hasn't changed stays the same object (`alike` in `conversation.js`), so a thread come back to isn't drawn anew;
 - questions to the engine go four at a time (`inTurn` in `mail.js`): Herdr says that one is sent only with the next frame, and takes no more than eight at once;

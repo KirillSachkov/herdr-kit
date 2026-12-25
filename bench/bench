@@ -10,7 +10,7 @@
 #   bench/bench log        what the window complains about
 #   bench/bench down       take the container away; `down all` also takes the image and the build cache
 set -eu
-here="$(cd "$(dirname "$0")" && pwd)"; repo="$(dirname "$here")"; name=herdr-kit-bench
+here="$(cd "$(dirname "$0")" && pwd)"; repo="$(dirname "$here")"; name="${BENCH:-herdr-kit-bench}"
 in_() { docker exec -i "$name" "$@"; }
 engine() {
   docker run --rm --cpus 4 -v "$repo":/repo:ro -v $name-cargo:/usr/local/cargo/registry -v $name-target:/target -e CARGO_TARGET_DIR=/target -w /repo rust:1-bookworm cargo build --release --locked 2>&1 | grep -E '^(error|warning: unused)|Finished' -A5
@@ -27,7 +27,7 @@ case "${1:-}" in
   engine) engine ;;
   do) { echo '. /repo/bench/steps.sh'; cat; } | in_ bash -s ;;
   demo) in_ bun /repo/bench/demo.ts ;;
-  speed) in_ bun /repo/bench/speed.ts ${2:+"$2"} ;;
+  speed) in_ bun /repo/bench/speed.ts ${2:+"$2"} ${3:+"$3"} ;;
   sh) shift; in_ bash -c "$*" ;;
   log) in_ sh -c 'grep -a "ERROR\|script" /tmp/app.log | grep -v xinput | tail -n 20' ;;
   down)

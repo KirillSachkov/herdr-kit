@@ -2,7 +2,7 @@
 import { closeOverlay, openOverlay, agents, exec, home, layout, notify, panes, pickFolder, props, run, setShared, settings, shared, spaces, terminals, window } from "herdr";
 import { ready } from "./agents.js";
 import { T } from "./lang.js";
-import { buildProjects, buildThreads, heir, LOOK, turned, UNREAD } from "./model.js";
+import { buildProjects, buildThreads, heir, LOOK, turned, UNREAD, usedOf } from "./model.js";
 import { format } from "./code.js";
 import { mail, talk } from "./mail.js";
 import { leads } from "./talk.js";
@@ -137,7 +137,7 @@ function setProjects(added, hidden) {
 const talks = talk({ untold, told: () => setShared(TOLD, untold().slice(1)), had: () => [...new Set([...pinnedProjects(), ...addedProjects()])], set: d => setProjects(d.added, d.hidden) });
 export const hearProjects = talks.hear, tellProjects = talks.tell;
 /** The projects to show, by the person's choice. `strays`: see buildProjects. */
-export const projects = (threads, used, strays) => buildProjects({ threads, used, pins: pinnedProjects(), extra: addedProjects(), hidden: hiddenProjects(), now: Date.now(), mine: look().mine, strays });
+export const projects = (threads, used, strays) => buildProjects({ threads, used: usedOf(used), pins: pinnedProjects(), extra: addedProjects(), hidden: hiddenProjects(), now: Date.now(), mine: look().mine, strays });
 
 /** Asks for a folder and adds the project it's in. Tells which one; null when the person thought better of it. */
 export async function askProject(folders) {
@@ -298,7 +298,7 @@ const cameUp = id => setShared(CAME, { ...shared(CAME), [id]: Date.now() });
 export const cameAt = id => shared(CAME)?.[id] ?? 0;
 /** What the sides take of the window now. */
 export function sides() {
-  const w = id => { const n = node(id); return n && !n.hidden ? n.size?.px ?? 0 : 0; };
+  const l = layout(), w = id => { const n = node(id, l); return n && !n.hidden ? n.size?.px ?? 0 : 0; };
   return { left: w("sidebar"), right: w("panel") };
 }
 export function showSidebar(on) {
