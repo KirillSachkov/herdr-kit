@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { captionMode, ago, heir, step, badges, busy, buildProjects, checkouts, buildThreads, limitsOf, matches, folderRows, guestsOf, near, sessionOf, unfolded, neat, only, whereOf, base, sections, turned, usedOf, hueOf, lively, LOOK, LOOKS, lookId, loudest, nextUp, saying, tally, UNREAD } from "../herdr/mods/kit/model.js";
+import { captionMode, ago, heir, step, badges, busy, buildProjects, checkouts, buildThreads, limitsOf, nextReset, weekOf, matches, folderRows, guestsOf, near, sessionOf, unfolded, neat, only, whereOf, base, sections, turned, usedOf, hueOf, lively, LOOK, LOOKS, lookId, loudest, nextUp, saying, tally, UNREAD } from "../herdr/mods/kit/model.js";
 const id = (n: number) => `0000000${n}-0000-4000-8000-000000000000`;
 const now = new Date(2026, 11, 23, 15, 0).getTime(), min = 60_000;
 const claude = { key: "claude", name: "Claude Code", agent: true }, zsh = { key: "shell", name: "zsh", shell: true };
@@ -262,4 +262,19 @@ test("a tab of another mod has its name in the language of the window", () => {
   const panel = { children: [{ id: "files", content: { mod: "kit", props: { view: "files" } } }, tab("notes", { title: { en: "Notes", ru: "Zametki" }, icon: "mods/notes/n.svg", width: 380 }), tab("plain", { title: "Plain" }), tab("bare", {}), tab("own", { title: "x" }, "kit"), { id: "side", children: [] }] };
   expect(guestsOf(panel, "ru")).toEqual([{ id: "notes", title: "Zametki", icon: "mods/notes/n.svg", width: 380 }, { id: "plain", title: "Plain", icon: "mods/workspace-chrome/layers.svg", width: 420 }, { id: "bare", title: "bare", icon: "mods/workspace-chrome/layers.svg", width: 420 }]);
   expect([guestsOf(panel, "en")[0].title, guestsOf(null, "en")]).toEqual(["Notes", []]);
+});
+
+test("the week starts six local midnights ago and ends tomorrow", () => {
+  const days = weekOf(new Date(2026, 0, 3, 10).getTime());
+  expect(days.map(d => d.getDate())).toEqual([28, 29, 30, 31, 1, 2, 3, 4]);
+  expect(days.every(d => d.getHours() === 0)).toBe(true);
+});
+
+test("refresh only exhausted plan windows and respect the engine cooldown", () => {
+  const at = Date.now(), w = (percent: number, resets: number | string, plan = true) => ({ percent, resets, plan });
+  const claude = { at, windows: [w(100, at), w(100, at + 100, false), w(99, at + 500)] };
+  expect(nextReset({ at, claude })).toBe(null);
+  claude.windows.push(w(100, new Date(at + 60000).toISOString()));
+  expect(nextReset({ at, claude })).toBe(at + 61000);
+  expect(nextReset({ at, claude, codex: { windows: [w(100, at + 500)] } })).toBe(at + 15000);
 });

@@ -413,3 +413,7 @@ export function sendHere(cx, list, home, pane) {
   markSent(list);
 }
 export const copyNotes = (cx, list, home) => cx.write_to_clipboard(format(list, home));
+
+export const openLimits = () => open({ kind: "popup", width: 312, props: { view: "limits" } });
+export const autoLimits = () => !!shared("kit.autoLimits");
+export const toggleLimits = () => setShared("kit.autoLimits", !autoLimits());

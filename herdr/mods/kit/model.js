@@ -404,3 +404,17 @@ export function captionMode(w, width) {
 /** Tabs other mods have in the panel, by its node of the layout: [{ id, title, icon, width }]. `title`: one text, or one for each language. */
 export const guestsOf = (panel, lang) => (panel?.children ?? []).map(n => ({ id: n.id, tab: n.content?.props?.tab, mod: n.content?.mod })).filter(x => x.id && x.tab && x.mod !== "kit")
   .map(({ id, tab: { title, icon, width }, mod }) => ({ id, title: typeof title === "string" ? title : title?.[lang] ?? title?.en ?? mod, icon: icon ?? "mods/workspace-chrome/layers.svg", width: Number(width) || 420 }));
+
+export function weekOf(now) {
+  const d = new Date(now);
+  return Array.from({ length: 8 }, (_, i) => new Date(d.getFullYear(), d.getMonth(), d.getDate() - 6 + i));
+}
+
+export const resetTime = value => typeof value === "string" ? Date.parse(value) : value;
+
+// A manual read is throttled for 15 seconds. Only schedule resets not yet checked.
+export function nextReset(data) {
+  const times = [data?.claude, data?.codex].flatMap(plan =>
+    limitsOf(plan).all.filter(w => w.plan && w.percent >= 100).map(w => resetTime(w.resets)).filter(at => at > (data.at || plan.at || 0)));
+  return times.length ? Math.max(Math.min(...times) + 1000, (data.at || 0) + 15000) : null;
+}

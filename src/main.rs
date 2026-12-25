@@ -25,6 +25,7 @@ mod sessions;
 mod setup;
 mod talk;
 mod tools;
+mod tokens;
 mod usage;
 mod view;
 mod watch;
