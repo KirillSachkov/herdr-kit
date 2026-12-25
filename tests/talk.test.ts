@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { agentsOf, behind, handover, offered, upNext, leads, letter, opening, ago, changed, flags, speedsOf, suits, stuck, unlinked, wrong, modelName, parts, pasted, pick, place, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
+import { agentsOf, behind, going, handover, offered, upNext, leads, letter, opening, ago, changed, flags, speedsOf, suits, stuck, unlinked, wrong, modelName, parts, pasted, pick, place, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
 const user = (id: string, ts = 1000) => ({ id, kind: "user", text: id, ts }), text = (id: string, more = {}) => ({ id, kind: "text", text: id, ts: 5000, ...more });
 const tool = (id: string, icon = "terminal", more = {}) => ({ id, kind: "tool", tool: { icon, title: id, st: "ok", ...more }, ts: 3000 });
 
@@ -82,6 +82,10 @@ test("words stand under a turn only when something keeps it from going on", () =
 test("what goes on in the background is told in one line", () => {
   const shell = { kind: "shell" }, agent = { kind: "agent" };
   expect([[shell, shell], [agent, agent], [agent, shell, shell]].map(behind)).toEqual(["2 commands in the background", "2 subagents", "1 subagent · 2 commands"]);
+});
+test("a list names what goes on in the background, if it's one", () => {
+  const one = { kind: "shell", title: "Start the server", back: true };
+  expect([undefined, [{ ...one, back: false }], [one], [one, one]].map(going)).toEqual([null, null, "Start the server", "2 commands in the background"]);
 });
 test("work left in the background is known: its clock runs after the turn", () => {
   const back = tool("d", "agent", { title: "x", sub: true, st: "run", back: true });

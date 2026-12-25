@@ -17,10 +17,11 @@ How threads behave for the person and what the program does to make that happen.
   | yellow "?" | the agent asked | answer |
   | red "!" | the answer broke off with an error, and the thread has not been opened since | open |
   | green tick | the agent finished, and the thread has not been opened since | open |
-  | blue ring | the agent is busy | it finishes by itself |
+  | blue ring that turns | the agent is busy | it finishes by itself |
+  | still blue ring with a dot | the agent is quiet and its answer read, but something it began goes on in the background | it ends or is stopped |
 
   For a terminal, Herdr itself tells the status. "Mark as unread" brings the tick back. An answer stopped by hand asks for nothing. An answer cut off by a restart of the engine is an error.
-- The words "thinking" and "working" appear neither in the list nor in the chat, only the mark. `mark` in `ui.js` draws all of them, the colours are in `tone` there. Under the title are the agent's own words: the question, the error or the beginning of the answer (`line` in `talk.rs`); while it works, the branch.
+- The words "thinking" and "working" appear neither in the list nor in the chat, only the mark. `mark` in `ui.js` draws all of them, the colours are in `tone` there. Under the title are the agent's own words: the question, the error or the beginning of the answer (`line` in `talk.rs`); while it works, the branch; while only the background is at work, what goes on there (`going` in `talk.js`).
 - The button with sliders opens "Look of the list": seven ready-made variants (T3 Code, Orca, Herdr, Attention, Desk, Projects, Dense) and separate settings. When the choice matches none of the variants, the label "Your own" shows it. A new person starts with T3 Code, “Reset” comes back to it. Groups by status and by time are turned on there too, by default there are none. “Idle” is about threads where nothing goes on and nothing waits for the person: they can take one line. A variant does not touch the list of projects, the height or the size. The sets and the default values are `LOOKS` and `LOOK` in `model.js`. ⌘⇧U opens the next thread that needs the person.
 - "Projects: My list" keeps only the pinned and the added projects, in the order in which they were added; a pinned one counts as added. They are added and removed from the project menu. In the "Projects" view another project appears at the end while something is going on in it: there is nowhere else to show its threads.
 - "Inside: Worktree" puts under a project its main folder and those worktrees that have live threads. The letters and colours of projects are computed by `badges` in `model.js`.

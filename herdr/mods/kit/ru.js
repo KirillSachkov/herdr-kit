@@ -188,6 +188,7 @@ export default {
   "in the background": "в фоне",
   "{0} in the background": "{0} в фоне",
   "What goes on in the background": "Что идёт в фоне",
+  "At work in the background": "Работает в фоне",
   "Subagents": "Субагенты",
   "Commands": "Команды",
   "Show its steps in the chat": "Показать его шаги в чате",

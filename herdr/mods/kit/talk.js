@@ -128,6 +128,12 @@ export function behind(jobs) {
   return !agents ? T`${commands} in the background` : [Tn(agents, "{} subagent", "{} subagents"), rest && commands].filter(Boolean).join(" · ");
 }
 
+/** The same for a list, where one is told by its name; null when nothing goes on there. It changes only when something begins or ends. */
+export function going(jobs) {
+  const l = (jobs ?? []).filter(j => j.back);
+  return l.length === 1 && l[0].title || (l.length ? behind(l) : null);
+}
+
 /** The part of `now` that a long paste put into `was`: [start, end], or null. */
 export function pasted(was, now, min = 20_000) {
   if (now.length - was.length < min) return null;

@@ -57,6 +57,16 @@ test("a thread running in Orca says so", () => {
   const [r] = build({ sessions: [session(1, { live: { pid: 5, app: "orca", busy: true } })], every: true });
   expect([r.status, r.elsewhere, r.kind]).toEqual(["working", "orca", "past"]);
 });
+test("a quiet thread with work in the background says so, and calls for nobody", () => {
+  const chat = (more = {}) => ({ id: "c", agent: "claude", session: id(1), project: "/w/app", cwd: "/w/app", status: "idle", updated: now - min, end: "ok", open: 1, going: "Wait for the tests", ...more });
+  const row = (c: any, at = {}) => build({ sessions: [session(1)], chats: [c], visits: { since: 0, at } })[0], seen = { [`claude:${id(1)}`]: now };
+  const [fresh, waits, works] = [row(chat()), row(chat(), seen), row(chat({ status: "working" }), seen)];
+  expect([fresh, waits, works, row(chat({ going: null }), seen)].map(r => r.status)).toEqual(["done", "waiting", "working", "idle"]);
+  expect([saying(waits), nextUp([waits]), busy(waits)]).toEqual(["Wait for the tests", null, false]);
+  expect([sections([waits], now, { group: "status" })[0].id, lively([waits]).length, tally([waits.status])]).toEqual(["works", 1, [["waiting", 1]]]);
+  // Just read, it stays among the finished ones, where it was pressed.
+  expect(sections([waits], now, { group: "status", held: { id: waits.id, status: "done" } })[0].id).toBe("check");
+});
 test("projects: pinned first, then recent, with the most urgent mark leading", () => {
   const threads = build({ sessions: [session(1, { live: { pid: 1, app: "cli", busy: true } }), session(2, { project: "/w/old", updated: now - 30 * 86_400_000 }), session(3, { project: "/w/lib" })], every: true });
   const l = buildProjects({ threads, pins: ["/w/pin", "/w/lib"], now });

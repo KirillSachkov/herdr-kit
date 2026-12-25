@@ -8,8 +8,13 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [0.6.0] - 2026-12-25
 
+### Added
+
+- **A thread shows that it is busy in the background.** When the agent has answered but a command or a subagent of it goes on, the list has a still blue ring with a dot, and under the title what is going on.
+
 ### Changed
 
+- The marks of the list are thin lines like the blue ring: a small tick, a question and an exclamation mark without filled discs.
 - **What goes on in the background is one pill** over the message field, “1 subagent · 2 commands”, instead of a row for each. A press opens the list: subagents apart from commands, with the time, the output and a stop button.
 - A subagent in the conversation is called one: “Subagent” stands before its name.
 

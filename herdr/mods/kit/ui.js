@@ -7,7 +7,7 @@ import { HUES, hueOf, initials } from "./model.js";
 import { pill } from "./motion.js";
 import { place, resolve, unlinked } from "./talk.js";
 
-const OURS = new Set(["code", "list", "tree", "comment", "arrow-up", "arrow-down", "chevron-up", "open", "shield", "copy", "globe", "tool", "agent", "think", "bolt", "stop", "play", "image", "worktree", "comet", "undo", "reload", "sliders", "unread", "handoff", "is-done", "is-blocked", "is-failed"]);
+const OURS = new Set(["code", "list", "tree", "comment", "arrow-up", "arrow-down", "chevron-up", "open", "shield", "copy", "globe", "tool", "agent", "think", "bolt", "stop", "play", "image", "worktree", "comet", "undo", "reload", "sliders", "unread", "handoff", "is-done", "is-blocked", "is-failed", "is-waiting"]);
 export const icon = (name, size = 14) => svg(`mods/${OURS.has(name) ? "kit" : "workspace-chrome"}/${name}.svg`).size(size).flex_none();
 
 export const iconButton = (t, id, glyph, label, action, size = 14) => h_flex().id(id).size(24).flex_none().items_center().justify_center().rounded(6)
@@ -42,12 +42,13 @@ export const folder = (t, path, size = 14, letters = false, badge = { text: init
 };
 
 /** One colour for each status, wherever it's shown. */
-export const tone = (t, status) => ({ working: t.done, blocked: t.working, failed: t.blocked, done: t.ansi2 })[status];
-/** What a thread is, without a word: a ring that runs, a question, a tick, an exclamation mark. A quiet one has none. */
+export const tone = (t, status) => ({ working: t.done, waiting: t.done, blocked: t.working, failed: t.blocked, done: t.ansi2 })[status];
+/** What a thread is, without a word: a ring that runs, or stands with a dot while only the background is at work, a question, a tick, an exclamation mark. A quiet one has none.
+ *  All are lines as thin as the ring, with nothing filled: a mark is seen, not looked at. */
 export function mark(t, status, size = 14) {
-  const cell = h_flex().size(size).flex_none().items_center().justify_center().accessibility_label({ working: T("Working"), blocked: T("Needs you"), failed: T("Error"), done: T("Done") }[status] ?? "");
+  const cell = h_flex().size(size).flex_none().items_center().justify_center().accessibility_label({ working: T("Working"), waiting: T("At work in the background"), blocked: T("Needs you"), failed: T("Error"), done: T("Done") }[status] ?? "");
   if (status === "working") return cell.child(spinner(size).text_color(tone(t, status)));
-  return tone(t, status) ? cell.rounded(size / 2).bg(tone(t, status)).child(icon(`is-${status}`, Math.round(size * 0.66)).text_color(t.background)) : cell;
+  return tone(t, status) ? cell.child(icon(`is-${status}`, size).text_color(tone(t, status))) : cell;
 }
 
 /** Herdr's own pictures of the agents: under another name, one-coloured ones drawn in the colour of the text, and those it has none of. */

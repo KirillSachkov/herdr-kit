@@ -27,7 +27,8 @@ A thread keeps its place until you close it. Only the mark changes:
 
 | Mark | What happened |
 | --- | --- |
-| blue ring | the agent works |
+| blue ring that turns | the agent works |
+| still blue ring with a dot | the agent has answered, but a command or a subagent goes on in the background; which one stands under the title |
 | yellow “?” | the agent asked, answer it |
 | green tick | it's done, and you haven't looked yet |
 | red “!” | it broke off with an error |

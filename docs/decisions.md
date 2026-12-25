@@ -26,6 +26,8 @@ What the owner chose and why. A new decision goes at the end of its section with
 - **Any file that an agent made opens on the right** (24.12.2026), in any format and from any folder, as in Orca. Only a button leads outside, to another program.
 - **Minimal and modern.** Rounded "islands", calm animations. There are no large project icons, no extra captions and no hint over a thread.
 - **A status is a mark, not a word** (24.12.2026).
+- **Marks are thin lines like the blue ring** (25.12.2026), with nothing filled: the green disc with a tick was too big and drew the eye.
+- **A thread with work in the background says so** (25.12.2026): the agent is quiet, but the thread is busy, and that has to be seen in the list. An unread answer, a question and an error come first.
 - **The list starts as in T3 Code** (25.12.2026): cards with the project, the thread and its answer. The owner chose it out of the seven; the others stay a press away.
 - **The word worktree stays in English** (23.12.2026).
 - **Speed matters more than decoration.** The engine is in Rust, the window must not jerk. The rules are in [architecture](architecture.md#speed).

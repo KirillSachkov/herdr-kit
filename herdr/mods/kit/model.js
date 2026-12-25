@@ -11,7 +11,9 @@ export function whereOf(r) {
 const UUID = "[0-9a-f]{8}-[0-9a-f-]{27}";
 const RESUMED = new RegExp(`(?:--resume|-r|resume|--session-id)[ =](${UUID})`);
 /** What wants the person comes first. */
-const RANK = { blocked: 0, failed: 1, done: 2, working: 3 };
+const RANK = { blocked: 0, failed: 1, done: 2, working: 3, waiting: 4 };
+/** Nothing to do for the person: the agent is at it, or what it left in the background. */
+const OWN = ["working", "waiting"];
 const DAY = 86_400_000;
 // What Herdr itself calls a tab it opened for an agent: not a name somebody gave.
 const AUTO = new Set(["Claude Code", "Codex", "claude", "codex"]);
@@ -57,7 +59,8 @@ export const UNREAD = -1;
  *   working  its agent is at it, here or in another program
  *   failed   it's open, its last turn broke off, and the person hasn't been there since
  *   done     it's open and has answered, and the person hasn't been there since; or it's marked unread
- *   idle     nothing of that
+ *   waiting  nothing of that, but something it began goes on in the background: `going` says what
+ *   idle     nothing at all
  * A terminal's own state is Herdr's to tell. What another program finished, that program tells about.
  *
  * What is in the list is the person's to say: a thread stays in its place from the day it began until it's closed, whatever goes on in it.
@@ -119,9 +122,9 @@ export function buildThreads({ sessions, agents, terminals, panes, spaces, pins,
   const past = (s, c) => {
     const key = c?.root ?? (s.session ? `${s.agent}:${s.session}` : `chat:${c.id}`), said = c?.updated ?? 0, busy = Boolean(c) && c.status !== "idle", driven = busy || Boolean(c?.live);
     // One that the person stopped has nothing to tell.
-    const status = busy ? c.status : s.live?.busy && !driven ? "working" : c?.parent || gave.get(c?.id) > said - 120_000 ? "idle" : news(key, said && c.open ? { ok: "done", error: "failed" }[c.end] : null, said);
+    const own = busy ? c.status : s.live?.busy && !driven ? "working" : c?.parent || gave.get(c?.id) > said - 120_000 ? "idle" : news(key, said && c.open ? { ok: "done", error: "failed" }[c.end] : null, said), status = own === "idle" && c?.going ? "waiting" : own;
     const r = {
-      kind: "past", key, id: s === c ? `chat:${c.id}` : key, line: said || busy ? c.line || null : null, project: s.project, title: c?.named && only(c.title) || (s.title ? neat(s.title) : T("New thread")), agent: s.agent, session: s.session ?? null, chat: c?.id,
+      kind: "past", key, id: s === c ? `chat:${c.id}` : key, line: said || busy ? c.line || null : null, going: c?.going ?? null, project: s.project, title: c?.named && only(c.title) || (s.title ? neat(s.title) : T("New thread")), agent: s.agent, session: s.session ?? null, chat: c?.id,
       cwd: s.cwd, status, elsewhere: driven ? null : s.live?.app ?? null, branch: s.branch ?? null, at: Math.max(s.updated ?? 0, said), order: c?.open || 0, parent: c?.parent ?? null, had: c?.legs?.map(l => l.session) ?? [],
     };
     return { ...r, active: here(r) };
@@ -155,7 +158,7 @@ export const loudest = r => [r, ...r.kids ?? []].reduce((m, x) => (RANK[x.status
 export const tally = marks => Object.keys(RANK).map(s => [s, marks.filter(m => m === s).length]).filter(([, n]) => n);
 /** The next thread that wants the person, after the one on screen. */
 export function nextUp(threads) {
-  const wants = r => r.status in RANK && r.status !== "working";
+  const wants = r => r.status in RANK && !OWN.includes(r.status);
   const l = threads.filter(r => r.active || wants(r)).sort((a, b) => (RANK[a.status] ?? 9) - (RANK[b.status] ?? 9)), at = l.findIndex(r => r.active);
   return [...l.slice(at + 1), ...l.slice(0, Math.max(0, at))].find(wants) ?? null;
 }
@@ -269,7 +272,7 @@ export const lookId = l => LOOKS.find(x => Object.entries(x).every(([k, v]) => [
 
 const NAMES = { pinned: T("Pinned"), waits: T("Need you"), check: T("Done"), works: T("Working##many"), recent: T("Recent"), all: T("Threads"), today: T("Today"), yesterday: T("Yesterday"), week: T("This week"), older: T("Earlier") };
 /** Which part by status a thread is in; the quiet ones are the recent. */
-const PART = { blocked: "waits", failed: "waits", done: "check", working: "works" };
+const PART = { blocked: "waits", failed: "waits", done: "check", working: "works", waiting: "works" };
 /**
  * The list in parts: [{ id, title, rows }], empty ones left out. In one piece, by what a thread wants from the person, or by time. Children aren't in it: they stand under their parents.
  * `held`, { id, status }: a thread that was just opened and wants nothing any more: it stays where it was pressed, by the status it had.
@@ -277,7 +280,7 @@ const PART = { blocked: "waits", failed: "waits", done: "check", working: "works
 export function sections(threads, now, { group = "none", held } = {}) {
   const all = Object.fromEntries(Object.keys(NAMES).map(k => [k, []])), today = new Date(now).setHours(0, 0, 0, 0);
   const time = r => r.at >= today ? "today" : r.at >= today - DAY ? "yesterday" : r.at >= today - 6 * DAY ? "week" : "older";
-  const was = r => r.status === "idle" && r.id === held?.id ? held.status : r.status;
+  const was = r => ["idle", "waiting"].includes(r.status) && r.id === held?.id ? held.status : r.status;
   for (const r of threads) if (!r.under) all[r.pinned ? "pinned" : group === "time" ? time(r) : group === "status" ? PART[was(r)] ?? "recent" : "all"].push(r);
   // By time and by status the latest comes first; in one piece every thread keeps its place.
   for (const id of ["recent", "today", "yesterday", "week", "older"]) all[id].sort((a, b) => b.at - a.at);
@@ -312,8 +315,8 @@ export function ago(at, now) {
 
 const APPS = { orca: "Orca", cli: T("the terminal"), "claude-desktop": "Claude", "claude-vscode": "VS Code" };
 export const appName = a => APPS[a] ?? T("another program");
-/** Words of the agent itself: its question, its trouble, its answer. What state it's in the mark tells. */
-export const saying = r => r.blank ? T("A copy, no messages yet") : ["blocked", "failed", "done"].includes(r.status) ? only(r.line) || null : null;
+/** Words of the agent itself: its question, its trouble, its answer, or what it has going in the background. What state it's in the mark tells. */
+export const saying = r => r.blank ? T("A copy, no messages yet") : r.status === "waiting" ? only(r.going) : ["blocked", "failed", "done"].includes(r.status) ? only(r.line) || null : null;
 
 /** Words in any order, anywhere in the title or the project's name. */
 export function matches(r, query) {

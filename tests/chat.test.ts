@@ -206,6 +206,11 @@ test("single changes come into the list where they belong", () => {
   // The whole list says who there is.
   c.hear([chat("a", 3)]); expect(order(c)).toBe("a");
 });
+test("work in the background is news to a list when it begins and when it ends", () => {
+  const c = new Chats(), job = { id: "x", kind: "shell", title: "Wait", back: true };
+  c.hear([chat("a", 1)]);
+  expect([[job], [{ ...job, now: "1 of 2" }], []].map(jobs => c.hear({ one: chat("a", 1, { jobs }) }).shown)).toEqual([true, false, true]);
+});
 test("what no list shows redraws none", () => {
   const c = new Chats();
   c.hear([chat("a", 3), chat("b", 2)]);

@@ -75,7 +75,7 @@ export class Menu {
       ...(r.kind === "agent" && r.session && !busy(r) ? [item("comment", T("Open in the chat"), () => store.please("chat", r))] : []),
       ...(r.kind === "past" && r.session && !r.elsewhere && !busy(r) && resumeOf(r.agent, r.session) ? [item("terminal", T("Continue in a terminal"), () => store.please("terminal", r))] : []),
       ...(r.session ? [item("git-branch", T("Continue in a copy"), () => store.openCopy(r))] : []),
-      ...(r.status === "idle" && r.session && !r.under ? [item("unread", T("Mark as unread"), () => store.markUnread(r))] : []),
+      ...(["idle", "waiting"].includes(r.status) && r.session && !r.under ? [item("unread", T("Mark as unread"), () => store.markUnread(r))] : []),
       ...(r.project?.startsWith("/") ? [item("terminal", T("Terminal in this folder"), () => store.start(null, null, r.cwd ?? r.project))] : []),
       item("folder", T("Copy the path"), cx => cx.write_to_clipboard(r.cwd ?? r.project)),
       ...(r.kind === "past" && r.chat && !r.blank && !r.elsewhere && !busy(r) ? hand(r) : []),
