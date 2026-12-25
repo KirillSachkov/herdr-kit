@@ -40,8 +40,8 @@ main() {
   case "$(uname -s) $(uname -m)" in
     'Darwin arm64') name=macos-arm64 ;;
     # A shell under Rosetta says x86_64 on Apple Silicon too.
-    'Darwin x86_64') [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || true)" = 1 ] || stop 'There is no ready build for Intel Macs. Clone the repository and run ./install.sh there: it needs Rust'
-      name=macos-arm64 ;;
+    'Darwin x86_64')
+      if [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || true)" = 1 ]; then name=macos-arm64; else name=macos-x64; fi ;;
     'Linux x86_64') name=linux-x64 ;;
     'Linux aarch64' | 'Linux arm64') name=linux-arm64 ;;
     MINGW* | MSYS* | CYGWIN*) stop 'On Windows herdr-kit lives in Linux (WSL), beside your agents. Open the terminal of your Linux and run the same command there: https://github.com/KirillSachkov/herdr-kit/blob/main/docs/windows.md' ;;

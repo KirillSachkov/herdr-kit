@@ -10,7 +10,7 @@ const SLOTS: usize = 12;
 const NOT_SHIPPED: [&str; 2] = ["gpui-kit.d.ts", "jsconfig.json"];
 
 /// Herdr's own folder. In the Linux of Windows Herdr is most likely the one of Windows, which keeps it there.
-fn app() -> PathBuf {
+pub(crate) fn app() -> PathBuf {
     static ONCE: LazyLock<PathBuf> = LazyLock::new(|| {
         if let Some(d) = std::env::var_os("HERDR_APP_HOME") { return windows::here(&d.to_string_lossy()).into_owned().into() }
         let own = home().join(".config/herdr-app");
@@ -21,7 +21,7 @@ fn app() -> PathBuf {
 }
 /// Is it Herdr of Windows we put the kit into?
 fn abroad() -> bool { windows::is() && !app().starts_with(home()) }
-fn bin() -> PathBuf { home().join(".local/bin/herdr-kitd") }
+pub(crate) fn bin() -> PathBuf { home().join(".local/bin/herdr-kitd") }
 fn herdr() -> Option<PathBuf> {
     if abroad() { return windows::folder("LOCALAPPDATA").map(|d| d.join("Programs/herdr-app/herdr-app.exe")).filter(|p| p.is_file()) }
     let path = std::env::var_os("PATH").unwrap_or_default();
@@ -132,13 +132,17 @@ fn at_work() -> Vec<String> {
 fn busy(rows: &str) -> Vec<String> {
     rows.lines().filter(|l| l.split("  ").nth(2).is_some_and(|s| s == "working" || s == "asks the user")).map(str::to_owned).collect()
 }
+pub(crate) fn idle() -> Result<()> {
+    if crate::held() && !busy(&kit::threads()?).is_empty() { bail!("agents busy") }
+    Ok(())
+}
 fn quiet(now: bool, what: &str) -> Result<()> {
     let l = if now { vec![] } else { at_work() };
     if !l.is_empty() { bail!("{what} would cut off agents at work:\n{}\nWait for them, or repeat with --now", l.join("\n")) }
     Ok(())
 }
 /// Ends the engine and waits until it's gone.
-fn stop() -> Result<()> {
+pub(crate) fn stop() -> Result<()> {
     crate::stop();
     for _ in 0..100 { if !crate::held() { return Ok(()) } std::thread::sleep(std::time::Duration::from_millis(50)); }
     bail!("the running engine doesn't stop, its log is {}", state_dir().join("daemon.log").display())

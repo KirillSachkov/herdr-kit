@@ -23,6 +23,7 @@ mod projects;
 mod server;
 mod sessions;
 mod setup;
+mod update;
 mod talk;
 mod tools;
 mod usage;
@@ -151,6 +152,7 @@ fn main() -> Result<()> {
     if kit::VIEWERS.contains(&name.as_str()) { kit::instead(&name, args()) }
     match std::env::args().nth(1).as_deref() {
         Some("ensure") => ensure(),
+        Some("update") => update::cli(std::env::args().skip(2).collect()),
         Some("stop") => {
             stop();
             Ok(())
@@ -175,7 +177,7 @@ fn main() -> Result<()> {
         Some("kit") => kit::main(std::env::args().skip(2).collect()),
         Some("serve") => tokio::runtime::Builder::new_multi_thread().worker_threads(3).enable_all().build()?.block_on(serve()),
         _ => {
-            println!("herdr-kitd {}\n\nensure  print the daemon's address, starting it if needed\nserve   run in the foreground\nstop    end the daemon and its agents\nkit     what agents do with threads\nsetup   <folder of the mod> [--now]  put the kit into Herdr\nremove  [--all] [--now]  take it out; --all also forgets the threads\nlang    [en|ru|auto]  the language of the window; auto is that of the system", env!("CARGO_PKG_VERSION"));
+            println!("herdr-kitd {}\n\nupdate  status, check, set, download, install, local, rollback\nensure  print the daemon's address, starting it if needed\nserve   run in the foreground\nstop    end the daemon and its agents\nkit     what agents do with threads\nsetup   <folder of the mod> [--now]  put the kit into Herdr\nremove  [--all] [--now]  take it out; --all also forgets the threads\nlang    [en|ru|auto]  the language of the window; auto is that of the system", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
     }

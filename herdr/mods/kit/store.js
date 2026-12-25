@@ -255,6 +255,7 @@ function open(spec) {
   try { if (overlay) closeOverlay(overlay); } catch {}
   overlay = openOverlay({ mod: "kit", ...spec });
 }
+export const openUpdates = () => open({ kind: "dialog", width: 540, height: 442, props: { view: "updates" } });
 export const openSearch = () => open({ kind: "dialog", width: 560, height: 440, props: { view: "search" } });
 export const openKeys = () => open({ kind: "dialog", width: 720, height: 560, props: { view: "keys" } });
 export const openRename = row => open({ kind: "dialog", width: 420, height: 60, props: { view: "rename", row } });

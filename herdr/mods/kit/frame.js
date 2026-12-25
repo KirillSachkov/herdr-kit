@@ -267,8 +267,10 @@ function until(resets, now) {
 }
 
 /** One line: what's left of each plan, and Herdr's settings. A click asks again. */
+import { watchUpdates, updateButton } from "./updates.js";
 export class Foot {
   constructor(cx) {
+    if (!checking()) watchUpdates(cx);
     this.data = checking() ? SAMPLE : null;
     this.engine = new Engine(cx, ["usage"], (_topic, d) => { this.data = d; });
   }
@@ -299,6 +301,7 @@ export class Foot {
         .child(T("Left")).child(item("claude")).child(item("codex"))
         .when(Boolean(this.busy), el => el.child(spinner(12))))
       .child(div().flex_1())
+      .child(updateButton(t))
       .child(iconButton(t, "kit-settings", "settings", T("Settings"), () => run("app.settings"), 15));
   }
 }

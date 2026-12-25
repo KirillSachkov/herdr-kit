@@ -43,7 +43,7 @@ herdr-app do layout.switch --name kit    # обратно: --name main
 
 **На Windows** herdr-kit живёт в Linux, рядом с агентами: выполни ту же строку в его терминале. [По шагам](docs/windows.ru.md).
 
-[Скрипт](install.sh) короткий: скачивает [выпуск](https://github.com/KirillSachkov/herdr-kit/releases/latest), сверяет контрольную сумму и ставит на место. Та же строка обновляет. Проверено на Herdr 0.1.21. [Из исходников](CONTRIBUTING.ru.md#сборка) собирается и на Mac с Intel.
+[Скрипт](install.sh) короткий: скачивает [выпуск](https://github.com/KirillSachkov/herdr-kit/releases/latest), сверяет контрольную сумму и ставит на место. Та же строка обновляет. В Kit нажми ↑ возле настроек, чтобы [выбрать канал или откатить обновление](INSTALL.ru.md#обновления-kit). Проверено на Herdr 0.1.21. [Из исходников](CONTRIBUTING.ru.md#сборка) собирается и на Mac с Intel.
 
 HTML-файлы и видео показывает установленный Chrome, Edge, Brave или Chromium, в отдельном профиле; для части звука и редких видео нужен `ffmpeg`. Старые файлы Word, RTF и форматы Apple открываются только на macOS.
 
