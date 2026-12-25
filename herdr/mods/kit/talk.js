@@ -1,3 +1,4 @@
+import { absolute, slash } from "./platform.js";
 // A conversation as turns, and what a chat says about agents: no drawing here, tests/talk.test.ts runs it.
 import { nameOf } from "./agents.js";
 import { T, Tn } from "./lang.js";
@@ -211,12 +212,19 @@ export const unlinked = text => text === GONE || text === EARLY;
 
 /** A path from a folder, without "." and ".."; one that starts with "/" needs no folder. */
 export function resolve(dir, path) {
-  const to = [];
-  for (const p of `${path.startsWith("/") ? "" : dir}/${path}`.split("/")) if (p === "..") to.pop(); else if (p && p !== ".") to.push(p);
-  return `/${to.join("/")}`;
+  const win = /^[A-Za-z]:[\\/]|^\\\\/.test(dir) || /^[A-Za-z]:[\\/]|^\\\\/.test(path);
+  if (win) { dir = slash(dir); path = slash(path); }
+  const whole = absolute(path) ? path : dir + "/" + path;
+  const drive = /^[A-Za-z]:\//.test(whole), unc = win && whole.startsWith("//");
+  const parts = [], floor = drive ? 1 : unc ? 2 : 0;
+  for (const p of whole.split("/")) {
+    if (p === "..") { if (parts.length > floor) parts.pop(); }
+    else if (p && p !== ".") parts.push(p);
+  }
+  return (drive ? "" : unc ? "//" : "/") + parts.join("/") + (drive && parts.length === 1 ? "/" : "");
 }
 /** Files are known by their folder's root and the path in it; one from elsewhere, by its whole path. */
-export const fullOf = (root, path) => path.startsWith("/") ? path : `${root}/${path}`;
+export const fullOf = (root, path) => absolute(path) ? path : `${root}/${path}`;
 export const within = (root, full) => full.startsWith(`${root}/`) ? full.slice(root.length + 1) : full;
 const EDITORS = /^(?:vscode|vscode-insiders|vscodium|cursor|windsurf|zed|antigravity|trae|kiro):\/\/file\/?(\/.*)$/i;
 /** Where a link leads, whoever wrote it: { page } to a site, { path, line } to a file of this disk, { out } to another program, a letter for example; null: nowhere. */
@@ -227,7 +235,7 @@ export function leads(url) {
   if (/^www\.[^/\s]+\.[a-z]/i.test(s)) return { page: `https://${s}` };
   // A link made for an editor is a link to the file.
   const file = EDITORS.exec(s)?.[1] ?? /^(?:idea|webstorm|pycharm|txmt|subl|mvim):\/\/open\/?\?(.*)$/i.exec(s)?.[1];
-  if (file?.startsWith("/")) return place(file);
+  if (absolute(file)) return place(file);
   if (file) { const q = k => decodeURIComponent(new RegExp(`(?:^|&)(?:${k})=([^&]*)`).exec(file)?.[1] ?? ""), p = q("file|url"); return p ? { ...place(p), ...(q("line") ? { line: Number(q("line")) || null } : {}) } : null; }
   if (/^(?!file:)[a-z][a-z+.-]*:(?!\d+(?:[:-]\d+)?$)/i.test(s)) return /^(?:javascript|data|about|blob|chrome|view-source):/i.test(s) ? null : { out: s };
   const to = place(s);

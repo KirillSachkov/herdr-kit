@@ -46,3 +46,7 @@ lto = "thin"
 codegen-units = 4
 strip = true
 panic = "unwind"
+
+[target.'cfg(windows)'.dependencies.windows-sys]
+version = "0.61.2"
+features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security"]

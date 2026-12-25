@@ -1,3 +1,4 @@
+import { fileURLToPath, pathToFileURL } from "node:url";
 // The two languages say the same: every text of the window and of the engine has a Russian one, and the book has nothing left over.
 import { expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "fs";
@@ -54,17 +55,17 @@ test("both languages, forms and numbers", () => {
   speak("fr"); expect(T("Close")).toBe("Close"); speak("en");
 });
 test("every document has its pair, laid out the same", () => {
-  const root = new URL("..", import.meta.url).pathname, inside = (d: string) => readdirSync(root + d).filter(f => f.endsWith(".md")).map(f => d + f);
+  const root = fileURLToPath(new URL("..", import.meta.url)), inside = (d: string) => readdirSync(root + d).filter(f => f.endsWith(".md")).map(f => d + f);
   const all = [...inside(""), ...inside("docs/")].filter(f => !["AGENTS.md", "CLAUDE.md", "THIRD_PARTY.md"].includes(f)), main = all.filter(f => !f.endsWith(".ru.md"));
   expect(all.filter(f => f.endsWith(".ru.md")).map(f => f.replace(".ru.md", ".md")).sort()).toEqual(main.toSorted());
   const shape = (f: string) => { const s = readFileSync(root + f, "utf8"), n = (r: RegExp) => s.match(r)?.length ?? 0; return { headings: n(/^#+ /gm), rows: n(/^ *\|/gm), points: n(/^ *(?:- |\d+\. )/gm), code: n(/^ *```/gm), links: n(/\]\(/g) }; };
   for (const f of main) expect({ f, ...shape(f.replace(".md", ".ru.md")) }).toEqual({ f, ...shape(f) });
 });
 test("links between the documents lead somewhere", () => {
-  const root = new URL("..", import.meta.url).pathname, docs = ["", "docs/"].flatMap(d => readdirSync(root + d).filter(f => f.endsWith(".md")).map(f => d + f));
+  const root = fileURLToPath(new URL("..", import.meta.url)), docs = ["", "docs/"].flatMap(d => readdirSync(root + d).filter(f => f.endsWith(".md")).map(f => d + f));
   const anchors = (f: string) => [...readFileSync(f, "utf8").matchAll(/^#+ (.+)$/gm)].map(m => m[1].toLowerCase().replace(/[`*]/g, "").replace(/[^\p{L}\p{N} _-]/gu, "").replaceAll(" ", "-"));
   const lost = docs.flatMap(f => [...readFileSync(root + f, "utf8").matchAll(/\]\((?!https?:)([^)#\s]*)(?:#([^)\s]+))?\)/g)].filter(([, to, at]) => {
-    const file = to ? new URL(to, `file://${root}${f}`).pathname : root + f;
+    const file = to ? fileURLToPath(new URL(to, pathToFileURL(root + f))) : root + f;
     return !existsSync(file) || at && !anchors(file).includes(decodeURIComponent(at));
   }).map(m => `${f}: ${m[0]}`));
   expect(lost).toEqual([]);

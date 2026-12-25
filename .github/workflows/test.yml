@@ -11,6 +11,30 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  native-windows:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Test without a Linux distribution
+        shell: pwsh
+        run: |
+          $env:Path += ";C:\Program Files\Git\bin"
+          $tests = (Get-ChildItem tests/*.test.ts).FullName
+          bun test $tests
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./.github/pack-windows.ps1 -Arch x64 -Engine target/debug/herdr-kitd.exe
+          Invoke-RestMethod https://releases.herdr.dev/app/install.ps1 | Invoke-Expression
+          $env:Path += ";$env:LOCALAPPDATA\Programs\herdr-app"
+          node tests/native-windows.cjs target/debug/herdr-kitd.exe out/herdr-kit-windows-x64.zip
   test:
     strategy:
       fail-fast: false

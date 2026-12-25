@@ -115,7 +115,7 @@ impl Codex {
         if slot.take().is_some() { *self.now.lock().unwrap() = None; self.fell(); }
         // Everyone who asks would wait for it anew, one after another.
         if self.failed.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_secs(20)) { bail!(said!("Codex doesn't answer")) }
-        let mut cmd = Command::new("codex");
+        let mut cmd = Command::new(crate::acp::known::program("codex",&[]).unwrap_or_else(||"codex".into()));
         // A thread let go of is free at once, not in a minute: a terminal goes on with it.
         cmd.args(["-c", "thread_unload_delay_secs=0", "app-server"]).current_dir(crate::home());
         crate::give_kit(&mut cmd);

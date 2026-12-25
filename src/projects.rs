@@ -52,7 +52,7 @@ impl Projects {
     /// The list, as paths: what the person added, then where they work, the newest first. `used`: (project, when).
     fn list(&self, used: Vec<(String, u64)>, now: u64) -> Vec<String> {
         let k = self.kept.lock().unwrap().clone().unwrap_or_default();
-        let mut used: Vec<_> = used.into_iter().filter(|(p, at)| p.starts_with('/') && now.saturating_sub(*at) < LATELY).collect();
+        let mut used: Vec<_> = used.into_iter().filter(|(p, at)| std::path::Path::new(p).has_root() && now.saturating_sub(*at) < LATELY).collect();
         used.sort_by_key(|x| std::cmp::Reverse(x.1));
         let mut l: Vec<String> = vec![];
         for p in k.added.into_iter().chain(used.into_iter().map(|x| x.0)) { if !l.contains(&p) && !k.hidden.contains(&p) { l.push(p) } }
@@ -64,7 +64,7 @@ impl Projects {
         let (what, l) = (a["what"].as_str().unwrap_or(""), self.list(used, history::now()));
         match a["act"].as_str() {
             Some("add") => {
-                let path = if what.starts_with('/') { what.to_owned() } else {
+                let path = if std::path::Path::new(what).has_root() { what.to_owned() } else {
                     // By its name only one that was taken out before.
                     let gone = self.kept.lock().unwrap().clone().unwrap_or_default().hidden;
                     if l.iter().any(|p| name(p).eq_ignore_ascii_case(what)) { return Ok(format!("{what} is in the list already")) }
@@ -77,7 +77,7 @@ impl Projects {
                 Ok(format!("In the list of projects: {project}{}", if dir == project { String::new() } else { format!("\n{dir} is a part of it: a project is a whole repository") }))
             }
             Some("remove") => {
-                let path = if what.starts_with('/') {
+                let path = if std::path::Path::new(what).has_root() {
                     let full = what.trim_end_matches('/');
                     let whole = history::project_of(full);
                     match [full, whole.as_str()].into_iter().find(|p| l.iter().any(|x| x == p)) { Some(p) => p.to_owned(), None => bail!("{what} isn't in the list of projects. `kit projects` prints it") }

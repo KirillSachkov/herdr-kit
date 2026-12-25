@@ -28,7 +28,7 @@ The window speaks English and Russian. Runs on macOS, Linux and [Windows](docs/w
 
 ## Install
 
-You need the [Herdr desktop app](https://herdr.dev), opened at least once, on macOS with Apple Silicon, Linux or Windows with WSL, and at least one [agent](#agents) with your login.
+You need the [Herdr desktop app](https://herdr.dev), opened at least once, on macOS with Apple Silicon, Linux or Windows, and at least one [agent](#agents) with your login.
 
 **With your agent.** Tell Claude Code, Codex or any other:
 
@@ -41,9 +41,9 @@ curl -fsSL https://raw.githubusercontent.com/KirillSachkov/herdr-kit/main/instal
 herdr-app do layout.switch --name kit    # back: --name main
 ```
 
-**On Windows** the kit lives in Linux, beside your agents: run the same line in its terminal. [Step by step](docs/windows.md).
+**On Windows** run `.\install.ps1 -FromSource` in a checkout. [Native setup and optional WSL](docs/windows.md).
 
-The script is [short](install.sh): it downloads the [release](https://github.com/KirillSachkov/herdr-kit/releases/latest), compares its checksum and puts it in place. The same line updates. Tested with Herdr 0.1.21. [From the source](CONTRIBUTING.md#building) it also builds on Intel Macs.
+The script is [short](install.sh): it downloads the [release](https://github.com/KirillSachkov/herdr-kit/releases/latest), compares its checksum and puts it in place. The same line updates. In Kit, click ↑ by Settings for [update channels and rollback](INSTALL.md#kit-updates). Tested with Herdr 0.1.21. [From the source](CONTRIBUTING.md#building) it also builds on Intel Macs.
 
 HTML files and videos are shown by the Chrome, Edge, Brave or Chromium you have, in a profile of its own; some sound and rare videos need `ffmpeg`. Old Word files, RTF and Apple's own formats open on macOS only.
 

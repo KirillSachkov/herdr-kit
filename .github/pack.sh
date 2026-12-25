@@ -1,5 +1,5 @@
 #!/bin/sh
-# One file of a release: the engine, the mod and the licences. sh .github/pack.sh <macos-arm64 | linux-x64 | linux-arm64> <herdr-kitd> <folder>
+# One file of a release: the engine, the mod and the licences. sh .github/pack.sh <macos-arm64 | macos-x64 | linux-x64 | linux-arm64> <herdr-kitd> <folder>
 set -eu
 cd "$(dirname "$0")/.."
 name=herdr-kit-$1.tar.gz

@@ -1,8 +1,9 @@
+import { nativeWindows } from "./platform.js";
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { checking, exec, nextCommand, panes, pickFolder, playSound, run, spaces, window } from "herdr";
 import { Chats } from "./chats.js";
-import { Engine } from "./engine.js";
+import { BIN, Engine } from "./engine.js";
 import { Folders } from "./folders.js";
 import { T, Tn } from "./lang.js";
 import { captionMode, ago, base, busy, closable, lastClosed, limitsOf, lookId, LOOKS, nextUp, step, only } from "./model.js";
@@ -137,7 +138,7 @@ export class Bar {
     },
     start: async r => {
       // The folder of an old thread may be gone by now.
-      if ((await exec("/bin/test", ["-d", r.folder])).code) return store.say(T("Couldn't open a terminal"), T`The folder is gone: ${r.folder}`);
+      if ((await exec(nativeWindows ? BIN : "/bin/test", [nativeWindows ? "is-dir" : "-d", r.folder])).code) return store.say(T("Couldn't open a terminal"), T`The folder is gone: ${r.folder}`);
       const folder = r.tree ? (await this.engine.call("git.new_tree", { root: r.folder, title: "terminal", from: r.tree.from ?? undefined })).path : r.folder;
       await this.start(r.project ?? await this.projectOf(folder), r.argv, folder);
     },
@@ -286,8 +287,10 @@ function until(resets, now) {
 }
 
 /** One line: what's left of each plan, and Herdr's settings. A click asks again. */
+import { watchUpdates, updateButton } from "./updates.js";
 export class Foot {
   constructor(cx) {
+    if (!checking()) watchUpdates(cx);
     this.data = checking() ? SAMPLE : null;
     this.engine = new Engine(cx, ["usage"], (_topic, d) => { this.data = d; });
   }
@@ -318,6 +321,7 @@ export class Foot {
         .child(T("Left")).child(item("claude")).child(item("codex"))
         .when(Boolean(this.busy), el => el.child(spinner(12))))
       .child(div().flex_1())
+      .child(updateButton(t))
       .child(iconButton(t, "kit-settings", "settings", T("Settings"), () => run("app.settings"), 15));
   }
 }

@@ -7,7 +7,7 @@ const repo = `${import.meta.dir}/..`, dir = await mkdtemp(`${tmpdir()}/kit-insta
 let bad = 0;
 const ok = (is: unknown, what: string, more = "") => { console.log(is ? "ok  " : "FAIL", what, is ? "" : more); if (!is) bad++; };
 const name = `${process.platform === "darwin" ? "macos" : "linux"}-${process.arch}`, file = `herdr-kit-${name}.tar.gz`;
-const env = { HOME: home, PATH: `${dir}/bin:/usr/bin:/bin:/usr/sbin`, HERDR_KIT_RELEASES: `file://${dir}/releases`, HERDR_KIT_STATE: `${dir}/state`, TMPDIR: dir };
+const env = { HOME: home, HERDR_APP_HOME: app, PATH: `${dir}/bin:/usr/bin:/bin:/usr/sbin`, HERDR_KIT_RELEASES: `file://${dir}/releases`, HERDR_KIT_STATE: `${dir}/state`, TMPDIR: dir };
 async function sh(args = "", script = `${repo}/install.sh`) {
   const p = Bun.spawn(["sh", "-c", `cat '${script}' | sh -s -- ${args}`], { env, cwd: dir, stdout: "pipe", stderr: "pipe" });
   const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
@@ -53,6 +53,45 @@ try {
   r = await sh("", `${dir}/half.sh`);
   ok(!r.all.includes("Downloading"), "half a script does nothing", r.all);
 
+  // Only provenance is stubbed. Real package, installer, daemon, backups and recovery.
+  const pkg = `${dir}/releases/latest/download/${file}`;
+  const gh = `${dir}/bin/gh`;
+  await Bun.write(gh, "#!/bin/sh\nexit 1\n");
+  await chmod(gh, 0o755);
+  const update = (...args: string[]) => kitd("update", ...args);
+  ok(update("local", pkg).exitCode, "unverified package refused");
+  await Bun.write(gh, '#!/bin/sh\n[ "$1 $2" = "attestation verify" ]\n');
+  await chmod(gh, 0o755);
+  await Bun.write(`${app}/mods/kit/before.js`, "before");
+  await Bun.write(`${app}/layouts/shop.json`, "{}");
+  // No network access: GitHub's response and the download travel through a fake curl.
+  const hash = new Bun.CryptoHasher("sha256").update(await Bun.file(pkg).arrayBuffer()).digest("hex");
+  const tag = "build-main-" + "a".repeat(40);
+  await Bun.write(`${dir}/response`, JSON.stringify([{ draft: false, prerelease: true, tag_name: tag,
+    assets: [{ name: file, digest: "sha256:" + hash }] }]));
+  const curl = `${dir}/bin/curl`;
+  await Bun.write(curl, `#!/bin/sh
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = -o ]; then cp '${pkg}' "$2"; exit $?; fi
+  shift
+done
+cat '${dir}/response'
+`);
+  await chmod(curl, 0o755);
+  update("set", "channel", "main");
+  const poll = () => JSON.parse(update("poll").stdout.toString());
+  const first = poll();
+  ok(first.alert && first.available.tag === tag && !poll().alert, "one notification per build");
+  ok(update("install", "stale").exitCode, "stale confirmation refused");
+  ok(!update("queue", first.available.id).exitCode && JSON.parse(update("status").stdout.toString()).pending.id === first.available.id, "pending build pinned by id");
+  ok(!update("cancel").exitCode && !JSON.parse(update("status").stdout.toString()).pending, "queued update cancelled");
+  const applied = update("install", first.available.id);
+  await rm(curl);
+  ok(!applied.exitCode && !await exists(`${app}/mods/kit/before.js`), "update installed", applied.stderr.toString());
+  const restored = update("rollback");
+  ok(!restored.exitCode && await exists(`${app}/mods/kit/before.js`), "rollback restores the old mod", restored.stderr.toString());
+  ok(await exists(`${app}/layouts/shop.json`), "other layouts stay");
+  ok(JSON.parse(update("status").stdout.toString()).history.length === 2, "both operations recorded");
   ok(kitd("remove", "--al").exitCode, "a mistyped word removes nothing");
   const gone = kitd("remove");
   ok(!gone.exitCode && !await exists(`${home}/.local/bin/herdr-kitd`) && !await exists(`${app}/mods/kit`) && !await exists(`${app}/layouts/kit.json`), "it goes", gone.stderr.toString());

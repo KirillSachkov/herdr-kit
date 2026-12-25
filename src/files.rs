@@ -61,7 +61,7 @@ fn index(root: &Path) -> Index {
                 && let Ok(p) = e.path().strip_prefix(root)
             {
                 let mut f = found.lock().unwrap();
-                f.push(p.to_string_lossy().into_owned());
+                f.push(crate::display_path(p));
                 if f.len() > 200_000 {
                     return WalkState::Quit;
                 }
@@ -110,7 +110,7 @@ pub fn grep(root: &Path, q: &str) -> Result<Value> {
             if bytes[..bytes.len().min(4096)].contains(&0) || !re.is_match(&bytes) {
                 return WalkState::Continue;
             }
-            let path = e.path().strip_prefix(root).unwrap_or(e.path()).to_string_lossy().into_owned();
+            let path = crate::display_path(e.path().strip_prefix(root).unwrap_or(e.path()));
             let hits: Vec<(usize, String)> = bytes
                 .split(|b| *b == b'\n')
                 .enumerate()
@@ -131,10 +131,10 @@ pub fn grep(root: &Path, q: &str) -> Result<Value> {
 /// Herdr draws pictures only from its own folder: a link to the file there, by another name when the file changes.
 /// Links nobody asked for in a week go.
 pub fn picture(path: &Path, dir: &Path) -> Result<Value> {
-    use std::{hash::{DefaultHasher, Hash, Hasher}, os::unix::fs::MetadataExt};
+    use std::{hash::{DefaultHasher, Hash, Hasher}};
     let m = std::fs::metadata(path).with_context(|| said!("There is no picture {0}", path.display()))?;
     let mut h = DefaultHasher::new();
-    (path, m.mtime(), m.mtime_nsec(), m.len()).hash(&mut h);
+    (path, m.modified().ok(), m.len()).hash(&mut h);
     let name = format!("{:016x}.{}", h.finish(), path.extension().and_then(|e| e.to_str()).unwrap_or("png").to_lowercase());
     let to = dir.join(&name);
     if !to.exists() {
@@ -298,6 +298,7 @@ mod tests {
         assert!(a != b && std::fs::read(to.join(b["name"].as_str().unwrap())).unwrap() == b"22" && std::fs::read(to.join(a["name"].as_str().unwrap())).unwrap() == b"1");
     }
     #[test]
+    #[cfg(unix)]
     fn a_save_keeps_the_mode_and_the_link() {
         use std::os::unix::fs::PermissionsExt;
         let d = tempfile::tempdir().unwrap();

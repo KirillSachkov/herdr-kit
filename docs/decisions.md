@@ -15,7 +15,7 @@ What the owner chose and why. A new decision goes at the end of its section with
 - **The repository is public, the licence is MIT** (24.12.2026). There is nothing personal in code, tests or pictures.
 - **Anyone can install it** (25.12.2026), themselves or through their agent: releases with ready builds, one line to install and update, an instruction for the agent and a guide for the person. Rust and Bun are needed only by those who change the code. A new version comes out after every finished piece of work, without a question to the owner.
 - **Two languages, English and Russian** (25.12.2026): the window, the engine, all documents. The source one is English, as is usual in open projects; the window speaks the language of the system, and it can be chosen in the window itself.
-- **Windows through WSL** (25.12.2026): this is how Herdr for Windows itself works with agents. There is no separate build of the engine for Windows.
+- **Windows without a WSL requirement** (25.12.2026). We build a native `herdr-kitd.exe` for local agents and keep the Linux build for agents in WSL.
 - **A tool of another program lives with that program** (25.12.2026). The Skills tab is for those who have the skill library, so its project ships, installs and removes it; the general build knows nothing about skills. The kit only gives a place in the panel, see [architecture](architecture.md#tabs-of-other-mods).
 
 ## Window

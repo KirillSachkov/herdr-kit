@@ -1,8 +1,9 @@
+import { nativeWindows } from "./platform.js";
 // The terminal of the right panel: the tabs above it and what stands there without one. The terminals themselves are blocks of the layout, see slots.js.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { exec, focused, hc, home, layout, run, terminals } from "herdr";
-import { Engine } from "./engine.js";
+import { BIN, Engine } from "./engine.js";
 import { hint } from "./keys.js";
 import { known } from "./known.js";
 import { T } from "./lang.js";
@@ -53,7 +54,7 @@ async function mend() {
   const block = n => view.children.find(c => c.id === blockOf(n)) ?? { ...first, id: blockOf(n), type: "block", content: { terminal: nameOf(n) } };
   view.children = [view.children.find(c => c.id === NONE), ...Array.from({ length: SLOTS }, (_, i) => block(i + 1))];
   // By hand it would be refused: a mod's arguments may not be as deep as the layout is.
-  const r = await exec(store.on().wsl ? "herdr-app.exe" : "herdr-app", ["do", "layout.set", JSON.stringify({ layout: l })]);
+  const r = await exec(nativeWindows || store.on().wsl ? "herdr-app.exe" : "herdr-app", ["do", "layout.set", JSON.stringify({ layout: l })]);
   if (r.code) throw new Error(r.stderr.trim() || r.stdout.trim());
 }
 
@@ -78,7 +79,7 @@ export class Side {
     if (this.busy) return;
     this.busy = true;
     try {
-      if ((await exec("/bin/test", ["-d", at.cwd])).code) return store.say(T("Couldn't open a terminal"), T`The folder is gone: ${at.cwd}`);
+      if ((await exec(nativeWindows ? BIN : "/bin/test", [nativeWindows ? "is-dir" : "-d", at.cwd])).code) return store.say(T("Couldn't open a terminal"), T`The folder is gone: ${at.cwd}`);
       const blocks = store.node("side-view").children.map(c => Number(c.id.slice(5))).filter(Boolean), r = room(sides(terminals()), blocks, seen());
       if (!r && blocks.length < SLOTS) { await mend(); return store.askSide(true); }
       if (!r) return store.say(T("Couldn't open a terminal"), T("Something runs in every one of them. Close one"));
