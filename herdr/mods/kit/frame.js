@@ -1,11 +1,11 @@
-import { div } from "gpui-kit";
+import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { checking, exec, nextCommand, panes, pickFolder, playSound, run, spaces, window } from "herdr";
 import { Chats } from "./chats.js";
 import { Engine } from "./engine.js";
 import { Folders } from "./folders.js";
 import { T, Tn } from "./lang.js";
-import { ago, base, busy, closable, lastClosed, limitsOf, lookId, LOOKS, nextUp, step, only } from "./model.js";
+import { captionMode, ago, base, busy, closable, lastClosed, limitsOf, lookId, LOOKS, nextUp, step, only } from "./model.js";
 import { toggle as measure } from "./perf.js";
 import { measured, zoom } from "./size.js";
 import { all as sides, end as endSide, seen, typing } from "./side.js";
@@ -213,16 +213,30 @@ export class Bar {
     const r = o?.new ? { title: T("New thread"), project: store.draft().project } : this.mine(all) ?? (o && { ...o, kind: "past", title: o.title || T("New thread") });
     const open = store.panelShown(), up = r?.parent && this.chats.list.find(c => c.id === r.parent);
     const lights = sidebar?.hidden && w?.platform === "macos" && !w.fullscreen ? 76 / zoom() : 0;
+    const controls = captionMode(w, this.room), compact = controls === "compact";
+    const caption = (action, glyph, label) => h_flex().id("kit-window-" + action)
+      .w(compact ? 28 : 36).h(30).flex_none().items_center().justify_center().rounded(6)
+      .hover(s => s.bg(action === "close" ? "#c42b1c" : t.hover))
+      // A picture doesn't take the colour its button gets under the pointer.
+      .on_hover((over, cx) => { if (over) this.over = action; else if (this.over === action) this.over = null; cx.notify(); })
+      .active(s => s.opacity(0.7)).cursor_pointer().tooltip(label).accessibility_label(label)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => { cx.stop_propagation(); run("window." + action); })
+      .child(svg("mods/tabs/win-" + glyph + ".svg").size(compact ? 14 : 16).text_color(this.over !== action ? t.muted : action === "close" ? "#ffffff" : t.foreground));
     const toggle = (id, glyph, label) => h_flex().id(`kit-${id}`).h(28).px(9).gap(6).flex_none().items_center().rounded(7).text_size(12.5).cursor_pointer()
       .text_color(open === id ? t.foreground : t.muted).when(open === id, el => el.bg(t.selected)).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click(() => this.toggle(id))
-      .child(icon(glyph, 14)).child(label);
+      .child(icon(glyph, 14)).accessibility_label(label).when(compact, el => el.tooltip(label)).when(!compact, el => el.child(label));
     return measured(h_flex().id("kit-bar").size_full().pl(12 + lights).pr(8).gap(6).items_center(),
       // Every part of the window hears of it: told once the edge stands still.
-      (s, cx) => { const w = this.room = Math.round(s.w); cx.timer.after(120, () => { if (this.room === w) store.setRoom(w); }); })
+      (s, cx) => {
+        const width = this.room = Math.round(s.w);
+        if (captionMode(w, width) !== controls) cx.notify();
+        cx.timer.after(120, () => { if (this.room === width) store.setRoom(width); });
+      })
       .when(Boolean(sidebar?.hidden), el => el.child(iconButton(t, "kit-sidebar", "sidebar", T("Show the sidebar"), () => store.showSidebar(true), 15)))
-      .child(h_flex().flex_1().min_w(0).gap(8).items_center().text_size(13)
+      .child(h_flex().flex_1().min_w(0).gap(8).items_center().when(Boolean(controls), el => el.overflow_hidden()).text_size(13)
         .when(Boolean(r), el => el
           .children(r.project ? [div().flex_none().max_w(200).truncate().text_color(t.muted).child(base(r.project)), div().flex_none().text_color(t.dim).child("/")] : [])
           .children(up ? [h_flex().id("kit-parent").flex_none().max_w(220).cursor_pointer().text_color(t.muted).hover(s => s.text_color(t.foreground)).tooltip(T("Open the parent thread")).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => store.goTo(up, rows)).child(div().min_w(0).truncate().child(only(up.title) || T("New thread"))), div().flex_none().text_color(t.dim).child("/")] : [])
@@ -235,7 +249,12 @@ export class Bar {
           ].filter(Boolean))))
       .child(toggle("files", "files", T("Files")))
       .child(toggle("changes", "git-compare", T("Changes")))
-      .child(toggle("side", "terminal", T("Terminal")));
+      .child(toggle("side", "terminal", T("Terminal")))
+      .when(Boolean(controls), el => el.child(h_flex().flex_none().items_center().gap(2).ml(compact ? 0 : 6)
+        .child(div().w(1).h(16).mr(compact ? 2 : 8).bg(t.border))
+        .child(caption("minimize", "min", T("Minimize")))
+        .child(caption("maximize", w.maximized ? "restore" : "max", w.maximized ? T("Restore") : T("Maximize")))
+        .child(caption("close", "close", T("Close window")))));
   }
 }
 

@@ -374,3 +374,9 @@ export function folderRows(files, closed = new Set()) {
   walk(top, "", 0);
   return out;
 }
+
+/** Only draw our own controls when Herdr leaves the Windows caption to the layout. */
+export function captionMode(w, width) {
+  if (w?.platform !== "windows" || !w.buttons || w.fullscreen) return null;
+  return width < 730 ? "compact" : "full";
+}

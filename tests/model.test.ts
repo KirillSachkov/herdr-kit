@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ago, heir, step, badges, busy, buildProjects, checkouts, buildThreads, limitsOf, matches, folderRows, near, sessionOf, unfolded, neat, only, whereOf, base, sections, turned, hueOf, lively, LOOK, LOOKS, lookId, loudest, nextUp, saying, tally, UNREAD } from "../herdr/mods/kit/model.js";
+import { captionMode, ago, heir, step, badges, busy, buildProjects, checkouts, buildThreads, limitsOf, matches, folderRows, near, sessionOf, unfolded, neat, only, whereOf, base, sections, turned, hueOf, lively, LOOK, LOOKS, lookId, loudest, nextUp, saying, tally, UNREAD } from "../herdr/mods/kit/model.js";
 const id = (n: number) => `0000000${n}-0000-4000-8000-000000000000`;
 const now = new Date(2026, 11, 23, 15, 0).getTime(), min = 60_000;
 const claude = { key: "claude", name: "Claude Code", agent: true }, zsh = { key: "shell", name: "zsh", shell: true };
@@ -225,4 +225,15 @@ test("next and previous go around the list, and a closed thread leaves its place
 test("a text from outside takes one line", () => {
   expect(["cd shop; python3 - <<'E'\nimport json\nE", "\n one \r\n", "one", null].map(only)).toEqual(["cd shop; python3 - <<'E' …", "one", "one", ""]);
   expect(neat("[Image #1]\nLook\nhere")).toBe("Look …");
+});
+
+test("Windows caption buttons leave room for the title and never duplicate system controls", () => {
+  const w = { platform: "windows", buttons: true, fullscreen: false };
+  expect(captionMode(w, 730)).toBe("full");
+  expect(captionMode({ ...w, maximized: true }, 1200)).toBe("full");
+  expect(captionMode(w, 480)).toBe("compact");
+  expect(captionMode({ ...w, buttons: false }, 480)).toBeNull();
+  expect(captionMode({ ...w, fullscreen: true }, 1200)).toBeNull();
+  for (const platform of ["linux", "macos"]) expect(captionMode({ ...w, platform }, 480)).toBeNull();
+  expect(captionMode(null, 480)).toBeNull();
 });

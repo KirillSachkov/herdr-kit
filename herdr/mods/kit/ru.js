@@ -1,5 +1,9 @@
 // Russian, by the English text in the code. Forms for 1, 2 and 5 are divided by "|"; "##" tells apart meanings that Russian says differently.
 export default {
+  "Minimize": "Свернуть",
+  "Maximize": "Развернуть",
+  "Restore": "Восстановить",
+  "Close window": "Закрыть окно",
   "List##look": "Вид",
   "Threads": "Треды",
   "Projects": "Проекты",
