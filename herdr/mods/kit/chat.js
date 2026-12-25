@@ -27,7 +27,7 @@ import { FADE, GLIDE, MOVE, Motion, pill } from "./motion.js";
 import { changes, drop, output, Turn } from "./turn.js";
 import { icon, iconButton, line, linked, mark, pictures, relinked, shot, shown, programIcon, spinner } from "./ui.js";
 import { folderOf, startOf, there, where } from "./where.js";
-import { tray } from "./work.js";
+import { going, tray } from "./work.js";
 
 const WIDTH = 736;
 /** Turns drawn at once; earlier ones come by a button. */
@@ -328,7 +328,8 @@ export class Chat {
     if (!p || window()?.visible === false || !store.chatShown()) return;
     // The clocks of what is going on, once a second.
     if (Date.now() - (this.tick ?? 0) > 1000 && (p.working || p.state?.jobs?.length)) { this.tick = Date.now(); p.ticks++; this.settle(p); if (p.state.jobs?.length) cx.notify(); }
-    if (p.peek && Date.now() - p.peek.at > 1500) this.read(cx, p);
+    if (this.menus.now === "jobs" && !p.state?.jobs?.some(j => j.back)) { this.menus.close(); cx.notify(); }
+    if (p.peek && this.menus.now === "jobs" && Date.now() - p.peek.at > 1500) this.read(cx, p);
     const s = p.scroll, left = under(s), size = `${s.content_size().height} ${s.viewport_size().height}`;
     if (this.watched(p) && this.settle(p)) cx.notify();
     if (Date.now() - (p.wheel ?? 0) <= 100) return;
@@ -377,7 +378,7 @@ export class Chat {
     return {
       flip: id => p.open.flip(id),
       peek: (cx, j) => { if (p.peek?.id === j.id) p.peek = null; else { p.peek = { id: j.id, at: 0 }; this.read(cx, p); } },
-      show: (cx, j) => { p.open.add(j.item); this.jump(cx, p, j.item, 0); },
+      show: (cx, j) => { this.menus.close(); p.open.add(j.item); this.jump(cx, p, j.item, 0); },
       stop: (cx, j) => call(cx, "chat.job", { of: j.id, do: "stop" }),
       now: (cx, q) => { p.stick = true; call(cx, "chat.queue", { of: q.id, do: "now" }); },
       drop: (cx, q) => call(cx, "chat.queue", { of: q.id, do: "drop" }),
@@ -828,6 +829,7 @@ export class Chat {
       this.motion.slot(`failed-${p.id}`, this.failed && { said: this.failed, why: this.bad.why }, x => h_flex().px(8).child(this.trouble(t, x)), 8),
       this.motion.slot(`away-${p.id}`, away, away => h_flex().w_full().px(14).py(9).gap(10).items_center().rounded(12).border_1().border_color(t.border).child(div().flex_1().min_w(0).text_color(t.muted).child(T`The conversation is open in ${appName(away)}. Close it there to continue here`))
         .child(action(t, "kit-away", T("Continue in a copy"), false, () => store.openCopy({ chat: p.id, session: p.state.session, agent: p.agent, cwd: p.cwd, project: p.state.project, title: p.state.title }))), 8),
+      going(t, p, this.acts(p), this.motion, this.menus, this.wide),
       tray(t, p, this.acts(p), this.motion),
       p.from && Date.now() - p.from.at < 1000 ? this.motion.enter("write", this.write(t, p), { rise: p.from.rise, fade: false, how: GLIDE }) : this.motion.box("write", this.write(t, p)),
       h_flex().h(28).mt(-4).pl(9).gap(12).items_center().text_size(12).text_color(t.dim)

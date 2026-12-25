@@ -122,10 +122,10 @@ export function summary(items) {
   return s.length ? s.join(", ") : T("Thinking");
 }
 
-/** What goes on in the background, in a few words: "2 commands, 1 subagent in the background" */
+/** What goes on in the background, in a few words: "1 subagent · 2 commands" */
 export function behind(jobs) {
-  const agents = jobs.filter(j => j.kind === "agent").length, rest = jobs.length - agents;
-  return T`${[rest && Tn(rest, "{} command", "{} commands"), agents && Tn(agents, "{} subagent", "{} subagents")].filter(Boolean).join(", ")} in the background`;
+  const agents = jobs.filter(j => j.kind === "agent").length, rest = jobs.length - agents, commands = Tn(rest, "{} command", "{} commands");
+  return !agents ? T`${commands} in the background` : [Tn(agents, "{} subagent", "{} subagents"), rest && commands].filter(Boolean).join(" · ");
 }
 
 /** The part of `now` that a long paste put into `was`: [start, end], or null. */

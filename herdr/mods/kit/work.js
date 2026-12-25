@@ -8,7 +8,7 @@ import { only } from "./model.js";
 import { prose } from "./prose.js";
 import { nameOf } from "./agents.js";
 import { ago, behind, letter, opening, stuck } from "./talk.js";
-import { icon, iconButton, mark, programIcon, spinner, tone } from "./ui.js";
+import { icon, iconButton, line, mark, programIcon, spinner, tone } from "./ui.js";
 
 const KIDS = 40, TAIL = 14;
 const spin = (t, size = 13) => spinner(size).text_color(tone(t, "working"));
@@ -23,7 +23,7 @@ export function agentRow(t, p, i, { open, width, flip, stop, go, glyphs, motion 
   return v_flex().w_full().rounded(11).border_1().border_color(t.border).children([
     h_flex().id(`kit-agent-${i.id}`).w_full().h(36).pl(11).pr(7).gap(9).items_center().rounded(10).cursor_pointer().hover(s => s.bg(t.hover)).on_click((_e, cx) => { flip(i.id); cx.notify(); })
       .child(run ? spin(t) : icon("agent", 14).text_color(x.st === "error" ? t.blocked : t.muted))
-      .child(div().flex_none().max_w(Math.round(width * 0.5)).truncate().child(only(x.title)))
+      .child(dim(t, T("Subagent"))).child(div().flex_none().max_w(Math.round(width * 0.5)).truncate().child(only(x.title)))
       .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(x.st === "error" ? t.blocked : t.dim).child(only(now)))
       .children([steps > 0 && dim(t, Tn(steps, "{}\u00a0step", "{}\u00a0steps")), time && dim(t, time)].filter(Boolean))
       .children(run && job ? [iconButton(t, `kit-agent-stop-${i.id}`, "stop", T("Stop the subagent"), (_e, cx) => stop(cx, job), 12)] : [])
@@ -67,12 +67,11 @@ export function status(t, p, x) {
 }
 
 const row = (t, id) => h_flex().id(id).w_full().h(34).pl(13).pr(7).gap(9).items_center().text_size(13);
-/** One quiet card over the field. Nothing to show: no card. `do`: { flip, peek, show, stop, now, edit, drop } */
+/** One quiet card over the field. Nothing to show: no card. `do`: { flip, now, edit, drop } */
 export function tray(t, p, act, motion) {
   const s = p.state ?? {}, working = s.status && s.status !== "idle", key = JSON.stringify((s.plan ?? []).map(x => x.text));
-  const plan = (s.plan ?? []).length && p.unplan !== key && (working || s.plan.some(x => x.st !== "done")) ? s.plan : null, jobs = (s.jobs ?? []).filter(j => j.back), queue = s.queue ?? [];
-  if (jobs.length < 2) p.open.delete("jobs");
-  const rows = [plan && ["plan", () => tasks(t, p, plan, key, working, act, motion)], jobs.length && ["jobs", () => going(t, p, jobs, act, motion)], ...queue.map((q, n) => [q.id, () => waiting(t, q, n, act, s.to && nameOf(s.to.agent))])].filter(Boolean);
+  const plan = (s.plan ?? []).length && p.unplan !== key && (working || s.plan.some(x => x.st !== "done")) ? s.plan : null, queue = s.queue ?? [];
+  const rows = [plan && ["plan", () => tasks(t, p, plan, key, working, act, motion)], ...queue.map((q, n) => [q.id, () => waiting(t, q, n, act, s.to && nameOf(s.to.agent))])].filter(Boolean);
   return motion.slot(`tray-${p.id}`, rows.length && rows, rows => v_flex().id("kit-tray").w_full().max_h(330).overflow_y_scroll().rounded(14).border_1().border_color(t.border)
     .children(motion.rows(`tray-${p.id}`, rows.map(([id, make]) => [id, n => div().w_full().when(n > 0, el => el.border_t(1).border_color(t.border)).child(make())]))), 8);
 }
@@ -87,26 +86,25 @@ function tasks(t, p, plan, key, working, act, motion) {
       .child(h_flex().size(14).mt(3).flex_none().items_center().justify_center().children([x.st === "done" ? icon("check", 12).text_color(tone(t, "done")) : x.st === "now" && working ? spin(t, 12) : div().size(8).rounded(4).border_1().border_color(x.st === "now" ? tone(t, "working") : t.dim)]))
       .child(div().flex_1().min_w(0).line_height("20px").child(x.text)))))].filter(Boolean));
 }
-/** One command says what it is; several are one row that unfolds, so the field and the answer keep their room. */
-function going(t, p, jobs, act, motion) {
-  const many = jobs.length > 1, open = p.open.has("jobs") || jobs.some(j => j.id === p.peek?.id);
-  // Rows that stand open because an output is read among them stay so when it's closed.
-  const among = { ...act, peek: (cx, j) => { p.open.add("jobs"); act.peek(cx, j); } };
-  const flip = cx => { if (open) { p.open.delete("jobs"); p.peek = null; } else p.open.add("jobs"); cx.notify(); };
-  return motion.fit(`jobs-${p.id}`, many, !many ? job(t, p, jobs[0], act, motion) : v_flex().w_full()
-    .child(row(t, "kit-jobs").cursor_pointer().hover(s => s.bg(t.hover)).rounded(13).on_click((_e, cx) => flip(cx))
-      .child(spin(t, 13)).child(div().flex_none().child(behind(jobs)))
-      .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.dim).child(open ? "" : jobs.map(j => only(j.title)).filter(Boolean).join(" · ")))
-      .child(icon(open ? "chevron-down" : "chevron-right", 12).text_color(t.dim).mr(4)))
-    .children([motion.turned(`jobs-rows-${p.id}`, open, () => v_flex().w_full().pl(22).pb(4).children(motion.rows(`jobs-${p.id}`, jobs.map(j => [j.id, () => job(t, p, j, among, motion)]))))].filter(Boolean)));
+/** What goes on in the background: a pill with the numbers over the field, and from it a list, sub-agents apart from commands. */
+export function going(t, p, act, motion, menus, width) {
+  const all = (p.state?.jobs ?? []).filter(j => j.back);
+  return motion.slot(`jobs-${p.id}`, all.length && all, all => {
+    const agents = all.filter(j => j.kind === "agent"), rest = all.filter(j => j.kind !== "agent"), both = agents.length > 0 && rest.length > 0, on = menus.now === "jobs";
+    const part = (name, l) => l.length ? [...(both ? [div().flex_none().px(10).pt(6).pb(3).text_size(12).text_color(t.dim).child(name)] : []), ...l.map(j => job(t, p, j, act, motion))] : [];
+    return h_flex().w_full().justify_center().child(menus.menu(t, "jobs", [spin(t, 12), behind(all), icon(on ? "chevron-down" : "chevron-up", 11).text_color(t.dim)], {
+      look: el => el.h(26).px(11).gap(8).rounded(13).border_1().border_color(t.border).when(!on, el => el.bg(t.raised)), about: T("What goes on in the background"), width: Math.min(width, 560), anchor: "bottom_center", opened: () => { p.peek = null; },
+      items: () => [...part(T("Subagents"), agents), ...(both ? [line(t)] : []), ...part(T("Commands"), rest)],
+    }));
+  }, 8);
 }
 function job(t, p, j, act, motion) {
   const peek = p.peek?.id === j.id ? p.peek : null, shell = j.kind === "shell";
-  return v_flex().w_full().child(row(t, `kit-job-${j.id}`).cursor_pointer().hover(s => s.bg(t.hover)).rounded(13).on_click((_e, cx) => { if (shell) act.peek(cx, j); else act.show(cx, j); cx.notify(); })
+  return v_flex().w_full().flex_none().child(row(t, `kit-job-${j.id}`).pl(10).pr(5).rounded(8).cursor_pointer().hover(s => s.bg(t.hover)).when(!shell, el => el.tooltip(T("Show its steps in the chat"))).on_click((_e, cx) => { if (shell) act.peek(cx, j); else act.show(cx, j); cx.notify(); })
     .child(spin(t, 13)).child(div().min_w(0).truncate().child(only(j.title) || (shell ? T("Command") : T("Subagent")))).child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.dim).child(shell ? "" : only(j.now)))
     .child(dim(t, ago(Date.now() - j.since))).child(iconButton(t, `kit-job-stop-${j.id}`, "stop", shell ? T("Stop the command") : T("Stop the subagent"), (_e, cx) => act.stop(cx, j), 12))
-    .children(shell ? [icon(peek ? "chevron-down" : "chevron-right", 12).text_color(t.dim).mr(4)] : []))
-    .children([motion.slot(`peek-${j.id}`, peek, peek => div().mx(13).mb(11).font_family(codeFont().family).text_size(12).line_height("18px").text_color(t.muted).child(peek.text ? peek.text.trimEnd().split("\n").slice(-TAIL).join("\n") : p.agent === "codex" ? T("Codex gives the output when the command ends") : peek.text === "" ? T("No output yet") : T("Reading…")))].filter(Boolean));
+    .child(icon(!shell ? "arrow-up" : peek ? "chevron-down" : "chevron-right", 12).text_color(t.dim).mr(4)))
+    .children([motion.slot(`peek-${j.id}`, peek, peek => div().mx(10).mb(9).font_family(codeFont().family).text_size(12).line_height("18px").text_color(t.muted).child(peek.text ? peek.text.trimEnd().split("\n").slice(-TAIL).join("\n") : p.agent === "codex" ? T("Codex gives the output when the command ends") : peek.text === "" ? T("No output yet") : T("Reading…")))].filter(Boolean));
 }
 /** `to`: the agent it waits for, when that isn't the one at work. */
 const waiting = (t, q, n, act, to, l = letter(q.text)) => row(t, `kit-queue-${q.id}`)

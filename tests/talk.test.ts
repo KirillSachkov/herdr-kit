@@ -81,7 +81,7 @@ test("words stand under a turn only when something keeps it from going on", () =
 });
 test("what goes on in the background is told in one line", () => {
   const shell = { kind: "shell" }, agent = { kind: "agent" };
-  expect([[shell, shell], [agent, agent], [agent, shell, shell]].map(behind)).toEqual(["2 commands in the background", "2 subagents in the background", "2 commands, 1 subagent in the background"]);
+  expect([[shell, shell], [agent, agent], [agent, shell, shell]].map(behind)).toEqual(["2 commands in the background", "2 subagents", "1 subagent · 2 commands"]);
 });
 test("work left in the background is known: its clock runs after the turn", () => {
   const back = tool("d", "agent", { title: "x", sub: true, st: "run", back: true });

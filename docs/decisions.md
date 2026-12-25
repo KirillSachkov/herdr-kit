@@ -33,7 +33,7 @@ What the owner chose and why. A new decision goes at the end of its section with
 - **Everything an agent puts out opens inside Herdr** (24.12.2026): files, HTML, sites, video, links for editors, and also what the agent itself runs through `open` or `code`. Pages are live: they can be scrolled, clicked and filled in. Another program only by a button or when it was named. Sites are excluded as of the same day, see the next one.
 - **No browser in Herdr for now** (24.12.2026). The tab with sites was removed: it lagged, did not open a second time and had no tabs of its own, and it is not needed now anyway. Sites and localhost are opened by the person's ordinary browser; files, including HTML and video, are still on the right.
 - **Keys are comfortable and do not get in each other's way** (25.12.2026). ⌘W closes the thread, and if something is open over it, that first; the neighbour comes on screen. ⌘1–9 is a thread by its place in the list, ⌘⌥↓ and ⌘⌥↑ the neighbouring one. The sets for Mac and for Linux with Windows differ: we take nothing away from programs in the terminal or from the system. We do not touch the person's own keys.
-- **Work in the background is one row** (25.12.2026), as in Orca: a row for each command took too much room over the field. What each one does is a press away.
+- **Work in the background is a pill with a list** (25.12.2026), as in Orca: a row for each command took too much room over the field. Subagents are counted and listed apart from commands: in one list they looked like just another command.
 
 ## Threads
 

@@ -37,13 +37,14 @@ const say = async (text: string, ms = 12, stop_reason: string | null = null) => 
 };
 const child = (parent_tool_use_id: string, role: string, content: any[]) => out({ type: role, parent_tool_use_id, message: { id: `c${++n}`, role, content } });
 /** A sub-agent of a few steps; `back`: it goes on after the turn. */
-const helper = async (description: string, steps: number) => {
+const helper = async (description: string, steps: number, back = false) => {
   const id = `tool${process.pid}-${++n}`, task = `t${n}`, input = { description, prompt: `${description}. Read the files and briefly say what you found.`, subagent_type: "Explore" };
   const m = { type: "assistant", message: { id: `m${id}`, role: "assistant", content: [{ type: "tool_use", id, name: "Agent", input }] } }; out(m); keep(m);
-  out({ type: "system", subtype: "task_started", task_id: task, tool_use_id: id, description, task_type: "local_agent", is_backgrounded: false });
+  out({ type: "system", subtype: "task_started", task_id: task, tool_use_id: id, description, task_type: "local_agent", is_backgrounded: back });
+  if (back) out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "Async agent launched successfully." }] }, tool_use_result: { isAsync: true, status: "async_launched" } });
   let over = false; tasks.set(task, () => { over = true; });
   child(id, "assistant", [{ type: "text", text: "I'll start with the project layout." }]);
-  for (let i = 0; i < steps && !stop && !over; i++) {
+  for (let i = 0; i < steps && (back || !stop) && !over; i++) {
     const k = `k${++n}`, what = [["Bash", { command: `ls src/${i}`, description: `List folder ${i + 1}` }], ["Read", { file_path: `${cwd}/src/app.js` }], ["Grep", { pattern: "login" }]][i % 3] as [string, any];
     child(id, "assistant", [{ type: "tool_use", id: k, name: what[0], input: what[1] }]); out({ type: "system", subtype: "task_progress", task_id: task, tool_use_id: id, description: what[1].description ?? `${what[0]} src/app.js`, usage: { total_tokens: 9000 + i * 800 } });
     await sleep(700); child(id, "user", [{ type: "tool_result", tool_use_id: k, content: "ok", is_error: i === 4 }]);
@@ -89,6 +90,7 @@ async function turn({ content, uuid }: any) {
   if (has("retry")) for (let i = 1; i < 4 && !stop; i++) { out({ type: "system", subtype: "api_retry", attempt: i, max_retries: 10, retry_delay_ms: 3000, error_status: 529 }); await sleep(3000); }
   if (has("squeeze")) { out({ type: "system", subtype: "status", status: "compacting" }); await sleep(3000); out({ type: "system", subtype: "compact_boundary", compact_metadata: { pre_tokens: 182_000, post_tokens: 21_000 } }); }
   if (has("agent")) { await say("I'll split the check between two helpers."); await Promise.all([helper("Check the login", 9), helper("Find outdated pages in the project docs", 5)]); }
+  if (has("beside")) helper("Compare the changelogs", 60, true);
   if (has("back")) await dev();
   if (has("heredoc")) await dev("cd ~/work/shop; python3 - <<'E'\nimport json\nd=json.load(open('prices.json'));print(json.dumps(d,indent=1)[:9000])\nE\nls src | wc -l; git log --oneline -8");
   // A command in a group of its own, as Claude's shells are.

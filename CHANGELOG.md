@@ -10,7 +10,8 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ### Changed
 
-- **Several commands in the background take one row** over the message field: “3 commands in the background”. A press unfolds them, each with its time, output and stop button.
+- **What goes on in the background is one pill** over the message field, “1 subagent · 2 commands”, instead of a row for each. A press opens the list: subagents apart from commands, with the time, the output and a stop button.
+- A subagent in the conversation is called one: “Subagent” stands before its name.
 
 ## [0.5.0] - 2026-12-25
 
