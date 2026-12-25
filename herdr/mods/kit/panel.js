@@ -4,6 +4,7 @@ import { h_flex, v_flex, ScrollHandle, Scrollbar } from "gpui-base";
 import { checking, panes, spaces, window } from "herdr";
 import { Folders } from "./folders.js";
 import { keep } from "./known.js";
+import { T } from "./lang.js";
 import { base, near } from "./model.js";
 import * as store from "./store.js";
 import { unlinked, wrong } from "./talk.js";
@@ -72,7 +73,7 @@ export class Repo {
       }
     } catch (e) {
       if (root === this.root) {
-        this.error = wrong(e, "Изменения не прочитались").text;
+        this.error = wrong(e, T("Couldn't read the changes")).text;
         // The checkout was removed: back to the thread's own.
         if (root !== this.home && !unlinked(this.error)) store.setTree(this.home, this.home);
       }
@@ -136,14 +137,14 @@ export class Rows {
 export function treeName(t, repo, place, short) {
   const list = repo.data?.trees ?? [], many = list.length > 1;
   return h_flex().id("kit-tree-name").h(24).min_w(0).gap(6).px(6).ml(-6).items_center().rounded(6)
-    .when(many, el => el.cursor_pointer().hover(s => s.bg(t.hover)).tooltip("Выбрать worktree")
+    .when(many, el => el.cursor_pointer().hover(s => s.bg(t.hover)).tooltip(T("Choose a worktree"))
       .on_click(() => store.openMenu({ trees: { list, root: place.root, home: place.home } })))
     .children(short ? [icon("git-branch", 12).text_color(t.dim)] : [div().min_w(0).truncate().font_medium().child(base(many ? list[0].path : place.root))])
     .when(Boolean(short || repo.data?.branch), el => el.child(div().min_w(0).truncate().text_color(t.dim).child(repo.data?.branch ?? base(place.root))))
     .when(many, el => el.child(icon("chevron-down", 12).text_color(t.dim)));
 }
 
-export const MARK = { "?": "Новый", A: "Новый", M: "Изменён", D: "Удалён", U: "Конфликт", T: "Изменён" };
+export const MARK = { "?": T("New##file"), A: T("New##file"), M: T("Changed##file"), D: T("Deleted##file"), U: T("Conflict"), T: T("Changed##file") };
 export const markColor = (t, m) => m === "?" || m === "A" ? t.ansi2 : m === "D" || m === "U" ? t.ansi1 : t.working;
 export const kindColor = (t, kind) => ({ keyword: t.ansi5, string: t.ansi2, comment: t.dim, number: t.ansi3 })[kind];
 export const empty = (t, text) => div().p(14).text_size(12.5).line_height("19px").text_color(t.dim).child(text);

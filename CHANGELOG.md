@@ -1,8 +1,29 @@
 # Changelog
 
+English · [Русский](CHANGELOG.ru.md)
+
 What changes for the people who use herdr-kit. The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), the versions are [SemVer](https://semver.org): before 1.0 a minor version may change how things work.
 
 ## [Unreleased]
+
+### Added
+
+- **Keys for threads.** ⌘1 … ⌘9 opens a thread by its place in the list, ⌘⌥↓ and ⌘⌥↑ or ⌃Tab the neighbour, ⌘K finds one, F2 renames it, ⌘L goes to the message field, ⌘B hides the list. Hold ⌘, and the digits show beside the threads.
+- **⌘W closes the thread** and shows its neighbour. A search, a menu, a file or a terminal over it goes first. ⌘⇧T brings the thread back.
+- **Keys of their own for Linux and Windows**, on Ctrl+Shift instead of the Super key, so that neither the system nor the program in the terminal loses one. ⌘/ or Ctrl+? shows them all.
+- **English and Russian** in the window, the engine and every document. The window follows the language of the system; the sliders above the list or `herdr-kitd lang` choose another.
+- **Windows**, with the agents in WSL: [how to install](docs/windows.md).
+
+### Changed
+
+- The window is in English when the system isn't in Russian. It used to be in Russian only.
+- On Linux an update takes away the kit's old keys with Super. Those you set yourself stay.
+
+### Fixed
+
+- ⌘1 … ⌘9 no longer end with “tab.select failed: no such tab”.
+- Bold text with a price in it, `**$15**`, is drawn as bold.
+- “Open in its app” in the file panel works again.
 
 ## [0.1.1] - 2026-12-25
 

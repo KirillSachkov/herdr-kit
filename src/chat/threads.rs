@@ -196,7 +196,7 @@ impl Chats {
                 let Some(all) = all.upgrade() else { return };
                 match all.wake(&to, &id).await { Ok(_) => return, Err(e) => last = Some(e) }
             }
-            if let Some(e) = last { to.with(|t| if t.idle() && t.waits(&id) { t.done(Some(problem(format!("Не отправлено: {e:#}")))) }); }
+            if let Some(e) = last { to.with(|t| if t.idle() && t.waits(&id) { t.done(Some(problem(tr!("Not sent: {0}", format!("{:#}", e))))) }); }
         });
         false
     }
@@ -238,7 +238,7 @@ impl Chats {
     }
     /// Off the list; it stays in the search. Children that are done go with it, those at work become threads of their own.
     pub async fn close(&self, c: &Arc<Chat>) -> Result<()> {
-        if !c.lock().talk.idle() { bail!("Тред ещё работает. Сначала останови его") }
+        if !c.lock().talk.idle() { bail!(said!("The thread is still working. Stop it first")) }
         let at = now();
         let mut off = vec![c.clone()];
         for k in self.kids(&c.id) {
@@ -332,23 +332,23 @@ impl Chats {
         self.mention(&c.id);
         Ok(c)
     }
-    /// The button «Передать»: the agent writes the brief. One that broke off can't: then it's made of the last messages. Returns the new thread if it's already there.
+    /// The button "Hand over": the agent writes the brief. One that broke off can't: then it's made of the last messages. Returns the new thread if it's already there.
     pub async fn hand_off(&self, c: &Arc<Chat>, agent: &str) -> Result<Option<String>> {
         self.agent(agent)?;
         self.load(c).await?;
         let (broke, brief) = {
             let i = c.lock();
-            if !i.talk.idle() { bail!("Агент ещё работает. Дождись ответа или останови его") }
-            if !i.talk.items().iter().any(|i| i["kind"] == "user") { bail!("Передавать пока нечего: в треде ничего не сказано") }
+            if !i.talk.idle() { bail!(said!("The agent is still working. Wait for the answer or stop it")) }
+            if !i.talk.items().iter().any(|i| i["kind"] == "user") { bail!(said!("Nothing to hand over yet: nothing has been said in the thread")) }
             let broke = i.meta.end == "error";
-            (broke, if broke { format!("Агент того треда прервался ({}), поэтому вместо брифа здесь конец разговора. Продолжай с места, где он остановился.\n\n{}", i.meta.line, last_of(&told(i.talk.items(), usize::MAX), BRIEF)) } else { String::new() })
+            (broke, if broke { tr!("The agent of that thread broke off ({0}), so here is the end of the conversation instead of a brief. Go on from where it stopped.\n\n{1}", i.meta.line, last_of(&told(i.talk.items(), usize::MAX), BRIEF)) } else { String::new() })
         };
         if broke {
             return Ok(Some(self.begin(Some(c), &json!({"text": brief, "handoff": true, "agent": agent}), &[], Path::new("")).await?.id.clone()));
         }
         let known = self.catalog.read();
         let who = known[agent]["name"].as_str().unwrap_or(agent);
-        self.send(c, &format!("Передай эту работу в новый тред, его агент – {who}. Напиши короткий бриф: цель, что сделано, что осталось, какие решения приняты и почему. Запусти его командой `kit new --handoff --agent {agent} -`, бриф – на стандартный ввод."), &[], None).await?;
+        self.send(c, &tr!("Hand this work over to a new thread, its agent is {0}. Write a short brief: the goal, what is done, what is left, which decisions were made and why. Start it with the command `kit new --handoff --agent {1} -`, the brief goes to standard input.", who, agent), &[], None).await?;
         Ok(None)
     }
 
@@ -369,7 +369,7 @@ impl Chats {
         if by.id == c.id { bail!("This is the thread you are in") }
         let i = c.lock();
         if a["confirmed"] == true || [&i.meta.from, &i.meta.parent].iter().any(|x| x.as_deref() == Some(&by.id)) { return Ok(()) }
-        bail!("You didn't make the thread «{}». Ask the user about it, and after a yes repeat the command with --confirmed", i.meta.title)
+        bail!("You didn't make the thread \"{}\". Ask the user about it, and after a yes repeat the command with --confirmed", i.meta.title)
     }
     fn row(&self, c: &Chat, by: Option<&Arc<Chat>>) -> String {
         let i = c.lock();
@@ -383,7 +383,7 @@ impl Chats {
         if let Some(p) = &m.parent { more.push(format!("child of {p}")) }
         if m.open == 0 { more.push("closed".into()) }
         if m.cwd != m.project { more.push(format!("in {}", m.cwd)) }
-        format!("{}  {}  {st}  {}  «{}»{}", m.id, m.agent, Path::new(&m.project).file_name().unwrap_or_default().to_string_lossy(), m.title, if more.is_empty() { String::new() } else { format!("  ({})", more.join(", ")) })
+        format!("{}  {}  {st}  {}  \"{}\"{}", m.id, m.agent, Path::new(&m.project).file_name().unwrap_or_default().to_string_lossy(), m.title, if more.is_empty() { String::new() } else { format!("  ({})", more.join(", ")) })
     }
 
     /// A command of an agent, answered in words. `known`: folders of the projects the person works in.
@@ -570,7 +570,7 @@ mod tests {
         *b.agent.disk.lock().unwrap() = vec![json!({"id": "1", "kind": "user", "text": "раз"})];
         let again = b.again();
         let p = again.get(&p.id).unwrap();
-        assert!(queue(&p) == 1 && p.lock().talk.queue[0]["text"].as_str().unwrap().contains("Прервано") && again.get(&c.id).unwrap().lock().meta.owes);
+        assert!(queue(&p) == 1 && p.lock().talk.queue[0]["text"].as_str().unwrap().contains("Interrupted") && again.get(&c.id).unwrap().lock().meta.owes);
         assert_eq!(parent(&again.get(&c.id).unwrap()), Some(p.id.clone()));
         // Told once, however often the daemon starts; the answer still comes when the person helps the child on.
         again.save();
@@ -589,7 +589,7 @@ mod tests {
         done.with(|t| t.done(None));
         soon(|| b.said().len() == 3).await;
         let busy = b.child(&p, &[&p, &done]).await;
-        assert!(b.all.close(&p).await.unwrap_err().to_string().contains("ещё работает"));
+        assert!(b.all.close(&p).await.unwrap_err().to_string().contains("still working"));
         p.with(|t| t.done(None));
         b.all.close(&p).await.unwrap();
         assert_eq!([&p, &done, &busy].map(|c| open(c)), [false, false, true]);
@@ -759,7 +759,7 @@ mod tests {
         let p = b.done().await;
         let c = b.child(&p, &[&p]).await;
         b.all.stop(&c).await.unwrap();
-        c.with(|t| { t.begin(); t.doing(json!({"k": "compact"})); t.note("note", "Контекст сжат"); t.done(None) });
+        c.with(|t| { t.begin(); t.doing(json!({"k": "compact"})); t.note("note", "Context compacted"); t.done(None) });
         while_().await;
         assert_eq!((b.said().len(), c.lock().meta.owes), (2, true));
         assert!(b.again().get(&c.id).unwrap().lock().meta.owes);

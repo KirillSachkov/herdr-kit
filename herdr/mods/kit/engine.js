@@ -2,9 +2,10 @@
 import { WebSocket } from "websocket";
 import { exec, home, checking } from "herdr";
 import { keep, known } from "./known.js";
+import { T } from "./lang.js";
 import { inTurn } from "./mail.js";
 
-const BIN = `${home()}/.local/bin/herdr-kitd`;
+export const BIN = `${home()}/.local/bin/herdr-kitd`;
 const LINKS = Symbol.for("herdr-kit.links");
 /** The newest build of this mod that has a link. A hot reload leaves copies of the older ones behind: most until they are collected, some for good and on screen. */
 const NEWEST = Symbol.for("herdr-kit.newest");
@@ -46,7 +47,7 @@ export class Engine {
       } catch (e) {
         this.error = String(e?.message ?? e);
       }
-      for (const { fail } of this.calls.values()) fail(new Error("Движок перезапускается"));
+      for (const { fail } of this.calls.values()) fail(new Error(GONE));
       this.calls.clear();
       this.ws = null;
       cx.notify();
@@ -79,7 +80,7 @@ export class Engine {
     // Where another copy is connected this one can be too: no need to ask for the engine by a process.
     if (!links.size || !this.known.at) {
       const r = await exec(BIN, ["ensure"], { timeout: 10_000 });
-      if (r.code !== 0) throw new Error(r.stderr.trim() || "herdr-kitd не запустился");
+      if (r.code !== 0) throw new Error(r.stderr.trim() || T("herdr-kitd didn't start"));
       this.known.at = JSON.parse(r.stdout);
     }
     const { port, token } = this.known.at;
@@ -111,7 +112,7 @@ export class Engine {
             if (!c?.quiet) news = true;
             this.calls.delete(v.id);
             if (v.ok) c?.done(v.data);
-            else c?.fail(new Error(v.error));
+            else c?.fail(Object.assign(new Error(v.error), { said: v.said, code: v.code }));
           }
         } };
         if (this.meter?.watching) this.meter.time("hear", take); else take();
@@ -127,7 +128,7 @@ export class Engine {
 
   /** `quiet`: whoever asks draws the answer, if there is anything new in it. */
   call(op, args = {}, quiet = false) {
-    if (!this.ws) return Promise.reject(new Error("Движок ещё не готов"));
+    if (!this.ws) return Promise.reject(new Error(EARLY));
     const id = ++this.n;
     return new Promise((done, fail) => {
       this.calls.set(id, { done, fail, quiet });

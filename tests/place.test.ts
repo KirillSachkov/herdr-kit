@@ -20,7 +20,7 @@ test("a burst of questions goes one after another, and one refused doesn't stop 
 
 // Folders
 
-const engine = (known: any) => { const asked: string[] = []; return { ws: {} as any, asked, call: async (_op: string, { dir }: any) => { asked.push(dir); if (!known[dir]) throw new Error("Движок перезапускается"); return known[dir]; } }; };
+const engine = (known: any) => { const asked: string[] = []; return { ws: {} as any, asked, call: async (_op: string, { dir }: any) => { asked.push(dir); if (!known[dir]) throw new Error("The engine is restarting"); return known[dir]; } }; };
 const REPO = { "/r": { top: "/r", project: "/r" }, "/r/web": { top: "/r", project: "/r" }, "/trees/x": { top: "/trees/x", project: "/r" }, "/notes": { top: null, project: "/notes" } };
 test("a folder is asked about once, by whoever comes first", async () => {
   const e = engine(REPO), f = new Folders(e);
@@ -44,8 +44,8 @@ test("sessions tell the projects, not the checkouts", async () => {
 test("a folder outside git is its own project, and a failed question is asked again", async () => {
   const e = engine(REPO), f = new Folders(e);
   expect(await f.find("/notes")).toEqual({ top: null, project: "/notes" });
-  await expect(f.find("/gone")).rejects.toThrow("Движок");
-  await expect(f.find("/gone")).rejects.toThrow("Движок");
+  await expect(f.find("/gone")).rejects.toThrow("engine");
+  await expect(f.find("/gone")).rejects.toThrow("engine");
   expect(e.asked).toEqual(["/notes", "/gone", "/gone"]);
   // Drawn without a link nothing is asked.
   e.ws = null; f.at("/other"); expect(e.asked.length).toBe(3);
@@ -102,18 +102,18 @@ test("a comment being changed is a field in place of its card, a new one stands 
   expect(kinds(show({ draft: { ...draft({ a: 1, b: 1 }), at: "branch:x.js" } }))).not.toContain("draft");
 });
 test("a diff that isn't there says why, a folded file is only its name", () => {
-  expect(show({ diffs: new Map() })[1]).toMatchObject({ k: "say", text: "Загружаю…" });
+  expect(show({ diffs: new Map() })[1]).toMatchObject({ k: "say", text: "Loading…" });
   expect(show({ diffs: new Map(), error: "нет связи" })[1].text).toBe("нет связи");
-  expect(show({ diffs: new Map([["work:x.js", { rows: [], binary: true }]]) })[1].text).toBe("Это не текст");
+  expect(show({ diffs: new Map([["work:x.js", { rows: [], binary: true }]]) })[1].text).toBe("This isn't text");
   expect(kinds(show({ all: true, folds: new Map([["work:x.js", true]]) }))).toEqual(["file"]);
   // Long lines are taller, and a card has room for its words.
   expect(show({ cols: 2, diffs: new Map([["work:x.js", { rows: [row(" ", 1, 1, "abcdef")] }]]) })[1].h).toBeGreaterThan(20);
   expect(noteHeight(say("n", 1, "x", { text: "а\nб" }), {}, 500)).toBe(noteHeight(say("n", 1, "x"), {}, 500) + 20);
 });
 test("the names go by parts, or as a tree", () => {
-  const s = [{ id: "work", title: "Не в коммите", files: [file("src/a.js"), file("b.js")] }, { id: "branch", title: "В коммитах", files: [file("src/a.js")] }];
-  expect(names(s, false).map((x: any) => x.name ?? x.title)).toEqual(["Не в коммите", "a.js", "b.js", "В коммитах", "a.js"]);
-  expect(names(s, true, new Set(["work:src"])).map((x: any) => x.name ?? x.title)).toEqual(["Не в коммите", "src", "b.js", "В коммитах", "src", "a.js"]);
+  const s = [{ id: "work", title: "Not committed", files: [file("src/a.js"), file("b.js")] }, { id: "branch", title: "В коммитах", files: [file("src/a.js")] }];
+  expect(names(s, false).map((x: any) => x.name ?? x.title)).toEqual(["Not committed", "a.js", "b.js", "В коммитах", "a.js"]);
+  expect(names(s, true, new Set(["work:src"])).map((x: any) => x.name ?? x.title)).toEqual(["Not committed", "src", "b.js", "В коммитах", "src", "a.js"]);
   expect(keyOf("work", { path: "a" })).toBe("work:a");
 });
 
@@ -172,7 +172,7 @@ test("a chat doesn't start in a worktree that is gone", () => {
 test("a changed picture is shown, one of an old commit or a removed one isn't", () => {
   const f = { path: "a.png", m: "M" }, of = (id: string, f: any) => build({ sections: [{ id, files: [f] }], diffs: new Map([[keyOf(id, f), { rows: [], binary: true }]]), folds: new Map(), notes: [], all: false, active: null, cols: 80, line: 20, room: 428, pic: () => ({ w: 800, h: 400 }) } as any).at(-1) as any;
   expect([of("work", f).k, of("work", f).h, of("branch", f).k]).toEqual(["pic", 224, "pic"]);
-  expect([of("abc123", f).text, of("work", { ...f, m: "D" }).text, of("work", { path: "a.bin", m: "M" }).text]).toEqual(["Это не текст", "Это не текст", "Это не текст"]);
+  expect([of("abc123", f).text, of("work", { ...f, m: "D" }).text, of("work", { path: "a.bin", m: "M" }).text]).toEqual(["This isn't text", "This isn't text", "This isn't text"]);
 });
 
 // Terminals of the panel

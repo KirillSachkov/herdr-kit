@@ -1,7 +1,8 @@
 // Pins, the chosen project and the way from a click to an open thread.
-import { closeOverlay, openOverlay, agents, exec, home, layout, notify, panes, pickFolder, props, run, setShared, shared, spaces, terminals, window } from "herdr";
+import { closeOverlay, openOverlay, agents, exec, home, layout, notify, panes, pickFolder, props, run, setShared, settings, shared, spaces, terminals, window } from "herdr";
 import { ready } from "./agents.js";
-import { buildProjects, buildThreads, LOOK, UNREAD } from "./model.js";
+import { T } from "./lang.js";
+import { buildProjects, buildThreads, heir, LOOK, UNREAD } from "./model.js";
 import { format } from "./code.js";
 import { mail } from "./mail.js";
 import { leads } from "./talk.js";
@@ -55,10 +56,38 @@ export function end({ pane, tab }) {
 }
 /** Closes a thread: it leaves the list and stays in the search. The engine keeps which ones are open; a chat at work it won't close. */
 export async function putAway(r, engine) {
+  const here = r.active, next = here && heir(order(), r);
   if (r.kind !== "past") end(r);
   await shut(r, engine);
   if (r.blank) keepDraft(r.chat, null);
-  if (r.active && r.kind === "past") openNew();
+  // The person may have gone elsewhere while it was closing, or the bar has brought back the chat a terminal was opened from.
+  if (!here || (r.kind === "past" ? opened().chat !== r.chat : chatShown() || backToChat(rest.chats()))) return;
+  if (next) openThread(next); else openNew();
+}
+/** What a press of the key does to a thread at work: the first one only warns, the second soon after it means it. */
+let warned = { id: null, at: 0 };
+export function insisted(r, now = Date.now()) {
+  const sure = warned.id === r.id && now - warned.at < 5000;
+  warned = sure ? { id: null, at: 0 } : { id: r.id, at: now };
+  return sure;
+}
+/** Stops the agent and closes its thread as soon as it has let go. */
+export async function stopAndPutAway(r, engine, wait) {
+  await engine.call("chat.stop", { chat: r.chat });
+  for (let i = 0; ; i++) {
+    try { return await putAway(r, engine); } catch (e) { if (i >= 20) throw e; }
+    await wait(150);
+  }
+}
+/** Threads as the list shows them, from top to bottom; it puts them here at each drawing. A hidden list draws nothing: then the bar tells which there are. */
+let drawn = [], rest = { threads: () => [], chats: () => [] };
+export const setOrder = l => { drawn = [...new Map(l.map(r => [r.id, r])).values()]; };
+/** 1–9 for the first ones, null for the rest. */
+export const placeOf = r => { const at = drawn.findIndex(x => x.id === r.id); return at >= 0 && at < 9 ? at + 1 : null; };
+export const setRest = (threads, chats) => { rest = { threads, chats }; };
+export function order() {
+  const now = new Map(rest.threads().map(r => [r.id, r])), l = node("sidebar")?.hidden ? [] : drawn.map(r => now.get(r.id)).filter(Boolean);
+  return l.length ? l : [...now.values()].filter(r => !r.under).flatMap(r => [r, ...r.kids ?? []]);
 }
 /** The same for one whose terminal goes by itself. */
 export async function shut(r, engine) {
@@ -91,7 +120,7 @@ export const projects = (threads, used, strays) => buildProjects({ threads, used
 
 /** Asks for a folder and adds the project it's in. Tells which one; null when the person thought better of it. */
 export async function askProject(folders) {
-  const dir = await pickFolder({ prompt: "Добавить" });
+  const dir = await pickFolder({ prompt: T("Add") });
   if (!dir) return null;
   const { project } = await folders.find(dir);
   addProject(project);
@@ -145,7 +174,7 @@ export function keepDraft(id, d) {
   const l = Object.entries(rest).sort((a, b) => b[1].at - a[1].at).slice(0, 29);
   setShared(DRAFTS, Object.fromEntries(full ? [[id, { ...d, at: Date.now() }], ...l] : l));
 }
-/** Which part has the keyboard, for ⌘W: every copy of the mod hears a command. `find`: the search in the conversation. */
+/** Which part has the keyboard, for the key that closes: every copy of the mod hears a command. `find`: the search in the conversation. */
 export const keyboard = { chat: false, find: false, feed: null };
 export const inChat = () => keyboard.chat || keyboard.find || Boolean(keyboard.feed?.is_focused());
 
@@ -195,7 +224,7 @@ export const say = (title, body) => notify({ title, body, level: "warning" });
 
 /** One dialog or menu of ours at a time: a second click replaces the first. */
 let overlay = null, left = 0;
-/** ⌘W closes what is on top, and only that. One that has just gone took this press with it. */
+/** The key closes what is on top, and only that. One that has just gone took this press with it. */
 export const covered = () => overlay !== null || Date.now() - left < 150;
 export const uncover = () => { try { if (overlay) closeOverlay(overlay); } catch { overlay = null; } };
 /** What a dialog tells of itself: Esc and a press beside it close it, too. */
@@ -206,6 +235,7 @@ function open(spec) {
   overlay = openOverlay({ mod: "kit", ...spec });
 }
 export const openSearch = () => open({ kind: "dialog", width: 560, height: 440, props: { view: "search" } });
+export const openKeys = () => open({ kind: "dialog", width: 720, height: 560, props: { view: "keys" } });
 export const openRename = row => open({ kind: "dialog", width: 420, height: 60, props: { view: "rename", row } });
 /** `tall`: the room below the button; there is more to choose from than a low window can show. */
 export const openLook = tall => open({ kind: "popup", width: 336, props: { view: "look", tall } });
@@ -270,7 +300,13 @@ export function openFile(root, path, more = {}) {
   showPanel("files", true);
 }
 /** To the program the system has for it: a site to the person's own browser. */
-export const outside = what => { if (what) exec(window()?.platform === "macos" ? "open" : "xdg-open", [what]).catch(() => {}); };
+export const outside = what => { if (what) (on().wsl ? sh('case "$1" in *://*|mailto:*) rundll32.exe url.dll,FileProtocolHandler "$1" ;; *) explorer.exe "$(wslpath -w "$1")" ;; esac', what) : exec(on().mac ? "open" : "xdg-open", [what])).catch(() => {}); };
+/** Herdr on Windows runs what we start inside its Linux, `wsl`; the programs of Windows can be called from there. */
+export const on = () => ({ mac: window()?.platform === "macos", wsl: Boolean(settings()?.wsl) });
+const sh = (script, ...args) => exec("sh", ["-c", script, "sh", ...args]);
+/** A file in the program that shows folders, and what that is called. */
+export const reveal = path => { (on().mac ? exec("open", ["-R", path]) : on().wsl ? sh('explorer.exe "/select,$(wslpath -w "$1")"', path) : sh('xdg-open "$(dirname "$1")"', path)).catch(() => {}); };
+export const revealed = () => on().mac ? T("Show in Finder") : on().wsl ? T("Show in Explorer") : T("Show in the file manager");
 /** Files an agent refers to open here, sites and what belongs to other programs, such as a letter, outside. */
 export function openLink(url) {
   const to = leads(url), out = to?.page ?? to?.out;

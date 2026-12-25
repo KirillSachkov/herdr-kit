@@ -1,4 +1,5 @@
 // What the sidebar shows, worked out from plain data: no drawing and no Herdr here, so it can be tested.
+import { day, T } from "./lang.js";
 
 const HOME = /^(\/(Users|home)\/[^/]+|\/root)\/*$/;
 export const base = path => HOME.test(path ?? "") ? "~" : (path ?? "").replace(/\/+$/, "").split("/").pop() || "/";
@@ -20,7 +21,7 @@ const asks = term => Object.values(term?.records ?? {}).some(r => r.state === "b
 /** A title without the agent's own status glyph in front. */
 export const clean = s => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}~/]+/u, "").trim();
 /** Marks of pictures and the start of an address say nothing in a list. */
-export const neat = s => (s ?? "").replace(/\[Image #\d+\]\s*/g, "").replace(/^https?:\/\/(www\.)?/, "").trim() || "Картинка";
+export const neat = s => (s ?? "").replace(/\[Image #\d+\]\s*/g, "").replace(/^https?:\/\/(www\.)?/, "").trim() || T("Picture");
 const telling = (title, program) => {
   const s = clean(title);
   return s && !/^[~/]/.test(s) && !s.includes("@") && s.toLowerCase() !== program?.key && s !== program?.name ? s : null;
@@ -96,7 +97,7 @@ export function buildThreads({ sessions, agents, terminals, panes, spaces, pins,
       const c = s && chatOf.get(s.session), name = c?.named && c.title || (tab.named && tab.name !== p.program?.name && !AUTO.has(tab.name) ? tab.name : null);
       rows.push({
         ...common, kind: "agent", key, id: p.pane, project: s?.project ?? project,
-        title: name ?? (s?.title ? neat(s.title) : null) ?? telling(a?.title ?? p.title, p.program) ?? "Новый тред",
+        title: name ?? (s?.title ? neat(s.title) : null) ?? telling(a?.title ?? p.title, p.program) ?? T("New thread"),
         program: p.program, agent: s?.agent ?? p.program?.key, session: s?.session ?? null, chat: c?.id, cwd: s?.cwd ?? p.cwd, branch: s?.branch ?? null,
         status, at: a?.since ?? s?.updated ?? t?.created_ms ?? 0, order: c?.open || t?.created_ms || 0, parent: c?.parent ?? null,
       });
@@ -105,7 +106,7 @@ export function buildThreads({ sessions, agents, terminals, panes, spaces, pins,
       shells.add(p.tab);
       rows.push({
         ...common, kind: "shell", key: null, id: p.pane, project, program: p.program, cwd: p.cwd, branch: p.branch ?? null, status: "idle", at: term.get(p.terminal)?.created_ms ?? 0, order: term.get(p.terminal)?.created_ms ?? 0,
-        title: tab.named ? tab.name : p.mod ? p.title : p.program?.shell === false ? p.program.name : "Терминал",
+        title: tab.named ? tab.name : p.mod ? p.title : p.program?.shell === false ? p.program.name : T("Terminal"),
       });
     }
   }
@@ -118,7 +119,7 @@ export function buildThreads({ sessions, agents, terminals, panes, spaces, pins,
     // One that the person stopped has nothing to tell.
     const status = busy ? c.status : s.live?.busy && !driven ? "working" : c?.parent || gave.get(c?.id) > said - 120_000 ? "idle" : news(key, said && c.open ? { ok: "done", error: "failed" }[c.end] : null, said);
     const r = {
-      kind: "past", key, id: s === c ? `chat:${c.id}` : key, line: said || busy ? c.line || null : null, project: s.project, title: c?.named && c.title || (s.title ? neat(s.title) : "Новый тред"), agent: s.agent, session: s.session ?? null, chat: c?.id,
+      kind: "past", key, id: s === c ? `chat:${c.id}` : key, line: said || busy ? c.line || null : null, project: s.project, title: c?.named && c.title || (s.title ? neat(s.title) : T("New thread")), agent: s.agent, session: s.session ?? null, chat: c?.id,
       cwd: s.cwd, status, elsewhere: driven ? null : s.live?.app ?? null, branch: s.branch ?? null, at: Math.max(s.updated ?? 0, said), order: c?.open || 0, parent: c?.parent ?? null, had: c?.legs?.map(l => l.session) ?? [],
     };
     return { ...r, active: here(r) };
@@ -244,18 +245,18 @@ const THREADS = { group: "none", row: "two", calm: "same", step: true, icon: "ag
 const PROJECTS = { mark: "folder", under: "threads", nest: "line", few: 5, unfold: "many", count: false };
 /** Starting points to compare; what is listed, heights, size and how long stay as they are. */
 export const LOOKS = [
-  { id: "t3", name: "T3 Code", about: "Карточки: проект, тред и его ветка", list: "threads", ...THREADS, row: "card", icon: "letters" },
-  { id: "orca", name: "Orca", about: "Проекты с ветками сверху, все треды снизу", list: "split", first: "projects", lower: "all", ...THREADS, ...PROJECTS, mark: "letters", under: "trees" },
-  { id: "herdr", name: "Herdr", about: "Сверху проекты, снизу агенты по срочности", list: "split", first: "projects", lower: "live", ...THREADS, row: "line", step: false, group: "status", ...PROJECTS, mark: "letters", under: "none" },
-  { id: "focus", name: "Внимание", about: "Сверху то, что ждёт тебя, тихое – одной строкой", list: "threads", ...THREADS, group: "status", calm: "line" },
-  { id: "desk", name: "Пульт", about: "Живые треды сверху, все проекты под ними", list: "split", first: "threads", lower: "live", ...THREADS, ...PROJECTS },
-  { id: "tree", name: "Проекты", about: "Одно дерево, у тредов видно, чем они заняты", list: "projects", icon: "agent", calm: "same", step: true, branch: true, ...PROJECTS, nest: "two" },
-  { id: "dense", name: "Плотно", about: "Строка на тред, помещается больше всего", list: "threads", ...THREADS, row: "line", step: false, branch: false },
+  { id: "t3", name: "T3 Code", about: T("Cards: the project, the thread and its branch"), list: "threads", ...THREADS, row: "card", icon: "letters" },
+  { id: "orca", name: "Orca", about: T("Projects with branches on top, all threads below"), list: "split", first: "projects", lower: "all", ...THREADS, ...PROJECTS, mark: "letters", under: "trees" },
+  { id: "herdr", name: "Herdr", about: T("Projects on top, agents by urgency below"), list: "split", first: "projects", lower: "live", ...THREADS, row: "line", step: false, group: "status", ...PROJECTS, mark: "letters", under: "none" },
+  { id: "focus", name: T("Attention"), about: T("What needs you is on top, the quiet ones take one line"), list: "threads", ...THREADS, group: "status", calm: "line" },
+  { id: "desk", name: T("Desk"), about: T("Live threads on top, all projects below them"), list: "split", first: "threads", lower: "live", ...THREADS, ...PROJECTS },
+  { id: "tree", name: T("Projects"), about: T("One tree, threads show what they are busy with"), list: "projects", icon: "agent", calm: "same", step: true, branch: true, ...PROJECTS, nest: "two" },
+  { id: "dense", name: T("Dense"), about: T("A line for a thread, fits the most"), list: "threads", ...THREADS, row: "line", step: false, branch: false },
 ];
 export const LOOK = { mine: false, first: "projects", lower: "live", ...THREADS, ...PROJECTS, list: "threads", high: 1, scale: 1 };
 export const lookId = l => LOOKS.find(x => Object.entries(x).every(([k, v]) => ["id", "name", "about"].includes(k) || l[k] === v))?.id ?? null;
 
-const NAMES = { pinned: "Закреплённые", waits: "Ждут тебя", check: "Готово", works: "Работают", recent: "Недавние", all: "Треды", today: "Сегодня", yesterday: "Вчера", week: "За неделю", older: "Раньше" };
+const NAMES = { pinned: T("Pinned"), waits: T("Need you"), check: T("Done"), works: T("Working##many"), recent: T("Recent"), all: T("Threads"), today: T("Today"), yesterday: T("Yesterday"), week: T("This week"), older: T("Earlier") };
 /** Which part by status a thread is in; the quiet ones are the recent. */
 const PART = { blocked: "waits", failed: "waits", done: "check", working: "works" };
 /**
@@ -284,24 +285,24 @@ export const lastClosed = chats => {
   return last && (chats.find(c => c.id === last.parent && c.closed === last.closed) ?? last);
 };
 
-/** "сейчас", "4 мин", "2 ч", "вчера", "3 дн", "12 ноя" */
+/** "now", "4m", "2h", "yesterday", "3d", "12 Nov" */
 export function ago(at, now) {
   if (!at) return "";
   const min = Math.floor((now - at) / 60_000);
-  if (min < 1) return "сейчас";
-  if (min < 60) return `${min} мин`;
+  if (min < 1) return T("now");
+  if (min < 60) return T`${min}m`;
   const d = new Date(at), start = new Date(now).setHours(0, 0, 0, 0);
-  if (at >= start) return `${Math.floor(min / 60)} ч`;
+  if (at >= start) return T`${Math.floor(min / 60)}h`;
   const days = Math.ceil((start - at) / DAY);
-  if (days === 1) return "вчера";
-  if (days < 7) return `${days} дн`;
-  return `${d.getDate()} ${["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"][d.getMonth()]}`;
+  if (days === 1) return T("yesterday");
+  if (days < 7) return T`${days}d`;
+  return day(d);
 }
 
-const APPS = { orca: "Orca", cli: "терминале", "claude-desktop": "Claude", "claude-vscode": "VS Code" };
-export const appName = a => APPS[a] ?? "другой программе";
+const APPS = { orca: "Orca", cli: T("the terminal"), "claude-desktop": "Claude", "claude-vscode": "VS Code" };
+export const appName = a => APPS[a] ?? T("another program");
 /** Words of the agent itself: its question, its trouble, its answer. What state it's in the mark tells. */
-export const saying = r => r.blank ? "Копия, пока без сообщений" : ["blocked", "failed", "done"].includes(r.status) ? r.line || null : null;
+export const saying = r => r.blank ? T("A copy, no messages yet") : ["blocked", "failed", "done"].includes(r.status) ? r.line || null : null;
 
 /** Words in any order, anywhere in the title or the project's name. */
 export function matches(r, query) {
@@ -309,11 +310,22 @@ export function matches(r, query) {
   return query.toLowerCase().split(/\s+/).every(w => text.includes(w));
 }
 
+/** The thread `by` places further down the list, around its end; from outside of it, the first or the last one. */
+export function step(order, id, by) {
+  const at = order.findIndex(r => r.id === id), n = order.length;
+  return n ? order[at < 0 ? (by > 0 ? 0 : n - 1) : (at + by + n) % n] : null;
+}
+/** Who takes the place of a closed one: the next below, or the one above. Its children go with it. */
+export function heir(order, r) {
+  const l = order.filter(x => !r.kids?.some(k => k.id === x.id)), at = l.findIndex(x => x.id === r.id);
+  return at < 0 ? null : l[at + 1] ?? l[at - 1] ?? null;
+}
+
 /** What is left in the window that runs out first; the rest is for the tooltip. */
 export function limitsOf(data) {
   const all = data?.windows ?? [];
   // A model's own weekly limit stops that model only: it doesn't speak for the plan.
-  const plan = all.filter(w => /^(\d+ (ч|дн)|Неделя)$/.test(w.name));
+  const plan = all.filter(w => w.plan);
   const used = plan.length ? Math.max(...plan.map(w => w.percent)) : null;
   return { left: used === null ? null : Math.max(0, Math.round(100 - used)), all, error: data?.error ?? null };
 }

@@ -4,6 +4,9 @@ import { checking, run, setAgentOrder, window } from "herdr";
 import { Chats } from "./chats.js";
 import { Engine } from "./engine.js";
 import { Folders } from "./folders.js";
+import { cap, holding, tip } from "./keys.js";
+import { known } from "./known.js";
+import { T } from "./lang.js";
 import { ago, appName, badges, base, checkouts, closable, lively, loudest, saying, sections, tally, unfolded, whereOf } from "./model.js";
 import { measured, pointer, zoom } from "./size.js";
 import * as store from "./store.js";
@@ -18,18 +21,18 @@ const SOME = 6;
 const READY = 8;
 const { openMenu: menu, openSearch } = store;
 // `herdr-app check` has no engine: draw one of each row so it tests the drawing too.
-const SAMPLE = [{ id: "a", agent: "claude", session: "a", title: "Пример", project: "/a", cwd: "/a", updated: Date.now(), open: 2, status: "idle" },
-  { id: "b", agent: "codex", session: "b", title: "Второй", project: "/b", cwd: "/b", updated: 1, open: 3, parent: "a", status: "working" }];
+const SAMPLE = [{ id: "a", agent: "claude", session: "a", title: "Example", project: "/a", cwd: "/a", updated: Date.now(), open: 2, status: "idle" },
+  { id: "b", agent: "codex", session: "b", title: "Second", project: "/b", cwd: "/b", updated: 1, open: 3, parent: "a", status: "working" }];
 
 /** The row the window buttons stand in: the sidebar's own button, and a new thread. */
 export class Top {
   render(t) {
     const w = window(), lights = w?.platform === "macos" && !w.fullscreen ? 76 / zoom() : 0;
     return h_flex().size_full().pl(8 + lights).pr(8).items_center()
-      .child(iconButton(t, "kit-sidebar-hide", "sidebar", "Скрыть боковую панель", () => store.showSidebar(false), 15).size(28).rounded(8))
+      .child(iconButton(t, "kit-sidebar-hide", "sidebar", T("Hide the sidebar"), () => store.showSidebar(false), 15).size(28).rounded(8))
       .child(div().flex_1())
-      .child(iconButton(t, "kit-terminal", "terminal", "Открыть терминал ⌘T", () => store.openPlaces(), 15).size(28).rounded(8))
-      .child(iconButton(t, "kit-new", "square-pen", "Новый тред ⌘N", () => store.openNew(), 15).size(28).rounded(8).text_color(t.foreground));
+      .child(iconButton(t, "kit-terminal", "terminal", tip(T("Open the terminal"), "terminal"), () => store.openPlaces(), 15).size(28).rounded(8))
+      .child(iconButton(t, "kit-new", "square-pen", tip(T("New thread"), "new"), () => store.openNew(), 15).size(28).rounded(8).text_color(t.foreground));
   }
 }
 
@@ -50,7 +53,7 @@ export class Sidebar {
     /** Projects showing more than the first few threads, and how many. */
     this.more = new Map();
     this.scrolls = { projects: ScrollHandle.new(), threads: ScrollHandle.new(), both: ScrollHandle.new(), upper: ScrollHandle.new(), split: ScrollHandle.new() };
-    // "4 мин" ages on its own.
+    // "4m" ages on its own.
     cx.timer.every(60_000, cx => { if (window()?.visible) cx.notify(); });
   }
 
@@ -72,21 +75,21 @@ export class Sidebar {
   pin(t, id, pinned, action) {
     const hot = this.hovered === id;
     if (!hot && !pinned) return null;
-    return this.small(t, `pin-${id}`, pinned && hot ? "pin-off" : "pin", pinned ? "Открепить" : "Закрепить", action);
+    return this.small(t, `pin-${id}`, pinned && hot ? "pin-off" : "pin", pinned ? T("Unpin") : T("Pin"), action);
   }
 
   add(cx) {
     cx.spawn(async cx => {
-      try { await store.askProject(this.folders); } catch (e) { store.say("Проект не добавлен", wrong(e).why); }
+      try { await store.askProject(this.folders); } catch (e) { store.say(T("Couldn't add the project"), wrong(e).why); }
       cx.notify();
     });
   }
 
   top(t) {
     return h_flex().flex_none().h(40).px(8).mb(4).gap(4).items_center()
-      .child(h_flex().id("kit-search").h(30).flex_1().min_w(0).px(9).gap(9).items_center().rounded(8).bg(t.hover).text_color(t.dim).hover(s => s.text_color(t.foreground)).cursor_pointer().tooltip("Найти тред или проект").on_click(openSearch)
-        .child(icon("search", 13)).child(div().min_w(0).truncate().child("Поиск")))
-      .child(iconButton(t, "kit-look", "sliders", "Вид списка", () => store.openLook(this.high ? Math.floor(this.high) - 14 : undefined), 14).size(28).rounded(8));
+      .child(h_flex().id("kit-search").h(30).flex_1().min_w(0).px(9).gap(9).items_center().rounded(8).bg(t.hover).text_color(t.dim).hover(s => s.text_color(t.foreground)).cursor_pointer().tooltip(T("Find a thread or project")).on_click(openSearch)
+        .child(icon("search", 13)).child(div().min_w(0).truncate().child(T("Search"))))
+      .child(iconButton(t, "kit-look", "sliders", T("Look of the list"), () => store.openLook(this.high ? Math.floor(this.high) - 14 : undefined), 14).size(28).rounded(8));
   }
 
   /** The row shrinks away while the engine closes the thread. One it doesn't close comes back. */
@@ -96,7 +99,7 @@ export class Sidebar {
     this.going.add(r.id); this.motion.flip(`t-${r.id}`);
     cx.spawn(async cx => {
       await cx.sleep(200);
-      try { await store.putAway(r, this.engine); } catch (e) { store.say("Не закрылся", wrong(e).why); }
+      try { await store.putAway(r, this.engine); } catch (e) { store.say(T("Couldn't close it"), wrong(e).why); }
       // The list hears of it a moment after the answer.
       await cx.sleep(200);
       this.going.delete(r.id);
@@ -119,7 +122,7 @@ export class Sidebar {
         .when(Boolean(p.hint), el => el.child(div().min_w(0).truncate().text_color(t.dim).child(p.hint)))
         .children(picks ? [] : [icon(open ? "chevron-down" : "chevron-right", 11).text_color(t.dim)]))
       .children([this.pin(t, p.path, p.pinned, () => store.togglePinnedProject(p.path)),
-        hot && this.small(t, `new-in-${p.path}`, "plus", `Новый тред в ${p.name}`, () => store.openNew({ project: p.path, tree: null }))].filter(Boolean))
+        hot && this.small(t, `new-in-${p.path}`, "plus", T`New thread in ${p.name}`, () => store.openNew({ project: p.path, tree: null }))].filter(Boolean))
       .children(L.count && !hot && p.count ? [div().flex_none().text_size(z(12)).text_color(t.dim).child(String(p.count))] : [])
       // Unfolded, the threads say it themselves.
       .children(open ? [] : tally(p.marks).map(([s, n]) => h_flex().flex_none().gap(2).items_center().text_size(z(12)).text_color(t.muted).child(mark(t, s)).children(n > 1 ? [String(n)] : [])));
@@ -149,12 +152,15 @@ export class Sidebar {
     const title = div().min_w(0).truncate().text_color(quiet && !r.active && (nested || of || L.calm === "line") ? t.muted : t.foreground).when(urgent, el => el.font_medium()).child(r.title);
     // Under the pointer the buttons take the place of the time; the mark stays.
     const act = hot ? [
-      r.session && this.small(t, `pin-${r.id}`, r.pinned ? "pin-off" : "pin", r.pinned ? "Открепить" : "Закрепить", () => store.togglePinnedThread(r)),
-      closable(r) && this.small(t, `close-${r.id}`, "x", "Закрыть", cx => this.close(cx, r)),
+      r.session && this.small(t, `pin-${r.id}`, r.pinned ? "pin-off" : "pin", r.pinned ? T("Unpin") : T("Pin"), () => store.togglePinnedThread(r)),
+      closable(r) && this.small(t, `close-${r.id}`, "x", T("Close"), cx => this.close(cx, r)),
     ].filter(Boolean) : [];
     // In two lines the name has the first one to itself; in one line a mark tells enough.
-    const time = dim(nested && where ? where : ago(r.at, now)), said = act.length ? act : row === "two" || row === "line" && !quiet ? [] : [time], right = h_flex().flex_none().h(z(20)).gap(6).items_center().child(h_flex().flex_none().items_center().children(said)).children(quiet ? [] : [mark(t, state)])
-      .children(fold ? [h_flex().id(`kids-${r.id}`).h(z(20)).px(5).gap(2).mr(-5).flex_none().items_center().rounded(5).text_size(small).text_color(t.dim).hover(s => s.bg(t.raised).text_color(t.foreground)).tooltip(fold.open ? "Свернуть дочерние" : "Показать дочерние").accessibility_label("Дочерние треды")
+    this.seq.push(r);
+    // While ⌘ or Ctrl is held, the first nine say which digit opens them.
+    const nth = holding() ? store.placeOf(r) : null;
+    const time = dim(nested && where ? where : ago(r.at, now)), said = act.length ? act : row === "two" || row === "line" && !quiet ? [] : [time], right = h_flex().flex_none().h(z(20)).gap(6).items_center().child(h_flex().flex_none().items_center().children(said)).children(nth ? [cap(t, nth, small)] : quiet ? [] : [mark(t, state)])
+      .children(fold ? [h_flex().id(`kids-${r.id}`).h(z(20)).px(5).gap(2).mr(-5).flex_none().items_center().rounded(5).text_size(small).text_color(t.dim).hover(s => s.bg(t.raised).text_color(t.foreground)).tooltip(fold.open ? T("Collapse the child threads") : T("Show the child threads")).accessibility_label(T("Child threads"))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { cx.stop_propagation(); fold.flip(cx); cx.notify(); }).children(fold.open ? [] : [String(fold.n)]).child(icon(fold.open ? "chevron-down" : "chevron-right", 11))] : []);
     // What it asks or has said tells more than its branch.
     const say = L.step ? saying(r) : null, ink = ["blocked", "failed"].includes(r.status) ? tone(t, r.status) : (row === "card" ? t.muted : t.dim);
@@ -178,18 +184,18 @@ export class Sidebar {
   note(t, text, nested) { return div().pl(nested && this.look.mark !== "none" ? 8 + this.z(23) : 8).py(4).flex_none().text_size(12).line_height("18px").text_color(t.dim).child(text); }
   further(t, id, n, nested, action) {
     return h_flex().id(id).h(28).pl(nested && this.look.mark !== "none" ? 8 + this.z(23) : 8).flex_none().items_center().rounded(7).text_size(12).text_color(t.dim)
-      .cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { action(); cx.notify(); }).child(`Ещё ${n}`);
+      .cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { action(); cx.notify(); }).child(T`${n} more`);
   }
 
   /** A checkout of a project with the threads open in it. The one on screen is framed. */
   checkout(t, p, c, now) {
     const { z, y } = this, id = `${p.path}-${c.path}`, here = c.rows.some(r => r.active), [first] = tally(c.rows.map(r => r.status))[0] ?? [], start = () => store.openNew({ project: p.path, tree: c.main ? null : c.path });
     const row = this.hover(h_flex().id(`tree-${id}`).w_full().h(y(30)).pl(8).pr(8).gap(z(9)).flex_none().items_center().rounded(8).cursor_pointer(), id)
-      .when(!here, el => el.hover(s => s.bg(t.hover))).tooltip(`${c.path}\nНажми, чтобы начать здесь новый тред`).on_click(start)
+      .when(!here, el => el.hover(s => s.bg(t.hover))).tooltip(T`${c.path}\nPress to start a new thread here`).on_click(start)
       .child(h_flex().w(z(14)).flex_none().justify_center().child(first ? mark(t, first) : div().size(7).rounded(4).bg(c.rows.length ? t.ansi2 : t.input)))
       .child(div().min_w(0).truncate().text_color(c.rows.length ? t.foreground : t.muted).child(c.branch ?? base(c.path)))
-      .child(h_flex().h(z(17)).px(5).flex_none().items_center().rounded(5).border_1().border_color(t.border).text_size(z(10.5)).text_color(t.dim).child(c.main ? "основная" : "worktree"))
-      .child(div().flex_1()).children(this.hovered === id ? [this.small(t, `new-at-${id}`, "plus", `Новый тред в ${c.branch ?? base(c.path)}`, start)] : []);
+      .child(h_flex().h(z(17)).px(5).flex_none().items_center().rounded(5).border_1().border_color(t.border).text_size(z(10.5)).text_color(t.dim).child(c.main ? T("main##checkout") : "worktree"))
+      .child(div().flex_1()).children(this.hovered === id ? [this.small(t, `new-at-${id}`, "plus", T`New thread in ${c.branch ?? base(c.path)}`, start)] : []);
     return v_flex().w_full().flex_none().rounded(10).border_1().border_color(here ? t.border : "#00000000").when(here, el => el.bg(t.hover)).child(row).children(c.rows.map(r => this.leaving(r, this.thread(t, r, now, true))));
   }
 
@@ -200,7 +206,7 @@ export class Sidebar {
     const live = own.filter(r => r.kind !== "past" || loudest(r) !== "idle" || r.pinned).length;
     const shown = Math.max(live, this.more.get(p.path) ?? (this.look.few || PAGE)), left = own.length - shown;
     return [...own.slice(0, shown).map(r => this.family(t, r, now, true)),
-      ...(own.length ? [] : [this.note(t, "Тредов пока нет", true)]),
+      ...(own.length ? [] : [this.note(t, T("No threads yet"), true)]),
       ...(left > 0 ? [this.further(t, `more-${p.path}`, Math.min(left, 20), true, () => this.more.set(p.path, shown + 20))] : [])];
   }
   projectRows(t, all, list, now) {
@@ -217,11 +223,11 @@ export class Sidebar {
       .when(Boolean(fold), el => el.cursor_pointer().hover(s => s.text_color(t.foreground)).on_click((_e, cx) => { this.motion.cx = cx; fold.flip(); cx.notify(); }).child(icon(fold.open ? "chevron-down" : "chevron-right", 11)))
       .child(div().flex_1()).children(more);
   }
-  adder(t) { return iconButton(t, "kit-add-project", "folder-plus", "Добавить проект", (_e, cx) => this.add(cx), 13); }
+  adder(t) { return iconButton(t, "kit-add-project", "folder-plus", T("Add a project"), (_e, cx) => this.add(cx), 13); }
   /** Projects above the threads; a press leaves only the threads of one. */
   projectPart(t, list) {
     const open = !store.folds().projects, some = this.allProjects || this.look.mine || this.look.list === "split" ? list : list.filter((p, i) => i < SOME || p.pinned || p.path === this.only);
-    return [this.head(t, "projects", "Проекты", list.length, { open, flip: () => { this.motion.flip("projects"); store.setFold("projects", open); } }, [this.adder(t)]),
+    return [this.head(t, "projects", T("Projects"), list.length, { open, flip: () => { this.motion.flip("projects"); store.setFold("projects", open); } }, [this.adder(t)]),
       this.motion.fold("projects", open, () => v_flex().w_full().gap(1).children([...some.map(p => this.project(t, p)), ...(some.length < list.length ? [this.further(t, "more-projects", list.length - some.length, false, () => { this.allProjects = true; })] : [])]))].filter(Boolean);
   }
   threadRows(t, parts, now) {
@@ -238,6 +244,8 @@ export class Sidebar {
   render(t, cx) {
     const L = store.look(), now = Date.now();
     // Another look of the same threads: nothing has come.
+    this.seq = [];
+    known().numbers = this.engine.redraw;
     this.motion.begin(cx, L !== this.look && JSON.stringify(L) !== JSON.stringify(this.look));
     this.look = L;
     this.z = n => Math.round(n * L.scale * 2) / 2;
@@ -267,14 +275,17 @@ export class Sidebar {
     // Next and previous agent go down the list as it's drawn.
     const agents = all.filter(r => r.kind === "agent"), order = parts.length ? parts.flatMap(p => p.rows) : list.flatMap(p => agents.filter(r => r.project === p.path));
     setAgentOrder([...new Set([...order.filter(r => r.kind === "agent"), ...agents])].map(r => r.terminal));
-    const none = !all.length && !list.length ? [this.note(t, this.engine.error ?? (ready ? "Пока пусто. Начни новый тред" : "Загружаю…"))] : null;
-    const tree = () => [this.head(t, "projects", "Проекты", list.length, null, [this.adder(t)]), ...this.projectRows(t, all, list, now)];
+    const none = !all.length && !list.length ? [this.note(t, this.engine.error ?? (ready ? T("Nothing here yet. Start a new thread") : T("Loading…")))] : null;
+    const tree = () => [this.head(t, "projects", T("Projects"), list.length, null, [this.adder(t)]), ...this.projectRows(t, all, list, now)];
     const rows = none ?? (L.list === "projects" ? tree() : [...(L.list === "both" ? this.projectPart(t, list) : []), ...this.threadRows(t, parts, now)]);
     const area = (id, kids, bar = "hover") => v_flex().id(`kit-${id}`).min_h(0).w_full().px(8).pb(8).overflow_y_scrollbar().mode(bar).track_scroll(this.scrolls[id]).children(kids);
     // A row that moved away from under a still pointer never hears that it left.
     const box = measured(v_flex().id("kit-list").size_full().min_h(0).on_hover((over, cx) => { if (over || this.hovered === null) return; this.hovered = null; cx.notify(); }), s => { this.high = s.h; }).text_size(this.z(13)).child(this.top(t));
+    if (none || !split) store.setOrder(this.seq);
     if (none || !split) return box.child(area(L.list, rows).flex_1());
-    const live = rows.length ? rows : [this.note(t, "Сейчас ничего не запущено")], top = picks ? this.projectPart(t, list) : tree(), [upper, lower] = L.first === "threads" ? [live, top] : [top, live];
+    const first = this.seq; this.seq = [];
+    const live = rows.length ? rows : [this.note(t, T("Nothing is running now"))], top = picks ? this.projectPart(t, list) : tree(), [upper, lower] = L.first === "threads" ? [live, top] : [top, live];
+    store.setOrder(L.first === "threads" ? [...first, ...this.seq] : [...this.seq, ...first]);
     // Cut in the middle of the window, a list has to show that there is more of it.
     return box.child(this.halves(t, area("upper", upper, "always"), area("split", lower, "always").flex_1()));
   }

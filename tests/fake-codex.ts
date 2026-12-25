@@ -16,13 +16,13 @@ async function turn(t: Thread, u: any, p: any) {
   tell("turn/started", { threadId, turn: { id: u.id } }); tell("item/completed", { threadId, item: u.items[0] });
   const say = async (text: string) => { const i = { type: "agentMessage", id: id(), text }; for (const w of text.match(/\S+\s*|\s+/g) ?? []) { if (over()) return; tell("item/agentMessage/delta", { threadId, itemId: i.id, delta: w }); await Bun.sleep(12); } put(i); };
   await Bun.sleep(200);
-  if (has("plan")) tell("turn/plan/updated", { threadId, plan: [{ step: "Прочитать код входа", status: "completed" }, { step: "Поправить письмо", status: "inProgress" }, { step: "Прогнать тесты", status: "pending" }] });
+  if (has("plan")) tell("turn/plan/updated", { threadId, plan: [{ step: "Read the login code", status: "completed" }, { step: "Fix the email", status: "inProgress" }, { step: "Run the tests", status: "pending" }] });
   for (let n = 0; n < (has("slow") ? 8 : has("steps") ? 3 : 0) && !over(); n++) { const i = { type: "commandExecution", id: id(), command: `sleep ${n}`, cwd: t.cwd, status: "inProgress", commandActions: [] }; tell("item/started", { threadId, item: i }); await Bun.sleep(900); put({ ...i, status: "completed", aggregatedOutput: "ok", exitCode: 0 }); }
   const bad = has("limit") ? { message: "usage limit", codexErrorInfo: "usageLimitExceeded" } : null;
-  if (has("recall")) await say(all.length > 1 ? all[0].split("\n").filter(l => l.trim() && !l.startsWith("<")).map(l => `> ${l}`).join("\n") : "Перед сообщением ничего не было.");
+  if (has("recall")) await say(all.length > 1 ? all[0].split("\n").filter(l => l.trim() && !l.startsWith("<")).map(l => `> ${l}`).join("\n") : "There was nothing before the message.");
   // For the pictures, see STORY in fake-claude.ts.
-  else if (has("Проверь исправление входа")) await say("Исправление верное: ссылка открывается, в том числе с `+` в токене.\n\nОдно замечание: повторную отправку письма ничего не ограничивает, стоит добавить паузу в минуту.");
-  else if (!bad && !over()) await say(`Codex на месте. Получил: «${text.split("\n")[0].slice(0, 80)}»${all.length > 1 ? ", разговор до этого тоже" : ""}.`);
+  else if (has("Check the login fix")) await say("The fix is right: the link opens, including with a `+` in the token.\n\nOne remark: nothing throttles resending the email, a one-minute pause is worth adding.");
+  else if (!bad && !over()) await say(`Codex here. Got: "${text.split("\n")[0].slice(0, 80)}"${all.length > 1 ? ", the earlier conversation too" : ""}.`);
   u.status = over() ? "interrupted" : bad ? "failed" : "completed"; keep(t);
   tell("thread/tokenUsage/updated", { threadId, tokenUsage: { last: { totalTokens: 21000 + t.turns.length * 900 }, modelContextWindow: 258400 } });
   tell("turn/completed", { threadId, turn: { id: u.id, status: u.status, error: bad } });
@@ -39,7 +39,7 @@ const does: Record<string, (p: any) => any> = {
   "thread/loaded/list": () => ({ data: [...loaded.keys()] }),
   "thread/unsubscribe": p => { loaded.delete(p.threadId); return {}; },
   "thread/backgroundTerminals/list": () => ({ data: [] }),
-  "skills/list": p => ({ data: [{ cwd: p.cwds[0], skills: [["review", "Посмотреть изменения"], ["docs", "Написать документацию"]].map(([name, description]) => ({ name, description, enabled: true })) }] }),
+  "skills/list": p => ({ data: [{ cwd: p.cwds[0], skills: [["review", "Review the changes"], ["docs", "Write the docs"]].map(([name, description]) => ({ name, description, enabled: true })) }] }),
   "account/rateLimits/read": () => ({ rateLimits: { primary: { usedPercent: 23, windowDurationMins: 300, resetsAt: now() + 7200 } } }),
   "turn/interrupt": p => { stops.add(p.turnId); return {}; },
   "turn/start": p => { const t = loaded.get(p.threadId); if (!t) throw new Error(`thread not found: ${p.threadId}`); const u = { id: id(), status: "inProgress", items: [{ type: "userMessage", id: id(), clientId: p.clientUserMessageId, content: p.input }] }; t.turns.push(u); keep(t); setTimeout(() => turn(t, u, p)); return { turn: { id: u.id } }; },

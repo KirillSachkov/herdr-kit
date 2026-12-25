@@ -1,17 +1,29 @@
 //! `herdr-kitd setup` puts the kit into Herdr and `herdr-kitd remove` takes it out. install.sh brings the files, everything else happens here.
-use crate::{cache, home, kit, state_dir};
+use crate::{cache, home, kit, lang, state_dir, windows};
 use anyhow::{Context, Result, bail};
 use serde_json::{Map, Value, json};
-use std::{collections::HashSet, path::{Path, PathBuf}, process::Command};
+use std::{collections::HashSet, path::{Path, PathBuf}, process::Command, sync::LazyLock};
 
 /// Terminals of the right panel: as many and by the same names as in herdr/mods/kit/slots.js.
 const SLOTS: usize = 12;
 /// What only an editor reads.
 const NOT_SHIPPED: [&str; 2] = ["gpui-kit.d.ts", "jsconfig.json"];
 
-fn app() -> PathBuf { std::env::var_os("HERDR_APP_HOME").map_or_else(|| home().join(".config/herdr-app"), PathBuf::from) }
+/// Herdr's own folder. In the Linux of Windows Herdr is most likely the one of Windows, which keeps it there.
+fn app() -> PathBuf {
+    static ONCE: LazyLock<PathBuf> = LazyLock::new(|| {
+        if let Some(d) = std::env::var_os("HERDR_APP_HOME") { return windows::here(&d.to_string_lossy()).into_owned().into() }
+        let own = home().join(".config/herdr-app");
+        if own.join("layouts/main.json").is_file() { return own }
+        windows::folder("USERPROFILE").map_or(own, |d| d.join(".config/herdr-app"))
+    });
+    ONCE.clone()
+}
+/// Is it Herdr of Windows we put the kit into?
+fn abroad() -> bool { windows::is() && !app().starts_with(home()) }
 fn bin() -> PathBuf { home().join(".local/bin/herdr-kitd") }
 fn herdr() -> Option<PathBuf> {
+    if abroad() { return windows::folder("LOCALAPPDATA").map(|d| d.join("Programs/herdr-app/herdr-app.exe")).filter(|p| p.is_file()) }
     let path = std::env::var_os("PATH").unwrap_or_default();
     std::env::split_paths(&path).map(|d| d.join("herdr-app"))
         .chain([home().join(".local/bin/herdr-app"), home().join("Applications/Herdr.app/Contents/MacOS/Herdr"), "/Applications/Herdr.app/Contents/MacOS/Herdr".into()])
@@ -75,22 +87,21 @@ fn layout(mut root: Value, was: Option<Value>) -> Result<Value> {
     Ok(root)
 }
 
-/// The keys of the kit layout. Those the person has set stay.
-fn keys(mut all: Value) -> Result<Value> {
-    let ours = json!({
-        "layout:kit": {"cmd-n": "kit.new", "cmd-t": "kit.terminal", "cmd-p": "kit.file", "cmd-shift-e": "kit.files", "cmd-shift-g": "kit.changes", "cmd-j": "kit.side", "cmd-shift-backspace": "kit.archive", "cmd-shift-t": "kit.reopen", "cmd-shift-u": "kit.next",
-            // Herdr's own ones ask before the last terminal of a project goes; the session stays on disk, so there is nothing to ask about.
-            "cmd-w": "kit.end-tab", "cmd-shift-w": "kit.end-pane"},
-        // In the file panel ⌘W closes the file. Without this it would end the thread next to it.
-        "mod:kit": {"cmd-w": "kit.close"},
-    });
+/// The keys of the kit layout, from the table the window reads too. Those the person has set stay, and so does what they turned off with null.
+fn keys(mut all: Value, mac: bool) -> Result<Value> {
+    let table = include_str!("../herdr/mods/kit/bindings.js").split_once("export default ").and_then(|(_, t)| serde_json::from_str::<Value>(t.trim().trim_end_matches(';')).ok()).context("bindings.js")?;
     let l = all.as_object_mut().context("keys.json is not an object")?;
-    for (section, keys) in ours.as_object().into_iter().flatten() {
+    for (section, keys) in table[if mac { "mac" } else { "other" }].as_object().into_iter().flatten() {
         let place = l.entry(section).or_insert_with(|| Map::new().into()).as_object_mut().with_context(|| format!("{section} in keys.json is not an object"))?;
+        // 0.1 put the keys of a Mac everywhere; elsewhere ⌘ is the key of the system.
+        if !mac { place.retain(|k, v| !k.starts_with("cmd-") || !v.as_str().is_some_and(|v| v.starts_with("kit."))); }
         for (k, v) in keys.as_object().into_iter().flatten() { place.entry(k).or_insert_with(|| v.clone()); }
     }
     Ok(all)
 }
+
+/// The language chosen anew, for the mod that is installed.
+pub fn dress() -> Result<()> { lang::dress(&app().join("mods/kit")) }
 
 /// Makes `to` the same as `from`, touching only what differs: Herdr loads a mod anew after each change.
 fn mirror(from: &Path, to: &Path) -> Result<()> {
@@ -103,6 +114,7 @@ fn mirror(from: &Path, to: &Path) -> Result<()> {
         ours.insert(name);
         if a.is_dir() { mirror(&a, &b)?; continue }
         let new = std::fs::read(&a)?;
+        let new = lang::dressed(&e.file_name().to_string_lossy(), &new).unwrap_or(new);
         if std::fs::read(&b).is_ok_and(|old| old == new) { continue }
         cache::write(&b, new)?;
     }
@@ -132,18 +144,29 @@ fn stop() -> Result<()> {
     bail!("the running engine doesn't stop, its log is {}", state_dir().join("daemon.log").display())
 }
 
+/// Herdr of Windows starts agents, and us, in the Linux it was told of: is it this one?
+fn neighbour(settings: &Value, own: &str) -> Result<()> {
+    match settings["wsl"].as_str().filter(|s| !s.is_empty()) {
+        Some(s) if own.is_empty() || s.eq_ignore_ascii_case(own) => Ok(()),
+        Some(s) => bail!("Herdr works with {s}, and this is {own}. Repeat this in {s}, or choose {own} in Herdr: Settings > Machines"),
+        None => bail!("Herdr doesn't work with this Linux yet. Choose {own} in Herdr: Settings > Machines, let it finish its own setup and repeat this"),
+    }
+}
+
 /// `from`: a folder with the mod of this very version.
 pub fn setup(from: &Path, now: bool) -> Result<()> {
     let Some(herdr) = herdr() else { bail!("The Herdr desktop app isn't installed. Get it at https://herdr.dev, open it once and repeat this") };
     let (app, bin, me) = (app(), bin(), std::env::current_exe()?);
+    lang::take();
+    if abroad() { neighbour(&read(&app.join("settings.json")).unwrap_or_default(), &std::env::var("WSL_DISTRO_NAME").unwrap_or_default())?; }
     let (main, kit) = (app.join("layouts/main.json"), app.join("layouts/kit.json"));
     if !main.is_file() { bail!("Herdr hasn't been opened yet: there is no {}. Open it once and repeat this", main.display()) }
     // All that can fail comes before the first change.
-    let checked = Command::new(&herdr).arg("check").arg(from).output()?;
+    let checked = Command::new(&herdr).arg("check").arg(if abroad() { windows::there(from)? } else { from.into() }).output()?;
     if !checked.status.success() { bail!("This Herdr doesn't take the mod:\n{}{}", String::from_utf8_lossy(&checked.stdout), String::from_utf8_lossy(&checked.stderr)) }
     let layout = layout(read(&main)?, read(&kit).ok())?;
     let file = app.join("keys.json");
-    let keys = keys(if file.exists() { read(&file)? } else { json!({}) })?;
+    let keys = keys(if file.exists() { read(&file)? } else { json!({}) }, cfg!(target_os = "macos"))?;
     let new = std::fs::read(&me)?;
     if !std::fs::read(&bin).is_ok_and(|old| old == new) {
         quiet(now, "The new engine")?;
@@ -158,7 +181,7 @@ pub fn setup(from: &Path, now: bool) -> Result<()> {
     mirror(from, &app.join("mods/kit"))?;
     put(&kit, &layout)?;
     put(&file, &keys)?;
-    println!("herdr-kit {} is installed\n\nTurn it on:   herdr-app do layout.switch --name kit\nGo back:      herdr-app do layout.switch --name main\nRemove:       ~/.local/bin/herdr-kitd remove", env!("CARGO_PKG_VERSION"));
+    println!("herdr-kit {1} is installed\n\nTurn it on:   {0} do layout.switch --name kit\nGo back:      {0} do layout.switch --name main\nLanguage:     ~/.local/bin/herdr-kitd lang en|ru|auto\nRemove:       ~/.local/bin/herdr-kitd remove", if abroad() { "herdr-app.exe" } else { "herdr-app" }, env!("CARGO_PKG_VERSION"));
     Ok(())
 }
 
@@ -227,10 +250,18 @@ mod tests {
     }
     #[test]
     fn keys_of_the_person_stay_in_their_order() {
-        let was = json!({"terminal": {"b": "1", "a": "2"}, "global": {}, "layout:kit": {"cmd-n": "mine", "cmd-t": null}});
-        let now = keys(was).unwrap();
+        let was = json!({"terminal": {"b": "1", "a": "2"}, "global": {}, "layout:kit": {"cmd-n": "mine", "cmd-t": null, "cmd-p": "kit.file", "ctrl-shift-n": null}});
+        let now = keys(was.clone(), true).unwrap();
         assert_eq!((&now["layout:kit"]["cmd-n"], &now["layout:kit"]["cmd-t"], &now["layout:kit"]["cmd-j"]), (&json!("mine"), &Value::Null, &json!("kit.side")));
+        // Away from a Mac the old ones of ours go.
+        let l = keys(was, false).unwrap()["layout:kit"].clone();
+        assert_eq!((&l["cmd-n"], l.get("cmd-t"), l.get("cmd-p"), &l["ctrl-shift-n"], &l["ctrl-shift-w"]), (&json!("mine"), Some(&Value::Null), None, &Value::Null, &json!("kit.end-tab")));
         assert!(now.to_string().starts_with(r#"{"terminal":{"b":"1","a":"2"},"global""#));
+    }
+    #[test]
+    fn herdr_of_windows_must_work_with_this_very_linux() {
+        assert!(neighbour(&json!({"wsl": "ubuntu"}), "Ubuntu").is_ok());
+        for (s, says) in [(json!({"wsl": "Debian"}), "works with Debian"), (json!({}), "Choose Ubuntu"), (Value::Null, "Choose Ubuntu")] { assert!(neighbour(&s, "Ubuntu").unwrap_err().to_string().contains(says)); }
     }
     #[test]
     fn only_threads_at_work_stand_in_the_way() {

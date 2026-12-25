@@ -255,14 +255,14 @@ impl Chat {
     }
 }
 fn there(cwd: &str) -> Result<()> {
-    if !std::path::Path::new(cwd).is_dir() { bail!("Папки {cwd} больше нет") }
+    if !std::path::Path::new(cwd).is_dir() { bail!(said!("The folder {0} is gone", cwd)) }
     Ok(())
 }
 fn strings(v: &Value) -> Vec<String> {
     v.as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_owned)).collect()
 }
 /// The person cleared the conversation: a new one in the same place.
-pub fn cleared() -> Value { json!({"id": "cleared", "kind": "note", "text": "Разговор начат заново. Прежний есть в поиске"}) }
+pub fn cleared() -> Value { json!({"id": "cleared", "kind": "note", "text": tr!("The conversation starts anew. The previous one is in the search")}) }
 fn some_id() -> String {
     uuid::Uuid::new_v4().simple().to_string()[..12].into()
 }
@@ -307,7 +307,7 @@ impl Chats {
             // Opened and never spoken in: there is no session behind it, only a name.
             } else if m.end.is_empty() && m.legs.is_empty() && m.agent == "claude" && m.session.as_deref().and_then(history::claude_file).is_none() { continue }
             // The daemon went in the middle of a turn: the person has to know that nobody finished it.
-            if m.end == "working" { (m.end, m.line) = ("error".into(), "Прервано: движок перезапустился".into()); }
+            if m.end == "working" { (m.end, m.line) = ("error".into(), tr!("Interrupted: the engine restarted").into()); }
             if let Err(e) = all.make(m).map(|c| all.insert(c)) { eprintln!("chats.json: {e}"); }
         }
         all.settle();
@@ -346,7 +346,7 @@ impl Chats {
         }
     }
     fn agent(&self, name: &str) -> Result<Arc<dyn Agent>> {
-        self.agents.iter().find(|a| a.0 == name).map(|a| a.1.clone()).with_context(|| format!("Агент {name} пока не поддержан"))
+        self.agents.iter().find(|a| a.0 == name).map(|a| a.1.clone()).with_context(|| said!("The agent {0} isn't supported yet", name))
     }
     fn insert(&self, c: Arc<Chat>) -> Arc<Chat> {
         self.map.lock().unwrap().insert(c.id.clone(), c.clone());
@@ -366,7 +366,7 @@ impl Chats {
         self.map.lock().unwrap().values().cloned().collect()
     }
     pub fn get(&self, id: &str) -> Result<Arc<Chat>> {
-        self.map.lock().unwrap().get(id).cloned().context("Чат не найден")
+        self.map.lock().unwrap().get(id).cloned().context(said!("There is no such chat"))
     }
     /// Sessions that are chats of ours, or were.
     pub fn sessions(&self) -> HashSet<String> {
@@ -557,7 +557,7 @@ impl Chats {
         // What is on the screen has to be all that the agent knows.
         self.fill(c).await?;
         let undone = c.lock().undone.take();
-        if text.trim() != COMPACT { self.take_over(c, undone).await?; } else if c.lock().meta.new_here() { bail!("Сжимать пока нечего: этому агенту ещё ничего не сказано") }
+        if text.trim() != COMPACT { self.take_over(c, undone).await?; } else if c.lock().meta.new_here() { bail!(said!("Nothing to compact yet: this agent hasn't been told anything")) }
         if text.trim() == COMPACT && c.agent().compact(c).await? {
             c.with(|t| { if let Some(q) = waited { t.unqueue(q); } });
             return Ok(())
@@ -569,7 +569,7 @@ impl Chats {
             let mut i = c.lock();
             (i.loaded, i.used, i.meta.updated, i.meta.end) = (true, Instant::now(), now(), "working".into());
             if i.meta.title.is_empty() {
-                i.meta.title = tools::clip(plain(text).trim().lines().next().filter(|l| !l.is_empty()).unwrap_or("Файлы"), 60);
+                i.meta.title = tools::clip(plain(text).trim().lines().next().filter(|l| !l.is_empty()).unwrap_or(tr!("Files")), 60);
             }
         }
         let (shown, id) = (attach::split(&attach::join(text, files)), uuid::Uuid::new_v4().to_string());
@@ -593,7 +593,7 @@ impl Chats {
                 c.with(|t| t.unsaid(&id, back.unwrap_or_else(|| json!({"id": id, "text": text, "files": files}))));
                 return Ok(())
             }
-            c.with(|t| { match back { Some(q) => t.unsaid(&id, q), None => t.taken(&id) } t.done(Some(problem(format!("Не отправлено: {e}")))) });
+            c.with(|t| { match back { Some(q) => t.unsaid(&id, q), None => t.taken(&id) } t.done(Some(problem(tr!("Not sent: {0}", e)))) });
             return Err(e);
         }
         self.save();
@@ -604,7 +604,7 @@ impl Chats {
         if c.lock().talk.idle() { return Ok(()) }
         self.stop(c).await?;
         for _ in 0..100 { if c.lock().talk.idle() { return Ok(()) } tokio::time::sleep(Duration::from_millis(100)).await; }
-        bail!("Агент ещё работает. Останови его и отправь снова")
+        bail!(said!("The agent is still working. Stop it and send again"))
     }
     /// A waiting message, by the person's own hand: one for the next agent ends what the one before still does.
     pub async fn now(&self, c: &Arc<Chat>, id: &str) -> Result<Value> {
@@ -614,7 +614,7 @@ impl Chats {
     /// Forgets a message and all that came after it. The files on disk stay as they are.
     async fn rewind(&self, c: &Arc<Chat>, id: &str) -> Result<()> {
         self.halt(c).await?;
-        let item = { let i = c.lock(); i.talk.item(id).cloned().with_context(|| if i.cut { "До этого сообщения слишком далеко, чтобы вернуться. Сделай копию чата до него" } else { "Это сообщение уже убрано" })? };
+        let item = { let i = c.lock(); i.talk.item(id).cloned().with_context(|| if i.cut { tr!("That message is too far back to return to. Make a copy of the chat up to it") } else { tr!("That message is already gone") })? };
         let leg = item["leg"].as_u64().unwrap_or(0) as usize;
         if leg < c.lock().meta.legs.len() { self.back_to(c, leg).await?; }
         // One that never got to its agent is only on the screen.
@@ -640,16 +640,16 @@ impl Chats {
     }
     /// A waiting message: sent now, or taken out to edit it or to drop it.
     pub async fn queued(&self, c: &Arc<Chat>, id: &str, now: bool) -> Result<Value> {
-        if !now { return c.with(|t| t.unqueue(id)).context("Уже отправлено") }
+        if !now { return c.with(|t| t.unqueue(id)).context(said!("Already sent")) }
         self.open()?;
         let _one = c.op.lock().await;
-        let q = c.lock().talk.queue.iter().find(|q| q["id"] == id).cloned().context("Уже отправлено")?;
+        let q = c.lock().talk.queue.iter().find(|q| q["id"] == id).cloned().context(said!("Already sent"))?;
         self.sending(c, q["text"].as_str().unwrap_or(""), &strings(&q["files"]), Some(id)).await?;
         Ok(q)
     }
     /// A sub-agent or a background command: what it printed, or its end.
     pub async fn job(&self, c: &Arc<Chat>, id: &str, stop: bool) -> Result<Value> {
-        let job = c.lock().talk.jobs().iter().find(|j| j["id"] == id).cloned().context("Уже закончилось")?;
+        let job = c.lock().talk.jobs().iter().find(|j| j["id"] == id).cloned().context(said!("Already finished"))?;
         if stop { return c.agent().stop_job(c, &job).await.map(|_| Value::Null) }
         let text = match job["file"].as_str() {
             Some(f) => { let f = PathBuf::from(f); tokio::task::spawn_blocking(move || history::tail(&f, 24_000)).await?.unwrap_or_default() }
@@ -681,7 +681,7 @@ impl Chats {
         c.agent().stop(c).await
     }
     pub async fn answer(&self, c: &Arc<Chat>, a: &Value) -> Result<()> {
-        let ask = c.with(|t| t.unask(a["ask"].as_str().unwrap_or(""))).context("На этот вопрос уже ответили")?;
+        let ask = c.with(|t| t.unask(a["ask"].as_str().unwrap_or(""))).context(said!("This question has been answered"))?;
         c.agent().answer(c, &ask, a)?;
         // A bare no would leave it guessing.
         match a["message"].as_str().filter(|m| a["choice"] == "deny" && !m.trim().is_empty() && !c.agent().hears_why()) {
@@ -730,13 +730,13 @@ impl Chats {
         let kept = c.agent().kept(c).await?;
         let i = c.lock();
         if !kept && (!i.talk.items().is_empty() || !i.meta.end.is_empty() || i.meta.fork.is_some()) {
-            bail!("Продолжать в терминале пока нечего: этого разговора ещё нет на диске. Отправь в нём сообщение");
+            bail!(said!("Nothing to continue in a terminal yet: this conversation isn't on disk. Send a message in it"));
         }
         Ok(json!({"session": i.meta.session.as_ref().filter(|_| kept)}))
     }
     /// What is accepted after the end would be lost.
     fn open(&self) -> Result<()> {
-        if *self.saving.lock().unwrap() { bail!("Движок перезапускается. Отправь ещё раз через несколько секунд") }
+        if *self.saving.lock().unwrap() { bail!(said!("The engine is restarting. Send again in a few seconds")) }
         Ok(())
     }
     pub async fn shutdown(&self) {
@@ -882,7 +882,7 @@ mod tests {
         *b.agent.disk.lock().unwrap() = vec![json!({"id": asked, "kind": "user", "text": "раз"}), json!({"id": "a", "kind": "text", "text": "начал"})];
         let c = b.again().get(&c.id).unwrap();
         for _ in 0..2 { c.all.upgrade().unwrap_or(b.all.clone()).load(&c).await.unwrap(); }
-        assert_eq!(texts(&c), ["раз", "начал", "Прервано: движок перезапустился"]);
+        assert_eq!(texts(&c), ["раз", "начал", "Interrupted: the engine restarted"]);
         assert_eq!(c.lock().talk.items()[2]["kind"], "error");
         b.agent.disk.lock().unwrap().push(json!({"id": "t", "kind": "user", "text": "из терминала"}));
         let c = b.again().get(&c.id).unwrap();
@@ -906,7 +906,7 @@ mod tests {
         b.all.send(&c, "раз", &[], None).await.unwrap();
         c.with(|t| t.done(None));
         // Said, but not on the disk: nothing to go on with, and null would begin a new one.
-        assert!(b.all.release(&c).await.unwrap_err().to_string().contains("нет на диске"));
+        assert!(b.all.release(&c).await.unwrap_err().to_string().contains("isn't on disk"));
         *b.agent.disk.lock().unwrap() = old(1);
         let again = b.again();
         let c = again.get(&c.id).unwrap();
@@ -953,10 +953,10 @@ mod tests {
     async fn a_new_chat_needs_its_folder_and_an_old_one_only_to_go_on() {
         let b = bench();
         let gone = |more: &str| { let mut v = json!({"agent": "claude", "cwd": "/nowhere"}); if !more.is_empty() { v["session"] = more.into(); } v };
-        assert_eq!(b.all.create(&gone("")).err().unwrap().to_string(), "Папки /nowhere больше нет");
+        assert_eq!(b.all.create(&gone("")).err().unwrap().to_string(), "The folder /nowhere is gone");
         let c = b.all.create(&gone("there")).unwrap();
         b.all.load(&c).await.unwrap();
-        assert_eq!(b.all.send(&c, "раз", &[], None).await.unwrap_err().to_string(), "Папки /nowhere больше нет");
+        assert_eq!(b.all.send(&c, "раз", &[], None).await.unwrap_err().to_string(), "The folder /nowhere is gone");
     }
     #[tokio::test]
     async fn waiting_messages_go_one_after_each_turn_and_stay_when_the_person_stops() {

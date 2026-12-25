@@ -1,9 +1,10 @@
 // The two typefaces: of the interface, and of code. The files are in fonts/, with their licences; Herdr loads them at the start.
 import { fonts, setShared, settings, shared } from "herdr";
+import { T } from "./lang.js";
 
 const FONT = "kit.font", SYSTEM = ".SystemUIFont";
 /** [family, name, where it's known from]. All of them have Cyrillic. */
-export const FACES = [["Geist", "Geist", "Orca"], [SYSTEM, "Системный", "T3 Code"], ["Inter", "Inter", "Linear"], ["IBM Plex Sans", "IBM Plex Sans", "IBM"]];
+export const FACES = [["Geist", "Geist", "Orca"], [SYSTEM, T("System"), "T3 Code"], ["Inter", "Inter", "Linear"], ["IBM Plex Sans", "IBM Plex Sans", "IBM"]];
 const CODES = [["JetBrains Mono", "JetBrains Mono", "JetBrains"], ["Geist Mono", "Geist Mono", "Vercel"], ["IBM Plex Mono", "IBM Plex Mono", "IBM"], ["Menlo", "Menlo", "VS Code"], ["SF Mono", "SF Mono", "Xcode"], ["Fira Code", "Fira Code", ""], ["FiraCode Nerd Font", "Fira Code", ""]];
 
 /** `code`: null for the terminals' own. */

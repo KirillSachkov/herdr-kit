@@ -1,5 +1,5 @@
 //! The WebSocket door: a token first, then `{id, op, …}` requests and topic events.
-use crate::{acp::{self, Acp}, agent::Agent, attach, catalog::{About, Catalog}, chat::Chats, claude::{self, Claude}, codex::{self, Codex}, files, git, history, hub::{Client, Hub}, sessions::Sessions, state_dir, usage::Usage, view, watch::Watches, web::{Look, Web}};
+use crate::{acp::{self, Acp}, agent::Agent, attach, catalog::{About, Catalog}, chat::Chats, claude::{self, Claude}, codex::{self, Codex}, files, git, history, hub::{Client, Hub}, lang::{self, Said}, sessions::Sessions, state_dir, usage::Usage, view, watch::Watches, web::{Look, Web}, windows};
 use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -63,6 +63,12 @@ pub async fn run(app: Arc<App>, l: TcpListener) -> Result<()> {
     }
 }
 
+/// What the window does about an error, not only shows it.
+fn code(e: &anyhow::Error) -> Option<&'static str> {
+    if e.chain().any(|x| x.is::<tokio::time::error::Elapsed>()) { return Some("slow") }
+    e.downcast_ref::<Said>().and_then(|s| s.code)
+}
+
 fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |x, (a, b)| x | (a ^ b)) == 0
 }
@@ -86,6 +92,8 @@ async fn client(app: Arc<App>, s: TcpStream) -> Result<()> {
     if !same(hello["token"].as_str().unwrap_or(""), &app.token) {
         return Ok(());
     }
+    // `herdr-kitd lang` changes it past the engine; the window connects anew after that.
+    tokio::task::spawn_blocking(lang::take).await?;
     let id = app.ids.fetch_add(1, Ordering::Relaxed);
     let c = app.hub.add(id);
     let out = c.clone();
@@ -108,7 +116,7 @@ async fn client(app: Arc<App>, s: TcpStream) -> Result<()> {
             let id = v["id"].clone();
             let r = match handle(&app, &c, v).await {
                 Ok(d) => json!({"id": id, "ok": true, "data": d}),
-                Err(e) => json!({"id": id, "ok": false, "error": format!("{e:#}")}),
+                Err(e) => json!({"id": id, "ok": false, "error": format!("{e:#}"), "said": e.is::<Said>(), "code": code(&e)}),
             };
             c.push(None, r);
         });
@@ -125,7 +133,16 @@ fn trees_dir() -> PathBuf {
     std::env::var_os("HERDR_KIT_WORKTREES").map(PathBuf::from).unwrap_or_else(|| if shared.is_dir() { shared } else { crate::home().join(".herdr/worktrees") })
 }
 
-async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value> {
+/// Paths the window of Windows sends: of dropped files, of its own folders.
+fn landed(v: &mut Value) {
+    for k in ["path", "dir", "cwd", "root", "files", "paths", "dirs"] {
+        let all = match &mut v[k] { Value::Array(l) => l.iter_mut().collect(), Value::Null => continue, one => vec![one] };
+        for p in all { if let Some(new) = p.as_str().map(|s| windows::here(s).into_owned()) { *p = new.into(); } }
+    }
+}
+
+async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Value> {
+    if windows::is() { landed(&mut v); }
     let s = |k: &str| v[k].as_str().unwrap_or("");
     let list = |k: &str| -> Vec<String> { v[k].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_owned)).collect() };
     let root = PathBuf::from(s("root"));
@@ -138,7 +155,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
     match s("op") {
         "sub" => {
             client.subscribe(s("topic"), true);
-            app.watches.start(s("topic")).context("Не удалось следить за папкой")?;
+            app.watches.start(s("topic")).context(said!("Couldn't watch the folder"))?;
             Ok(match s("topic") {
                 "sessions" => app.sessions.open(),
                 "chats" => chats.list(),
@@ -155,9 +172,9 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
         "unsub" => { client.subscribe(s("topic"), false); app.watches.tidy(); app.web.tidy().await; Ok(Value::Null) }
         "usage" => Ok(app.usage.read(&app.codex, &app.hub, 15_000).await),
         "root" => { let d = s("dir").to_owned(); Ok(json!({"top": git::top(Path::new(&d)).await, "project": history::project_of(&d)})) }
-        "tree" => { let d = list("dirs"); off(move || files::tree(&root, &d)).await.context("Не удалось прочитать папку") }
+        "tree" => { let d = list("dirs"); off(move || files::tree(&root, &d)).await.context(said!("Couldn't read the folder")) }
         "find" => { let q = s("q").to_owned(); off(move || Ok(json!(files::find(&root, &q)))).await }
-        "grep" => { let q = s("q").to_owned(); off(move || files::grep(&root, &q)).await.context("Не удалось искать в файлах") }
+        "grep" => { let q = s("q").to_owned(); off(move || files::grep(&root, &q)).await.context(said!("Couldn't search the files")) }
         "read" => { let p = PathBuf::from(s("path")); let have = v["have"].as_str().map(str::to_owned); off(move || files::read(&p, have.as_deref())).await }
         "exists" => { let l = list("paths"); off(move || Ok(files::exists(&l))).await }
         "view" => {
@@ -170,7 +187,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
             let (p, d, n, w) = (PathBuf::from(s("path")), PathBuf::from(s("dir")), v["n"].as_u64().unwrap_or(0) as usize, v["width"].as_f64().unwrap_or(900.0).clamp(100.0, 3000.0));
             static FEW: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
             let turn = FEW.acquire().await?;
-            off(move || { let _turn = turn; view::leaf(&p, n, w, &d) }).await.context("Страница не нарисовалась")
+            off(move || { let _turn = turn; view::leaf(&p, n, w, &d) }).await.context(said!("Couldn't draw the page"))
         }
         "web.open" => app.web.open(s("tab"), s("url"), look(), Path::new(s("dir")), v["again"] == true).await,
         "web.size" => { app.web.size(s("tab"), look()).await; Ok(Value::Null) }
@@ -179,30 +196,30 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
         "web.close" => { app.web.close(s("tab")).await; Ok(Value::Null) }
         "play" => view::play(Path::new(s("path"))).await,
         "hush" => { view::hush(); Ok(Value::Null) }
-        "picture" => { let (p, d) = (view::familiar(Path::new(s("path"))).await?, PathBuf::from(s("dir"))); off(move || files::picture(&p, &d)).await.context("Не удалось показать картинку") }
+        "picture" => { let (p, d) = (view::familiar(Path::new(s("path"))).await?, PathBuf::from(s("dir"))); off(move || files::picture(&p, &d)).await.context(said!("Couldn't show the picture")) }
         "diagram" => {
             let (t, d, look) = (s("source").to_owned(), PathBuf::from(s("dir")), v["look"].clone());
             // A renderer of others: whatever it does to one source, the app goes on. It can't be stopped halfway, so no more than two at a time.
             static TWO: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
             let made = async { let turn = TWO.acquire().await?; off(move || { let _turn = turn; crate::diagram::draw(&t, &look, &d) }).await };
-            tokio::time::timeout(Duration::from_secs(8), made).await.context("Схема рисуется слишком долго")?.context("Не удалось нарисовать схему")
+            tokio::time::timeout(Duration::from_secs(8), made).await.context(said!("The diagram takes too long to draw"))?.context(said!("Couldn't draw the diagram"))
         }
         "write" => {
             let (p, t, e) = (PathBuf::from(s("path")), s("text").to_owned(), v["expected"].as_str().or(v["version"].as_str()).map(str::to_owned));
             off(move || files::write(&p, &t, e.as_deref())).await
         }
-        "git.trees" => git::checkouts(&root).await.context("Не удалось прочитать ветки"),
+        "git.trees" => git::checkouts(&root).await.context(said!("Couldn't read the branches")),
         "git.new_tree" => Ok(json!({"path": git::new_tree(&root, &trees_dir(), s("title"), v["from"].as_str()).await?})),
-        "text" => attach::text(s("text")).context("Не удалось сохранить вставленный текст"),
-        "clipboard" => attach::clipboard(s("board")).await.context("Не удалось взять из буфера обмена"),
-        "commands" => chats.commands(s("agent"), s("cwd")).await.context("Не удалось узнать команды агента"),
+        "text" => attach::text(s("text")).context(said!("Couldn't save the pasted text")),
+        "clipboard" => attach::clipboard(s("board")).await.context(said!("Couldn't read the clipboard")),
+        "commands" => chats.commands(s("agent"), s("cwd")).await.context(said!("Couldn't get the agent's commands")),
         "catalog" => Ok(chats.catalog()),
         "catalog.look" => chats.look(s("agent"), v["model"].as_str()).await.map(|_| Value::Null),
-        "git.changes" => git::changes(&root).await.context("Не удалось прочитать изменения"),
-        "git.commit" => git::commit(&root, s("commit")).await.context("Не удалось прочитать коммит"),
+        "git.changes" => git::changes(&root).await.context(said!("Couldn't read the changes")),
+        "git.commit" => git::commit(&root, s("commit")).await.context(said!("Couldn't read the commit")),
         "git.diffs" => {
             let files: Vec<_> = v["files"].as_array().into_iter().flatten().filter_map(|f| Some((f["path"].as_str()?.to_owned(), f["m"] == "?"))).collect();
-            git::diffs(&root, s("scope"), &files).await.context("Не удалось прочитать изменения")
+            git::diffs(&root, s("scope"), &files).await.context(said!("Couldn't read the changes"))
         }
         "chat.new" => {
             let mut v = v;
@@ -226,7 +243,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
             client.subscribe(&format!("chat:{}", c.id), true);
             let loaded = chats.load(&c).await;
             chats.show(&c, client, v["limit"].as_u64().unwrap_or(120) as usize).await;
-            loaded.map(|_| Value::Null).context("Не удалось прочитать разговор")
+            loaded.map(|_| Value::Null).context(said!("Couldn't read the conversation"))
         }
         "chat.send" => {
             let c = chats.get(s("chat"))?;
@@ -249,10 +266,10 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, v: Value) -> Result<Value>
         }
         "chat.handoff" => Ok(json!({"chat": chats.hand_off(&chats.get(s("chat"))?, s("agent")).await?})),
         "kit" => kit(app, &v).await,
-        "sessions.find" => app.sessions.find(chats, &app.codex, s("q"), &list("also")).await.context("Не удалось найти треды"),
+        "sessions.find" => app.sessions.find(chats, &app.codex, s("q"), &list("also")).await.context(said!("Couldn't find threads")),
         "chat.release" => chats.release(&chats.get(s("chat"))?).await,
         "chat.prepare" => chats.prepare(&v).await.map(|_| Value::Null),
-        op => bail!("Движок не знает команды {op}: он старше окна. Поставь его заново: ./install.sh"),
+        op => bail!(said!("The engine doesn't know the command {0}: it's older than the window. Install it again", op)),
     }
 }
 
@@ -265,7 +282,7 @@ async fn kit(app: &Arc<App>, v: &Value) -> Result<Value> {
         let l = app.sessions.find(&app.chats, &app.codex, s("text"), &[]).await?;
         let l: Vec<String> = l.as_array().into_iter().flatten().take(40).map(|x| {
             let w = |k: &str| x[k].as_str().unwrap_or("");
-            format!("{}:{}  {}  «{}»", w("agent"), w("session"), Path::new(w("project")).file_name().unwrap_or_default().to_string_lossy(), w("title"))
+            format!("{}:{}  {}  \"{}\"", w("agent"), w("session"), Path::new(w("project")).file_name().unwrap_or_default().to_string_lossy(), w("title"))
         }).collect();
         return Ok(if l.is_empty() { "Nothing found".into() } else { l.join("\n") }.into());
     }

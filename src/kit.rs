@@ -66,7 +66,7 @@ fn parse(args: &[String]) -> Result<Value> {
     if matches!(name.as_str(), "new" | "send" | "find") {
         if words.is_empty() { bail!("kit {name} needs a text") }
         v["text"] = words.join(" ").into();
-    } else if !words.is_empty() { bail!("kit {name}: what is «{}»?", words.join(" ")) }
+    } else if !words.is_empty() { bail!("kit {name}: what is \"{}\"?", words.join(" ")) }
     Ok(v)
 }
 

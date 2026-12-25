@@ -4,15 +4,21 @@ A layout for the desktop app Herdr: a list of open threads, one chat for Claude 
 
 ## Language
 
-Write to people in Russian: replies, issues, commits, `docs/` and the texts of the window. Agent instructions, skills, code, comments, `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md` and what `install.sh` prints are in English. Three texts live in both languages and change together: `README`, `INSTALL` and `docs/guide`, the Russian one with `.ru.md`.
+Reply to the owner, write issues and commits in Russian. Everything else has English as its source:
+
+- **A text people see** in the window or from the engine is written in English in the code, `T("…")` or `tr!("…")`, and gets its Russian in `herdr/mods/kit/ru.js` or `src/ru.json` in the same change. The tests fail on a missing one.
+- **A document** is a pair, `X.md` in English and `X.ru.md` in Russian: README, INSTALL, CONTRIBUTING, SECURITY, CHANGELOG and all of `docs/`. Both change together.
+- Agent instructions, skills, code, comments and what `install.sh` prints are in English only.
 
 ## Where to start
 
 | Task | Read first |
 | --- | --- |
 | The list, statuses, closing, children, handoff, the `kit` command | [docs/threads.md](docs/threads.md) |
-| The chat, an agent's protocol, the engine | [docs/architecture.md](docs/architecture.md), sections «Движок» and «Чат» |
-| Anything drawn in the window | [docs/architecture.md](docs/architecture.md), sections «Окно», «Движение» and «Скорость», then `~/.config/herdr-app/AGENTS.md`: Herdr's own guide to mods |
+| The chat, an agent's protocol, the engine | [docs/architecture.md](docs/architecture.md), sections Engine and Chat |
+| Anything drawn in the window | [docs/architecture.md](docs/architecture.md), sections Window, Motion and Speed, then `~/.config/herdr-app/AGENTS.md`: Herdr's own guide to mods |
+| A key, or what a key closes | [docs/architecture.md](docs/architecture.md), section Keys, then `herdr/mods/kit/bindings.js` |
+| Herdr on Windows | [docs/windows.md](docs/windows.md), `src/windows.rs` |
 | What agents of the chat are told | `herdr/agent/skills/`, with the `writing-for-agents` skill |
 | Installing, updating, removing | `src/setup.rs`, `install.sh`, [INSTALL.md](INSTALL.md) |
 | Which check to run, the bench | [docs/testing.md](docs/testing.md) |
@@ -45,7 +51,7 @@ A decision of the owner goes to [docs/decisions.md](docs/decisions.md) with its 
 
 Everybody else gets herdr-kit from the newest release, so a fix reaches them only with one. The owner says when.
 
-1. In one commit set the version in `Cargo.toml`, run `cargo build` for `Cargo.lock`, and turn Unreleased in `CHANGELOG.md` into `## [x.y.z] - date` with its link at the end.
+1. In one commit set the version in `Cargo.toml`, run `cargo build` for `Cargo.lock`, and turn Unreleased in `CHANGELOG.md` and `CHANGELOG.ru.md` into `## [x.y.z] - date` with its link at the end.
 2. With CI green, `git tag vX.Y.Z && git push origin vX.Y.Z`. `.github/workflows/release.yml` tests, builds for the three systems and publishes. “Not acquired by Runner” means GitHub had no free Mac: `gh run rerun <id> --failed`.
 3. Done when the line from the README installs that version on a clean Linux with Herdr: `bench/bench sh`.
 

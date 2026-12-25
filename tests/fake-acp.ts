@@ -25,7 +25,7 @@ const options = (s: Session) => bare || full ? [
   { id: "model", name: "Model", category: "model", type: "select", currentValue: s.model, options: MODELS.map(([value, name]) => ({ value, name })) },
   ...(s.model === "shop/large" ? [{ id: "effort", name: "Effort", category: "thought_level", type: "select", currentValue: s.effort, options: ["off", "low", "high"].map(value => ({ value, name: value })) }] : []),
   ...(full ? [{ id: "mode", name: "Mode", category: "mode", type: "select", currentValue: s.mode, options: MODES.map(value => ({ value, name: value })) }] : [])] : undefined;
-const shown = (s: Session) => { setTimeout(() => tell(s, "available_commands_update", { availableCommands: [{ name: "init", description: "Описать проект" }, { name: "yolo", description: "нет" }] }, false), 5);
+const shown = (s: Session) => { setTimeout(() => tell(s, "available_commands_update", { availableCommands: [{ name: "init", description: "Describe the project" }, { name: "yolo", description: "no" }] }, false), 5);
   return { configOptions: options(s), ...(old ? { models: { currentModelId: s.model, availableModels: MODELS.map(([modelId, name]) => ({ modelId, name })) }, modes: { currentModeId: s.mode, availableModes: MODES.map(id => ({ id, name: id })) } } : {}) }; };
 const text = (s: string) => ({ type: "text", text: s }), call = (s: Session, name: string, kind: string, rawInput: any) => { const toolCallId = id(); tell(s, "tool_call", { toolCallId, title: name, kind: bare ? "other" : kind, status: "pending", rawInput: {} }); tell(s, "tool_call_update", { toolCallId, status: "in_progress", rawInput }); return toolCallId; };
 const done = (s: Session, toolCallId: string, printed: string, status = "completed") => tell(s, "tool_call_update", { toolCallId, status, content: [{ type: "content", content: text(printed) }], rawOutput: { output: printed } });
@@ -39,25 +39,25 @@ async function turn(p: any) {
   if (!s.title) { s.title = said.split("\n")[0].slice(0, 40); if (full) tell(s, "session_info_update", { title: s.title }, false); }
   const say = async (words: string) => { const messageId = full ? id() : undefined; if (bare) { if (!over()) tell(s, "agent_message_chunk", { content: text(words) }); return; } for (const w of words.match(/\S+\s*|\s+/g) ?? []) { if (over()) return; tell(s, "agent_message_chunk", { messageId, content: text(w) }); await Bun.sleep(12); } };
   await Bun.sleep(100);
-  if (has("crash")) { console.error("panic: шина сгорела"); process.exit(3); }
+  if (has("crash")) { console.error("panic: the bus burned down"); process.exit(3); }
   if (has("login")) throw no("Authentication required", -32000);
   if (has("limit")) throw no("Usage limit reached", -32603, { resetsAt: new Date(Date.now() + 3600_000).toISOString() });
-  tell(s, "agent_thought_chunk", { content: text("Смотрю, что тут есть.") });
-  if (has("plan")) tell(s, "plan", { entries: [["Прочитать код входа", "completed"], ["Поправить письмо", "in_progress"], ["Прогнать тесты", "pending"]].map(([content, status]) => ({ content, status, priority: "medium" })) });
-  for (let n = 0; n < (has("slow") || has("deaf") ? 30 : has("steps") ? 3 : 0) && (!over() || has("deaf")); n++) { const c = call(s, "bash", "execute", { command: `sleep ${n}` }); await Bun.sleep(400); done(s, c, `шаг ${n}`); }
+  tell(s, "agent_thought_chunk", { content: text("Looking at what is here.") });
+  if (has("plan")) tell(s, "plan", { entries: [["Read the login code", "completed"], ["Fix the email", "in_progress"], ["Run the tests", "pending"]].map(([content, status]) => ({ content, status, priority: "medium" })) });
+  for (let n = 0; n < (has("slow") || has("deaf") ? 30 : has("steps") ? 3 : 0) && (!over() || has("deaf")); n++) { const c = call(s, "bash", "execute", { command: `sleep ${n}` }); await Bun.sleep(400); done(s, c, `step ${n}`); }
   const cmd = said.trim().split("\n")[0].startsWith("$ ") ? said.trim().split("\n")[0].slice(2) : null;
   if (cmd) { const c = call(s, "bash", "execute", { command: cmd }), r = Bun.spawnSync(["sh", "-c", cmd], { cwd: s.cwd, env: process.env }); done(s, c, r.stdout.toString() + r.stderr.toString(), r.exitCode ? "failed" : "completed"); }
   if (has("ask") && !over()) {
-    const rawInput = { filePath: `${s.cwd}/note.txt`, content: "привет\n" }, c = call(s, "write", "edit", rawInput);
+    const rawInput = { filePath: `${s.cwd}/note.txt`, content: "hello\n" }, c = call(s, "write", "edit", rawInput);
     const r = bare ? null : await ask("session/request_permission", { sessionId: s.id, toolCall: { toolCallId: c, title: "write", kind: "edit", rawInput, content: [{ type: "diff", path: rawInput.filePath, oldText: null, newText: rawInput.content }] }, options: [{ optionId: "once", name: "Allow once", kind: "allow_once" }, { optionId: "always", name: "Always allow", kind: "allow_always" }, { optionId: "reject", name: "Reject", kind: "reject_once" }] });
     if (!r || ["once", "always"].includes(r.outcome.optionId)) { writeFileSync(rawInput.filePath, rawInput.content); done(s, c, "ok"); } else done(s, c, "The user rejected this", "failed");
-    if (!over()) await say(r ? `Ответ на просьбу: ${r.outcome.optionId ?? r.outcome.outcome}.` : "Записал без вопроса.");
+    if (!over()) await say(r ? `Answer to the request: ${r.outcome.optionId ?? r.outcome.outcome}.` : "Wrote it without asking.");
   }
-  if (has("question") && !over()) { const r = await ask("elicitation/create", { sessionId: s.id, mode: "form", message: "Вопрос", requestedSchema: { type: "object", properties: { q0: { type: "string", title: "Цвет", description: "Какой цвет взять?", oneOf: [{ const: "red", title: "Красный", description: "тёплый" }, { const: "blue", title: "Синий" }] }, q0_custom: { type: "string" } } } }); if (!over()) await say(`Выбрано: ${JSON.stringify(r)}.`); }
+  if (has("question") && !over()) { const r = await ask("elicitation/create", { sessionId: s.id, mode: "form", message: "Question", requestedSchema: { type: "object", properties: { q0: { type: "string", title: "Color", description: "Which color should I use?", oneOf: [{ const: "red", title: "Red", description: "warm" }, { const: "blue", title: "Blue" }] }, q0_custom: { type: "string" } } } }); if (!over()) await say(`Chosen: ${JSON.stringify(r)}.`); }
   if (over()) return { stopReason: "cancelled" };
-  if (has("recall")) await say(before ? before.split("\n").filter(l => l.trim() && !l.startsWith("<")).map(l => `> ${l}`).join("\n") : "Перед сообщением ничего не было.");
-  else if (!has("ask") && !has("question")) await say(`${me} на месте. Получил: «${said.split("\n")[0].slice(0, 80)}»${before ? ", разговор до этого тоже" : ""}${about >= 0 ? ", и где я" : ""}.`);
-  for (const w of into.get(s.id) ?? []) await say(` По пути услышал: «${w}».`);
+  if (has("recall")) await say(before ? before.split("\n").filter(l => l.trim() && !l.startsWith("<")).map(l => `> ${l}`).join("\n") : "There was nothing before the message.");
+  else if (!has("ask") && !has("question")) await say(`${me} here. Got: "${said.split("\n")[0].slice(0, 80)}"${before ? ", the earlier conversation too" : ""}${about >= 0 ? ", and where I am" : ""}.`);
+  for (const w of into.get(s.id) ?? []) await say(` Heard on the way: "${w}".`);
   tell(s, "usage_update", { used: 21000 + s.said.length * 90, size: 200000 }, false);
   return { stopReason: over() ? "cancelled" : "end_turn" };
 }

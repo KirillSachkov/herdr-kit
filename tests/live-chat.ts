@@ -7,6 +7,8 @@ import { execFileSync as x } from "node:child_process";
 const bin = join(import.meta.dir, "../target/release/herdr-kitd");
 const state = mkdtempSync(join(tmpdir(), "kit-state-")), repo = mkdtempSync(join(tmpdir(), "kit-repo-")), trees = realpathSync(mkdtempSync(join(tmpdir(), "kit-trees-")));
 const env = { ...process.env, HERDR_KIT_STATE: state, HERDR_KIT_WORKTREES: trees };
+// The checks read the engine's English texts, whatever the system speaks.
+writeFileSync(join(state, "lang"), "en");
 const git = (...a: string[]) => x("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: repo }).toString();
 git("init", "-q", "-b", "main");
 writeFileSync(join(repo, "secret.txt"), "the password is mango\n");
@@ -42,8 +44,8 @@ async function run(agent: string) {
   if (agent === "claude") { await l.call("chat.prepare", { agent, cwd: repo, mode: "full" }); await Bun.sleep(1500); }
   const { chat } = await l.call("chat.new", { agent, cwd: repo, mode: "full", title: "" });
   await l.call("chat.open", { chat });
-  const seen = await l.turn(chat, "What colour is the square in the picture, and what is the password in the text file? Answer in one short line.", [join(repo, "pic.png"), join(repo, "secret.txt")]);
-  check(`${agent} sees a picture and a file`, /red|красн/i.test(seen) && /mango/i.test(seen), seen);
+  const seen = await l.turn(chat, "What colour is the square in the picture, and what is the password in the text file? Answer in one short line, in English.", [join(repo, "pic.png"), join(repo, "secret.txt")]);
+  check(`${agent} sees a picture and a file`, /red/i.test(seen) && /mango/i.test(seen), seen);
   const user = [...l.items.values()].find(i => i.kind === "user");
   check(`${agent} keeps attachments apart from the text`, user.files.length === 2 && user.files[0].image && !user.text.includes("["), JSON.stringify(user.files.map((f: any) => f.name)));
   check(`${agent} times a turn`, [...l.items.values()].at(-1).end - user.ts > 300);
@@ -59,14 +61,14 @@ async function run(agent: string) {
   check(`${agent} copy begins with the same past`, l2.said.toLowerCase().includes("mango"));
   const r = await l2.turn(copy.chat, "Repeat only the password.");
   check(`${agent} copy remembers`, /mango/i.test(r) && l2.st.session !== session, r);
-  const back = await l.turn(chat, "Repeat only the colour.");
-  check(`${agent} original goes on by itself`, /red|красн/i.test(back) && ![...l.items.values()].some(i => i.text === "Repeat only the password."), back);
+  const back = await l.turn(chat, "Repeat only the colour, in English.");
+  check(`${agent} original goes on by itself`, /red/i.test(back) && ![...l.items.values()].some(i => i.text === "Repeat only the password."), back);
   const c = await l.call("commands", { agent, cwd: repo });
   check(`${agent} commands`, c.length > 3, c.length);
 }
 const res = await Promise.allSettled([run("claude"), run("codex"), (async () => {
   const l = await Link.open();
-  const t = await l.call("chat.new", { agent: "claude", cwd: repo, tree: "new", title: "Почини вход", mode: "full" });
+  const t = await l.call("chat.new", { agent: "claude", cwd: repo, tree: "new", title: "Fix the login", mode: "full" });
   check("new checkout", t.cwd.startsWith(trees) && existsSync(join(t.cwd, "secret.txt")) && !t.project.startsWith(trees), JSON.stringify(t));
   const c = await l.call("sub", { topic: "catalog" });
   check("defaults", Boolean(c.claude.now && c.codex.now), JSON.stringify([c.claude.now, c.codex.now]));

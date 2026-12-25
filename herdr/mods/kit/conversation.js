@@ -1,12 +1,13 @@
 // What is known of one conversation: what was said in it, what the agent asks, and what goes with the next message. No drawing here, tests/chat.test.ts runs it.
 import { format, locate } from "./code.js";
+import { T } from "./lang.js";
 import { fullOf, turns } from "./talk.js";
 
 /** What the agent gets: the words, and the comments after them. `title`: how a new chat is called. */
 export function outgoing(text, notes) {
   return {
-    text: [text, notes.length ? `Комментарии к коду:\n\n${format(notes, notes[0].root)}` : ""].filter(Boolean).join("\n\n"),
-    title: (text || (notes.length ? "Комментарии к коду" : "Файлы")).split("\n")[0].slice(0, 60),
+    text: [text, notes.length ? T`Comments on the code:\n\n${format(notes, notes[0].root)}` : ""].filter(Boolean).join("\n\n"),
+    title: (text || (notes.length ? T("Comments on the code") : T("Files"))).split("\n")[0].slice(0, 60),
   };
 }
 

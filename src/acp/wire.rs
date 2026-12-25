@@ -16,7 +16,7 @@ pub enum Said<'a> {
 /// The agent said no, in its own words: {code, message, data}.
 #[derive(Debug)]
 pub struct Refused(pub Value);
-impl std::fmt::Display for Refused { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str(self.0["message"].as_str().unwrap_or("Агент отказал")) } }
+impl std::fmt::Display for Refused { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str(self.0["message"].as_str().unwrap_or(tr!("The agent refused"))) } }
 impl std::error::Error for Refused {}
 
 type Waits = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, Value>>>>>;
@@ -47,7 +47,7 @@ impl Wire {
         }, move |pid, said| {
             // Its log goes there too: the last line of it is the reason, if anything is.
             let why = said.lines().rev().map(str::trim).find(|l| l.chars().any(char::is_alphabetic)).map(|l| clip(l, 300)).unwrap_or_default();
-            let why = if why.is_empty() { format!("{name} завершился") } else { format!("{name} завершился: {why}") };
+            let why = if why.is_empty() { tr!("{0} has exited", name) } else { tr!("{0} has exited: {1}", name, why) };
             *last.lock().unwrap() = why.clone();
             w2.lock().unwrap().clear();
             over(pid, why);
@@ -72,9 +72,9 @@ impl Wire {
                 // Its last words come a moment after its end.
                 for _ in 0..20 { if !self.words.lock().unwrap().is_empty() { break } tokio::time::sleep(Duration::from_millis(30)).await; }
                 let w = self.words.lock().unwrap().clone();
-                Err(anyhow!(if w.is_empty() { format!("{} завершился", self.name) } else { w }))
+                Err(anyhow!(if w.is_empty() { tr!("{0} has exited", self.name) } else { w }))
             }
-            Err(_) => { self.waits.lock().unwrap().remove(&id); Err(anyhow!("{} не ответил", self.name)) }
+            Err(_) => { self.waits.lock().unwrap().remove(&id); Err(anyhow!(said!("{0} didn't answer", self.name))) }
         }
     }
 }
@@ -92,8 +92,8 @@ mod tests {
         let w = Wire::start("Тест", sh(r#"read a; echo '{"method":"up","params":{"x":1}}'; echo '{"id":1,"result":{"ok":true}}'; read b; echo '{"id":2,"error":{"code":-32000,"message":"нет"}}'; read c; echo log >&2; echo беда >&2; exit 1"#), move |s, _| h.lock().unwrap().push(match s { Said::Tells(m, p) => format!("{m}{p}"), Said::Asks(..) => "?".into(), Said::Answers(n, r) => format!("{n}{}", r.is_ok()) }), |_, _| {}).unwrap();
         assert_eq!(w.ask("a", json!({}), 5).await.unwrap(), json!({"ok": true}));
         assert_eq!(w.ask("b", json!({}), 5).await.unwrap_err().downcast::<Refused>().unwrap().0["code"], -32000);
-        assert_eq!(w.ask("c", json!({}), 5).await.unwrap_err().to_string(), "Тест завершился: беда");
+        assert_eq!(w.ask("c", json!({}), 5).await.unwrap_err().to_string(), "Тест has exited: беда");
         assert_eq!(*heard.lock().unwrap(), ["up{\"x\":1}", "1true", "2false"]);
-        assert!(w.ask("d", json!({}), 5).await.unwrap_err().to_string().contains("завершился"));
+        assert!(w.ask("d", json!({}), 5).await.unwrap_err().to_string().contains("has exited"));
     }
 }

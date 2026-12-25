@@ -3,7 +3,7 @@ import { beforeEach, expect, mock, test } from "bun:test";
 
 let values: Record<string, any>, panes: any[], tabs: any[], agents: any[], terminals: any[], centre: string, ran: any[];
 const nothing = () => {};
-mock.module("herdr", () => ({
+mock.module("herdr", () => ({ keys: () => [],
   shared: (k: string) => values[k], setShared: (k: string, v: any) => { values[k] = v; },
   panes: () => panes, agents: () => agents, terminals: () => terminals, spaces: () => tabs.length ? [{ id: "s1", name: "app", folder: "/w/app", machine: null, active: true, tabs }] : [],
   layout: () => ({ id: "root", children: [{ id: "center", active: centre }] }), props: () => ({}),
@@ -80,6 +80,29 @@ test("closed it is nowhere but in the search, and comes back on top", async () =
   store.goTo(lastClosed(chats)); press(found("t1"));
   expect(list()).toEqual({ all: ["t1", "t2"] });
 });
+test("closing the thread on screen brings its neighbour: the next one down, else the one above, else a new thread", async () => {
+  sessions = [session(1), session(2), session(3)]; chats = [chat(1), chat(2), chat(3)];
+  store.setRest(() => all(), () => chats);
+  const shown = () => store.opened().new ? "new" : store.opened().title;
+  press(row("t2")); store.setOrder(all());
+  // Another one closes without a move.
+  await store.putAway(row("t3"), engine);
+  expect(shown()).toBe("t2");
+  await store.putAway(row("t2"), engine);
+  expect(shown()).toBe("t1");
+  await store.putAway(row("t1"), engine);
+  expect(shown()).toBe("new");
+});
+test("the order is the drawn one, without those that have gone since; a list that draws nothing gives its place to all threads", () => {
+  sessions = [session(1), session(2), session(3)]; chats = [chat(1), chat(2), chat(3, { parent: "c1" })];
+  store.setRest(() => all(), () => chats);
+  store.setOrder([row("t1"), row("t2"), row("t1")]);
+  expect([store.order().map((r: any) => r.title), store.placeOf(row("t2")), store.placeOf(row("t3"))]).toEqual([["t1", "t2"], 2, null]);
+  chats[0].open = 0; chats[0].closed = 1;
+  expect(store.order().map((r: any) => r.title)).toEqual(["t2"]);
+  chats[0].open = 1; store.setOrder([]);
+  expect(store.order().map((r: any) => r.title)).toEqual(["t2", "t1", "t3"]);
+});
 test("sessions of other programs are found and not listed, and one that is opened joins the list at once", () => {
   sessions = [session(1), session(2, { live: { pid: 1, app: "orca", busy: true } })]; chats = [chat(1)];
   expect(list()).toEqual({ all: ["t1"] });
@@ -95,6 +118,14 @@ test("one the engine doesn't close stays, with its pin", async () => {
   chats[0].status = "working";
   expect(await store.putAway(row("t1"), engine).catch((e: any) => e.message)).toBe("Тред ещё работает");
   expect([list(), store.opened().new]).toEqual([{ pinned: ["t1"] }, true]);
+});
+test("a second press soon after the first one stops the agent and closes its thread", async () => {
+  sessions = [session(1), session(2)]; chats = [chat(1, { status: "working" }), chat(2)];
+  expect([store.insisted(row("t1"), 1000), store.insisted(row("t2"), 1100), store.insisted(row("t1"), 1200), store.insisted(row("t1"), 9000), store.insisted(row("t1"), 9500), store.insisted(row("t1"), 9600)]).toEqual([false, false, false, false, true, false]);
+  const said: string[] = [];
+  // It lets go a moment after it was told to.
+  await store.stopAndPutAway(row("t1"), { call: (op: string, o: any) => { said.push(op); return engine.call(op, o); } } as any, async () => { chats[0].status = "idle"; });
+  expect([said, list().all]).toEqual([["chat.stop", "chat.close", "chat.close"], ["t2"]]);
 });
 test("what finishes under the person's eyes asks for nothing; what breaks elsewhere waits", () => {
   sessions = [session(1), session(2)]; chats = [chat(1, { status: "working" }), chat(2, { status: "working" })];
@@ -113,11 +144,11 @@ test("marked unread it stays so on screen, and until it's opened anew or goes on
   store.markUnread(row("t1")); chats[0].status = "working"; list(); chats[0].status = "idle";
   expect(Object.values(values["kit.visits"].at)).not.toContain(UNREAD);
 });
-test("a closed terminal takes its thread out of the list, and ⌘⇧T finds it though it never was a chat", async () => {
+test("a closed terminal takes its thread out of the list, and it can be brought back though it never was a chat", async () => {
   sessions = [session(1)]; terminal(1, "idle"); centre = "main";
   expect([list(), row("t1").kind]).toEqual([{ all: ["t1"] }, "agent"]);
   await store.putAway(row("t1"), engine);
-  expect([ran.at(-1), engine.calls.at(-1)[1].session]).toEqual([["tab.close", { id: "tab1", confirmed: true }], id(1)]);
+  expect([ran.find(x => x[0] === "tab.close"), engine.calls.at(-1)[1].session]).toEqual([["tab.close", { id: "tab1", confirmed: true }], id(1)]);
   centre = "chat";
   expect([list(), lastClosed(chats).session]).toEqual([{}, id(1)]);
   // Started again in a terminal it's there again.
@@ -140,10 +171,10 @@ test("a terminal opens where the window is: the folder of the chat, of the termi
 test("a closed terminal gives its place back to the chat it was opened from", () => {
   chats = [chat(1)];
   press(row("t1")); store.showTerminals(); shell();
-  expect([list().all, centre]).toEqual([["Терминал", "t1"], "main"]);
+  expect([list().all, centre]).toEqual([["Terminal", "t1"], "main"]);
   expect([store.backToChat(chats), centre, store.opened().chat]).toEqual([true, "chat", "c1"]);
   // From one terminal to another: the neighbour takes the place, as in Herdr.
-  store.showTerminals(); store.openThread(row("Терминал"));
+  store.showTerminals(); store.openThread(row("Terminal"));
   expect([store.backToChat(chats), centre]).toEqual([false, "main"]);
   // The chat was closed meanwhile.
   press(row("t1")); store.showTerminals(); chats[0].open = 0;

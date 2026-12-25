@@ -14,7 +14,7 @@ pub fn clip_middle(s: &str) -> String {
     let (a, b): (String, String) = (s.chars().take(HEAD).collect(), s.chars().skip(n - TAIL).collect());
     // Whole lines on both sides of the gap, if there are any.
     let (a, b) = (a.rsplit_once('\n').map_or(&*a, |x| x.0), b.split_once('\n').map_or(&*b, |x| x.1));
-    format!("{a}\n… пропущено знаков: {} …\n{b}", n - a.chars().count() - b.chars().count())
+    tr!("{0}\n… {1} characters left out …\n{2}", a, n - a.chars().count() - b.chars().count(), b)
 }
 /// An edit of files: rows to show, and for each file how many lines came and went. The rows may be fewer.
 struct Edit { rows: Vec<Value>, files: Vec<Value> }
@@ -46,33 +46,33 @@ pub fn claude(name: &str, i: &Value, cwd: &str) -> Value {
     let path = [s("file_path"), s("notebook_path"), s("path")].into_iter().find(|p| !p.is_empty()).unwrap_or("");
     let p = short(path, cwd);
     match name {
-        "Bash" => json!({"icon": "terminal", "title": clip([s("description"), s("command"), "Команда"].into_iter().find(|t| !t.is_empty()).unwrap_or(""), 120), "detail": clip(s("command"), 4000)}),
-        "Read" => json!({"icon": "file", "title": format!("Чтение {p}"), "path": path}),
-        "Edit" => Edit::of(path, [git::text_rows(s("old_string"), s("new_string"))]).with(format!("Правка {p}"), path),
+        "Bash" => json!({"icon": "terminal", "title": clip([s("description"), s("command"), tr!("Command")].into_iter().find(|t| !t.is_empty()).unwrap_or(""), 120), "detail": clip(s("command"), 4000)}),
+        "Read" => json!({"icon": "file", "title": tr!("Read {0}", p), "path": path}),
+        "Edit" => Edit::of(path, [git::text_rows(s("old_string"), s("new_string"))]).with(tr!("Edit {0}", p), path),
         "MultiEdit" => {
-            Edit::of(path, i["edits"].as_array().into_iter().flatten().map(|e| git::text_rows(e["old_string"].as_str().unwrap_or(""), e["new_string"].as_str().unwrap_or("")))).with(format!("Правка {p}"), path)
+            Edit::of(path, i["edits"].as_array().into_iter().flatten().map(|e| git::text_rows(e["old_string"].as_str().unwrap_or(""), e["new_string"].as_str().unwrap_or("")))).with(tr!("Edit {0}", p), path)
         }
-        "Write" => Edit::of(path, [git::text_rows("", s("content"))]).with(format!("Запись {p}"), path),
+        "Write" => Edit::of(path, [git::text_rows("", s("content"))]).with(tr!("Write {0}", p), path),
         // `md`: words for the person, not data; it stands in the conversation by itself.
-        "ExitPlanMode" => json!({"icon": "list", "title": "План", "md": true, "detail": clip(s("plan"), 40_000)}),
+        "ExitPlanMode" => json!({"icon": "list", "title": tr!("Plan"), "md": true, "detail": clip(s("plan"), 40_000)}),
         "AskUserQuestion" => {
             let qs: Vec<&str> = i["questions"].as_array().into_iter().flatten().filter_map(|q| q["question"].as_str()).collect();
-            json!({"icon": "list", "title": clip(&match qs.as_slice() { [one] => format!("Вопрос: {one}"), _ => format!("Вопросы: {}", qs.len()) }, 160), "detail": qs.join("\n")})
+            json!({"icon": "list", "title": clip(&match qs.as_slice() { [one] => tr!("Question: {0}", one), _ => tr!("Questions: {0}", qs.len()) }, 160), "detail": qs.join("\n")})
         }
-        "Grep" | "Glob" => json!({"icon": "search", "title": clip(&format!("Поиск {}", s("pattern")), 120), "detail": p}),
-        "WebSearch" => json!({"icon": "globe", "title": clip(&format!("Поиск в сети: {}", s("query")), 160)}),
+        "Grep" | "Glob" => json!({"icon": "search", "title": clip(&tr!("Search {0}", s("pattern")), 120), "detail": p}),
+        "WebSearch" => json!({"icon": "globe", "title": clip(&tr!("Web search: {0}", s("query")), 160)}),
         "WebFetch" => json!({"icon": "globe", "title": clip(s("url"), 160)}),
-        "Task" | "Agent" => json!({"icon": "agent", "title": clip(&format!("Субагент: {}", s("description")), 160), "detail": clip(s("prompt"), 4000)}),
-        "TaskCreate" => json!({"icon": "list", "quiet": true, "title": clip(&format!("Новая задача: {}", s("subject")), 160)}),
-        "TaskUpdate" => json!({"icon": "list", "quiet": true, "title": format!("Задача {}: {}", s("taskId"), match s("status") { "completed" => "готова", "in_progress" => "в работе", "deleted" => "убрана", _ => "изменена" })}),
-        "TaskList" | "TaskGet" => json!({"icon": "list", "quiet": true, "title": "Список задач"}),
-        "TaskStop" => json!({"icon": "tool", "title": "Остановить фоновую задачу"}),
-        "SendMessage" => json!({"icon": "agent", "title": clip(&format!("Сообщение субагенту: {}", if s("summary").is_empty() { s("message") } else { s("summary") }), 160), "detail": clip(s("message"), 4000)}),
-        "ToolSearch" => json!({"icon": "search", "title": "Поиск инструментов", "detail": s("query")}),
-        "Skill" => json!({"icon": "tool", "title": format!("Скилл {}", s("skill"))}),
+        "Task" | "Agent" => json!({"icon": "agent", "sub": true, "title": clip(s("description"), 160), "detail": clip(s("prompt"), 4000)}),
+        "TaskCreate" => json!({"icon": "list", "quiet": true, "title": clip(&tr!("New task: {0}", s("subject")), 160)}),
+        "TaskUpdate" => json!({"icon": "list", "quiet": true, "title": tr!("Task {0}: {1}", s("taskId"), match s("status") { "completed" => tr!("done"), "in_progress" => tr!("in progress"), "deleted" => tr!("removed"), _ => tr!("changed") })}),
+        "TaskList" | "TaskGet" => json!({"icon": "list", "quiet": true, "title": tr!("List of tasks")}),
+        "TaskStop" => json!({"icon": "tool", "title": tr!("Stop a background task")}),
+        "SendMessage" => json!({"icon": "agent", "title": clip(&tr!("Message to a subagent: {0}", if s("summary").is_empty() { s("message") } else { s("summary") }), 160), "detail": clip(s("message"), 4000)}),
+        "ToolSearch" => json!({"icon": "search", "title": tr!("Search for tools"), "detail": s("query")}),
+        "Skill" => json!({"icon": "tool", "title": tr!("Skill {0}", s("skill"))}),
         "TodoWrite" => {
             let list: Vec<String> = i["todos"].as_array().into_iter().flatten().map(|t| format!("{} {}", if t["status"] == "completed" { "✓" } else if t["status"] == "in_progress" { "→" } else { "·" }, t["content"].as_str().unwrap_or(""))).collect();
-            json!({"icon": "list", "quiet": true, "title": "План", "detail": list.join("\n")})
+            json!({"icon": "list", "quiet": true, "title": tr!("Plan"), "detail": list.join("\n")})
         }
         _ => {
             let title = name.strip_prefix("mcp__").map(|n| n.replace("__", " · ")).unwrap_or_else(|| name.into());
@@ -172,20 +172,20 @@ pub fn codex(i: &Value, cwd: &str) -> Option<Value> {
                 e.rows.extend(one.rows);
                 e.files.extend(one.files);
             }
-            let title = match ch.as_slice() { [one] => format!("Правка {}", name(one)), _ => format!("Правка файлов: {}", ch.len()) };
+            let title = match ch.as_slice() { [one] => tr!("Edit {0}", name(one)), _ => tr!("Edited files: {0}", ch.len()) };
             e.with(title, ch.first().and_then(|c| c["path"].as_str()).unwrap_or(""))
         }
         "mcpToolCall" => json!({"icon": "tool", "title": format!("{} · {}", s("server"), s("tool")), "detail": clip(&serde_json::to_string_pretty(&i["arguments"]).unwrap_or_default(), 2000), "out": result_text(&i["result"]["content"]), "pics": pictures(&i["result"]["content"])}),
-        "webSearch" => json!({"icon": "globe", "title": clip(&format!("Поиск в сети: {}", s("query")), 160)}),
-        "plan" => json!({"icon": "list", "title": "План", "md": true, "detail": s("text")}),
+        "webSearch" => json!({"icon": "globe", "title": clip(&tr!("Web search: {0}", s("query")), 160)}),
+        "plan" => json!({"icon": "list", "title": tr!("Plan"), "md": true, "detail": s("text")}),
         "collabAgentToolCall" => match s("tool") {
-            "spawnAgent" => json!({"icon": "agent", "title": clip(&format!("Субагент: {}", s("prompt").lines().next().unwrap_or("")), 160), "detail": clip(s("prompt"), 4000)}),
-            "sendInput" | "sendMessage" | "followupTask" => json!({"icon": "agent", "title": "Сообщение субагенту", "detail": clip(s("prompt"), 4000)}),
+            "spawnAgent" => json!({"icon": "agent", "sub": true, "title": clip(s("prompt").lines().next().unwrap_or(""), 160), "detail": clip(s("prompt"), 4000)}),
+            "sendInput" | "sendMessage" | "followupTask" => json!({"icon": "agent", "title": tr!("Message to a subagent"), "detail": clip(s("prompt"), 4000)}),
             _ => return None,
         },
-        "subAgentActivity" if s("kind") == "started" => json!({"icon": "agent", "title": format!("Субагент: {}", s("agentPath").rsplit('/').next().unwrap_or("").replace('_', " "))}),
-        "imageView" => json!({"icon": "file", "title": format!("Просмотр {}", short(s("path"), cwd)), "path": s("path"), "pics": [s("path")]}),
-        "imageGeneration" => json!({"icon": "image", "title": "Картинка", "detail": clip(s("revisedPrompt"), 2000), "pics": i["savedPath"].as_str().into_iter().collect::<Vec<_>>()}),
+        "subAgentActivity" if s("kind") == "started" => json!({"icon": "agent", "sub": true, "title": s("agentPath").rsplit('/').next().unwrap_or("").replace('_', " ")}),
+        "imageView" => json!({"icon": "file", "title": tr!("View {0}", short(s("path"), cwd)), "path": s("path"), "pics": [s("path")]}),
+        "imageGeneration" => json!({"icon": "image", "title": tr!("Picture"), "detail": clip(s("revisedPrompt"), 2000), "pics": i["savedPath"].as_str().into_iter().collect::<Vec<_>>()}),
         _ => return None,
     };
     v["st"] = st.into();
@@ -250,10 +250,10 @@ pub fn acp(c: &Value, cwd: &str) -> Value {
         if let Some(d) = patch { diffs.push((path.into(), git::rows(d))); } else if !old.is_empty() || !new.is_empty() { diffs.push((path.into(), git::text_rows(old, new))); }
     }
     let mut t = match what {
-        "run" => json!({"icon": "terminal", "title": clip([first(i, &["description"]), command.lines().next().unwrap_or(""), title, "Команда"].into_iter().find(|t| !t.is_empty()).unwrap_or(""), 120), "detail": clip(&command, 4000)}),
+        "run" => json!({"icon": "terminal", "title": clip([first(i, &["description"]), command.lines().next().unwrap_or(""), title, tr!("Command")].into_iter().find(|t| !t.is_empty()).unwrap_or(""), 120), "detail": clip(&command, 4000)}),
         _ if !diffs.is_empty() => {
             let mut e = Edit { rows: vec![], files: vec![] };
-            let title = match diffs.as_slice() { [(one, r)] => format!("{} {}", if r.del == 0 && first(i, &["old_string", "oldString", "old_str"]).is_empty() { "Запись" } else { "Правка" }, short(one, cwd)), l => format!("Правка файлов: {}", l.len()) };
+            let title = match diffs.as_slice() { [(one, r)] if r.del == 0 && first(i, &["old_string", "oldString", "old_str"]).is_empty() => tr!("Write {0}", short(one, cwd)), [(one, _)] => tr!("Edit {0}", short(one, cwd)), l => tr!("Edited files: {0}", l.len()) };
             let (many, at) = (diffs.len() > 1, diffs[0].0.clone());
             for (path, rows) in diffs {
                 if many { e.rows.push(json!({"k": "h", "s": short(&path, cwd)})); }
@@ -263,23 +263,23 @@ pub fn acp(c: &Value, cwd: &str) -> Value {
             }
             e.with(title, &at)
         }
-        "edit" => json!({"icon": "edit", "title": if p.is_empty() { clip(title, 160) } else { format!("Правка {p}") }, "path": path}),
-        "read" => json!({"icon": "file", "title": if p.is_empty() { clip(title, 160) } else { format!("Чтение {p}") }, "path": path}),
+        "edit" => json!({"icon": "edit", "title": if p.is_empty() { clip(title, 160) } else { tr!("Edit {0}", p) }, "path": path}),
+        "read" => json!({"icon": "file", "title": if p.is_empty() { clip(title, 160) } else { tr!("Read {0}", p) }, "path": path}),
         "search" => {
             let q = first(i, &["pattern", "query", "regex", "glob"]);
-            json!({"icon": "search", "title": clip(&if q.is_empty() { title.to_owned() } else { format!("Поиск {q}") }, 120), "detail": p})
+            json!({"icon": "search", "title": clip(&if q.is_empty() { title.to_owned() } else { tr!("Search {0}", q) }, 120), "detail": p})
         }
         "fetch" => {
             let (url, q) = (first(i, &["url"]), first(i, &["query", "q", "prompt"]));
-            json!({"icon": "globe", "title": clip(&if !url.is_empty() { url.to_owned() } else if !q.is_empty() { format!("Поиск в сети: {q}") } else { title.to_owned() }, 160)})
+            json!({"icon": "globe", "title": clip(&if !url.is_empty() { url.to_owned() } else if !q.is_empty() { tr!("Web search: {0}", q) } else { title.to_owned() }, 160)})
         }
-        "todo" => json!({"icon": "list", "quiet": true, "title": "План"}),
-        "plan" => json!({"icon": "list", "title": "План", "md": true, "detail": clip(first(i, &["plan", "content"]), 40_000)}),
+        "todo" => json!({"icon": "list", "quiet": true, "title": tr!("Plan")}),
+        "plan" => json!({"icon": "list", "title": tr!("Plan"), "md": true, "detail": clip(first(i, &["plan", "content"]), 40_000)}),
         "question" => {
             let qs: Vec<&str> = i["questions"].as_array().into_iter().flatten().map(|q| first(q, &["question", "prompt"])).filter(|q| !q.is_empty()).chain(Some(first(i, &["question"])).filter(|q| !q.is_empty())).collect();
-            json!({"icon": "list", "title": clip(&match qs.as_slice() { [] => "Вопрос".into(), [one] => format!("Вопрос: {one}"), _ => format!("Вопросы: {}", qs.len()) }, 160), "detail": qs.join("\n")})
+            json!({"icon": "list", "title": clip(&match qs.as_slice() { [] => tr!("Question").into(), [one] => tr!("Question: {0}", one), _ => tr!("Questions: {0}", qs.len()) }, 160), "detail": qs.join("\n")})
         }
-        "agent" => json!({"icon": "agent", "title": clip(&format!("Субагент: {}", [first(i, &["description", "title", "name"]), first(i, &["prompt", "task", "message"]).lines().next().unwrap_or(""), title].into_iter().find(|s| !s.is_empty()).unwrap_or("")), 160), "detail": clip(first(i, &["prompt", "task", "message"]), 4000)}),
+        "agent" => json!({"icon": "agent", "sub": true, "title": clip([first(i, &["description", "title", "name"]), first(i, &["prompt", "task", "message"]).lines().next().unwrap_or(""), title].into_iter().find(|s| !s.is_empty()).unwrap_or(""), 160), "detail": clip(first(i, &["prompt", "task", "message"]), 4000)}),
         _ => json!({"icon": "tool", "title": clip(if title.is_empty() { name } else { title }, 160), "detail": if i.as_object().is_some_and(|o| !o.is_empty()) { clip(&serde_json::to_string_pretty(i).unwrap_or_default(), 2000) } else { String::new() }}),
     };
     let inner: Value = blocks().filter(|b| b["type"] == "content").map(|b| b["content"].clone()).collect();
@@ -338,7 +338,7 @@ mod tests {
     #[test]
     fn an_edit_becomes_a_diff_with_a_short_path() {
         let v = claude("Edit", &json!({"file_path": "/r/src/a.rs", "old_string": "a\nb\n", "new_string": "a\nc\n"}), "/r");
-        assert_eq!(v["title"], "Правка src/a.rs");
+        assert_eq!(v["title"], "Edit src/a.rs");
         assert_eq!((v["diff"].as_array().unwrap().len(), &v["files"]), (4, &json!([{"path": "/r/src/a.rs", "add": 1, "del": 1}])));
     }
     #[test]
@@ -353,11 +353,11 @@ mod tests {
     #[test]
     fn a_long_output_keeps_its_end_and_an_answer_stays_readable() {
         let s = clip_middle(&format!("{}FAILED", "ok line\n".repeat(5000)));
-        assert!(s.starts_with("ok line\n") && s.ends_with("\nFAILED") && s.contains("\n… пропущено знаков: ") && s.chars().count() < 12_100);
+        assert!(s.starts_with("ok line\n") && s.ends_with("\nFAILED") && s.contains(" characters left out …\n") && s.chars().count() < 12_100);
         assert_eq!(clip_middle("a"), "a");
         let mut q = claude("AskUserQuestion", &json!({"questions": [{"question": "Какой?", "options": []}]}), "/r");
         answered(&mut q, &json!({"content": "User has answered"}), &json!({"answers": {"Какой?": "Второй"}}));
-        assert_eq!((q["title"].as_str(), q["detail"].as_str(), q["out"].as_str()), (Some("Вопрос: Какой?"), Some("Какой?\n→ Второй"), Some("")));
+        assert_eq!((q["title"].as_str(), q["detail"].as_str(), q["out"].as_str()), (Some("Question: Какой?"), Some("Какой?\n→ Второй"), Some("")));
         assert_eq!(claude("ExitPlanMode", &json!({"plan": "# Раз"}), "/r")["detail"], "# Раз");
     }
     #[test]
@@ -379,10 +379,10 @@ mod tests {
     fn an_edit_over_acp_shows_what_changed_however_it_was_told() {
         let of = |c: Value| { let t = acp(&c, "/r"); (t["title"].as_str().unwrap().to_owned(), t["files"][0].clone()) };
         let file = |add: u64, del: u64| json!({"path": "/r/a.rs", "add": add, "del": del});
-        assert_eq!(of(json!({"kind": "edit", "content": [{"type": "diff", "path": "/r/a.rs", "oldText": "a\nb\n", "newText": "a\nc\n"}]})), ("Правка a.rs".into(), file(1, 1)));
-        assert_eq!(of(json!({"name": "write", "kind": "other", "rawInput": {"file_path": "/r/a.rs", "content": "1\n2\n"}})), ("Запись a.rs".into(), file(2, 0)));
-        assert_eq!(of(json!({"kind": "edit", "rawInput": {"filePath": "/r/a.rs", "content": "1\n2\n"}, "rawOutput": {"metadata": {"diff": "@@ -1,2 +1,2 @@\n 1\n-x\n+2\n"}}})), ("Правка a.rs".into(), file(1, 1)));
-        assert_eq!(of(json!({"kind": "edit", "content": [{"type": "diff", "path": "/r/a.rs", "oldText": "-- /dev/null", "newText": "++ b/a.rs\n1\n"}]})), ("Запись a.rs".into(), file(1, 0)));
+        assert_eq!(of(json!({"kind": "edit", "content": [{"type": "diff", "path": "/r/a.rs", "oldText": "a\nb\n", "newText": "a\nc\n"}]})), ("Edit a.rs".into(), file(1, 1)));
+        assert_eq!(of(json!({"name": "write", "kind": "other", "rawInput": {"file_path": "/r/a.rs", "content": "1\n2\n"}})), ("Write a.rs".into(), file(2, 0)));
+        assert_eq!(of(json!({"kind": "edit", "rawInput": {"filePath": "/r/a.rs", "content": "1\n2\n"}, "rawOutput": {"metadata": {"diff": "@@ -1,2 +1,2 @@\n 1\n-x\n+2\n"}}})), ("Edit a.rs".into(), file(1, 1)));
+        assert_eq!(of(json!({"kind": "edit", "content": [{"type": "diff", "path": "/r/a.rs", "oldText": "-- /dev/null", "newText": "++ b/a.rs\n1\n"}]})), ("Write a.rs".into(), file(1, 0)));
         assert_eq!(acp(&json!({"name": "read", "kind": "read", "rawInput": {"path": "/r/a.png"}}), "/r")["pics"], json!(["/r/a.png"]));
         assert_eq!(plan_acp("todo_write", &json!({"todos": [{"content": "Раз", "status": "completed"}, {"title": "Два", "status": "in_progress"}]})).unwrap()[1], json!({"id": "1", "text": "Два", "st": "now"}));
         assert!(plan_acp("todo", &json!({"items": [1]})).is_none() && plan_acp("bash", &json!({"items": []})).is_none());

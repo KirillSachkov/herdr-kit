@@ -1,37 +1,36 @@
 // A conversation as turns, and what a chat says about agents: no drawing here, tests/talk.test.ts runs it.
 import { nameOf } from "./agents.js";
+import { T, Tn } from "./lang.js";
 
 export const ms = ts => typeof ts === "string" ? Date.parse(ts) || 0 : ts ?? 0;
-const LETTERS = { task: "Задача от", start: "Создан из", handoff: "Передано из", report: "Ответ", message: "Сообщение от" };
+const LETTERS = { task: T("Task from"), start: T("Created from"), handoff: T("Handed over from"), report: T("Reply from"), message: T("Message from") };
 /** A message another thread sent: { kind, id, agent, title, project, end, text, says }; null for the person's own words. src/chat/threads.rs writes them. */
 export function letter(text) {
   const m = /^\s*<thread ([^>\n]*)>\n([\s\S]*?)(?:\n<note>[^\n]*<\/note>)?\n<\/thread>\s*$/.exec(text ?? "");
   if (!m) return null;
   const l = Object.fromEntries([...m[1].matchAll(/(\w+)="([^"]*)"/g)].map(x => [x[1], x[2]]));
-  return LETTERS[l.kind] ? { ...l, text: m[2], says: l.kind === "report" && l.end === "error" ? "Прервался" : LETTERS[l.kind] } : null;
+  return LETTERS[l.kind] ? { ...l, text: m[2], says: l.kind === "report" && l.end === "error" ? T("Broke off") : LETTERS[l.kind] } : null;
 }
 /** The first words of a text, without its marks. */
 export const opening = text => (text.split("\n").find(l => /[\p{L}\p{N}]/u.test(l)) ?? "").replace(/^[\s#>*-]+/, "").replace(/\*\*|`/g, "").trim();
-/** The Russian form of a word for a number: plural(2, "файл", "файла", "файлов"). */
-export const plural = (n, one, few, many) => { const a = n % 100, b = n % 10; return a > 10 && a < 20 ? many : b === 1 ? one : b > 1 && b < 5 ? few : many; };
 
-/** "меньше секунды", "13 с", "2 мин 5 с", "1 ч 4 мин" */
+const sec = n => T`${n}s`, min = n => T`${n}m`, hour = n => T`${n}h`;
+/** "less than a second", "13s", "2m 5s", "1h 4m" */
 export function took(t) {
   const s = Math.round(t / 1000);
-  if (s < 1) return "меньше секунды";
-  if (s < 60) return `${s} с`;
+  if (s < 1) return T("less than a second");
+  if (s < 60) return sec(s);
   const m = Math.floor(s / 60);
-  return m < 60 ? `${m} мин${s % 60 ? ` ${s % 60} с` : ""}` : `${Math.floor(m / 60)} ч${m % 60 ? ` ${m % 60} мин` : ""}`;
+  return m < 60 ? `${min(m)}${s % 60 ? ` ${sec(s % 60)}` : ""}` : `${hour(Math.floor(m / 60))}${m % 60 ? ` ${min(m % 60)}` : ""}`;
 }
 
-/** The same for a clock that runs: "13 с", "2 мин", "1 ч 4 мин" */
+/** The same for a clock that runs: "13s", "2m", "1h 4m" */
 export function ago(t) {
   const s = Math.max(0, Math.floor(t / 1000)), m = Math.floor(s / 60);
-  return s < 60 ? `${s} с` : m < 60 ? `${m} мин${m < 10 && s % 60 ? ` ${s % 60} с` : ""}` : `${Math.floor(m / 60)} ч${m % 60 ? ` ${m % 60} мин` : ""}`;
+  return s < 60 ? sec(s) : m < 60 ? `${min(m)}${m < 10 && s % 60 ? ` ${sec(s % 60)}` : ""}` : `${hour(Math.floor(m / 60))}${m % 60 ? ` ${min(m % 60)}` : ""}`;
 }
 /** Until something happens; null once it has. */
 export const left = t => t > 0 ? ago(t + 999) : null;
-export const stage = n => plural(n, "", "а", "ов");
 
 /**
  * A message and all that came after it up to the next one.
@@ -85,11 +84,11 @@ export function changed(items) {
 /** What keeps the agent from going on: { text, why }; null when nothing does. That it works or waits a mark tells. */
 export function stuck(state, now = Date.now()) {
   const d = state?.doing, wait = d?.until ? left(d.until - now) : null;
-  return d?.k === "retry" && state.status !== "blocked" ? { text: `${d.n ? d.why : "Нет связи"}. ${d.n ? `Попытка ${d.n} из ${d.max}` : "Пробую снова"}${wait ? ` через ${wait}` : ""}`, why: d.why } : null;
+  return d?.k === "retry" && state.status !== "blocked" ? { text: `${d.n ? d.why : T("No connection")}. ${d.n ? T`Attempt ${d.n} of ${d.max}` : T("Trying again")}${wait ? T` in ${wait}` : ""}`, why: d.why } : null;
 }
 
 /** Who works on its own, with steps and a report. */
-export const isAgent = i => i.kind === "tool" && i.tool.icon === "agent" && i.tool.title.startsWith("Субагент");
+export const isAgent = i => i.kind === "tool" && Boolean(i.tool.sub);
 /** What a tool call has for the person to read: a plan. */
 const toRead = i => i.kind === "tool" && i.tool.md;
 /** Neighbouring actions become one group; words, notes, errors, plans and sub-agents stand on their own. */
@@ -103,16 +102,14 @@ export function parts(items) {
   return out;
 }
 
-/** "3 файла, 2 команды, поиск" */
+/** "3 edits, 2 commands, 1 search" */
 export function summary(items) {
   const n = {};
   for (const i of items) { const k = i.kind === "think" ? "think" : i.tool?.icon ?? i.kind; n[k] = (n[k] ?? 0) + 1; }
-  n.tool = (n.tool ?? 0) + (n.image ?? 0) + (n.list ?? 0); n.list = 0;
-  const say = (k, one, few, many) => n[k] ? `${n[k]} ${plural(n[k], one, few, many)}` : null;
-  const s = [say("edit", "правка", "правки", "правок"), say("terminal", "команда", "команды", "команд"), say("file", "файл прочитан", "файла прочитано", "файлов прочитано"),
-    n.search || n.globe ? `${(n.search ?? 0) + (n.globe ?? 0)} ${plural((n.search ?? 0) + (n.globe ?? 0), "поиск", "поиска", "поисков")}` : null,
-    say("agent", "субагент", "субагента", "субагентов"), (n.tool ?? 0) + (n.list ?? 0) ? `${(n.tool ?? 0) + (n.list ?? 0)} ${plural((n.tool ?? 0) + (n.list ?? 0), "действие", "действия", "действий")}` : null].filter(Boolean);
-  return s.length ? s.join(", ") : "Размышление";
+  const all = (...kinds) => kinds.reduce((sum, k) => sum + (n[k] ?? 0), 0), found = all("search", "globe"), rest = all("tool", "image", "list");
+  const s = [n.edit && Tn(n.edit, "{} edit", "{} edits"), n.terminal && Tn(n.terminal, "{} command", "{} commands"), n.file && Tn(n.file, "{} file read", "{} files read"), found && Tn(found, "{} search", "{} searches"),
+    n.agent && Tn(n.agent, "{} subagent", "{} subagents"), rest && Tn(rest, "{} action", "{} actions")].filter(Boolean);
+  return s.length ? s.join(", ") : T("Thinking");
 }
 
 /** The part of `now` that a long paste put into `was`: [start, end], or null. */
@@ -162,7 +159,7 @@ export function handover(s, items) {
   const legs = s.legs ?? [], said = items.findLast(i => i.kind === "user"), taken = !s.to && said && (said.leg ?? 0) < legs.length;
   if (!s.to && !taken) return null;
   const agent = upNext(s), back = taken ? legs.at(-1).agent : s.agent, knows = legs.some(l => l.agent === agent && !l.theirs), jobs = s.jobs?.length > 0;
-  return { name: nameOf(agent), back, waits: !taken && (s.status !== "idle" || jobs), how: !taken && s.status === "blocked" ? `когда ${nameOf(back)} получит ответ и закончит` : !taken && s.status !== "idle" ? `когда ${nameOf(back)} закончит` : !taken && jobs ? `когда закончится фоновая работа ${nameOf(back)}` : knows ? "узнает, что было без него" : "получит краткий пересказ разговора" };
+  return { name: nameOf(agent), back, waits: !taken && (s.status !== "idle" || jobs), how: !taken && s.status === "blocked" ? T`when ${nameOf(back)} gets an answer and finishes` : !taken && s.status !== "idle" ? T`when ${nameOf(back)} finishes` : !taken && jobs ? T`when the background work of ${nameOf(back)} ends` : knows ? T("will learn what happened without it") : T("will get a short summary of the conversation") };
 }
 export const EFFORTS = { none: "None", off: "Off", on: "On", auto: "Auto", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "XHigh", max: "Max", ultra: "Ultra", persistent: "Persistent", default: "Default" };
 
@@ -174,13 +171,14 @@ export function flags(agent, { model, effort, mode } = {}) {
   return [...(model ? ["-m", model] : []), ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : []), ...(mode ? ["-a", approval, "-s", sandbox] : [])];
 }
 
-/** What went wrong, for a person: { text, why }. The engine speaks in words; what others say is in English and for programmers, so it's only the detail. */
-export function wrong(e, text = "Не получилось") {
+export const GONE = T("The engine is restarting"), EARLY = T("The engine isn't ready yet");
+/** What went wrong, for a person: { text, why }. The engine tells which words are its own (`said`); what others say is for programmers, so it's only the detail. */
+export function wrong(e, text = T("It didn't work")) {
   const said = String(e?.message ?? e).replace(/^Error: /, "");
-  return /[а-яё]/i.test(said) ? { text: said, why: said } : { text: `${text}. Подробности – под указателем`, why: said };
+  return e?.said || unlinked(said) ? { text: said, why: said } : { text: T`${text}. Hover to see the details`, why: said };
 }
 /** Only the link to the engine went: it comes back by itself, and what was asked for isn't wrong. */
-export const unlinked = text => /^Движок (ещё не готов|перезапускается)/.test(text ?? "");
+export const unlinked = text => text === GONE || text === EARLY;
 
 /** A path from a folder, without "." and ".."; one that starts with "/" needs no folder. */
 export function resolve(dir, path) {

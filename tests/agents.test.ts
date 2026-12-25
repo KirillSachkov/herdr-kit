@@ -27,7 +27,7 @@ test("before the engine has said a word there are the first two", () => {
 });
 test("an agent has its own modes, in our words where it has none", () => {
   expect(modesOf("claude").map((m: any) => m.id)).toEqual(["ask", "edits", "plan", "full"]);
-  expect(modesOf("opencode").map((m: any) => m.name)).toEqual(["Спрашивать", "Полный доступ"]);
+  expect(modesOf("opencode").map((m: any) => m.name)).toEqual(["Ask first", "Full access"]);
   expect(modesOf("dsh")[0]).toEqual({ id: "edits", name: "В папке проекта", about: "Без вопросов" });
 });
 test("a terminal gets the words of the agent, and none where it can't go on", () => {

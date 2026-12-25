@@ -1,5 +1,6 @@
 // What an agent asks to draw: a ```visual block, checked and turned into numbers and places. Pure: the drawing is in visual.js and plot.js.
 import { formula } from "./formula.js";
+import { grouped, point, T } from "./lang.js";
 
 /** The first line of such a block. */
 export const VISUAL = /^\s*(`{3,}|~{3,})\s*visual\b/;
@@ -10,14 +11,14 @@ const SIZE = 100_000, BLOCKS = 80, DEPTH = 5;
 
 const list = v => Array.isArray(v) ? v : [], words = v => v === undefined || v === null ? "" : String(v), isObj = v => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const need = (ok, text) => { if (!ok) throw new Error(text); };
-const some = (v, max, name) => { need(list(v).length, `пустой список ${name}`); return v.slice(0, max); };
+const some = (v, max, name) => { need(list(v).length, T`the list ${name} is empty`); return v.slice(0, max); };
 const KINDS = {
   text: b => ({ text: words(b.text) }),
   stats: b => ({ items: some(b.items, 8, "items").filter(isObj) }),
   chart: b => {
     const kind = ["line", "area", "bar", "rows", "scatter"].includes(b.kind) ? b.kind : "line", series = some(b.series, SERIES, "series").map((s, n) => ({ ...s, n, name: words(s.name) }));
-    for (const s of series) need(Array.isArray(s.values) || typeof s.values === "string" && s.values.trim().startsWith("="), "у ряда нет values");
-    need(kind === "scatter" || list(b.x).length || isObj(b.x), "у графика нет x");
+    for (const s of series) need(Array.isArray(s.values) || typeof s.values === "string" && s.values.trim().startsWith("="), T("a series has no values"));
+    need(kind === "scatter" || list(b.x).length || isObj(b.x), T("the chart has no x"));
     return { kind, series, x: b.x, unit: words(b.unit), stack: Boolean(b.stack), lines: list(b.lines).slice(0, 4).filter(isObj), height: Math.min(360, Math.max(120, Number(b.height) || 200)), names: { x: words(b.xname), y: words(b.yname) } };
   },
   share: b => ({ items: some(b.items, 40, "items").filter(isObj), unit: words(b.unit) }),
@@ -27,9 +28,9 @@ const KINDS = {
   steps: b => ({ items: some(b.items, 40, "items").map(x => isObj(x) ? x : { title: words(x) }) }),
   flow: b => {
     const nodes = some(b.nodes, 40, "nodes").map(x => isObj(x) ? { ...x, id: words(x.id ?? x.title), title: words(x.title ?? x.id) } : { id: words(x), title: words(x) }), ids = new Set(nodes.map(x => x.id));
-    need(ids.size === nodes.length, "у nodes повторяется id");
+    need(ids.size === nodes.length, T("an id repeats in nodes"));
     const edges = list(b.edges).slice(0, 120).map(e => Array.isArray(e) ? { from: words(e[0]), to: words(e[1]), label: words(e[2]) } : { from: words(e?.from), to: words(e?.to), label: words(e?.label) });
-    for (const e of edges) need(ids.has(e.from) && ids.has(e.to), `в edges нет узла «${ids.has(e.from) ? e.to : e.from}»`);
+    for (const e of edges) need(ids.has(e.from) && ids.has(e.to), T`edges name a node that isn't there: "${ids.has(e.from) ? e.to : e.from}"`);
     return { nodes, edges };
   },
   cards: b => ({ items: some(b.items, 8, "items").filter(isObj).map(x => ({ ...x, title: words(x.title), text: words(x.text), good: list(x.good).map(words), bad: list(x.bad).map(words) })) }),
@@ -39,15 +40,15 @@ const KINDS = {
 };
 /** `fixed`: nothing in the block follows what the person sets. */
 function body(v, path, count) {
-  need(path.length < DEPTH * 2, "слишком глубоко");
+  need(path.length < DEPTH * 2, T("nested too deep"));
   return list(v).map((b, n) => {
     const id = `${path}${n}`;
-    need(++count.n <= BLOCKS, "слишком много блоков");
+    need(++count.n <= BLOCKS, T("too many blocks"));
     try {
-      need(isObj(b), "блок должен быть объектом");
-      need(Object.hasOwn(KINDS, words(b.type)), b.type ? "нет такого вида блока" : "у блока нет type");
+      need(isObj(b), T("a block must be an object"));
+      need(Object.hasOwn(KINDS, words(b.type)), b.type ? T("there is no such kind of block") : T("the block has no type"));
       return { ...KINDS[b.type](b, (v, m) => body(v, `${id}-${m}.`, count)), id, type: b.type, title: words(b.title), if: b.if, fixed: !/"\s*=|\{[^{}":]+\}/.test(JSON.stringify(b)) };
-    } catch (e) { return { id, type: "fault", text: `${isObj(b) ? words(b.type) : "блок"}: ${e.message}` }; }
+    } catch (e) { return { id, type: "fault", text: `${isObj(b) ? words(b.type) : T("block")}: ${e.message}` }; }
   });
 }
 function inputs(v) {
@@ -56,7 +57,7 @@ function inputs(v) {
     if (list(x.options).length) { const o = x.options.slice(0, 8).map(words); return { ...same, kind: "choice", options: o, value: o.includes(words(x.value)) ? words(x.value) : o[0] }; }
     if (typeof x.value === "boolean") return { ...same, kind: "switch", value: x.value };
     const min = Number(x.min ?? 0), max = Math.max(min + 1e-9, Number(x.max ?? 100)), step = Number(x.step) > 0 ? Number(x.step) : (max - min) % 1 === 0 && max - min >= 10 ? 1 : (max - min) / 100;
-    need([min, max].every(Number.isFinite), `ползунок ${x.id}: неверные min и max`);
+    need([min, max].every(Number.isFinite), T`slider ${x.id}: wrong min and max`);
     return { ...same, kind: "slider", min, max, step, value: Math.min(max, Math.max(min, Number(x.value ?? min) || 0)) };
   });
 }
@@ -74,12 +75,12 @@ export function read(source) {
   return made;
 }
 function check(text) {
-  if (text.length > SIZE) return { error: "блок слишком большой" };
+  if (text.length > SIZE) return { error: T("the block is too big") };
   let v;
-  try { v = JSON.parse(text); } catch (e) { return { error: `это не JSON: ${e.message}` }; }
+  try { v = JSON.parse(text); } catch (e) { return { error: T`this isn't JSON: ${e.message}` }; }
   try {
     const whole = Array.isArray(v) ? { body: v } : isObj(v) ? v.type ? { inputs: v.inputs, let: v.let, body: [v] } : v : {}, made = body(whole.body, "", { n: 0 });
-    need(made.length, "нет ни одного блока в body");
+    need(made.length, T("there are no blocks in body"));
     return { spec: { title: words(whole.title), inputs: inputs(whole.inputs), let: isObj(whole.let) ? Object.entries(whole.let).slice(0, 60) : [], body: made } };
   } catch (e) { return { error: e.message }; }
 }
@@ -153,12 +154,12 @@ export function thin(labels, width) {
   return labels.map((_, i) => i).filter(i => i % every === 0);
 }
 
-const digits = (v, n) => { const [a, b] = v.toFixed(n).split("."), f = b?.replace(/0+$/, ""); return a.replace(/\B(?=(\d{3})+$)/g, " ") + (f ? `,${f}` : ""); };
+const digits = (v, n) => { const [a, b] = v.toFixed(n).split("."), f = b?.replace(/0+$/, ""); return grouped(a) + (f ? point() + f : ""); };
 const withUnit = (text, unit) => !unit ? text : unit === "$" || unit === "€" || unit === "£" ? text.replace(/^−?/, m => m + unit) : `${text} ${unit}`;
-/** A value as people read it: 1 234,5. Words stay words. */
+/** A value as people read it: 1,234.5. Words stay words. */
 export function num(v, unit = "") {
   if (v === null || v === undefined || v === "") return "–";
-  if (typeof v === "boolean") return v ? "да" : "нет";
+  if (typeof v === "boolean") return v ? T("yes") : T("no");
   if (typeof v !== "number") return String(v);
   if (!Number.isFinite(v)) return "–";
   const a = Math.abs(v);
@@ -167,7 +168,7 @@ export function num(v, unit = "") {
 function signed(v, n) { const text = digits(Math.abs(v), n); return v < 0 && /[1-9]/.test(text) ? `−${text}` : text; }
 /** The same, short: for the marks of a scale. */
 export function short(v, unit = "") {
-  const a = Math.abs(v), k = a >= 1e9 ? [1e9, " млрд"] : a >= 1e6 ? [1e6, " млн"] : a >= 1e4 ? [1e3, " тыс."] : null;
+  const a = Math.abs(v), k = a >= 1e9 ? [1e9, T("B##billion")] : a >= 1e6 ? [1e6, T("M##million")] : a >= 1e4 ? [1e3, T("K##thousand")] : null;
   return k ? withUnit(signed(v / k[0], 1) + k[1], unit) : num(v, unit);
 }
 

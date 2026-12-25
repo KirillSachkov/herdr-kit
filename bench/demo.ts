@@ -13,9 +13,9 @@ const thread = async (project: string, title: string, text: string, wanted = "id
   for (let i = 0; i < 100 && !(i > 5 && busy.get(chat) === wanted); i++) await Bun.sleep(150);
   return chat;
 };
-await thread("site", "Тарифы на главной", "Сравни два тарифа для главной страницы");
-await thread("shop", "Сколько приносит подписка", "Посчитай, сколько приносит подписка за год");
-await thread("site", "Новая сборка", "Собери сайт заново", "blocked");
-const boss = await thread("shop", "Вход по почте", "Почини вход: письмо со ссылкой не приходит");
-await call("chat.send", { chat: boss, text: "Пусть Codex проверит", files: [] });
+await thread("site", "Home page pricing", "Compare two pricing tiers for the home page");
+await thread("shop", "Subscription revenue", "Work out how much the subscription brings in a year");
+await thread("site", "Fresh build", "Rebuild the site from scratch", "blocked");
+const boss = await thread("shop", "Email sign-in", "Fix the login: the email with the link never arrives");
+await call("chat.send", { chat: boss, text: "Have Codex check it", files: [] });
 await Bun.sleep(5000); process.exit(0);

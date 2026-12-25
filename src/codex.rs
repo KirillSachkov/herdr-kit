@@ -11,7 +11,7 @@ const WAIT: Duration = if cfg!(test) { Duration::from_millis(300) } else { Durat
 #[derive(Debug)]
 struct Silence(String);
 impl std::fmt::Display for Silence {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { write!(f, "Codex не ответил за минуту ({})", self.0) }
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str(&tr!("Codex didn't answer within a minute ({0})", self.0)) }
 }
 impl std::error::Error for Silence {}
 
@@ -27,10 +27,10 @@ impl Link {
         let (tx, rx) = oneshot::channel();
         self.waiting.lock().unwrap().insert(id, tx);
         // It clears those who wait after it goes down: one that came later would wait in vain.
-        if !self.proc.alive() { self.waiting.lock().unwrap().remove(&id); bail!("Codex завершился") }
+        if !self.proc.alive() { self.waiting.lock().unwrap().remove(&id); bail!(said!("Codex has exited")) }
         self.proc.write(json!({"id": id, "method": method, "params": params}))?;
         match tokio::time::timeout(WAIT, rx).await {
-            Ok(r) => r.context("Codex завершился")?,
+            Ok(r) => r.context(said!("Codex has exited"))?,
             Err(_) => { self.waiting.lock().unwrap().remove(&id); Err(Silence(method.into()).into()) }
         }
     }
@@ -114,7 +114,7 @@ impl Codex {
         // Its own word of the end may come after the new one began.
         if slot.take().is_some() { *self.now.lock().unwrap() = None; self.fell(); }
         // Everyone who asks would wait for it anew, one after another.
-        if self.failed.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_secs(20)) { bail!("Codex не отвечает") }
+        if self.failed.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_secs(20)) { bail!(said!("Codex doesn't answer")) }
         let mut cmd = Command::new("codex");
         // A thread let go of is free at once, not in a minute: a terminal goes on with it.
         cmd.args(["-c", "thread_unload_delay_secs=0", "app-server"]).current_dir(crate::home());
@@ -135,7 +135,7 @@ impl Codex {
         })?;
         let l = Arc::new(Link { proc, next: AtomicU64::new(1), waiting });
         let hello = l.call("initialize", json!({"clientInfo": {"name": "herdr-kit", "title": "Herdr Kit", "version": env!("CARGO_PKG_VERSION")}, "capabilities": {"experimentalApi": true}}));
-        if let Err(e) = tokio::time::timeout(Duration::from_secs(10), hello).await.unwrap_or_else(|_| Err(anyhow!("Codex не отвечает"))) {
+        if let Err(e) = tokio::time::timeout(Duration::from_secs(10), hello).await.unwrap_or_else(|_| Err(anyhow!(said!("Codex doesn't answer")))) {
             *self.failed.lock().unwrap() = Some(std::time::Instant::now());
             return Err(e);
         }
@@ -155,13 +155,13 @@ impl Codex {
     }
     /// The server, if it runs: for what makes sense only in a conversation that goes on.
     fn up(&self) -> Result<Arc<Link>> {
-        self.now.lock().unwrap().clone().filter(|l| l.proc.alive()).context("Codex не запущен")
+        self.now.lock().unwrap().clone().filter(|l| l.proc.alive()).context(said!("Codex isn't running"))
     }
     /// The server is gone, and with it every turn and every sub-agent.
     fn fell(&self) {
         self.kids.lock().unwrap().clear();
         let chats: Vec<_> = self.threads.lock().unwrap().drain().filter_map(|(_, c)| c.upgrade()).collect();
-        for c in chats { c.with(|t| { t.gone(); if !t.idle() { t.done(Some(problem("Codex завершился"))) } }); }
+        for c in chats { c.with(|t| { t.gone(); if !t.idle() { t.done(Some(problem(tr!("Codex has exited")))) } }); }
     }
     fn chat(&self, thread: &str) -> Option<Arc<Chat>> {
         self.threads.lock().unwrap().get(thread).and_then(Weak::upgrade)
@@ -243,7 +243,7 @@ impl Agent for Codex {
                     Ok(r) => { known(s); if let Some(m) = r["model"].as_str() { c.with(|t| t.model = Some(m.to_owned())); } return Ok(()) }
                     // Codex writes a thread down with its first message: one without any is begun anew.
                     Err(_) if m.unheard() || m.end.is_empty() && c.lock().talk.items().is_empty() => {}
-                    Err(e) if e.to_string().contains("active writer") => bail!("Этот разговор открыт в терминале. Закрой его там, и чат продолжит"),
+                    Err(e) if e.to_string().contains("active writer") => bail!(said!("This conversation is open in a terminal. Close it there and the chat will go on")),
                     Err(e) => return Err(e),
                 }
             }
@@ -251,7 +251,7 @@ impl Agent for Codex {
                 Some(from) => l.call("thread/fork", json!({"threadId": from, "beforeTurnId": match &m.before { Some(b) => Some(self.turn_of(from, b, &m.cwd).await?), None => None }, "cwd": m.cwd, "excludeTurns": true, "config": config()})).await?,
                 None => l.call("thread/start", json!({"cwd": m.cwd, "model": m.model, "config": config()})).await?,
             };
-            let id = r["thread"]["id"].as_str().context("thread/start: нет id")?.to_owned();
+            let id = r["thread"]["id"].as_str().context(said!("thread/start: no id"))?.to_owned();
             known(&id);
             c.lock().meta.session = Some(id);
             c.with(|t| t.model = r["model"].as_str().map(str::to_owned));
@@ -264,12 +264,12 @@ impl Agent for Codex {
             let (meta, turn) = { let i = c.lock(); (i.meta.clone(), i.talk.turn.clone()) };
             let mut input: Vec<Value> = m.before.map(str::to_owned).into_iter().chain([attach::join(m.text, m.files)]).map(|t| json!({"type": "text", "text": t, "text_elements": []})).collect();
             input.extend(m.files.iter().filter(|p| attach::is_image(p)).map(|p| json!({"type": "localImage", "path": p})));
-            const UNSURE: &str = "Codex долго не отвечает: сообщение могло и дойти, и потеряться. Подожди или останови его, прежде чем отправлять ещё раз";
+            let unsure = tr!("Codex hasn't answered for long: the message may have arrived or may be lost. Wait or stop it before you send again");
             if let Some(t) = turn {
                 match l.call("turn/steer", json!({"threadId": meta.session, "clientUserMessageId": m.id, "input": input, "expectedTurnId": t})).await {
                     Ok(_) => return Ok(()),
                     // Sent again it could come twice.
-                    Err(e) if e.is::<Silence>() => { c.with(|t| t.note("note", UNSURE)); return Ok(()) }
+                    Err(e) if e.is::<Silence>() => { c.with(|t| t.note("note", unsure)); return Ok(()) }
                     Err(e) if e.is::<NotNow>() => return Err(e),
                     // That turn is over: a new one.
                     Err(_) => {}
@@ -278,7 +278,7 @@ impl Agent for Codex {
             let mut p = json!({"threadId": meta.session, "clientUserMessageId": m.id, "input": input, "model": meta.model, "effort": meta.effort, "summary": "auto"});
             if let Some((approval, sandbox)) = rights(meta.mode.as_deref()) { (p["approvalPolicy"], p["sandboxPolicy"]) = (approval.into(), sandbox); }
             let r = match l.call("turn/start", p).await {
-                Err(e) if e.is::<Silence>() => { c.with(|t| { t.taken(m.id); t.done(Some(problem(UNSURE))) }); return Ok(()) }
+                Err(e) if e.is::<Silence>() => { c.with(|t| { t.taken(m.id); t.done(Some(problem(unsure))) }); return Ok(()) }
                 r => r?,
             };
             c.with(|t| {
@@ -302,7 +302,7 @@ impl Agent for Codex {
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
-            bail!("Codex ещё не начал ход")
+            bail!(said!("Codex hasn't begun the turn yet"))
         })
     }
     fn answer(&self, _: &Arc<Chat>, ask: &Value, a: &Value) -> Result<()> {
@@ -318,16 +318,16 @@ impl Agent for Codex {
     }
     fn back<'a>(&'a self, c: &'a Arc<Chat>, to: &'a Value) -> Fut<'a> {
         Box::pin(async move {
-            let turn = to["turn"].as_str().context("К этому сообщению вернуться нельзя")?;
+            let turn = to["turn"].as_str().context(said!("Can't return to this message"))?;
             // A copy that hasn't begun will just end earlier.
             if { let mut i = c.lock(); let copy = i.meta.session.is_none() && i.meta.fork.is_some(); if copy { i.meta.before = Some(turn.into()) } copy } { return Ok(()) }
             self.ready(c).await?;
             let (l, m) = (self.up()?, c.lock().meta.clone());
-            let s = m.session.context("Чат ещё пуст")?;
+            let s = m.session.context(said!("The chat is still empty"))?;
             if l.call("thread/revert", json!({"threadId": s, "beforeTurnId": turn})).await.is_ok() { return Ok(()) }
             // Threads of the older kind can't be cut, only copied.
             let r = l.call("thread/fork", json!({"threadId": s, "beforeTurnId": turn, "cwd": m.cwd, "excludeTurns": true, "config": config()})).await?;
-            let id = r["thread"]["id"].as_str().context("thread/fork: нет id")?.to_owned();
+            let id = r["thread"]["id"].as_str().context(said!("thread/fork: no id"))?.to_owned();
             self.leave(c).await?;
             self.threads.lock().unwrap().insert(id.clone(), Arc::downgrade(c));
             c.lock().meta.session = Some(id);
@@ -375,7 +375,7 @@ impl Agent for Codex {
         Box::pin(async move {
             let (l, id) = (self.up()?, job["id"].as_str().unwrap_or(""));
             if job["kind"] == "agent" {
-                let turn = self.kids.lock().unwrap().get(id).and_then(|k| k.1.turn.clone()).context("Уже закончилось")?;
+                let turn = self.kids.lock().unwrap().get(id).and_then(|k| k.1.turn.clone()).context(said!("Already finished"))?;
                 return l.call("turn/interrupt", json!({"threadId": id, "turnId": turn})).await.map(|_| ());
             }
             let s = c.lock().meta.session.clone();
@@ -430,7 +430,7 @@ impl Agent for Codex {
 fn refused(e: &Value) -> anyhow::Error {
     // Making the conversation shorter is a turn, too, and nothing joins it.
     if !e["data"]["codexErrorInfo"]["activeTurnNotSteerable"].is_null() { return NotNow.into() }
-    anyhow!("Codex ответил ошибкой: {}", e["message"].as_str().unwrap_or("без причины"))
+    anyhow!(said!("Codex answered with an error: {0}", e["message"].as_str().unwrap_or(tr!("no reason given"))))
 }
 
 /// The person's answer in the words of the protocol.
@@ -476,7 +476,7 @@ fn shape(i: &Value, cwd: &str) -> Option<Value> {
             let t = i["summary"].as_array()?.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n\n");
             (!t.is_empty()).then(|| json!({"id": id, "kind": "think", "text": t}))
         }
-        "contextCompaction" => Some(json!({"id": id, "kind": "note", "text": "Контекст сжат"})),
+        "contextCompaction" => Some(json!({"id": id, "kind": "note", "text": tr!("Context compacted")})),
         _ => tools::codex(i, cwd).map(|t| json!({"id": id, "kind": "tool", "tool": t})),
     }
 }
@@ -503,7 +503,7 @@ fn step(t: &mut Talk, thread: &str, k: &mut Kid, cwd: &str, method: &str, p: &Va
             k.turn = p["turn"]["id"].as_str().map(str::to_owned);
             if !k.first { return }
             let mut title = String::new();
-            t.edit(&k.item, |i| { i["tool"]["st"] = "run".into(); title = i["tool"]["title"].as_str().unwrap_or("").trim_start_matches("Субагент: ").into(); });
+            t.edit(&k.item, |i| { i["tool"]["st"] = "run".into(); title = i["tool"]["title"].as_str().unwrap_or("").into(); });
             let back = t.idle();
             t.job(json!({"id": thread, "item": k.item, "kind": "agent", "title": title, "since": now(), "back": back}));
         }
@@ -549,7 +549,7 @@ fn heard(t: &mut Talk, cwd: &str, method: &str, p: &Value) -> bool {
         }
         "turn/completed" => {
             let (stopped, e) = (p["turn"]["status"] == "interrupted", &p["turn"]["error"]);
-            if stopped { t.stopped = true; t.note("note", "Остановлено"); }
+            if stopped { t.stopped = true; t.note("note", tr!("Stopped")); }
             // Commands that still run stay with the conversation, and so do sub-agents.
             let left: Vec<Value> = t.items().iter().rev().take_while(|x| x["kind"] != "user" || x["mid"] == true).filter(|x| x["tool"]["st"] == "run" && x["tool"]["job"].is_string()).cloned().collect();
             for x in &left {
@@ -558,16 +558,16 @@ fn heard(t: &mut Talk, cwd: &str, method: &str, p: &Value) -> bool {
                 t.job_back(id);
             }
             t.done((!e.is_null()).then(|| match e["codexErrorInfo"].as_str() {
-                Some("usageLimitExceeded") => json!({"why": "limit", "text": "Лимит Codex исчерпан"}),
-                Some("unauthorized") => json!({"why": "login", "text": "Codex вышел из аккаунта. Открой терминал и выполни codex login"}),
-                _ => problem(e["message"].as_str().unwrap_or("Ошибка Codex")),
+                Some("usageLimitExceeded") => json!({"why": "limit", "text": tr!("The Codex limit is used up")}),
+                Some("unauthorized") => json!({"why": "login", "text": tr!("Codex has logged out. Open a terminal and run codex login")}),
+                _ => problem(e["message"].as_str().unwrap_or(tr!("Codex failed"))),
             }));
             if !stopped && e.is_null() { t.next(); }
         }
         "turn/plan/updated" => { t.plan = tools::plan_codex(&p["plan"]); t.changed(); }
         "model/rerouted" => {
             t.model = p["toModel"].as_str().map(str::to_owned);
-            t.note("note", &format!("Модель сменилась: {} → {}", p["fromModel"].as_str().unwrap_or(""), p["toModel"].as_str().unwrap_or("")));
+            t.note("note", &tr!("The model has changed: {0} → {1}", p["fromModel"].as_str().unwrap_or(""), p["toModel"].as_str().unwrap_or("")));
         }
         "item/started" if p["item"]["type"] == "contextCompaction" => t.doing(json!({"k": "compact"})),
         // Our own message is already on screen: now it's in the conversation, too.
@@ -598,12 +598,12 @@ fn heard(t: &mut Talk, cwd: &str, method: &str, p: &Value) -> bool {
             t.changed();
         }
         // One it gives up on comes again with the end of the turn.
-        "error" if p["willRetry"] == true => t.doing(json!({"k": "retry", "why": p["error"]["message"].as_str().unwrap_or("Нет связи")})),
+        "error" if p["willRetry"] == true => t.doing(json!({"k": "retry", "why": p["error"]["message"].as_str().unwrap_or(tr!("No connection"))})),
         "serverRequest/resolved" => resolved(t, p),
         "mcpServer/startupStatus/updated" => if p["status"] == "failed" {
-            t.note_once(&format!("Не запустился MCP-сервер {}: его инструментов у агента нет", p["name"].as_str().unwrap_or("?")));
+            t.note_once(&tr!("The MCP server {0} didn't start: the agent doesn't have its tools", p["name"].as_str().unwrap_or("?")));
         },
-        "warning" => t.note_once(p["message"].as_str().unwrap_or("Codex предупреждает, но не говорит о чём")),
+        "warning" => t.note_once(p["message"].as_str().unwrap_or(tr!("Codex warns but doesn't say about what"))),
         other => crate::proc::unknown("codex", other),
     }
     shells
@@ -627,7 +627,7 @@ async fn terminals(me: Weak<Codex>, c: Arc<Chat>) {
 /// What a set of rights gives, in words; None: nothing.
 fn rules(p: &Value) -> Option<String> {
     let (f, mut out) = (&p["fileSystem"], vec![]);
-    if p["network"]["enabled"] == true { out.push("сеть".to_owned()); }
+    if p["network"]["enabled"] == true { out.push(tr!("network").to_owned()); }
     let list = |k: &str| {
         let own = f["entries"].as_array().into_iter().flatten().filter(|e| e["access"] == k).map(|e| &e["path"]);
         // The older kind of the same list comes beside the new one.
@@ -635,7 +635,7 @@ fn rules(p: &Value) -> Option<String> {
         let mut seen = std::collections::HashSet::new();
         l.into_iter().filter(|x| seen.insert(x.clone())).collect::<Vec<_>>()
     };
-    for (k, word) in [("write", "запись в"), ("read", "чтение")] { let l = list(k); if !l.is_empty() { out.push(format!("{word} {}", l.join(", "))); } }
+    for (k, word) in [("write", tr!("writing to")), ("read", tr!("reading"))] { let l = list(k); if !l.is_empty() { out.push(format!("{word} {}", l.join(", "))); } }
     // Something new it asks for: better raw than unsaid.
     if out.is_empty() { p.as_object().filter(|o| o.values().any(|v| !v.is_null())).map(|_| tools::clip(&p.to_string(), 600)) } else { Some(out.join(" · ")) }
 }
@@ -646,17 +646,17 @@ fn question(t: &Talk, v: &Value) -> Option<Value> {
     let raw = json!({"id": v["id"], "method": method, "permissions": p["permissions"]});
     let id = format!("cx{}", v["id"]);
     let ask = |title: String, detail: Value, diff: Value, about: Option<String>, choices: &[&str]| {
-        let ch: Vec<Value> = [("allow", "Разрешить"), ("always", "На всю сессию"), ("deny", "Отклонить")].iter().filter(|c| choices.contains(&c.0)).map(|c| json!({"id": c.0, "label": c.1})).collect();
+        let ch: Vec<Value> = [("allow", tr!("Allow")), ("always", tr!("For the whole session")), ("deny", tr!("Deny"))].iter().filter(|c| choices.contains(&c.0)).map(|c| json!({"id": c.0, "label": c.1})).collect();
         json!({"id": id, "kind": "tool", "title": title, "detail": detail, "diff": diff, "about": about, "choices": ch, "raw": raw})
     };
     const ALL: &[&str] = &["allow", "always", "deny"];
     Some(match method {
-        "item/commandExecution/requestApproval" => ask(p["reason"].as_str().unwrap_or("Выполнить команду?").into(), p["command"].clone(), Value::Null, rules(&p["additionalPermissions"]).map(|r| format!("Сверх обычных прав: {r}")), ALL),
+        "item/commandExecution/requestApproval" => ask(p["reason"].as_str().unwrap_or(tr!("Run the command?")).into(), p["command"].clone(), Value::Null, rules(&p["additionalPermissions"]).map(|r| tr!("Beyond the usual access: {0}", r)), ALL),
         "item/fileChange/requestApproval" => {
             let x = p["itemId"].as_str().and_then(|x| t.item(x)).map(|i| i["tool"].clone()).unwrap_or(Value::Null);
-            ask(x["title"].as_str().unwrap_or("Изменить файлы?").into(), p["reason"].clone(), x["diff"].clone(), None, ALL)
+            ask(x["title"].as_str().unwrap_or(tr!("Change the files?")).into(), p["reason"].clone(), x["diff"].clone(), None, ALL)
         }
-        "item/permissions/requestApproval" => ask("Дать дополнительные права?".into(), p["reason"].clone(), Value::Null, rules(&p["permissions"]), ALL),
+        "item/permissions/requestApproval" => ask(tr!("Give more access?").into(), p["reason"].clone(), Value::Null, rules(&p["permissions"]), ALL),
         "mcpServer/elicitation/request" => {
             let (says, meta) = (p["message"].as_str().unwrap_or(""), &p["_meta"]);
             // The arguments of a tool, or the page it wants opened.
@@ -664,8 +664,8 @@ fn question(t: &Talk, v: &Value) -> Option<Value> {
             // A form has fields, and here is nowhere to fill them in: only a no is an honest answer.
             let form = p["requestedSchema"]["required"].as_array().is_some_and(|l| !l.is_empty()) || p["mode"] == "openai/userVerification";
             let session = match &meta["persist"] { Value::Array(l) => l.iter().any(|x| x == "session"), x => x == "session" };
-            ask(format!("Запрос от {}", p["serverName"].as_str().unwrap_or("MCP")), [Some(says.to_owned()), with].into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n").into(), Value::Null,
-                form.then(|| "Нужно заполнить форму, здесь это нельзя. Открой тред в терминале".into()), if form { &["deny"] } else if session { ALL } else { &["allow", "deny"] })
+            ask(tr!("Request from {0}", p["serverName"].as_str().unwrap_or("MCP")), [Some(says.to_owned()), with].into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n").into(), Value::Null,
+                form.then(|| tr!("A form has to be filled in, which can't be done here. Open the thread in a terminal").into()), if form { &["deny"] } else if session { ALL } else { &["allow", "deny"] })
         }
         "item/tool/requestUserInput" => {
             let qs: Vec<Value> = p["questions"].as_array().into_iter().flatten().map(|q| json!({"id": q["id"], "header": q["header"], "text": q["question"], "multi": false, "options": q["options"]})).collect();
@@ -722,7 +722,7 @@ mod tests {
     fn endings_differ_and_only_a_whole_turn_lets_the_queue_go() {
         for (turn, last, next) in [(json!({"status": "interrupted"}), "note", false), (json!({"status": "failed", "error": {"codexErrorInfo": "usageLimitExceeded"}}), "error", false), (json!({"status": "completed"}), "user", true)] {
             let mut t = begun();
-            hear(&mut t, "error", json!({"willRetry": true, "error": {"message": "сеть"}}));
+            hear(&mut t, "error", json!({"willRetry": true, "error": {"message": "network"}}));
             hear(&mut t, "turn/completed", json!({"turn": turn}));
             assert_eq!(t.news().next, next);
             assert_eq!((t.items().last().unwrap()["kind"].as_str(), t.state()["doing"].is_null()), (Some(last), true));
@@ -746,7 +746,7 @@ mod tests {
         let ids = |q: &Value| q["choices"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>().join(" ");
         let rights = json!({"network": {"enabled": true}, "fileSystem": {"read": null, "write": ["/w"], "entries": [{"access": "write", "path": {"type": "path", "path": "/w"}}]}});
         let q = of("item/permissions/requestApproval", json!({"reason": "надо", "permissions": rights}));
-        assert_eq!((q["about"].as_str(), &reply(&q, &json!({"choice": "allow"}))["permissions"]), (Some("сеть · запись в /w"), &rights));
+        assert_eq!((q["about"].as_str(), &reply(&q, &json!({"choice": "allow"}))["permissions"]), (Some("network · writing to /w"), &rights));
         assert_eq!(of("item/commandExecution/requestApproval", json!({"command": "ls"}))["about"], Value::Null);
         let q = of("mcpServer/elicitation/request", json!({"serverName": "x", "message": "Можно?", "_meta": {"persist": ["session", "always"], "tool_params": {"to": "a@b"}}, "mode": "form", "requestedSchema": {"type": "object", "properties": {}}}));
         assert!(q["detail"].as_str().unwrap().contains("a@b"));
@@ -788,7 +788,7 @@ mod tests {
         c.with(|t| t.said("a", &json!({})));
         codex.send(&c, Message { id: "a", text: "x", files: &[], mid: false, before: None }).await.unwrap();
         assert_eq!((asked(&d), c.lock().talk.idle()), (vec!["turn/start".to_owned()], true));
-        assert!(!c.lock().talk.items().last().unwrap()["text"].as_str().unwrap().contains("Не отправлено"));
+        assert!(!c.lock().talk.items().last().unwrap()["text"].as_str().unwrap().contains("Not sent"));
     }
     #[tokio::test]
     async fn a_thread_let_go_of_leaves_nothing_at_work() {

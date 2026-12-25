@@ -4,6 +4,7 @@ import { h_flex } from "gpui-base";
 import { checking, nextCommand, window } from "herdr";
 import { Engine } from "./engine.js";
 import { keep } from "./known.js";
+import { T } from "./lang.js";
 import { base, folderRows } from "./model.js";
 import { langOf, paint, untab, wrap } from "./code.js";
 import { Draft, noteCard, sendButton } from "./comments.js";
@@ -34,7 +35,7 @@ function inOrder(files) {
 /** Everything not in the default branch yet, uncommitted first. */
 function sectionsOf(d) {
   const own = d.base && d.base.split("/").slice(1).join("/") === d.branch;
-  return [{ id: "work", title: "Не в коммите", files: inOrder(d.work) }, { id: "branch", title: own ? "В коммитах, не отправлено" : "В коммитах ветки", files: inOrder(d.done) }].filter(s => s.files.length);
+  return [{ id: "work", title: T("Not committed"), files: inOrder(d.work) }, { id: "branch", title: own ? T("Committed, not pushed") : T("Commits of the branch"), files: inOrder(d.done) }].filter(s => s.files.length);
 }
 /** Puts into `diffs` those that are open in the list and new or moved on; false when there were none. `on`: the file on show. */
 async function fill(engine, root, all, diffs, folds, on) {
@@ -117,7 +118,7 @@ export class Changes {
     this.stamp++;
     if (scope.id === "all" || scope.id === "work") return this.fetch();
     const mine = this.scope;
-    this.engine.call("git.commit", { root: this.repo.root, commit: scope.id }).then(files => { mine.files = files; }, e => { mine.error = wrong(e, "Коммит не прочитался").text; })
+    this.engine.call("git.commit", { root: this.repo.root, commit: scope.id }).then(files => { mine.files = files; }, e => { mine.error = wrong(e, T("Couldn't read the commit")).text; })
       .then(() => { this.stamp++; if (this.scope === mine) this.fetch(); });
   }
   /** Shows a file's diff from its top. */
@@ -154,7 +155,7 @@ export class Changes {
       try {
         if (!await fill(this.engine, root, all, diffs, this.folds, this.next ?? this.active)) return;
         this.error = null;
-      } catch (e) { this.error = wrong(e, "Изменения не прочитались").text; }
+      } catch (e) { this.error = wrong(e, T("Couldn't read the changes")).text; }
       this.stamp++;
       if (!this.more && root === this.repo.root && scope === this.scope) return;
     }
@@ -209,8 +210,8 @@ export class Changes {
   render(t, cx) {
     this.motion.begin(cx);
     const place = this.place.look();
-    if (!place || place.away) return empty(t, place ? "Изменения с другой машины здесь не показываю" : this.engine.error ?? "Открой тред, и здесь будут его изменения");
-    if (!place.git) return empty(t, `${base(place.root)} – не git-репозиторий, изменения сравнить не с чем`);
+    if (!place || place.away) return empty(t, place ? T("Changes of another machine aren't shown here") : this.engine.error ?? T("Open a thread to see its changes here"));
+    if (!place.git) return empty(t, T`${base(place.root)} isn't a git repository, there is nothing to compare the changes with`);
     if (this.repo.follow(place)) { this.visit(place.root); this.stamp++; this.draft?.leave(); this.error = this.next = null; this.scope = { id: "all" }; }
     this.repo.wake();
     // The names may be known from the files beside; the diffs are asked for without waiting for them again.
@@ -224,7 +225,7 @@ export class Changes {
     const cols = Math.max(20, Math.floor((room - gutter - 22) / char));
     this.geom = this.width ? [cols, line, room] : null;
     const items = this.geom ? this.items(cols, line, room) : [], list = names(all, store.tree(), this.closed);
-    const said = this.repo.error ?? this.engine.error ?? this.scope.error ?? (!data || !["all", "work"].includes(this.scope.id) && !this.scope.files ? "Загружаю…" : !["all", "work"].includes(this.scope.id) ? "В этом коммите нет изменений файлов" : "Всё в коммитах. Прошлые коммиты – в меню «Все изменения»");
+    const said = this.repo.error ?? this.engine.error ?? this.scope.error ?? (!data || !["all", "work"].includes(this.scope.id) && !this.scope.files ? T("Loading…") : !["all", "work"].includes(this.scope.id) ? T("No files changed in this commit") : T("Everything is committed. Earlier commits are in the \"All changes\" menu"));
     const now = chosen(all, this.active), one = !store.all() && now, diff = () => this.motion.box(`diff-${one ? keyOf(one.s.id, one.f) : "all"}`, this.view.render(items.map(x => x.h), i => this.item(t, items[i], i, { line, gutter, font }).flex_none()), x => x.flex().flex_col().flex_1().min_w(0).min_h(0));
     // Once for all rows: looking it up goes through every file.
     this.on = this.next ?? (now && keyOf(now.s.id, now.f));
@@ -234,7 +235,7 @@ export class Changes {
     const full = list.reduce((n, x) => n + x.h, 0), most = Math.max(ROOM.name * 3, this.height - 200);
     const tall = this.tall = Math.min(full, most, this.pull?.h ?? store.split() ?? Math.max(ROOM.name * 4, this.height * 0.35));
     return measured(div().id("kit-changes").flex().flex_col().size_full().min_h(0).text_size(13).text_color(t.foreground)
-      // A click brings the keyboard here, so that ⌘W closes the panel and not the thread next to it.
+      // A click brings the keyboard here, so that the key closes the panel and not the thread next to it.
       .track_focus(this.focus), (s, cx) => { const w = Math.floor(s.w), h = Math.floor(s.h); if (w !== this.width || h !== this.height) { this.width = w; this.height = h; cx.notify(); } })
       .on_window_mouse_move((e, cx) => {
         if (!this.pull) return;
@@ -261,15 +262,15 @@ export class Changes {
     return h_flex().h(42).flex_none().pl(8).pr(10).gap(6).items_center()
       .child(h_flex().id("kit-scope").h(28).min_w(0).px(7).gap(6).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
         .on_click(() => store.openMenu({ scope: { root: place.root, now: id, commits: (data?.commits ?? []).slice(0, 12).map(c => ({ id: c.id, title: c.title, at: c.at })) } }, 340))
-        .child(div().min_w(0).truncate().font_medium().child(id === "all" ? "Все изменения" : id === "work" ? "Не в коммите" : title ?? id.slice(0, 7)))
+        .child(div().min_w(0).truncate().font_medium().child(id === "all" ? T("All changes") : id === "work" ? T("Not committed") : title ?? id.slice(0, 7)))
         .when(files.length > 0, el => el.child(div().flex_none().text_color(t.dim).child(String(files.length)))).child(icon("chevron-down", 12).text_color(t.dim)))
       .child(div().flex_1())
       .children([
         add > 0 && div().flex_none().text_size(12).text_color(t.ansi2).child(`+${add}`),
         del > 0 && div().flex_none().text_size(12).text_color(t.ansi1).child(`−${del}`),
         (data?.trees?.length ?? 0) > 1 && h_flex().max_w(180).min_w(0).pl(6).child(treeName(t, this.repo, place, true)),
-        files.length > 1 && toggle("kit-all", "layers", store.all() ? "Показать один файл" : "Показать все файлы подряд", store.all(), () => { store.setAll(!store.all()); this.stamp++; }),
-        files.length > 1 && toggle("kit-tree-view", "tree", store.tree() ? "Показать списком" : "Показать деревом", store.tree(), () => store.setTreeView(!store.tree())),
+        files.length > 1 && toggle("kit-all", "layers", store.all() ? T("Show one file") : T("Show all files in a row"), store.all(), () => { store.setAll(!store.all()); this.stamp++; }),
+        files.length > 1 && toggle("kit-tree-view", "tree", store.tree() ? T("Show as a list") : T("Show as a tree"), store.tree(), () => store.setTreeView(!store.tree())),
         div().w(2).flex_none(),
         sendButton(t, place),
       ].filter(Boolean));
@@ -292,7 +293,7 @@ export class Changes {
       .child(h_flex().flex_1().min_w(0).gap(8).child(div().min_w(0).truncate().text_color(t.foreground).child(x.name))
         .when(Boolean(x.about), el => el.child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(x.about))))
       .children([
-        this.under === key && f.m !== "D" && iconButton(t, `open-${i}`, "open", "Открыть файл", () => this.openFile(f, key), 13),
+        this.under === key && f.m !== "D" && iconButton(t, `open-${i}`, "open", T("Open the file"), () => this.openFile(f, key), 13),
         count > 0 && h_flex().flex_none().gap(3).items_center().text_size(11.5).text_color(t.accent).child(icon("comment", 12)).child(String(count)),
         f.add > 0 && div().flex_none().text_size(12).text_color(t.ansi2).child(`+${f.add}`),
         f.del > 0 && div().flex_none().text_size(12).text_color(t.ansi1).child(`−${f.del}`),
@@ -312,7 +313,7 @@ export class Changes {
     if (x.k === "say") return div().h(x.h).px(14).pt(10).text_size(12.5).text_color(t.dim).child(x.text);
     if (x.k === "pic") {
       const p = this.pic(x.f);
-      return h_flex().h(x.h).w_full().px(14).py(12).items_start().children(p ? [shot(t, `kit-pic-${i}`, p, (this.geom?.[2] ?? 500) - 28, x.h - 24, () => this.openFile(x.f, ""))] : [div().text_size(12.5).text_color(t.dim).child("Загружаю…")]);
+      return h_flex().h(x.h).w_full().px(14).py(12).items_start().children(p ? [shot(t, `kit-pic-${i}`, p, (this.geom?.[2] ?? 500) - 28, x.h - 24, () => this.openFile(x.f, ""))] : [div().text_size(12.5).text_color(t.dim).child(T("Loading…"))]);
     }
     if (x.k === "gap") return h_flex().h(x.h).w_full().pl(at.gutter).items_center().text_size(11.5).text_color(t.dim).child(div().min_w(0).truncate().child(x.text ? `⋯ ${x.text}` : "⋯"));
     if (x.k === "draft") return div().h(x.h).w_full().px(14).py(5).child(this.draft ? this.motion.enter("draft", this.draft.render(t)) : "");
@@ -329,10 +330,10 @@ export class Changes {
       .child(icon(folded ? "chevron-right" : "chevron-down", 12).text_color(t.dim))
       .child(h_flex().flex_1().min_w(0).gap(8).child(div().min_w(0).truncate().font_medium().child(name)).child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(f.path.slice(0, -name.length - 1))))
       .children([
-        folded && count > 0 && div().flex_none().text_size(11.5).text_color(t.accent).child(`Комментарии: ${count}`),
+        folded && count > 0 && div().flex_none().text_size(11.5).text_color(t.accent).child(T`Comments: ${count}`),
         f.add > 0 && div().flex_none().text_size(12).text_color(t.ansi2).child(`+${f.add}`),
         f.del > 0 && div().flex_none().text_size(12).text_color(t.ansi1).child(`−${f.del}`),
-        f.m !== "D" && iconButton(t, `open-${key}`, "open", "Открыть файл", () => this.openFile(f, key), 13),
+        f.m !== "D" && iconButton(t, `open-${key}`, "open", T("Open the file"), () => this.openFile(f, key), 13),
       ].filter(Boolean));
   }
 

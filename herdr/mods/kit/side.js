@@ -3,7 +3,9 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { exec, focused, hc, home, layout, run, terminals } from "herdr";
 import { Engine } from "./engine.js";
+import { hint } from "./keys.js";
 import { known } from "./known.js";
+import { T } from "./lang.js";
 import { base } from "./model.js";
 import { empty, Place } from "./panel.js";
 import { blockOf, nameOf, next, pick, room, runs, sides, SLOTS } from "./slots.js";
@@ -51,7 +53,7 @@ async function mend() {
   const block = n => view.children.find(c => c.id === blockOf(n)) ?? { ...first, id: blockOf(n), type: "block", content: { terminal: nameOf(n) } };
   view.children = [view.children.find(c => c.id === NONE), ...Array.from({ length: SLOTS }, (_, i) => block(i + 1))];
   // By hand it would be refused: a mod's arguments may not be as deep as the layout is.
-  const r = await exec("herdr-app", ["do", "layout.set", JSON.stringify({ layout: l })]);
+  const r = await exec(store.on().wsl ? "herdr-app.exe" : "herdr-app", ["do", "layout.set", JSON.stringify({ layout: l })]);
   if (r.code) throw new Error(r.stderr.trim() || r.stdout.trim());
 }
 
@@ -76,10 +78,10 @@ export class Side {
     if (this.busy) return;
     this.busy = true;
     try {
-      if ((await exec("/bin/test", ["-d", at.cwd])).code) return store.say("Терминал не открылся", `Папки больше нет: ${at.cwd}`);
+      if ((await exec("/bin/test", ["-d", at.cwd])).code) return store.say(T("Couldn't open a terminal"), T`The folder is gone: ${at.cwd}`);
       const blocks = store.node("side-view").children.map(c => Number(c.id.slice(5))).filter(Boolean), r = room(sides(terminals()), blocks, seen());
       if (!r && blocks.length < SLOTS) { await mend(); return store.askSide(true); }
-      if (!r) return store.say("Терминал не открылся", "Во всех что-то работает. Закрой один из них");
+      if (!r) return store.say(T("Couldn't open a terminal"), T("Something runs in every one of them. Close one"));
       if (r.gone) { await end(cx, r.gone); await cx.sleep(100); }
       const ran = await hc(runs(r.slot, at.root, at.cwd));
       if (ran.code) throw new Error(ran.stderr.trim() || ran.stdout.trim());
@@ -90,7 +92,7 @@ export class Side {
       for (let i = 0; i < 100 && !all().some(y => y.address === x.address); i++) await cx.sleep(20);
       await cx.sleep(20);
       if (seen() === r.slot && store.panelShown() === "side") focus(x);
-    } catch (e) { store.say("Терминал не открылся", wrong(e).why); } finally { this.busy = false; cx.notify(); }
+    } catch (e) { store.say(T("Couldn't open a terminal"), wrong(e).why); } finally { this.busy = false; cx.notify(); }
   }
   render(t, cx) {
     const at = this.where.look(), list = all(), here = at?.root ? list.filter(x => x.root === at.root && !x.over) : [], now = at?.root ? pick(list, at.root, store.sideOf(at.root)) : null;
@@ -105,13 +107,13 @@ export class Side {
         .text_color(on ? t.foreground : t.muted).when(on, el => el.bg(t.selected)).hover(s => s.bg(on ? t.selected : t.hover).text_color(t.foreground))
         .on_click(() => { store.setSide(x.root, x.name); show(x); focus(x); })
         .child(icon("terminal", 13).text_color(x.busy ? t.done : t.dim)).child(div().min_w(0).truncate().child(nth ? `${same[i]} ${nth + 1}` : same[i]))
-        .when(on, el => el.child(iconButton(t, `side-end-${x.name}`, "x", "Закрыть терминал", (_e, cx) => { cx.spawn(async cx => { await cx.sleep(1); await end(cx, x, store.backToThread); }); }, 12).size(20)));
+        .when(on, el => el.child(iconButton(t, `side-end-${x.name}`, "x", T("Close the terminal"), (_e, cx) => { cx.spawn(async cx => { await cx.sleep(1); await end(cx, x, store.backToThread); }); }, 12).size(20)));
     };
     return h_flex().id("kit-side").size_full().pl(8).pr(10).gap(4).items_center().text_size(12.5)
       // Below the tabs is the terminal.
       .on_mouse_down_out((e, cx) => { const p = e.local_position, b = e.bounds; known().typing = now && p && p.y > 0 && p.x > 0 && p.x < (b?.size?.width ?? b?.width ?? 1e6) ? now.name : null; cx.notify(); })
       .children(here.map(tab))
-      .when(here.length > 0, el => el.child(iconButton(t, "kit-side-new", "plus", "Ещё один терминал", () => store.askSide(true))))
+      .when(here.length > 0, el => el.child(iconButton(t, "kit-side-new", "plus", T("One more terminal"), () => store.askSide(true))))
       .child(div().flex_1());
   }
 }
@@ -121,12 +123,12 @@ export class Bare {
   constructor(cx) { this.engine = new Engine(cx, [], () => {}); this.where = new Where(this.engine); }
   render(t) {
     const at = this.where.look();
-    if (at?.away) return empty(t, "Тред на другой машине. Терминал для неё открывает ⌘T");
+    if (at?.away) return empty(t, T`The thread is on another machine. This opens a terminal for it: ${hint("terminal")}`);
     // One is on its way: a word about none would only flash.
     if (!at || Date.now() - store.sideAsked() < 3000) return div().size_full();
     return v_flex().size_full().items_center().justify_center().gap(10).pb(60).text_size(12.5).text_color(t.dim)
       .child(icon("terminal", 22)).child(div().max_w("90%").truncate().child(base(at.cwd)))
       .child(h_flex().id("kit-side-open").h(30).px(12).items_center().rounded(8).bg(t.hover).text_color(t.foreground).cursor_pointer().hover(s => s.bg(t.selected)).active(s => s.opacity(0.7))
-        .on_click(() => store.askSide()).child("Открыть терминал"));
+        .on_click(() => store.askSide()).child(T("Open the terminal")));
   }
 }

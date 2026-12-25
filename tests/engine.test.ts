@@ -10,7 +10,7 @@ class Socket {
   async close() { this.gone = true; this.stop(new Error("closed")); }
 }
 mock.module("websocket", () => ({ WebSocket: Socket }));
-mock.module("herdr", () => ({ exec: async () => ({ code: 0, stdout: '{"port":1,"token":"t"}', stderr: "" }), home: () => "/h", checking: () => false }));
+mock.module("herdr", () => ({ keys: () => [], exec: async () => ({ code: 0, stdout: '{"port":1,"token":"t"}', stderr: "" }), home: () => "/h", checking: () => false }));
 
 /** A part of the window: it draws itself when told to, if it's on screen. */
 class Part {

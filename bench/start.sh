@@ -5,10 +5,10 @@ echo '{"model":"opus","effortLevel":"medium","permissions":{"defaultMode":"bypas
 git config --global user.name bench; git config --global user.email bench@example.com; git config --global init.defaultBranch main; git config --global --add safe.directory '*'
 for p in shop site; do
   mkdir -p ~/work/$p/src; cd ~/work/$p; git init -q
-  printf '# %s\n\nТекст страницы.\n' $p > README.md; echo 'export const price = 1;' > src/app.js
+  printf '# %s\n\nPage copy goes here.\n' $p > README.md; echo 'export const price = 1;' > src/app.js
   # shellcheck disable=SC2016
   printf '%s\n' 'import { mail, site } from "./app.js";' '' 'export async function sendLink(user, token) {' '  const link = `${site}/login?token=${token}`;' '  mail.send(user.email, link);' '  return { sent: true };' '}' > src/login.js
-  git add .; git commit -qm 'Начало'
+  git add .; git commit -qm 'Initial commit'
 done
 rm -f /tmp/.X7-lock /tmp/.X11-unix/X7
 (setsid Xvfb :7 -screen 0 2600x1500x24 >/dev/null 2>&1 &); sleep 1; (setsid openbox >/dev/null 2>&1 &); sleep 0.5

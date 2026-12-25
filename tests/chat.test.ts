@@ -108,7 +108,7 @@ const ask = (id: string, n = 2) => ({ id, kind: "question", questions: Array.fro
 test("answers belong to their question: the next one starts from its beginning", () => {
   const c = new Conversation();
   c.hear({ state: state("blocked", { asks: [ask("a")] }) });
-  expect(c.reply(["да"])).toBeNull();
+  expect(c.reply(["yes"])).toBeNull();
   expect(c.asked.n).toBe(1);
   // Stopped halfway, and asked something else.
   c.hear({ state: state("idle") }); expect(c.asked).toBeNull();
@@ -125,11 +125,11 @@ test("the question on screen stays till it's answered, a child's or the thread's
   // The same id: each agent counts its own.
   c.others = [{ chat: kid, ask: ask("a") }];
   expect([c.waits[0].of, c.asked.n]).toEqual([kid, 0]);
-  c.reply(["да"]);
+  c.reply(["yes"]);
   // What stands there isn't taken away under the person's hand.
   c.hear({ state: state("blocked", { asks: [ask("a")] }) });
   expect([c.waits.map((x: any) => x.of?.id), c.asked.n]).toEqual([["kid", undefined], 1]);
-  expect(c.reply(["два"])).toEqual({ a0: ["да"], a1: ["два"] });
+  expect(c.reply(["два"])).toEqual({ a0: ["yes"], a1: ["два"] });
   c.others = [];
   // Its own is there now, from its beginning; a press in the same moment was for the other one.
   expect([c.waits[0].of, c.asked.n, c.early]).toEqual([null, 0, true]);
@@ -148,7 +148,7 @@ test("comments go with a message once, and only those the person didn't take off
   expect(ids()).toEqual(["1", "2"]);
   c.quiet(c.notes(all, ["/r"]));
   expect(ids()).toEqual([]);
-  // One written later is another matter, and «Отправить» asks for all of them.
+  // One written later is another matter, and "Send" asks for all of them.
   all.push(note("5"));
   expect(ids()).toEqual(["5"]);
   const more = [...all, { id: "later", root: "/r", text: "ещё" }] as any;
@@ -165,12 +165,12 @@ test("comments go with a message once, and only those the person didn't take off
   expect(ids()).toEqual(["1", "2", "5"]);
 });
 test("a message is the words and the comments after them", () => {
-  expect(outgoing("", [])).toEqual({ text: "", title: "Файлы" });
+  expect(outgoing("", [])).toEqual({ text: "", title: "Files" });
   expect(outgoing("Почини\nвход", []).title).toBe("Почини");
   const m = outgoing("", [note("1")]);
-  expect(m.title).toBe("Комментарии к коду");
-  expect(m.text).toStartWith("Комментарии к коду:\n\na.js:1");
-  expect(outgoing("Почини", [note("1")]).text).toStartWith("Почини\n\nКомментарии к коду:");
+  expect(m.title).toBe("Comments on the code");
+  expect(m.text).toStartWith("Comments on the code:\n\na.js:1");
+  expect(outgoing("Почини", [note("1")]).text).toStartWith("Почини\n\nComments on the code:");
 });
 
 // The list of chats
@@ -224,8 +224,8 @@ test("news that comes late changes nothing", () => {
   expect(c.hear({ one: chat("a", 9, { status: "blocked" }) }).shown).toBe(true);
 });
 test("comments go out with the lines they are about now, and say so when the code is gone", async () => {
-  const engine = { call: async (_op: string, { path }: { path: string }) => { if (path !== "/r/a.js") throw new Error("нет"); return { kind: "text", text: "new\nx" }; } };
+  const engine = { call: async (_op: string, { path }: { path: string }) => { if (path !== "/r/a.js") throw new Error("no"); return { kind: "text", text: "new\nx" }; } };
   const l = await asOfNow(engine, [note("1"), note("2", { quote: "gone" }), note("3", { path: "b.js" }), note("4", { old: true })]);
   expect(l.map((n: any) => [n.a, n.lost])).toEqual([[2, false], [1, true], [1, undefined], [1, undefined]]);
-  expect(outgoing("", l.slice(1, 2)).text).toContain("номера старые");
+  expect(outgoing("", l.slice(1, 2)).text).toContain("the numbers are old");
 });

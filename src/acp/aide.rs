@@ -79,7 +79,7 @@ impl Aide {
     }
     /// All that was said in a session.
     pub async fn told(&mut self, session: &str, cwd: &str) -> Result<Vec<Value>> {
-        if self.can["loadSession"] != true { bail!("Этот агент не показывает прошлые разговоры") }
+        if self.can["loadSession"] != true { bail!(said!("This agent doesn't show past conversations")) }
         let m = Mapper::new(cwd);
         self.heard.lock().unwrap().tale = Some((session.into(), Talk::new(0), m));
         let r = self.wire.ask("session/load", json!({"sessionId": session, "cwd": cwd, "mcpServers": []}), 60).await;
@@ -132,7 +132,7 @@ impl Seat {
                 }
             });
         }
-        let Some(a) = seat.as_mut() else { bail!("{} не запущен", row.name) };
+        let Some(a) = seat.as_mut() else { bail!(said!("{0} isn't running", row.name)) };
         a.used = Instant::now();
         let r = f(a).await;
         a.used = Instant::now();

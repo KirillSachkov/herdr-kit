@@ -38,7 +38,7 @@ impl Watches {
         }
         let repo = kind == "repo";
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<()>();
-        let top = Path::new(root).canonicalize().with_context(|| format!("Папки {root} больше нет"))?;
+        let top = Path::new(root).canonicalize().with_context(|| said!("The folder {0} is gone", root))?;
         // Something always changes in a home folder and above it.
         if !repo && crate::home().canonicalize().is_ok_and(|h| h.starts_with(&top)) { return Ok(()) }
         let seen = top.clone();

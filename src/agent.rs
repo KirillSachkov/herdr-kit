@@ -34,7 +34,7 @@ impl Past {
 /// The agent is busy with something no message can join, and will be free by itself: the message waits.
 #[derive(Debug)]
 pub struct NotNow;
-impl std::fmt::Display for NotNow { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("Агент занят, сообщение подождёт") } }
+impl std::fmt::Display for NotNow { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str(tr!("The agent is busy, the message will wait")) } }
 impl std::error::Error for NotNow {}
 
 /// Calls for one chat come one at a time, except `stop`, `answer` and `stop_job`: those reach a turn that goes on.

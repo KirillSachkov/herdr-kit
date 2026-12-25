@@ -6,6 +6,7 @@ import { theme } from "herdr";
 import { action } from "./comments.js";
 import { chip } from "./composer.js";
 import { laid, PAD, PARTS, since } from "./feed.js";
+import { T } from "./lang.js";
 import { base } from "./model.js";
 import { FADE, Motion } from "./motion.js";
 import { codeFont, fontKey } from "./font.js";
@@ -24,7 +25,7 @@ const clock = at => { const d = new Date(at); return `${String(d.getHours()).pad
 /** What a command said; of a long one its beginning and end. */
 export function output(t, text, max = 60) {
   const l = text.split("\n"), f = codeFont();
-  return div().w_full().min_w(0).font_family(f.family).text_size(12).line_height("18px").text_color(t.muted).child(l.length > max ? [...l.slice(0, max / 2), `… ещё ${l.length - max} …`, ...l.slice(-max / 2)].join("\n") : text);
+  return div().w_full().min_w(0).font_family(f.family).text_size(12).line_height("18px").text_color(t.muted).child(l.length > max ? [...l.slice(0, max / 2), T`… ${l.length - max} more …`, ...l.slice(-max / 2)].join("\n") : text);
 }
 /** Changed lines, as an agent's edit tells them. */
 export function changes(t, rows, max = 60) {
@@ -32,7 +33,7 @@ export function changes(t, rows, max = 60) {
   return v_flex().w_full().font_family(f.family).text_size(12).line_height("18px").children([
     ...rows.slice(0, max).map(r => r.k === "h" ? div().w_full().pt(4).text_color(t.dim).child(r.s) : h_flex().w_full().items_start().px(5).when(r.k === "+", el => el.bg(`${t.ansi2}1c`)).when(r.k === "-", el => el.bg(`${t.ansi1}1c`))
       .child(div().w(14).flex_none().text_color(r.k === "+" ? t.ansi2 : r.k === "-" ? t.ansi1 : t.dim).child(r.k === "-" ? "−" : r.k)).child(div().flex_1().min_w(0).child(r.s || " "))),
-    rows.length > max && div().pt(4).text_color(t.dim).child(`Ещё ${rows.length - max} строк`),
+    rows.length > max && div().pt(4).text_color(t.dim).child(T`${rows.length - max} more lines`),
   ].filter(Boolean));
 }
 
@@ -88,7 +89,7 @@ export class Turn extends View {
   some(t, p, key, list, draw) {
     const hit = p.mark?.hit, from = since(list.length, this.from.get(key), { follow: p.stick, hit: hit ? list.findIndex(y => (y.item ?? y).id === hit || y.group?.some(i => i.id === hit)) : -1 });
     this.from.set(key, from);
-    const more = () => h_flex().w_full().flex_none().child(action(t, `kit-before-${key}`, `Показать раньше: ${from}`, false, cx => { this.chat.still(p); this.from.set(key, Math.max(0, from - PARTS)); cx.notify(); }).h(26));
+    const more = () => h_flex().w_full().flex_none().child(action(t, `kit-before-${key}`, T`Show earlier: ${from}`, false, cx => { this.chat.still(p); this.from.set(key, Math.max(0, from - PARTS)); cx.notify(); }).h(26));
     const rest = list.slice(from).map((y, i) => draw(y, from + i === list.length - 1));
     return from > 0 ? [{ key: `before-${key}`, make: more }, ...rest] : rest;
   }
@@ -112,12 +113,12 @@ export class Turn extends View {
   /** The turn piece by piece, from top to bottom, as `laid` takes it. Each is made only if it's near the screen: { key, make }. */
   body(t, p, x, last, { open, words, flip, copy, piece }) {
     const row = (key, make) => ({ key, make }), way = () => [...this.some(t, p, `${x.id}-steps`, parts(x.steps), y => piece(y)), row("rule", () => line(t).mx(0))];
-    // «Работал 2 с» comes over the steps when they're done: they make way for it.
+    // "Worked for 2s" comes over the steps when they're done: they make way for it.
     const head = `head-${x.id}`, done = x.steps.length > 0;
     if (done && this.done === false && !this.motion.calm) this.motion.flip(head);
     this.done = done;
     const steps = done && row("steps", () => h_flex().id(`kit-steps-${x.id}`).h(26).ml(-6).px(6).gap(6).self_start().items_center().rounded(7).cursor_pointer().text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).on_click(flip)
-      .tooltip(summary(x.steps)).child(x.ms ? `Работал ${took(x.ms)}` : summary(x.steps)).child(icon(open ? "chevron-down" : "chevron-right", 12)));
+      .tooltip(summary(x.steps)).child(x.ms ? T`Worked for ${took(x.ms)}` : summary(x.steps)).child(icon(open ? "chevron-down" : "chevron-right", 12)));
     return [
       x.after !== null && x.user && agentsOf(p.state)[x.after] !== agentsOf(p.state)[x.leg] && row("swap", () => this.born(p, `swap-${x.user.id}`, this.swap(t, p, x))),
       x.user && row(`m-${x.user.id}`, () => this.born(p, x.user.id, this.mine(t, p, x.user))),
@@ -129,8 +130,8 @@ export class Turn extends View {
       x.live && ["working", "blocked"].includes(p.state?.status) && row("status", () => status(t, p, x)),
       x.files.length > 0 && row("files", () => this.edited(t, p, x)),
       !x.live && words && row("tools", () => h_flex().ml(-5).mt(-4).gap(1).items_center().when(!last, el => el.opacity(0.55))
-        .child(copyButton(t, `kit-copy-${x.id}`, "Скопировать ответ", words))
-        .children(copy ? [iconButton(t, `kit-fork-${x.id}`, "git-branch", last ? "Продолжить в копии" : "Продолжить отсюда в копии", copy, 13)] : [])
+        .child(copyButton(t, `kit-copy-${x.id}`, T("Copy the answer"), words))
+        .children(copy ? [iconButton(t, `kit-fork-${x.id}`, "git-branch", last ? T("Continue in a copy") : T("Continue from here in a copy"), copy, 13)] : [])
         .children(x.at ? [div().pl(5).text_size(12).text_color(t.dim).child(clock(x.at))] : [])),
     ];
   }
@@ -173,14 +174,14 @@ export class Turn extends View {
     const pics = (u.files ?? []).filter(f => f.image && f.path), rest = (u.files ?? []).filter(f => !f.image || !f.path);
     const over = this.over === u.id, idle = p.state && p.id !== "new" && u.id !== "draft", can = idle && !u.mid && ((agentsOf(p.state)[u.leg ?? 0] ?? p.agent) !== "codex" || u.turn);
     const tools = h_flex().flex_none().id(`kit-tools-${u.id}`).gap(1).pb(5).opacity(over ? 1 : 0).transition("opacity", FADE).children([
-      u.text && copyButton(t, `kit-copy-mine-${u.id}`, "Скопировать", u.text),
-      can && iconButton(t, `kit-edit-${u.id}`, "square-pen", "Изменить и начать отсюда", (_e, cx) => this.chat.rewrite(cx, p, u), 13),
+      u.text && copyButton(t, `kit-copy-mine-${u.id}`, T("Copy"), u.text),
+      can && iconButton(t, `kit-edit-${u.id}`, "square-pen", T("Edit and start from here"), (_e, cx) => this.chat.rewrite(cx, p, u), 13),
     ].filter(Boolean));
     return v_flex().id(`kit-user-${u.id}`).w_full().items_end().gap(7).on_hover((on, cx) => { if (on) this.over = u.id; else if (this.over === u.id) this.over = null; else return; cx.notify(); })
       .children(pics.length ? [this.pics(t, p, u.id, pics.map(f => f.path), pics.length > 1 ? 140 : 220)].filter(Boolean).map(el => el.justify_end()) : [])
       .when(rest.length > 0, el => el.child(h_flex().flex_wrap().justify_end().gap(8).children(rest.map((f, i) => chip(t, `kit-sent-${u.id}-${i}`, f, { engine: this.chat.engine, open: () => this.chat.open(p, f.path) })))))
       .when(Boolean(u.text), el => el.child(h_flex().w_full().justify_end().items_end().gap(6).child(tools).child(v_flex().min_w(0).max_w(Math.round(this.chat.wide * 0.82)).when(p.mark?.hit === u.id && Boolean(this.chat.found), el => el.border_1().border_color(t.accent)).px(14).py(9).gap(4).rounded(16).bg(t.raised).child(prose(t, `kit-mine-${u.id}`, text, url => this.chat.go(p, url), Math.round(this.chat.wide * 0.82) - 28))
-        .when(long, el => el.child(div().id(`kit-more-${u.id}`).text_size(12.5).text_color(t.dim).cursor_pointer().hover(s => s.text_color(t.foreground)).on_click((_e, cx) => { this.unfold(p, key); cx.notify(); }).child(open ? "Свернуть" : "Показать полностью"))))));
+        .when(long, el => el.child(div().id(`kit-more-${u.id}`).text_size(12.5).text_color(t.dim).cursor_pointer().hover(s => s.text_color(t.foreground)).on_click((_e, cx) => { this.unfold(p, key); cx.notify(); }).child(open ? T("Collapse") : T("Show in full")))))));
   }
   /** `live`: the last piece of a turn that goes on; `last`: the words being written. */
   part(t, p, y, live, last = live && y.item?.kind === "text") {
@@ -194,7 +195,7 @@ export class Turn extends View {
   }
   fault(t, p, i) {
     const x = p.turns.at(-1), last = p.items.at(-1) === i, fresh = Boolean(x?.user) && !x.user.mid && x.rest.every(r => r.kind === "error");
-    const words = fresh ? { text: x.user.text, files: (x.user.files ?? []).map(f => f.path), instead: x.user.id } : { text: "Продолжай с того места, где остановился", files: [] };
+    const words = fresh ? { text: x.user.text, files: (x.user.files ?? []).map(f => f.path), instead: x.user.id } : { text: T("Go on from where you stopped"), files: [] };
     const next = other(p.agent), go = (cx, before) => { p.stick = true; cx.spawn(cx => this.chat.guard(cx, async () => { await before?.(); await this.chat.engine.call("chat.send", { chat: p.id, ...words }); })); };
     return trouble(t, p, i, last, { fresh, again: cx => go(cx),
       swap: next && { name: nameOf(next), run: cx => go(cx, () => this.chat.hire(p, next)) },
@@ -217,15 +218,15 @@ export class Turn extends View {
   }
   step(t, p, i) {
     const open = p.open.has(i.id), flip = (_e, cx) => { this.unfold(p, i.id); cx.notify(); };
-    if (i.kind === "think") return [this.quiet(t, `kit-step-${i.id}`, "think", "Размышление", null, flip), this.motion.fold(i.id, open, () => div().pl(21).pb(6).text_color(t.muted).child(prose(t, `kit-think-${i.id}`, i.text, url => this.chat.go(p, url), this.chat.wide - 21).text_size(13).line_height("20px").text_color(t.muted)))].filter(Boolean);
+    if (i.kind === "think") return [this.quiet(t, `kit-step-${i.id}`, "think", T("Thinking"), null, flip), this.motion.fold(i.id, open, () => div().pl(21).pb(6).text_color(t.muted).child(prose(t, `kit-think-${i.id}`, i.text, url => this.chat.go(p, url), this.chat.wide - 21).text_size(13).line_height("20px").text_color(t.muted)))].filter(Boolean);
     const x = i.tool, bad = x.st === "error", sum = k => (x.files ?? []).reduce((n, f) => n + f[k], 0), add = sum("add"), del = sum("del");
     // Reading has nothing to unfold: the file itself is more use.
     const read = x.icon === "file" && x.path;
     return [this.born(p, i.id, this.quiet(t, `kit-step-${i.id}`, GLYPH[x.icon] ?? "tool", x.title, [
       add > 0 && div().flex_none().text_size(12).text_color(t.ansi2).child(`+${add}`), del > 0 && div().flex_none().text_size(12).text_color(t.ansi1).child(`−${del}`),
       x.now && x.st === "run" && div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(x.now),
-      x.back && div().flex_none().text_size(12).text_color(t.dim).child("в фоне"),
-      bad && div().flex_none().text_size(12).text_color(t.blocked).child("ошибка"), x.st === "stopped" && div().flex_none().text_size(12).text_color(t.dim).child("остановлено"),
+      x.back && div().flex_none().text_size(12).text_color(t.dim).child(T("in the background")),
+      bad && div().flex_none().text_size(12).text_color(t.blocked).child(T("failed")), x.st === "stopped" && div().flex_none().text_size(12).text_color(t.dim).child(T("stopped")),
     ].filter(Boolean), read && !x.pics ? () => this.chat.open(p, x.path) : flip, x.st === "run" && !x.back)), x.pics?.length > 0 && div().pl(21).pt(3).pb(7).children([this.pics(t, p, i.id, x.pics, x.icon === "image" || open ? 420 : 96, i.end ?? i.ts)].filter(Boolean)), !(read && x.pics) && this.motion.fold(i.id, open, () => this.detail(t, p, i))].filter(Boolean);
   }
   detail(t, p, i) {
@@ -234,8 +235,8 @@ export class Turn extends View {
       x.detail && x.detail !== x.title && (x.md ? prose(t, `kit-read-${i.id}`, x.detail, url => this.chat.go(p, url), this.chat.wide - 45) : output(t, x.detail).text_color(t.foreground)),
       rows.length > 0 && changes(t, rows),
       x.out && output(t, x.out),
-      x.path && h_flex().child(action(t, `kit-open-${i.id}`, "Открыть файл", false, () => this.chat.open(p, x.path))),
-      !x.detail && !rows.length && !x.out && !x.path && div().text_color(t.dim).child(x.st === "run" ? "Ещё выполняется" : "Без вывода"),
+      x.path && h_flex().child(action(t, `kit-open-${i.id}`, T("Open the file"), false, () => this.chat.open(p, x.path))),
+      !x.detail && !rows.length && !x.out && !x.path && div().text_color(t.dim).child(x.st === "run" ? T("Still running") : T("No output")),
     ].filter(Boolean)));
   }
   /** What the turn changed; a press shows the difference on the right. */
@@ -245,6 +246,6 @@ export class Turn extends View {
       .on_click(() => { const top = this.chat.beside(p); if (f.path.startsWith(`${top}/`)) store.openChange(top, f.path.slice(top.length + 1)); else this.chat.open(p, f.path); })
       .child(icon("file-text", 12).text_color(t.dim)).child(div().min_w(0).truncate().child(base(f.path)))
       .children([f.add > 0 && div().flex_none().text_color(t.ansi2).child(`+${f.add}`), f.del > 0 && div().flex_none().text_color(t.ansi1).child(`−${f.del}`)].filter(Boolean))),
-      x.files.length > shown.length && h_flex().id(`kit-edited-more-${x.id}`).h(27).px(9).items_center().rounded(8).cursor_pointer().text_size(12.5).text_color(t.dim).hover(s => s.bg(t.hover)).on_click((_e, cx) => { p.open.add(key); cx.notify(); }).child(`Ещё ${x.files.length - shown.length}`)].filter(Boolean));
+      x.files.length > shown.length && h_flex().id(`kit-edited-more-${x.id}`).h(27).px(9).items_center().rounded(8).cursor_pointer().text_size(12.5).text_color(t.dim).hover(s => s.bg(t.hover)).on_click((_e, cx) => { p.open.add(key); cx.notify(); }).child(T`${x.files.length - shown.length} more`)].filter(Boolean));
   }
 }

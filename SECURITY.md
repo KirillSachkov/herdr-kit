@@ -1,5 +1,7 @@
 # Security
 
+English · [Русский](SECURITY.ru.md)
+
 ## Reporting
 
 Please report a vulnerability privately: [Security → Report a vulnerability](https://github.com/KirillSachkov/herdr-kit/security/advisories/new). Don't open an issue for it. Fixes go into the newest version only.

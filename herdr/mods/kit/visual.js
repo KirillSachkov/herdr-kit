@@ -3,6 +3,7 @@ import { div, View } from "gpui-kit";
 import { h_flex, Slider, SliderIndicator, SliderState, SliderThumb, SliderTrack, v_flex } from "gpui-base";
 import { theme } from "herdr";
 import { action } from "./comments.js";
+import { T } from "./lang.js";
 import { FADE, MOVE } from "./motion.js";
 import { area, cells, circles, columns, hue, line, links } from "./plot.js";
 import { face } from "./font.js";
@@ -91,8 +92,8 @@ export class Visual extends View {
 
   fault_(t, b) { return this.fault(t, b.id, b.text); }
   fault(t, id, text) {
-    return h_flex().w_full().flex_wrap().gap(8).items_center().text_size(12.5).text_color(t.dim).child(div().min_w(0).child(`Не нарисовалось: ${text}`))
-      .child(action(t, this.id(id, "fix"), "Попросить исправить", false, () => this.host.say(`Блок visual не нарисовался: ${text}. Исправь его.`)).h(24));
+    return h_flex().w_full().flex_wrap().gap(8).items_center().text_size(12.5).text_color(t.dim).child(div().min_w(0).child(T`Couldn't draw it: ${text}`))
+      .child(action(t, this.id(id, "fix"), T("Ask to fix it"), false, () => this.host.say(T`The visual block couldn't be drawn: ${text}. Fix it.`)).h(24));
   }
 
   // What a person sets
@@ -147,7 +148,7 @@ export class Visual extends View {
         typeof v === "string" ? cell(this.id(b, `${y}-${n}`), fill(v, s), this.host.go) : div().w_full().child(num(v, b.columns[n].unit)),
         tops[n] > 0 && div().w_full().h(3).mt(3).rounded(2).bg(t.hover).child(div().h(3).rounded(2).bg(hue(t, 0)).w(`${Math.round(Math.abs(v ?? 0) / tops[n] * 100)}%`)),
       ].filter(Boolean)))))))
-      .children(rows.length > ROWS ? [h_flex().pt(4).child(action(t, this.id(b, "all"), all ? "Свернуть" : `Показать все: ${rows.length}`, false, () => this.flip(`all-${id}`, !all)).h(26))] : []);
+      .children(rows.length > ROWS ? [h_flex().pt(4).child(action(t, this.id(b, "all"), all ? T("Collapse") : T`Show all: ${rows.length}`, false, () => this.flip(`all-${id}`, !all)).h(26))] : []);
   }
 
   // Charts
@@ -156,14 +157,14 @@ export class Visual extends View {
     const flat = this.kept.on[`flat-${b.id}`], off = this.kept.on[`off-${b.id}`] ?? [], many = b.series.length > 1, lit = this.hot === b.id;
     const legend = many && !flat ? b.series.map(r => h_flex().id(this.id(b, `s${r.n}`)).h(22).px(6).ml(-6).mr(6).gap(6).items_center().rounded(6).cursor_pointer().hover(s => s.bg(t.hover)).when(off.includes(r.n), el => el.opacity(0.4))
       .on_click(() => { const next = off.includes(r.n) ? off.filter(n => n !== r.n) : [...off, r.n]; if (next.length === b.series.length) return; this.kept.on[`off-${b.id}`] = next; this.over = null; this.cx.notify(); })
-      .child(b.kind === "line" ? div().w(12).h(3).rounded(2).bg(hue(t, r.n)) : div().size(9).rounded(b.kind === "scatter" ? 5 : 2.5).bg(hue(t, r.n))).child(div().text_size(12).text_color(t.muted).child(r.name || `Ряд ${r.n + 1}`))) : [];
+      .child(b.kind === "line" ? div().w(12).h(3).rounded(2).bg(hue(t, r.n)) : div().size(9).rounded(b.kind === "scatter" ? 5 : 2.5).bg(hue(t, r.n))).child(div().text_size(12).text_color(t.muted).child(r.name || T`Series ${r.n + 1}`))) : [];
     const table = () => {
-      if (b.kind === "scatter") return { columns: [b.names.x || "x", b.names.y || "y", "Точка"], rows: dots(b, s).map(p => [p.x, p.y, p.label || b.series[p.n].name]) };
+      if (b.kind === "scatter") return { columns: [b.names.x || "x", b.names.y || "y", T("Point")], rows: dots(b, s).map(p => [p.x, p.y, p.label || b.series[p.n].name]) };
       const d = data(b, s);
-      return { columns: [b.names.x || " ", ...d.series.map(r => r.name || b.names.y || "Значение")], rows: d.labels.map((l, i) => [l, ...d.series.map(r => r.values[i])]) };
+      return { columns: [b.names.x || " ", ...d.series.map(r => r.name || b.names.y || T("Value"))], rows: d.labels.map((l, i) => [l, ...d.series.map(r => r.values[i])]) };
     };
     const caption = [b.title && fill(b.title, s), !b.title && !many && b.series[0].name, b.unit.length > 1 && b.unit].filter(Boolean).join(", ");
-    const tools = h_flex().id(this.id(b, "tools")).flex_none().ml_auto().gap(1).opacity(lit ? 1 : 0).transition("opacity", FADE).child(iconButton(t, this.id(b, "flat"), flat ? "undo" : "list", flat ? "Показать график" : "Показать таблицей", () => this.flip(`flat-${b.id}`, !flat), 13))
+    const tools = h_flex().id(this.id(b, "tools")).flex_none().ml_auto().gap(1).opacity(lit ? 1 : 0).transition("opacity", FADE).child(iconButton(t, this.id(b, "flat"), flat ? "undo" : "list", flat ? T("Show the chart") : T("Show as a table"), () => this.flip(`flat-${b.id}`, !flat), 13))
       .children(lit ? [this.copy(t, b, table)] : []);
     return v_flex().id(this.id(b)).w_full().gap(6).on_hover(on => { if (on ? this.hot === b.id : this.hot !== b.id) return; this.hot = on ? b.id : null; if (!on) this.over = null; this.cx.notify(); })
       .child(h_flex().w_full().min_h(24).gap(12).items_center().children([caption && this.head(t, caption), legend.length > 0 && h_flex().flex_wrap().min_w(0).children(legend), tools].filter(Boolean)))
@@ -171,7 +172,7 @@ export class Visual extends View {
         : b.kind === "rows" ? this.lying(t, b, s, w, off) : this.plot(t, b, s, w, off));
   }
   /** The table is made only when it's copied: a chart may count hundreds of points. */
-  copy(t, b, table) { const v = this.once(`copy-${b.id}`, () => { const x = table(); return asTable(x.columns, x.rows); }); return copyButton(t, this.id(b, "copy"), "Скопировать таблицей", v); }
+  copy(t, b, table) { const v = this.once(`copy-${b.id}`, () => { const x = table(); return asTable(x.columns, x.rows); }); return copyButton(t, this.id(b, "copy"), T("Copy as a table"), v); }
 
   /** The numbers and shapes of a chart in its room. */
   shape(b, s, w, off) {
@@ -213,7 +214,7 @@ export class Visual extends View {
       return best;
     };
     const tip = i !== null && (b.kind === "scatter" ? this.tip(t, pw, g.points[i].x, g.points[i].label || b.series[g.points[i].n].name, [[null, b.names.x || "x", num(g.points[i].vx)], [null, b.names.y || "y", num(g.points[i].vy, b.unit)]])
-      : this.tip(t, pw, g.X(i), g.d.labels[i], [...g.spans.map(r => [hue(t, r.n), r.name, num(r.values[i], b.unit)]), ...(b.stack && g.spans.length > 1 ? [[null, "Всего", num(sum(g.spans.map(r => r.values[i] ?? 0)), b.unit)]] : [])]));
+      : this.tip(t, pw, g.X(i), g.d.labels[i], [...g.spans.map(r => [hue(t, r.n), r.name, num(r.values[i], b.unit)]), ...(b.stack && g.spans.length > 1 ? [[null, T("Total"), num(sum(g.spans.map(r => r.values[i] ?? 0)), b.unit)]] : [])]));
     const room = div().id(this.id(b, "plot")).absolute().left(left).top(8).w(pw).h(h)
       .on_mouse_move(e => { if (e.bounds.width) this.point(b.id, near(e)); }).on_hover(on => { if (!on) this.point(b.id, null); })
       .children([
@@ -254,13 +255,13 @@ export class Visual extends View {
       .child(div().w(label).flex_none().truncate().text_size(12.5).text_color(t.muted).child(l))
       .child(b.stack ? h_flex().gap(1.5).children(rows.filter(r => r.values[i] > 0).map((r, n, l) => bar(r, i, n === l.length - 1))) : v_flex().gap(2).children(rows.map(r => bar(r, i, true))))
       .children(b.stack || rows.length === 1 ? [div().ml(-3).whitespace_nowrap().text_size(12.5).child(num(b.stack ? whole(i) : rows[0].values[i], b.unit))] : [])))
-      .children(d.labels.length > ROWS ? [h_flex().pt(4).child(action(t, this.id(b, "all"), all ? "Свернуть" : `Показать все: ${d.labels.length}`, false, () => this.flip(`all-${b.id}`, !all)).h(26))] : []);
+      .children(d.labels.length > ROWS ? [h_flex().pt(4).child(action(t, this.id(b, "all"), all ? T("Collapse") : T`Show all: ${d.labels.length}`, false, () => this.flip(`all-${b.id}`, !all)).h(26))] : []);
   }
   /** One whole in parts. */
   share_(t, b, s, w) {
     const list = this.once(`share-${b.id}`, () => {
       const l = b.items.map(x => ({ name: fill(String(x.label ?? ""), s), v: Math.max(0, figure(x.value, s) ?? 0) }));
-      return l.length > 8 ? [...l.slice(0, 7), { name: "Остальное", v: sum(l.slice(7).map(x => x.v)) }] : l;
+      return l.length > 8 ? [...l.slice(0, 7), { name: T("The rest"), v: sum(l.slice(7).map(x => x.v)) }] : l;
     }), all = sum(list.map(x => x.v)) || 1, i = this.over?.id === b.id ? this.over.i : null, on = n => over => { if (over) this.point(b.id, n); else if (this.over?.id === b.id && this.over.i === n) this.point(b.id, null); };
     const dim = n => i !== null && i !== n;
     return v_flex().w_full().gap(9).child(h_flex().w_full().gap(2).children(list.map((x, n) => x.v > 0 && div().id(this.id(b, `p${n}`)).h(14).w(Math.max(2, x.v / all * (w - 2 * (list.length - 1)))).rounded(4).bg(hue(t, n)).when(dim(n), el => el.opacity(0.35)).on_hover(on(n))).filter(Boolean)))
@@ -288,7 +289,7 @@ export class Visual extends View {
       return { l, left, pw, y, X: v => (v - y.lo) / (y.hi - y.lo) * pw, groups };
     });
     return div().w_full().relative().pb(AXIS).children(g.y.ticks.map(v => div().absolute().left(g.left + g.X(v)).top(0).bottom(AXIS).w(1).bg(t.border)))
-      .children(g.l.map((x, n) => h_flex().id(this.id(b, `r${n}`)).relative().w_full().h(26).items_center().rounded(6).hover(s => s.bg(t.hover)).tooltip([x.name, `${num(x.from)} – ${num(x.to)}${b.unit ? ` ${b.unit}` : ""}, всего ${num(x.to - x.from, b.unit)}`, x.note].filter(Boolean).join("\n"))
+      .children(g.l.map((x, n) => h_flex().id(this.id(b, `r${n}`)).relative().w_full().h(26).items_center().rounded(6).hover(s => s.bg(t.hover)).tooltip([x.name, T`${num(x.from)} – ${num(x.to)}${b.unit ? ` ${b.unit}` : ""}, ${num(x.to - x.from, b.unit)} in total`, x.note].filter(Boolean).join("\n"))
         .child(div().w(g.left).pr(8).flex_none().truncate().text_size(12.5).text_color(t.muted).child(x.name)).child(div().absolute().left(g.left + g.X(x.from)).top(6).h(14).w(Math.max(3, g.X(x.to) - g.X(x.from))).rounded(4).bg(x.state ? t[x.state] : hue(t, Math.max(0, g.groups.indexOf(x.group)))))))
       .children(g.y.ticks.map(v => div().absolute().bottom(0).left(Math.min(w - 60, g.left + g.X(v) - 30)).w(60).text_center().text_size(11).line_height("15px").text_color(t.dim).child(short(v, v === g.y.hi ? b.unit : ""))));
   }
@@ -321,11 +322,11 @@ export class Visual extends View {
     return h_flex().w_full().flex_wrap().gap(10).items_stretch().children(b.items.map((x, n) => v_flex().id(this.id(b, n)).w(cw).flex_none().p(13).gap(7).rounded(12).border_1().border_color(x.pick ? hue(t, 0) : t.border)
       .child(h_flex().w_full().gap(8).items_center().child(div().flex_1().min_w(0).font_semibold().child(fill(x.title, s))).children(x.badge ? [div().flex_none().text_size(11.5).text_color(t.muted).child(fill(String(x.badge), s))] : []))
       .children([x.text && div().w_full().text_size(12.5).line_height("18px").text_color(t.muted).child(fill(x.text, s)), ...x.good.map(l => mark("+", l, t.ansi2)), ...x.bad.map(l => mark("−", l, t.blocked)),
-        x.ask && h_flex().mt_auto().pt(4).child(action(t, this.id(b, `ask${n}`), "Выбрать", false, () => this.host.say(fill(String(x.ask), s))).h(26))].filter(Boolean))));
+        x.ask && h_flex().mt_auto().pt(4).child(action(t, this.id(b, `ask${n}`), T("Choose"), false, () => this.host.say(fill(String(x.ask), s))).h(26))].filter(Boolean))));
   }
   ask_(t, b, s) {
     return h_flex().w_full().flex_wrap().gap(7).children(b.items.map((x, n) => h_flex().id(this.id(b, n)).h(28).px(11).gap(6).items_center().rounded(14).border_1().border_color(t.input).cursor_pointer().text_size(12.5).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
-      .tooltip("В поле сообщения").on_click(() => this.host.say(fill(x.text, s))).child(fill(x.label, s))));
+      .tooltip(T("Into the message field")).on_click(() => this.host.say(fill(x.text, s))).child(fill(x.label, s))));
   }
   tabs_(t, b, s, w) {
     const key = `tab-${b.id}`, now = Math.min(b.items.length - 1, this.kept.on[key] ?? 0);

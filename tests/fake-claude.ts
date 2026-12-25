@@ -5,13 +5,13 @@ import { appendFileSync, mkdirSync, writeFileSync, readFileSync, existsSync } fr
 import { homedir } from "node:os";
 import { pages } from "./visuals.ts";
 /** The same words as a person would say them, for pictures. */
-const PLAIN: Record<string, string> = { edit: "Почини вход", ask: "Собери сайт", table: "Сравни ", visual: "Посчитай, ", calc: "Посчитай, " };
+const PLAIN: Record<string, string> = { edit: "Fix the login", ask: "Rebuild the site", table: "Compare ", visual: "Work out ", calc: "Work out " };
 /** A small story for the pictures of the README, see bench/demo.ts: what is said -> what is done and answered. */
 const LINK = ["  const link = `${site}/login?token=${token}`;\n  mail.send(user.email, link);\n", "  const link = `${site}/login?token=${encodeURIComponent(token)}`;\n  await mail.send(user.email, link);\n"];
 const STORY: Record<string, { edit?: string[]; run?: string; say: string }> = {
-  "письмо со ссылкой не приходит": { edit: LINK, say: "Нашёл две ошибки в [src/login.js](src/login.js:4):\n\n- письмо отправлялось **без ожидания**, и сервер отвечал раньше, чем почта его принимала;\n- токен попадал в ссылку как есть, и знак `+` превращался в пробел.\n\nИсправил обе, тесты проходят." },
-  "Пусть Codex проверит": { run: "kit new --report --agent codex --title 'Проверка входа' 'Проверь исправление входа в src/login.js'", say: "Codex проверяет, его ответ вернётся сюда." },
-  "Исправление верное": { say: "Codex согласен с исправлением. Добавил его замечание в задачу: ограничить повторную отправку письма." },
+  "the email with the link never arrives": { edit: LINK, say: "Found two bugs in [src/login.js](src/login.js:4):\n\n- the email was sent **without waiting**, so the server replied before the mail service had accepted it;\n- the token went into the link as is, and a `+` turned into a space.\n\nBoth are fixed, the tests pass." },
+  "Have Codex check it": { run: "kit new --report --agent codex --title 'Login check' 'Check the login fix in src/login.js'", say: "Codex is checking it, its answer will come back here." },
+  "The fix is right": { say: "Codex agrees with the fix. I added its remark to the ticket: throttle resending the email." },
 };
 const arg = (n: string) => { const i = process.argv.indexOf(n); return i < 0 ? null : process.argv[i + 1]; };
 let session = arg("--session-id") ?? arg("--resume") ?? crypto.randomUUID(); const cwd = process.cwd();
@@ -37,23 +37,23 @@ const say = async (text: string, ms = 12) => {
 const child = (parent_tool_use_id: string, role: string, content: any[]) => out({ type: role, parent_tool_use_id, message: { id: `c${++n}`, role, content } });
 /** A sub-agent of a few steps; `back`: it goes on after the turn. */
 const helper = async (description: string, steps: number) => {
-  const id = `tool${process.pid}-${++n}`, task = `t${n}`, input = { description, prompt: `${description}. Прочитай файлы и коротко расскажи, что нашёл.`, subagent_type: "Explore" };
+  const id = `tool${process.pid}-${++n}`, task = `t${n}`, input = { description, prompt: `${description}. Read the files and briefly say what you found.`, subagent_type: "Explore" };
   const m = { type: "assistant", message: { id: `m${id}`, role: "assistant", content: [{ type: "tool_use", id, name: "Agent", input }] } }; out(m); keep(m);
   out({ type: "system", subtype: "task_started", task_id: task, tool_use_id: id, description, task_type: "local_agent", is_backgrounded: false });
   let over = false; tasks.set(task, () => { over = true; });
-  child(id, "assistant", [{ type: "text", text: "Начну со структуры проекта." }]);
+  child(id, "assistant", [{ type: "text", text: "I'll start with the project layout." }]);
   for (let i = 0; i < steps && !stop && !over; i++) {
-    const k = `k${++n}`, what = [["Bash", { command: `ls src/${i}`, description: `Посмотреть папку ${i + 1}` }], ["Read", { file_path: `${cwd}/src/app.js` }], ["Grep", { pattern: "login" }]][i % 3] as [string, any];
+    const k = `k${++n}`, what = [["Bash", { command: `ls src/${i}`, description: `List folder ${i + 1}` }], ["Read", { file_path: `${cwd}/src/app.js` }], ["Grep", { pattern: "login" }]][i % 3] as [string, any];
     child(id, "assistant", [{ type: "tool_use", id: k, name: what[0], input: what[1] }]); out({ type: "system", subtype: "task_progress", task_id: task, tool_use_id: id, description: what[1].description ?? `${what[0]} src/app.js`, usage: { total_tokens: 9000 + i * 800 } });
     await sleep(700); child(id, "user", [{ type: "tool_result", tool_use_id: k, content: "ok", is_error: i === 4 }]);
   }
-  const text = over ? "Остановлен" : `Нашёл **${steps} мест**, где проверяется вход:\n\n- \`src/app.js\` – основная проверка\n- \`src/login.js\` – форма`;
+  const text = over ? "Stopped" : `Found **${steps} places** where the login is checked:\n\n- \`src/app.js\` – the main check\n- \`src/login.js\` – the form`;
   out({ type: "system", subtype: "task_notification", task_id: task, tool_use_id: id, status: over ? "stopped" : "completed", summary: text });
   const r = { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: [{ type: "text", text }], is_error: over }] }, toolUseResult: { status: "completed", content: [{ type: "text", text }] } }; out({ ...r, tool_use_result: r.toolUseResult }); keep(r);
 };
 /** A command that goes on in the background. */
 const dev = async () => {
-  const id = `tool${process.pid}-${++n}`, task = `b${n}`, f = `/tmp/${task}-${process.pid}.txt`, input = { command: "npm run dev", description: "Запустить сервер", run_in_background: true };
+  const id = `tool${process.pid}-${++n}`, task = `b${n}`, f = `/tmp/${task}-${process.pid}.txt`, input = { command: "npm run dev", description: "Start the server", run_in_background: true };
   writeFileSync(f, "> vite dev\n\n  Local: http://localhost:5173/\n");
   const m = { type: "assistant", message: { id: `m${id}`, role: "assistant", content: [{ type: "tool_use", id, name: "Bash", input }] } }; out(m); keep(m);
   out({ type: "system", subtype: "task_started", task_id: task, tool_use_id: id, description: input.description, task_type: "local_bash", is_backgrounded: true });
@@ -75,7 +75,7 @@ async function turn({ content, uuid }: any) {
   // What was said before with another agent comes as a text of its own in front.
   const whole = content.filter(b => b.type === "text").at(-1)?.text ?? "", run = [...whole.matchAll(/^\$ (.+)$/gm)].map(m => m[1]), brief = /`(kit new --handoff [^`]*)`/.exec(whole)?.[1];
   // Of a message of another thread only its words count, and of all of them not the commands.
-  const text = brief ? "передаю" : whole.replace(/^<thread [^>]*>\n/, "").replace(/\n<note>.*<\/note>\n<\/thread>$/, "").replace(/^\$ .*\n?/gm, "").trim() || "команда", has = (w: string) => text.includes(w) || Boolean(PLAIN[w] && text.includes(PLAIN[w]));
+  const text = brief ? "handing over" : whole.startsWith("The agent of that thread broke off") ? "taking over" : whole.replace(/^<thread [^>]*>\n/, "").replace(/\n<note>.*<\/note>\n<\/thread>$/, "").replace(/^\$ .*\n?/gm, "").trim() || "command", has = (w: string) => text.includes(w) || Boolean(PLAIN[w] && text.includes(PLAIN[w]));
   if (text === "/clear") { session = crypto.randomUUID(); file = `${dir}/${session}.jsonl`; parent = null; out({ type: "conversation_reset" }); }
   else keep({ type: "user", uuid, message: { role: "user", content } });
   out({ type: "system", subtype: "init", session_id: session, model: "claude-opus-5-6[1m]" });
@@ -83,45 +83,45 @@ async function turn({ content, uuid }: any) {
   await sleep(200);
   const story = Object.entries(STORY).find(([w]) => text.includes(w))?.[1];
   if (story?.run) run.push(story.run);
-  if (brief) run.push(`printf '# Цель\\n\\nПочинить вход.\\n\\n## Осталось\\n\\n- прогнать тесты' | ${brief}`);
+  if (brief) run.push(`printf '# Goal\\n\\nGet the login fixed.\\n\\n## Left\\n\\n- run the tests' | ${brief}`);
   for (const command of run) { const p = Bun.spawn(["sh", "-c", command], { cwd, stderr: "pipe" }), [o, e] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]); await tool("Bash", { command, description: "" }, o + e, 100, await p.exited !== 0); if (/ (read|threads|find) /.test(`${command} `) || await p.exited) await say(o + e); }
   if (has("retry")) for (let i = 1; i < 4 && !stop; i++) { out({ type: "system", subtype: "api_retry", attempt: i, max_retries: 10, retry_delay_ms: 3000, error_status: 529 }); await sleep(3000); }
   if (has("squeeze")) { out({ type: "system", subtype: "status", status: "compacting" }); await sleep(3000); out({ type: "system", subtype: "compact_boundary", compact_metadata: { pre_tokens: 182_000, post_tokens: 21_000 } }); }
-  if (has("agent")) { await say("Раздам проверку двум помощникам."); await Promise.all([helper("Проверка входа", 9), helper("Поиск устаревших страниц в документации проекта", 5)]); }
+  if (has("agent")) { await say("I'll split the check between two helpers."); await Promise.all([helper("Check the login", 9), helper("Find outdated pages in the project docs", 5)]); }
   if (has("back")) await dev();
   // A command in a group of its own, as Claude's shells are.
   if (has("shell")) Bun.spawn(["sleep", /shell (\d+)/.exec(text)?.[1] ?? "977"], { detached: true, stdio: ["ignore", "ignore", "ignore"] });
   if (has("stiff")) stiff = true;
   if (has("tasks")) {
-    const l = ["Прочитать код входа", "Исправить проверку пароля", "Прогнать тесты и посмотреть, что осталось"];
+    const l = ["Read the login code", "Fix the password check", "Run the tests and see what is left"];
     for (const [i, subject] of l.entries()) await tell("TaskCreate", { subject }, { task: { id: String(i + 1), subject } });
     for (const i of [1, 2, 3]) { if (stop) break; await tell("TaskUpdate", { taskId: String(i), status: "in_progress" }, { taskId: String(i), statusChange: { from: "pending", to: "in_progress" } }); await tool("Bash", { command: `sleep ${i}`, description: l[i - 1] }, "ok", 2500); if (!stop) await tell("TaskUpdate", { taskId: String(i), status: "completed" }, { taskId: String(i), statusChange: { from: "in_progress", to: "completed" } }); }
   }
-  if (has("picture")) { await tool("Read", { file_path: `${cwd}/shot.png` }, "", 300); await say(`Вот как выглядит экран:\n\n![Экран](${cwd}/shot.png)\n\nКнопка входа теперь видна.`); }
+  if (has("picture")) { await tool("Read", { file_path: `${cwd}/shot.png` }, "", 300); await say(`Here is how the screen looks:\n\n![Screen](${cwd}/shot.png)\n\nThe sign-in button is visible now.`); }
   // As much as an agent can say: long words of every kind and quick steps, for about `storm` seconds (30, or a number after it).
-  if (has("mixed")) await say("Начало.\n\n# Раз\n\nАбзац под первым.\n\n## Два\n\nАбзац под вторым.\n\n- пункт\n- ещё\n\n### Три\n\nАбзац под третьим.\n\n#### Четыре\n\n> цитата\n\nАбзац.\n\n## Конец\n\n### И под ним\n\nПоследний абзац.\n\nСовсем последний.");
+  if (has("mixed")) await say("Start.\n\n# One\n\nA paragraph under the first.\n\n## Two\n\nA paragraph under the second.\n\n- item\n- another\n\n### Three\n\nA paragraph under the third.\n\n#### Four\n\n> a quote\n\nA paragraph.\n\n## The end\n\n### And under it\n\nThe last paragraph.\n\nThe very last one.");
   if (has("storm")) {
     const until = Date.now() + 1000 * Number(/storm (\d+)/.exec(text)?.[1] ?? 30);
     for (let i = 1; Date.now() < until && !stop; i++) {
-      await say(`## Часть ${i}\n\nДлинный абзац о том, как устроен вход, что в нём проверяется и почему список обновляется сразу, без задержки и лишних запросов.\n\n- первый **важный** пункт\n- второй пункт со ссылкой [src/app.js](src/app.js:2)\n\n\`\`\`ts\n${Array.from({ length: 14 }, (_, n) => `export const value${n} = compute(${i}, "строка ${n}");`).join("\n")}\n\`\`\`\n\n| Имя | Время |\n|---|---|\n| вход | ${i} мс |\n| выход | ${i * 2} мс |\n\nИ ещё один абзац обычного текста, чтобы было что читать.`, 8);
+      await say(`## Part ${i}\n\nA long paragraph about how the login works, what it checks and why the list updates at once, with no delay and no extra requests.\n\n- the first **important** item\n- the second item with a link [src/app.js](src/app.js:2)\n\n\`\`\`ts\n${Array.from({ length: 14 }, (_, n) => `export const value${n} = compute(${i}, "line ${n}");`).join("\n")}\n\`\`\`\n\n| Name | Time |\n|---|---|\n| sign in | ${i} ms |\n| sign out | ${i * 2} ms |\n\nOne more paragraph of plain text, so there is something to read.`, 8);
       for (let n = 0; n < 4; n++) await tool("Read", { file_path: `${cwd}/src/file${n}.js` }, "…", 60);
     }
   }
   // Ways to go wrong: killed while a child holds its output, a line that is not text, deaf to being asked to stop.
-  if (has("orphan")) { await say("Сейчас упаду."); Bun.spawn(["sleep", "40"], { stdout: "inherit" }); process.kill(process.pid, "SIGKILL"); await sleep(1e6); }
-  if (has("bytes")) { process.stdout.write(new Uint8Array([0x7b, 0xff, 0xfe, 0x22, 0x0a])); await say("После мусора."); }
-  if (has("deaf")) { process.on("SIGTERM", () => {}); await say("Не слышу."); await sleep(1e6); }
-  if (has("slow")) { await say("Сейчас посмотрю, что происходит в проекте."); for (let i = 0; i < 8 && !stop; i++) await tool("Bash", { command: `sleep ${i}`, description: `Долгая команда ${i + 1}` }, "ok", 1200); }
-  if (has("question")) { const r = await ask("AskUserQuestion", { questions: [{ question: "Какой вариант взять за основу?", header: "Вариант", multiSelect: false, options: [{ label: "Простой", description: "Одна страница без настроек" }, { label: "Полный", description: "Все экраны сразу, дольше делать" }] }, { question: "Что проверить в конце?", header: "Проверка", multiSelect: true, options: [{ label: "Тесты" }, { label: "Скорость" }, { label: "Вид на телефоне" }] }] }); await say(`Ответы: ${JSON.stringify(r.updatedInput?.answers ?? r.message)}`); }
-  if (has("plan")) { const plan = "# План\n\n1. Прочитать код\n2. Поправить вход\n3. Прогнать тесты\n\nВсё займёт **один** заход.", r = await ask("ExitPlanMode", { plan }); if (r.behavior === "allow") await tool("ExitPlanMode", { plan }, "ok"); await say(r.behavior === "allow" ? "Начинаю по плану." : `Доработаю: ${r.message}`); }
-  if (has("ask")) { const r = await ask("Bash", { command: "rm -rf build && npm run build", description: "Пересобрать проект" }, { permission_suggestions: [{ type: "addRules", rules: [{ toolName: "Bash", ruleContent: "npm run build:*" }], behavior: "allow", destination: "localSettings" }] }); if (r.behavior === "allow") await tool("Bash", { command: "rm -rf build && npm run build", description: "Пересобрать проект" }, "built in 3s"); else await say(`Хорошо, не буду. Причина: ${r.message}`); }
+  if (has("orphan")) { await say("About to crash."); Bun.spawn(["sleep", "40"], { stdout: "inherit" }); process.kill(process.pid, "SIGKILL"); await sleep(1e6); }
+  if (has("bytes")) { process.stdout.write(new Uint8Array([0x7b, 0xff, 0xfe, 0x22, 0x0a])); await say("After the junk."); }
+  if (has("deaf")) { process.on("SIGTERM", () => {}); await say("I can't hear you."); await sleep(1e6); }
+  if (has("slow")) { await say("Let me see what is going on in the project."); for (let i = 0; i < 8 && !stop; i++) await tool("Bash", { command: `sleep ${i}`, description: `Slow command ${i + 1}` }, "ok", 1200); }
+  if (has("question")) { const r = await ask("AskUserQuestion", { questions: [{ question: "Which option should we start from?", header: "Option", multiSelect: false, options: [{ label: "Simple", description: "One page without settings" }, { label: "Full", description: "Every screen at once, takes longer" }] }, { question: "What should be checked at the end?", header: "Check", multiSelect: true, options: [{ label: "Tests" }, { label: "Speed" }, { label: "Phone layout" }] }] }); await say(`Answers: ${JSON.stringify(r.updatedInput?.answers ?? r.message)}`); }
+  if (has("plan")) { const plan = "# Plan\n\n1. Read the code\n2. Fix the login\n3. Run the tests\n\nIt all fits in **one** pass.", r = await ask("ExitPlanMode", { plan }); if (r.behavior === "allow") await tool("ExitPlanMode", { plan }, "ok"); await say(r.behavior === "allow" ? "Starting on the plan." : `I'll rework it: ${r.message}`); }
+  if (has("ask")) { const r = await ask("Bash", { command: "rm -rf build && npm run build", description: "Rebuild the project" }, { permission_suggestions: [{ type: "addRules", rules: [{ toolName: "Bash", ruleContent: "npm run build:*" }], behavior: "allow", destination: "localSettings" }] }); if (r.behavior === "allow") await tool("Bash", { command: "rm -rf build && npm run build", description: "Rebuild the project" }, "built in 3s"); else await say(`All right, I won't. Reason: ${r.message}`); }
   if (story?.edit) {
     const file_path = `${cwd}/src/login.js`, [old_string, new_string] = story.edit;
     await tool("Grep", { pattern: "mail.send" }, "src/login.js:5"); await tool("Read", { file_path }, "…");
     writeFileSync(file_path, readFileSync(file_path, "utf8").replace(old_string, new_string));
-    await tool("Edit", { file_path, old_string, new_string }, "ok"); await tool("Bash", { command: "npm test", description: "Прогнать тесты" }, "12 passed", 400);
+    await tool("Edit", { file_path, old_string, new_string }, "ok"); await tool("Bash", { command: "npm test", description: "Run the tests" }, "12 passed", 400);
   } else if (has("edit")) {
-    await tool("Read", { file_path: `${cwd}/README.md` }, "…"); await tool("Grep", { pattern: "login" }, "src/a.js:1"); await tool("Bash", { command: "ls -la", description: "Показать файлы" }, "total 4\nREADME.md");
+    await tool("Read", { file_path: `${cwd}/README.md` }, "…"); await tool("Grep", { pattern: "login" }, "src/a.js:1"); await tool("Bash", { command: "ls -la", description: "List the files" }, "total 4\nREADME.md");
     await tool("Read", { file_path: `${cwd}/src/app.js` }, "…"); await tool("Bash", { command: "npm test" }, "1 failed\nExpected 2", 300, true);
     mkdirSync(`${cwd}/src`, { recursive: true });
     writeFileSync(`${cwd}/src/app.js`, "export const a = 2;\nexport const b = 3;\n");
@@ -132,12 +132,12 @@ async function turn({ content, uuid }: any) {
   else if (story) await say(story.say);
   else if (has("tell ")) await say(readFileSync(/tell (\S+)/.exec(text)![1], "utf8"), 2);
   else if (has("visual")) { for (const [k, v] of Object.entries(pages)) if (has(k)) await say(v, 4); }
-  else if (has("mermaid")) await say("Так устроен вход:\n\n```mermaid\nflowchart LR\n  A[Форма входа] --> B{Пароль верный?}\n  B -->|да| C[Главная]\n  B -->|нет| D[Ошибка]\n  D --> A\n```\n\nИ порядок запросов:\n\n```mermaid\nsequenceDiagram\n  participant Б as Браузер\n  participant С as Сервер\n  Б->>С: Логин и пароль\n  С-->>Б: Токен\n  Note over Б,С: Токен живёт час\n```\n\nСломанная:\n\n```mermaid\nэто не схема\n```");
+  else if (has("mermaid")) await say("This is how signing in works:\n\n```mermaid\nflowchart LR\n  A[Login form] --> B{Password correct?}\n  B -->|yes| C[Home]\n  B -->|no| D[Error]\n  D --> A\n```\n\nAnd the order of requests:\n\n```mermaid\nsequenceDiagram\n  participant B as Browser\n  participant S as Server\n  B->>S: Login and password\n  S-->>B: Token\n  Note over B,S: The token lives for an hour\n```\n\nA broken one:\n\n```mermaid\nthis is not a diagram\n```");
   else if (has("picture")) {}
-  else if (has("table")) await say("## Сравнение\n\n| Вариант | Скорость | Цена |\n|---|---|---|\n| Простой | быстро, несколько секунд | 0 |\n| Полный | медленно | 10 |\n\nКоманда для запуска:\n\n```sh\nnpm run dev -- --port 3000\n```\n\nФайл [src/app.js](src/app.js:2), сайт [example](https://example.com).\n\n- первый пункт\n- второй **важный** пункт\n\n> Цитата в конце.");
-  else if (has("long")) await say(Array.from({ length: 40 }, (_, i) => `Абзац ${i + 1}. ${["Это длинный ответ, чтобы проверить прокрутку и то, как лента держится у конца, пока текст растёт.", "Каждый следующий отличается от прошлого словами и длиной.", "Вход проверяет пароль, потом срок ссылки, а потом пускает на главную, где список обновляется без лишних запросов к серверу и без задержки.", "Коротко о тестах.", "Дальше стоит посмотреть на оплату: там две кнопки, одна проверка и письмо, которое уходит после того, как деньги пришли."][i * 7 % 5]}`).join("\n\n"), 6);
-  else if (!stop && text !== "/clear") await say(`Готово. Получил: «${text.split("\n")[0].slice(0, 80)}», вложений-картинок: ${content.filter(b => b.type === "image").length}.`);
-  out({ type: "result", is_error: bad, result: bad ? "API Error: 529 перегружен" : "", terminal_reason: stop ? "aborted" : "completed", modelUsage: { x: { contextWindow: 200000 } } });
+  else if (has("table")) await say("## Comparison\n\n| Tier | Setup | Price per month |\n|---|---|---|\n| Starter | a few minutes | $9 |\n| Team | about an hour | $29 |\n\nTo preview the page:\n\n```sh\nnpm run dev -- --port 3000\n```\n\nThe prices live in [src/app.js](src/app.js:2), the reference is [example](https://example.com).\n\n- Starter covers one project\n- Team adds **shared** threads\n\n> Start with Starter, upgrading takes one click.");
+  else if (has("long")) await say(Array.from({ length: 40 }, (_, i) => `Paragraph ${i + 1}. ${["This is a long answer to check scrolling and how the feed stays at the end while the text grows.", "Every next one differs from the previous in words and length.", "Signing in checks the password, then the age of the link, and then opens the home page, where the list updates with no extra requests to the server and no delay.", "Briefly about the tests.", "Next it is worth looking at payments: two buttons, one check and an email that goes out once the money has arrived."][i * 7 % 5]}`).join("\n\n"), 6);
+  else if (!stop && text !== "/clear") await say(`Done. Got: "${text.split("\n")[0].slice(0, 80)}", images attached: ${content.filter(b => b.type === "image").length}.`);
+  out({ type: "result", is_error: bad, result: bad ? "API Error: 529 overloaded" : "", terminal_reason: stop ? "aborted" : "completed", modelUsage: { x: { contextWindow: 200000 } } });
   busy = false;
   if (queue.length) turn(queue.shift()); else state("idle");
 }
@@ -146,7 +146,7 @@ for await (const l of console) {
   let v: any; try { v = JSON.parse(l); } catch { continue; }
   if (v.type === "control_request" && v.request.subtype === "initialize") out({ type: "control_response", response: { subtype: "success", request_id: v.request_id, response: {
     models: [model("default", "Default (recommended)"), model("opus", "Opus 5.6"), model("fable", "Fable 5.2"), model("sonnet", "Sonnet 5.6"), model("haiku", "Haiku 5.5"), model("claude-opus-5-5", "Opus 5.5"), model("claude-sonnet-5-5", "Sonnet 5.5"), model("claude-opus-5", "Opus 5")],
-    commands: [["review", "Посмотреть изменения"], ["code-review", "Проверка кода по двум осям"], ["compact", "Сжать контекст"], ["init", "Создать CLAUDE.md"], ["research", "Исследовать вопрос"]].map(([name, description]) => ({ name, description })) } } });
+    commands: [["review", "Review the changes"], ["code-review", "Two-axis code review"], ["compact", "Compact the context"], ["init", "Create CLAUDE.md"], ["research", "Research a question"]].map(([name, description]) => ({ name, description })) } } });
   else if (v.type === "control_request" && v.request.subtype === "stop_task") { tasks.get(v.request.task_id)?.(); out({ type: "control_response", response: { subtype: "success", request_id: v.request_id } }); }
   else if (v.type === "control_request" && v.request.subtype !== "interrupt") out({ type: "control_response", response: stiff ? { subtype: "error", request_id: v.request_id, error: "not now" } : { subtype: "success", request_id: v.request_id } });
   else if (v.type === "control_request") { stop = true; if (v.request.cancel_queued) for (const m of queue.splice(0)) life(m.uuid, "cancelled"); for (const f of waiting.values()) f({ behavior: "deny", message: "stop" }); waiting.clear(); out({ type: "control_response", response: { subtype: "success", request_id: v.request_id } }); }

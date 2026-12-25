@@ -1,5 +1,6 @@
 // The agents as the engine knows them: their names, whether they're here, what each can be told. No drawing here.
 import { known } from "./known.js";
+import { T } from "./lang.js";
 
 const FIRST = { claude: { name: "Claude", installed: true, n: 0 }, codex: { name: "Codex", installed: true, n: 1 } };
 /** { id: { name, installed, n, models?, now?, modes?, run?, again?, login?, install?, site?, acp? } } */
@@ -16,10 +17,10 @@ export const ready = id => agentOf(id).installed ? id : here()[0]?.id ?? id;
 export const other = id => here().find(a => a.id !== id)?.id ?? null;
 
 const MODES = [
-  { id: "ask", name: "Спрашивать", about: "Разрешение на каждую правку и команду" },
-  { id: "edits", name: "Правки сразу", about: "Файлы правит сам, об остальном спрашивает" },
-  { id: "plan", name: "Только план", about: "Читает и предлагает, ничего не меняет" },
-  { id: "full", name: "Полный доступ", about: "Работает без вопросов" },
+  { id: "ask", name: T("Ask first"), about: T("Asks before every edit and command") },
+  { id: "edits", name: T("Edit freely"), about: T("Edits files by itself, asks about the rest") },
+  { id: "plan", name: T("Plan only"), about: T("Reads and proposes, changes nothing") },
+  { id: "full", name: T("Full access"), about: T("Works without asking") },
 ];
 /** What an agent may do without asking: each has its own part of these, and some mean another thing by them. */
 export const modesOf = id => { const own = agentOf(id).modes; return own ? own.map(m => ({ ...MODES.find(x => x.id === m.id), ...m })) : MODES; };

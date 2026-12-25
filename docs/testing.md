@@ -1,68 +1,77 @@
-# Проверки
+# Checks
 
-| Что | Команда | Время |
+English · [Русский](testing.ru.md)
+
+| What | Command | Time |
 | --- | --- | --- |
-| Движок | `cargo test --release` | 10 с |
-| Чистая логика окна | `bun test tests/*.test.ts` | 1 с |
-| Дочерние треды, передача, смена агента, команда `kit` | `bun tests/threads.ts` | 12 с |
-| Агенты с ACP: разговор, доступ, остановка, история, терминал | `bun tests/acp.ts` | 30 с |
-| Нагрузка, сломанные агенты, падение движка | `bun tests/load.ts` | минута |
-| Установка, обновление и удаление: `install.sh`, `herdr-kitd setup` и `remove` | `bun tests/install.ts` | 3 с |
-| Мод загружается в Herdr | `herdr-app check herdr/mods/kit` | 1 с |
-| Настоящие Claude и Codex | `bun tests/live-chat.ts`, `bun tests/live-agents.ts`, `bun tests/live-visual.ts` | минута, если запустить вместе |
-| Скорость на своих папках | `bun tests/live.ts <папка>…` | минута |
-| Окно и мышь | `bench/bench` | по шагам |
+| The engine | `cargo test --release` | 10 s |
+| Pure logic of the window | `bun test tests/*.test.ts` | 1 s |
+| Child threads, handoff, changing the agent, the `kit` command | `bun tests/threads.ts` | 12 s |
+| Agents over ACP: conversation, access, stopping, history, terminal | `bun tests/acp.ts` | 30 s |
+| Load, broken agents, a crash of the engine | `bun tests/load.ts` | a minute |
+| Installing, updating, removing: `install.sh`, `herdr-kitd setup` and `remove` | `bun tests/install.ts` | 3 s |
+| Herdr loads the mod | `herdr-app check herdr/mods/kit` | 1 s |
+| The real Claude and Codex | `bun tests/live-chat.ts`, `bun tests/live-agents.ts`, `bun tests/live-visual.ts` | a minute when run together |
+| Speed on your own folders | `bun tests/live.ts <folder>…` | a minute |
+| Installation and the window on Windows | `gh workflow run windows.yml` | 6 min on GitHub |
+| The window and the mouse | `bench/bench` | by steps |
 
-Всё, кроме первых двух и `check`, берёт движок из `target/release/herdr-kitd`. `cargo test` его не пересобирает: сначала `cargo build --release`.
+All but the first two and `check` take the engine from `target/release/herdr-kitd`. `cargo test` doesn't rebuild it: run `cargo build --release` first.
 
-Первые шесть строк идут в CI: на Linux после каждой отправки, на macOS ещё и в pull request и перед выпуском. Проверки `live-*` тратят лимиты человека: запускай их, когда менялось общение с агентами, и передавай слова, чтобы взять часть: `bun tests/live-agents.ts threads`.
+The first six rows run in CI: on Linux after every push, on macOS also in a pull request and before a release. The `live-*` checks spend the limits of a person: run them when the talk with agents has changed, and pass words to take a part: `bun tests/live-agents.ts threads`.
 
-Свой движок в тестах всегда живёт в отдельной папке через `HERDR_KIT_STATE`. Настоящий, с чатами человека, тесты не трогают.
+`tests/lang.test.ts` and the tests of `lang.rs` check the dictionaries: every text has a Russian one, none is left over, Cyrillic stands in them only. They also compare the English and Russian documents: the same number of headings, table rows and code blocks.
 
-## Стенд
+In tests the engine always lives in a folder of its own through `HERDR_KIT_STATE`. The real one, with the person's chats, is never touched.
 
-`bench/bench` поднимает в Docker Linux с Herdr, этим репозиторием и агентами-заглушками, чтобы проверять мышью и не занимать экран человека. Окно там то же, шрифты и рамка системы – от Linux.
+## The bench
+
+`bench/bench` starts a Linux with Herdr, this repository and stand-in agents in Docker, to check with a mouse without taking the person's screen. The window is the same there, the fonts and the frame are those of Linux.
 
 ```sh
-bench/bench up            # первый раз несколько минут
-bench/bench demo          # несколько тредов, похожих на работу
-bench/bench push          # после правки в herdr/ или tests/
-bench/bench engine        # после правки в src/
+bench/bench up            # a few minutes the first time
+bench/bench demo          # a few threads that look like work
+bench/bench push          # after an edit in herdr/ or tests/
+bench/bench engine        # after an edit in src/
 bench/bench do <<'S'
-at 610 640                # клик по точке снимка
-say 'ask'                 # вставить текст
+at 610 640                # a click at a point of the picture
+say 'ask'                 # paste a text
 key Return
-look answer 2             # снимок через 2 секунды: bench/shots/answer.png
+look answer 2             # a picture in 2 seconds: bench/shots/answer.png
 S
 bench/bench down
 ```
 
-Координаты – пиксели снимка. Тему меняет `theme dark` и `theme light`, окно открывает заново `again`, остальные шаги – в `bench/steps.sh`. ⌘ в контейнере – `super`.
+Coordinates are pixels of the picture. `theme dark` and `theme light` change the theme, `again` reopens the window, the other steps are in `bench/steps.sh`. The keys on the bench are those of Linux: `key ctrl+shift+n`.
 
-### Съёмка переходов
+### Filming transitions
 
-Снимок не видит моргания. `film имя секунды 'шаги'` пишет окно 60 раз в секунду, потом `bench/film.ts` читает запись:
+A picture doesn't show a blink. `film name seconds 'steps'` records the window 60 times a second, then `bench/film.ts` reads the recording:
 
 ```sh
 bench/bench do <<'S'
-FILM=moves                        # или all: каждое изменение; 2600-2900: кадры между двумя моментами
+FILM=moves                        # or all: every change; 2600-2900: the frames between two moments
 xdotool mousemove 180 240; sleep 0.4
-film to-second 1 press            # press – нажатие, с него идёт отсчёт; другое начало – mark
+film to-second 1 press            # press is a click, time counts from it; another start is mark
 S
 ```
 
-`BLINK` – часть окна на миг опустела, `JERK` – лента дёрнулась туда и обратно, `flash` – заметный скачок за один кадр. Кадры лежат в `bench/shots/имя.png`: слова отчёта сверяй с ними, ответ на две быстрые правки тоже похож на рывок. Рисует стенд процессором, поэтому кадр длится 15–60 мс: порядок кадров там настоящий, их частота – нет.
+`BLINK`: a part of the window was empty for a moment. `JERK`: the feed jumped there and back. `flash`: a noticeable leap within one frame. The frames are in `bench/shots/name.png`: compare the words of the report with them, an answer to two quick edits looks like a jerk too. The bench draws with the processor, so a frame lasts 15–60 ms: the order of frames is real there, their rate isn't.
 
-Снимки для README делает рассказ из `STORY` в `tests/fake-claude.ts`, его запускает `bench/bench demo`: в них видны слова, а не ответы заглушки.
+The pictures of the README come from the story `STORY` in `tests/fake-claude.ts`, which `bench/bench demo` runs: they show words, not the answers of a stand-in.
 
-`tests/fake-codex.ts` заменяет Codex и понимает `slow`, `steps`, `plan`, `limit` и `recall` – повторить то, что ему рассказали перед сообщением.
+`tests/fake-codex.ts` stands in for Codex and understands `slow`, `steps`, `plan`, `limit` and `recall`, which repeats what it was told before the message.
 
-Вместо Claude – `tests/fake-claude.ts`, он говорит по протоколу Claude Code без модели. Слово в сообщении выбирает, что он сделает: `ask`, `question`, `plan`, `edit`, `long`, `slow`, `fail`, `limit`, `table`, `mixed`, `storm`; строка `$ команда` выполняется в папке треда; `tell путь` – сказать то, что в файле. Для снимков то же понимают обычные слова: «Почини вход», «Собери сайт», «Сравни …», «Посчитай, …». Полный список – в самом файле. Блоки `visual` он берёт из `tests/visuals.ts`.
+Claude's place is taken by `tests/fake-claude.ts`, which speaks the protocol of Claude Code without a model. A word in the message chooses what it does: `ask`, `question`, `plan`, `edit`, `long`, `slow`, `fail`, `limit`, `table`, `mixed`, `storm`; a line `$ command` runs in the folder of the thread; `tell path` says what is in the file. For pictures it understands ordinary words as well: `Fix the login`, `Rebuild the site`, `Compare …`, `Work out …`. The whole list is in the file itself. It takes the `visual` blocks from `tests/visuals.ts`.
 
-`tests/fake-acp.ts` говорит по ACP. Под каким именем его запустили, такие у него и привычки: `opencode` умеет всё, `gemini` – старые списки без возврата в терминал, `dsh` – песочницу без вопросов. Слова – в начале файла. Настоящих агентов он не заменяет: после правки в `src/acp/` пройди тот же путь с установленным агентом.
+`tests/fake-acp.ts` speaks ACP. Its habits go by the name it is started under: `opencode` can do everything, `gemini` has the old lists and no way back to a terminal, `dsh` has a sandbox without questions. The words are at the top of the file. It doesn't replace real agents: after an edit in `src/acp/` go the same way with an installed one.
 
-Тысячу сессий для проверки скорости создаёт `bun tests/seed.ts <пустой дом>`. Замер в окне: `herdr-app do kit.perf` включает и выключает, цифры – строки `kit-perf` в логе приложения.
+`bun tests/seed.ts <empty home>` makes a thousand sessions to check speed with. To measure in the window, `herdr-app do kit.perf` switches it on and off; the numbers are the `kit-perf` lines in the log of the app.
 
-## Что проверять мышью
+## Windows
 
-Любую правку в `herdr/mods/kit/`, которую видно: сам сценарий, соседний тред, светлую и тёмную тему. Посмотри и сразу после `bench/bench push`: на экране тогда остаются части от прошлой сборки. Тесты не видят наложений, прыжков и того, что клик не дошёл. На Mac после установки достаточно `herdr-app status`: поле `errors` пустое.
+`windows.yml` puts a Linux, Herdr and herdr-kit on a clean Windows by the steps of the [instruction](windows.md) and checks the window, a conversation with a stand-in, paths, the clipboard and keys (`tests/windows.ps1`). It runs before every release, and by hand when `setup.rs`, `windows.rs`, `install.sh` or the table of keys has changed. Pictures of the window are in the artifact `windows`: look at them, the script doesn't see everything.
+
+## What to check with a mouse
+
+Any edit in `herdr/mods/kit/` that can be seen: the case itself, the neighbouring thread, the light and the dark theme. Look right after `bench/bench push` too: parts of the previous build are still on screen then. The tests don't see overlaps, jumps or a click that didn't arrive. On a Mac `herdr-app status` is enough after the installation: the `errors` field is empty.

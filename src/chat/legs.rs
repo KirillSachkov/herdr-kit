@@ -84,9 +84,9 @@ impl Chats {
             let gone = |why: &str| vec![json!({"id": format!("gone-{n}"), "kind": "note", "text": why})];
             let (mut items, cut) = match p {
                 Ok(p) => { let cut = p.cut && place(&p.items, since).is_none(); (part(p.items, since, end), cut) }
-                Err(e) => { eprintln!("leg {n}: {e:#}"); (gone("Эту часть разговора прочитать не удалось"), false) }
+                Err(e) => { eprintln!("leg {n}: {e:#}"); (gone(tr!("Couldn't read this part of the conversation")), false) }
             };
-            if items.is_empty() { items = gone("Этой части разговора на диске больше нет"); }
+            if items.is_empty() { items = gone(tr!("This part of the conversation is no longer on disk")); }
             mark(&mut items, n);
             items.append(&mut out);
             out = items;

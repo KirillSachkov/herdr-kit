@@ -1,5 +1,6 @@
 // The list of changed files and of their diffs, as flat rows with heights: what is drawn, in which order, how tall. No drawing here, tests/place.test.ts runs it.
 import { breaks, linesLabel, locateInDiff, startsFolded } from "./code.js";
+import { T } from "./lang.js";
 import { base, folderRows } from "./model.js";
 
 const PICTURE = /\.(png|jpe?g|gif|webp|bmp|ico)$/i;
@@ -21,7 +22,7 @@ export function chosen(sections, active) {
 
 const rowsOf = (text, width) => text.split("\n").reduce((n, l) => n + breaks(l, Math.max(16, Math.floor(width / 7.1))).length, 0);
 /** What stands over the words of a comment. `at`: where its lines are now; `label`: name them. */
-export const noteAbout = (n, at, label) => [label && linesLabel({ ...n, ...at }), at.lost && "код изменился", n.sent && "отправлен"].filter(Boolean).join(" · ");
+export const noteAbout = (n, at, label) => [label && linesLabel({ ...n, ...at }), at.lost && T("the code has changed"), n.sent && T("sent")].filter(Boolean).join(" · ");
 export const noteHeight = (n, at, width, label) => rowsOf(n.text, width - 84) * ROOM.note + 14 + (noteAbout(n, at, label) ? 17 : 0);
 /** The field a comment is written in. */
 export const draftHeight = (text, width) => Math.min(8, rowsOf(text, width - 60)) * ROOM.note + 18;
@@ -35,10 +36,10 @@ export function build({ sections, diffs, folds, notes, all, active, draft, error
   const of = path => mine.get(path) ?? mine.set(path, new Set(notes.filter(n => n.path === path))).get(path);
   const one = (f, key, left, again, section) => {
     if (diffs.get(key)?.binary && pictured(section, f)) return put(picHeight(pic(f), room), { k: "pic", f });
-    const d = diffs.get(key), said = d?.error ?? (!d ? error ?? "Загружаю…" : d.binary ? "Это не текст" : d.big ? `Новый файл, ${Math.round(d.big / 1048576)} МБ. Такие здесь не показываются` : null);
+    const d = diffs.get(key), said = d?.error ?? (!d ? error ?? T("Loading…") : d.binary ? T("This isn't text") : d.big ? T`A new file, ${Math.round(d.big / 1048576)} MB. Such files aren't shown here` : null);
     if (said) return put(34, { k: "say", text: said });
     // What the lines themselves don't tell.
-    const about = [d.ends && `Концы строк теперь ${d.ends}`, d.runs != null && (d.runs ? "Файл стал исполняемым" : "Файл больше не исполняемый")].filter(Boolean).join(" · ") || (d.rows.length ? null : "Содержимое не изменилось");
+    const about = [d.ends && T`Line endings are now ${d.ends}`, d.runs != null && (d.runs ? T("The file is now executable") : T("The file is no longer executable"))].filter(Boolean).join(" · ") || (d.rows.length ? null : T("The contents are the same"));
     if (about) put(34, { k: "say", text: about });
     if (!d.rows.length) return;
     const own = draft?.at === key ? draft : null, card = (n, at, label) => put(noteHeight(n, at, room - ROOM.side, label) + 8, { k: "note", n, at, key, label }), form = () => put(own.height + 10, { k: "draft" });
@@ -60,7 +61,7 @@ export function build({ sections, diffs, folds, notes, all, active, draft, error
       put(line * r.ends.length, { k: "row", r, f, key, j, lang: d.lang });
       under(r);
     });
-    if (d.cut) put(34, { k: "say", text: "Показаны первые 3000 строк. Остальное – в самом файле" });
+    if (d.cut) put(34, { k: "say", text: T("The first 3000 lines are shown. The rest is in the file itself") });
     // Lines outside the diff: the comment still has to be seen, and says where it belongs.
     if (!again) for (const [n, at] of [...left].map(n => [n, where(n) ?? { a: n.a, b: n.b }]).sort((x, y) => x[1].a - y[1].a)) if (own?.target.id === n.id) form(); else card(n, at, true);
   };

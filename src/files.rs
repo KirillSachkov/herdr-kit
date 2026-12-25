@@ -132,7 +132,7 @@ pub fn grep(root: &Path, q: &str) -> Result<Value> {
 /// Links nobody asked for in a week go.
 pub fn picture(path: &Path, dir: &Path) -> Result<Value> {
     use std::{hash::{DefaultHasher, Hash, Hasher}, os::unix::fs::MetadataExt};
-    let m = std::fs::metadata(path).with_context(|| format!("Нет картинки {}", path.display()))?;
+    let m = std::fs::metadata(path).with_context(|| said!("There is no picture {0}", path.display()))?;
     let mut h = DefaultHasher::new();
     (path, m.mtime(), m.mtime_nsec(), m.len()).hash(&mut h);
     let name = format!("{:016x}.{}", h.finish(), path.extension().and_then(|e| e.to_str()).unwrap_or("png").to_lowercase());
@@ -152,7 +152,7 @@ const PEEK: u64 = 1024 * 1024;
 /// `kind` of what is there: a text to edit, what `view::show` makes something of, or neither. `have`: the version the window has got; the same one isn't sent again.
 /// `look`: "sheet", "page" or "web", a text that can be shown as such. `part`: only its first million of bytes, `letters`: how it's written when not in UTF-8; neither can be edited.
 pub fn read(path: &Path, have: Option<&str>) -> Result<Value> {
-    let meta = std::fs::metadata(path).with_context(|| format!("Нет файла {}", path.display()))?;
+    let meta = std::fs::metadata(path).with_context(|| said!("There is no file {0}", path.display()))?;
     if meta.is_dir() { return Ok(json!({"kind": "dir"})) }
     // A pipe or a device would never end.
     if !meta.is_file() { return Ok(json!({"kind": "binary", "size": 0, "version": "0"})) }
@@ -166,7 +166,7 @@ pub fn read(path: &Path, have: Option<&str>) -> Result<Value> {
     if let Some(kind) = kind { return Ok(json!({"kind": kind, "size": meta.len(), "version": quick})) }
     let mut bytes = Vec::new();
     let part = meta.len() > MAX_TEXT;
-    std::fs::File::open(path).and_then(|f| f.take(if part { PEEK } else { u64::MAX }).read_to_end(&mut bytes)).with_context(|| format!("Не удалось прочитать {}", path.display()))?;
+    std::fs::File::open(path).and_then(|f| f.take(if part { PEEK } else { u64::MAX }).read_to_end(&mut bytes)).with_context(|| said!("Couldn't read {0}", path.display()))?;
     // A part ends with a whole line.
     if part && let Some(n) = bytes.iter().rposition(|b| *b == b'\n') { bytes.truncate(n + 1); }
     let v = if part { quick } else { version(&bytes) };
@@ -186,7 +186,7 @@ pub fn exists(paths: &[String]) -> Value {
 /// Saves only over the version the editor loaded, so an agent's edit is never lost: "conflict" if there's another one, "gone" if there's none.
 /// `expected` None: a new file, where there is none yet.
 pub fn write(path: &Path, text: &str, expected: Option<&str>) -> Result<Value> {
-    let why = || format!("Не удалось сохранить {}", path.display());
+    let why = || tr!("Couldn't save {0}", path.display());
     let saved = json!({"version": version(text.as_bytes())});
     let Some(expected) = expected else {
         if let Some(d) = path.parent() { std::fs::create_dir_all(d).with_context(why)?; }

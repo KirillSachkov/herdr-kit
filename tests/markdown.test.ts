@@ -94,3 +94,10 @@ test("a link made of a word keeps the places of the source", () => {
   }
   expect([r.back(0), r.back(r.text.length)]).toEqual([0, src.length]);
 });
+test("a dollar is no formula", () => {
+  const of = (s: string) => linkPaths(s, () => null);
+  expect(of("**$15** and $4,577, `$HOME` and ``a`$b``, \\$1 https://a.b/$x")).toBe("**\\$15** and \\$4,577, `$HOME` and ``a`$b``, \\$1 https://a.b/$x");
+  expect(of("```sh\necho $A\n```\n$2")).toBe("```sh\necho $A\n```\n\\$2");
+  expect(linkPaths("$5 in `a.md`", () => "/r/a.md")).toBe("\\$5 in [`a.md`](</r/a.md>)");
+  const r = placedLinks("a $5 b", () => null); expect([r.text, r.there(4), r.back(5)]).toEqual(["a \\$5 b", 5, 4]);
+});

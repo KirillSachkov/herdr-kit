@@ -1,4 +1,5 @@
 // Lines, comments and colors of code. Pure: no Herdr here, tests/code.test.ts runs it.
+import { T } from "./lang.js";
 
 /** Lines (from 1) a selection covers. One that ends at the very start of a line doesn't take that line. */
 export function linesOf(text, { start, end }) {
@@ -43,14 +44,14 @@ export function locateInDiff(rows, note) {
 
 /** The text without the new line a field has put before its cursor: Enter sends here. */
 export const unbroken = (text, at) => text[at - 1] === "\n" ? text.slice(0, at - 1) + text.slice(at) : text;
-export const linesLabel = n => `${n.old ? "Удалено, " : ""}${n.a === n.b ? (n.old ? "строка" : "Строка") : (n.old ? "строки" : "Строки")} ${n.a}${n.a === n.b ? "" : `–${n.b}`}`;
+export const linesLabel = n => n.a === n.b ? (n.old ? T`Deleted line ${n.a}` : T`Line ${n.a}`) : n.old ? T`Deleted lines ${n.a}–${n.b}` : T`Lines ${n.a}–${n.b}`;
 
 const QUOTE = 14;
 /** What the agent reads. Paths are short when it works in the same checkout, full otherwise. */
 export function format(notes, home) {
   return [...notes].sort((x, y) => x.path.localeCompare(y.path) || x.a - y.a).map(n => {
     const q = n.quote.split("\n"), cut = q.length > QUOTE ? [...q.slice(0, QUOTE), "…"] : q;
-    return `${n.root === home || n.path.startsWith("/") ? "" : `${n.root}/`}${n.path}:${n.a}${n.b > n.a ? `-${n.b}` : ""}${n.old ? " (удалённые строки)" : ""}${n.lost ? " (с тех пор код здесь изменился, номера старые)" : ""}\n${cut.map(l => `> ${l}`).join("\n")}\n\nКомментарий: ${n.text}`;
+    return T`${n.root === home || n.path.startsWith("/") ? "" : `${n.root}/`}${n.path}:${n.a}${n.b > n.a ? `-${n.b}` : ""}${n.old ? T(" (deleted lines)") : ""}${n.lost ? T(" (the code here has changed since, the numbers are old)") : ""}\n${cut.map(l => `> ${l}`).join("\n")}\n\nComment: ${n.text}`;
   }).join("\n\n");
 }
 

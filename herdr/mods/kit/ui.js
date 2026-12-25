@@ -1,10 +1,11 @@
 import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { appHome, home } from "herdr";
+import { T } from "./lang.js";
 import { linkPaths } from "./markdown.js";
 import { HUES, hueOf, initials } from "./model.js";
 import { pill } from "./motion.js";
-import { place, resolve } from "./talk.js";
+import { place, resolve, unlinked } from "./talk.js";
 
 const OURS = new Set(["code", "list", "tree", "comment", "arrow-up", "arrow-down", "open", "shield", "copy", "globe", "tool", "agent", "think", "stop", "play", "image", "worktree", "comet", "undo", "reload", "sliders", "unread", "handoff", "is-done", "is-blocked", "is-failed"]);
 export const icon = (name, size = 14) => svg(`mods/${OURS.has(name) ? "kit" : "workspace-chrome"}/${name}.svg`).size(size).flex_none();
@@ -22,7 +23,7 @@ export const spinner = (size = 13) => icon("comet", size).spin(1300);
 
 /** Copies, and says so with a tick for a moment. */
 let copied = null;
-export const copyButton = (t, id, label, text, size = 13) => copied === id ? iconButton(t, id, "check", "Скопировано", () => {}, size).text_color(t.done)
+export const copyButton = (t, id, label, text, size = 13) => copied === id ? iconButton(t, id, "check", T("Copied"), () => {}, size).text_color(t.done)
   : iconButton(t, id, "copy", label, (_e, cx) => { cx.write_to_clipboard(text); copied = id; cx.notify(); cx.timer.after(1400, cx => { if (copied === id) copied = null; cx.notify(); }); }, size);
 
 /** A few views of one thing, one of them on: [{ id, glyph, label, run }]. */
@@ -32,7 +33,7 @@ export const segments = (t, id, now, items) => h_flex().relative().flex_none().p
 
 /** The "+" at the start of a line. Its place is up to whoever draws it. */
 export const plus = (t, id, run) => h_flex().id(id).size(18).flex_none().items_center().justify_center().rounded(5).bg(t.accent).text_color(t.accent_foreground).cursor_pointer()
-  .hover(s => s.opacity(0.85)).tooltip("Комментарий к строке").accessibility_label("Комментарий к строке").on_click((_e, cx) => { cx.stop_propagation(); run(cx); cx.notify(); }).child(icon("plus", 12));
+  .hover(s => s.opacity(0.85)).tooltip(T("Comment on the line")).accessibility_label(T("Comment on the line")).on_click((_e, cx) => { cx.stop_propagation(); run(cx); cx.notify(); }).child(icon("plus", 12));
 
 /** A project's folder, or its two letters, in its colour. `badge`: { text, hue } of model.js, where projects stand side by side. */
 export const folder = (t, path, size = 14, letters = false, badge = { text: initials(path), hue: hueOf(path) % HUES }) => {
@@ -44,7 +45,7 @@ export const folder = (t, path, size = 14, letters = false, badge = { text: init
 export const tone = (t, status) => ({ working: t.done, blocked: t.working, failed: t.blocked, done: t.ansi2 })[status];
 /** What a thread is, without a word: a ring that runs, a question, a tick, an exclamation mark. A quiet one has none. */
 export function mark(t, status, size = 14) {
-  const cell = h_flex().size(size).flex_none().items_center().justify_center().accessibility_label({ working: "Работает", blocked: "Ждёт тебя", failed: "Ошибка", done: "Готово" }[status] ?? "");
+  const cell = h_flex().size(size).flex_none().items_center().justify_center().accessibility_label({ working: T("Working"), blocked: T("Needs you"), failed: T("Error"), done: T("Done") }[status] ?? "");
   if (status === "working") return cell.child(spinner(size).text_color(tone(t, status)));
   return tone(t, status) ? cell.rounded(size / 2).bg(tone(t, status)).child(icon(`is-${status}`, Math.round(size * 0.66)).text_color(t.background)) : cell;
 }
@@ -73,7 +74,7 @@ function make(engine, key, op, args, again) {
   engine.call(op, { ...args, dir: `${appHome()}/cache/kit` }).then(v => made.set(key, v), e => {
     const failed = String(e.message ?? e);
     // The link went, not the picture.
-    if (failed.startsWith("Движок")) made.delete(key); else made.set(key, { failed, at: Date.now(), slow: failed.includes("слишком долго"), tries: (v?.tries ?? 0) + 1 });
+    if (unlinked(failed)) made.delete(key); else made.set(key, { failed, at: Date.now(), slow: e.code === "slow", tries: (v?.tries ?? 0) + 1 });
   }).then(() => { arrived++; });
   return null;
 }
@@ -127,7 +128,7 @@ export const drawn = (engine, source, look) => make(engine, `mermaid\0${look.tex
 /** A picture no larger than the room for it; a press shows it large. */
 export function shot(t, id, p, maxW, maxH, open) {
   const k = Math.min(1, maxW / (p.w || maxW), maxH / (p.h || maxH)), w = Math.round((p.w || maxW) * k), h = Math.round((p.h || maxH) * k);
-  return div().id(id).relative().w(w).h(h).flex_none().when(Boolean(open), el => el.cursor_pointer().tooltip("Показать крупно").on_click((_e, cx) => { cx.stop_propagation(); open(cx); cx.notify(); })).child(image(`cache/kit/${p.name}`).w(w).h(h).rounded(10))
+  return div().id(id).relative().w(w).h(h).flex_none().when(Boolean(open), el => el.cursor_pointer().tooltip(T("Show large")).on_click((_e, cx) => { cx.stop_propagation(); open(cx); cx.notify(); })).child(image(`cache/kit/${p.name}`).w(w).h(h).rounded(10))
     // Dark pictures would have no edge on a dark page.
     .child(div().absolute().inset_0().rounded(10).border_1().border_color(t.border));
 }

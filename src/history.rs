@@ -122,7 +122,7 @@ fn claude_entry(path: &Path, at: u64) -> Option<Value> {
         }
     }
     let cwd = cwd?;
-    let first = first.map(|f| attach::split(crate::chat::plain(&f))["text"].as_str().unwrap_or("").to_owned()).map(|f| if f.is_empty() { "Файлы".into() } else { f });
+    let first = first.map(|f| attach::split(crate::chat::plain(&f))["text"].as_str().unwrap_or("").to_owned()).map(|f| if f.is_empty() { tr!("Files").into() } else { f });
     let tail = chunk(path, true, 512 * 1024).unwrap_or_default();
     // The branch it was on last; HEAD says there was none.
     let branch = tail.lines().rev().find_map(|l| l.split_once("\"gitBranch\":\"")?.1.split_once('"')).map(|x| x.0).filter(|b| !b.is_empty() && *b != "HEAD");
@@ -227,7 +227,7 @@ fn claude_parse(lines: impl Iterator<Item = impl AsRef<str>>, cwd: &str) -> (Vec
         }
         let ts = &o["timestamp"];
         if o["subtype"] == "compact_boundary" {
-            items.push(json!({"id": o["uuid"], "kind": "note", "text": "Контекст сжат"}));
+            items.push(json!({"id": o["uuid"], "kind": "note", "text": tr!("Context compacted")}));
         } else if o["attachment"]["type"] == "queued_command" {
             // Sent while the agent worked.
             if o["attachment"]["commandMode"] == "prompt" && typed(&json!({"type": "user", "message": {"content": o["attachment"]["prompt"]}})).is_some() {

@@ -8,7 +8,7 @@ English · [Русский](README.ru.md)
 
 ![A thread with a child under it, the chat and the changes](docs/images/changes-light.png)
 
-The texts of the window are in Russian so far.
+The window speaks English and Russian. Runs on macOS, Linux and [Windows](docs/windows.md).
 
 ## What it does
 
@@ -16,6 +16,7 @@ The texts of the window are in Russian so far.
 - **One chat for every agent.** Attachments, steps, questions, a queue, copies from any message, plan limits. The session is the same as in the terminal, and you can go on there.
 - **Switch the agent or the model in the middle of a chat.** The next message goes to the one you picked, and it knows what was said before. One that comes back goes on with its own session. Out of Claude? One button continues with Codex.
 - **Agents hand out work.** Ask in plain words: “let Codex check this”. A child thread appears under yours, and its answer comes back by itself.
+- **Everything from the keyboard.** ⌘1 … ⌘9 and ⌘⌥↓ move between threads, ⌘W closes one and shows its neighbour, ⌘/ lists the rest. Linux and Windows have a set of their own that leaves the terminal alone.
 - **A plain terminal.** ⌘T opens one where you are, the button at the top left in any project or folder. It stands in the list beside the threads. ⌘J opens one to the right of the conversation, in the folder of the thread; there can be several, and they go on when the panel is closed.
 - **Handoff.** The agent writes a short brief and a fresh one goes on from it, even when the first has hit its limit.
 - **Files and changes** with comments that go to the agent.
@@ -27,7 +28,7 @@ The texts of the window are in Russian so far.
 
 ## Install
 
-You need the [Herdr desktop app](https://herdr.dev), opened at least once, on macOS with Apple Silicon or on Linux, and at least one [agent](#agents) with your login.
+You need the [Herdr desktop app](https://herdr.dev), opened at least once, on macOS with Apple Silicon, Linux or Windows with WSL, and at least one [agent](#agents) with your login.
 
 **With your agent.** Tell Claude Code, Codex or any other:
 
@@ -40,6 +41,8 @@ curl -fsSL https://raw.githubusercontent.com/KirillSachkov/herdr-kit/main/instal
 herdr-app do layout.switch --name kit    # back: --name main
 ```
 
+**On Windows** the kit lives in Linux, beside your agents: run the same line in its terminal. [Step by step](docs/windows.md).
+
 The script is [short](install.sh): it downloads the [release](https://github.com/KirillSachkov/herdr-kit/releases/latest), compares its checksum and puts it in place. The same line updates. Tested with Herdr 0.1.21. [From the source](CONTRIBUTING.md#building) it also builds on Intel Macs.
 
 HTML files and videos are shown by the Chrome, Edge, Brave or Chromium you have, in a profile of its own; some sound and rare videos need `ffmpeg`. Old Word files, RTF and Apple's own formats open on macOS only.
@@ -48,17 +51,17 @@ HTML files and videos are shown by the Chrome, Edge, Brave or Chromium you have,
 
 ⌘N, a project, a task, Enter: that is a thread. The [guide](docs/guide.md) goes through the rest, from the first thread to child threads and settings.
 
-| Key | |
-| --- | --- |
-| ⌘N | New thread |
-| ⌘T | Terminal in the current folder |
-| ⌘⇧U | Next thread that needs you |
-| ⌘⇧⌫, ⌘⇧T | Close a thread, bring the last one back |
-| ⌘P, ⌘⇧E, ⌘⇧G | Find a file, files, changes |
-| ⌘J | Terminal on the right |
-| ⌘F | Search the chat |
+| | macOS | Linux, Windows |
+| --- | --- | --- |
+| New thread, find one | ⌘N, ⌘K | Ctrl+Shift+N, Ctrl+Shift+K |
+| Thread by its place; the neighbours | ⌘1 … ⌘9; ⌘⌥↓, ⌘⌥↑ | Ctrl+1 … Ctrl+9; Alt+↓, Alt+↑ |
+| Next thread that needs you | ⌘⇧U | Ctrl+Shift+A |
+| Close a thread, bring it back | ⌘W, ⌘⇧T | Ctrl+Shift+W, Alt+Shift+T |
+| Files, changes, find a file | ⌘⇧E, ⌘⇧G, ⌘P | Ctrl+Shift+E, Ctrl+Shift+G, Ctrl+Shift+O |
+| Terminal here, on the right | ⌘T, ⌘J | Ctrl+Shift+T, Ctrl+Shift+J |
+| All keys | ⌘/ | Ctrl+? |
 
-On Linux ⌘ is the Super key.
+Hold ⌘ or Ctrl, and the digits show beside the threads. All of them can be [changed](docs/guide.md#keys).
 
 ## Agents
 

@@ -12,7 +12,7 @@ const MAX: usize = 20_000;
 /// Draws into `dir` and tells the picture's name and its size in points. `look`: the colours of the app.
 pub fn draw(source: &str, look: &Value, dir: &Path) -> Result<Value> {
     // Its time grows much faster than the number of arrows: 800 of them take 20 seconds.
-    if source.len() > MAX || source.lines().filter(|l| !l.trim().is_empty()).count() > 300 { bail!("Схема слишком большая") }
+    if source.len() > MAX || source.lines().filter(|l| !l.trim().is_empty()).count() > 300 { bail!(said!("The diagram is too big")) }
     let mut h = DefaultHasher::new();
     (source, look.to_string(), env!("CARGO_PKG_VERSION")).hash(&mut h);
     let name = format!("{:016x}.png", h.finish());
@@ -30,11 +30,11 @@ pub fn draw(source: &str, look: &Value, dir: &Path) -> Result<Value> {
         let tree = Tree::from_str(&svg, &Options { fontdb: fonts, font_family: "Helvetica".into(), image_href_resolver: shut, ..Default::default() })?;
         let (w, h) = (tree.size().width(), tree.size().height());
         let scale = SCALE.min((24_000_000.0 / (w * h)).sqrt());
-        let mut p = Pixmap::new((w * scale).ceil() as u32, (h * scale).ceil() as u32).context("Пустая схема")?;
+        let mut p = Pixmap::new((w * scale).ceil() as u32, (h * scale).ceil() as u32).context(said!("The diagram is empty"))?;
         resvg::render(&tree, Transform::from_scale(scale, scale), &mut p.as_mut());
         Ok(p.encode_png()?)
     })?;
-    let (w, h) = size(&to).context("Нет картинки")?;
+    let (w, h) = size(&to).context(said!("There is no picture"))?;
     Ok(json!({"name": name, "w": w as f32 / SCALE, "h": h as f32 / SCALE}))
 }
 pub fn size(p: &Path) -> Option<(usize, usize)> {

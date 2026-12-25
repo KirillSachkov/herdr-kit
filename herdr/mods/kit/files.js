@@ -3,6 +3,8 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, Editor, EditorState, Input, InputState, ScrollHandle, Scrollbar, TextView } from "gpui-base";
 import { checking, nextCommand, theme, window } from "herdr";
 import { Engine } from "./engine.js";
+import { pressed, tip } from "./keys.js";
+import { T } from "./lang.js";
 import { base } from "./model.js";
 import { isMarkdown, langOf, linesLabel, linesOf, locate, spanOf } from "./code.js";
 import { action, bubble, Draft, noteCard, sendButton } from "./comments.js";
@@ -53,7 +55,7 @@ export class Files {
     this.place = new Place(this.engine);
     this.repo = new Repo(this.engine, "files");
     this.viewer = new Viewer(cx, this.engine, { show: full => this.visit(cx, full), go: d => (url, cx) => this.go(d, url, cx) });
-    this.search = InputState.new({ placeholder: "Найти файл или текст" });
+    this.search = InputState.new({ placeholder: T("Find a file or text") });
     this.search.on("change", (_e, cx) => { this.at = 0; cx.spawn(cx => this.look(cx)); cx.notify(); });
     this.search.on("submit", (_e, cx) => { this.pick(this.rows?.[this.at]); cx.notify(); });
     this.asks = store.files.reader();
@@ -93,7 +95,7 @@ export class Files {
       for (const d of dirs) this.entries.set(d, got[d] ?? []);
       this.listed = true; this.error = null;
       keep(this.engine.known.entries, root, this.entries);
-    } catch (e) { this.error = wrong(e, "Папка не прочиталась").text; }
+    } catch (e) { this.error = wrong(e, T("Couldn't read the folder")).text; }
   }
   reread() {
     if (this.repo.away) { this.late = true; return; }
@@ -136,7 +138,7 @@ export class Files {
       if (!same()) return;
       const text = q.length > 2 ? await this.engine.call("grep", { root, q }) : [];
       if (same()) this.found = { names: names.slice(0, 40), text: text.slice(0, 200), cut: text.length > 200 };
-    } catch (e) { if (same()) this.error = wrong(e, "Поиск не сработал").text; }
+    } catch (e) { if (same()) this.error = wrong(e, T("The search failed")).text; }
   }
   pick(r) {
     if (!r || r.more) return;
@@ -172,7 +174,7 @@ export class Files {
     this.viewer.hush();
     store.fit("code");
     store.setFileOpen(true);
-    // The file takes the keyboard, not the text: ⌘W closes it and not the thread, and a stray key changes nothing. `quiet`: it came by itself, and the person may be writing.
+    // The file takes the keyboard, not the text: the key that closes closes it and not the thread, and a stray key changes nothing. `quiet`: it came by itself, and the person may be writing.
     if (!more.quiet) this.focus.focus();
     this.reveal(d);
     this.cx.notify();
@@ -269,7 +271,7 @@ export class Files {
     } catch (e) {
       // Somebody wrote it meanwhile, or took it away: the bar over the text asks what to do.
       if (/^(conflict|gone)$/.test(e.message)) { d.failed = null; await this.sync(d); }
-      else d.failed = wrong(e, "Файл не записался").text;
+      else d.failed = wrong(e, T("Couldn't save the file")).text;
     } finally { d.saving = false; }
   }
   take(d, mine) {
@@ -303,7 +305,7 @@ export class Files {
     if (from) store.showPanel(from, true);
     else store.fit("list");
   }
-  /** Opens what a page refers to; «Назад» leads to the page again. */
+  /** Opens what a page refers to; "Back" leads to the page again. */
   visit(cx, path, more = {}) { const via = this.doc; cx.spawn(async cx => { await cx.sleep(1); await this.come({ ...more, path: within(this.root, path), via }); cx.notify(); }); }
   /** Opens what was asked for: the first of the places where it may be. A folder is unfolded in the tree. */
   async come(r) {
@@ -352,7 +354,7 @@ export class Files {
   render(t, cx) {
     this.motion.begin(cx);
     const place = this.place.look();
-    if (!place || place.away) return empty(t, place ? "Файлы с другой машины здесь не показываю" : this.engine.error ?? "Открой тред, и здесь будут его файлы");
+    if (!place || place.away) return empty(t, place ? T("Files of another machine aren't shown here") : this.engine.error ?? T("Open a thread to see its files here"));
     this.now = place;
     if (this.repo.follow(place)) {
       this.draft?.leave();
@@ -372,8 +374,8 @@ export class Files {
       // An open file takes the keyboard for its shortcuts; browsing the tree leaves it in the thread.
       .when(Boolean(d), el => el.track_focus(this.focus))
       .on_key_down((e, cx) => {
-        if (e.keystroke === "cmd-s" && d) this.save(d, Boolean(d.gone));
-        else if (e.keystroke === "cmd-shift-m" && d) this.comment(cx, d);
+        if (d && pressed(e, "save")) this.save(d, Boolean(d.gone));
+        else if (d && pressed(e, "comment")) this.comment(cx, d);
         else if (e.key === "escape" && this.cards) this.cards = false;
         else return;
         cx.stop_propagation(); cx.notify();
@@ -392,7 +394,7 @@ export class Files {
       : this.tree();
     if (this.query && this.found?.cut) rows.push({ more: true });
     const row = (r, i) => {
-      if (r.more) return h_flex().h(ROW).pl(8).items_center().text_size(12).text_color(t.dim).child("Есть и другие совпадения – уточни запрос");
+      if (r.more) return h_flex().h(ROW).pl(8).items_center().text_size(12).text_color(t.dim).child(T("There are more matches, narrow the search"));
       const m = marks.get(r.path), at = this.query ? i === this.at : (this.doc ? this.doc.path : this.mark) === r.path;
       return h_flex().id(`file-${i}-${r.path}`).h(ROW).w_full().pl(8 + (r.depth ?? 0) * 14).pr(8).gap(7).items_center().rounded(6).cursor_pointer()
         .when(Boolean(at), el => el.bg(t.selected)).hover(s => s.bg(t.hover))
@@ -407,7 +409,7 @@ export class Files {
           icon(r.dir ? "folder" : "file-text", 13).text_color(t.dim),
           h_flex().flex_1().min_w(0).gap(7).child(div().min_w(0).truncate().text_color(r.ignored ? t.dim : m ? markColor(t, m) : t.foreground).child(r.name))
             .when(Boolean(r.about), el => el.child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(r.about))),
-          unsaved.has(r.path) && div().flex_none().text_size(11).text_color(t.working).child("не сохранён"),
+          unsaved.has(r.path) && div().flex_none().text_size(11).text_color(t.working).child(T("not saved")),
           r.dir && dirs.has(r.path) ? div().size(5).rounded(3).flex_none().bg(t.working) : m && div().id(`mark-${r.path}`).flex_none().text_size(11).text_color(markColor(t, m)).tooltip(MARK[m] ?? m).child(m === "?" ? "A" : m),
         ].filter(Boolean));
     };
@@ -423,7 +425,7 @@ export class Files {
         })
         .child(icon("search", 13).text_color(t.dim)).child(Input.new(this.search).flex_1().h(24).text_size(12.5).text_color(t.foreground)),
       rows.length ? this.view.render(rows.map(() => ROW), i => div().px(6).w_full().flex_none().child(row(rows[i], i)))
-        : empty(t, this.error ?? this.engine.error ?? (this.query ? "Ничего не нашлось" : this.listed ? "Папка пуста" : this.repo.slow ? "Загружаю…" : "")),
+        : empty(t, this.error ?? this.engine.error ?? (this.query ? T("Nothing found") : this.listed ? T("The folder is empty") : this.repo.slow ? T("Loading…") : "")),
     ];
   }
 
@@ -439,32 +441,32 @@ export class Files {
     const all_ = formOf(d), page = all_ && (all_ === "md" || text || changed) && viewOf(all_);
     const views = [
       ...(page ? [{ id: "page", ...page, run: () => this.showAs(d, true) }] : []),
-      ...(text || !page ? [{ id: "text", glyph: "code", label: "Текст", run: () => { if (reading || form) this.showAs(d, false); } }] : []),
-      ...(changed ? [{ id: "diff", glyph: "git-compare", label: "Изменения", run: () => store.openChange(d.root, d.path) }] : []),
+      ...(text || !page ? [{ id: "text", glyph: "code", label: T("Text"), run: () => { if (reading || form) this.showAs(d, false); } }] : []),
+      ...(changed ? [{ id: "diff", glyph: "git-compare", label: T("Changes"), run: () => store.openChange(d.root, d.path) }] : []),
     ];
     const card = ({ n, at }, label) => this.draft?.target.id === n.id ? this.draft.render(t)
       : noteCard(t, n, at, { label, ...(reading ? {} : { go: at => { d.goto = at; this.reveal(d); } }), edit: (n, cx) => this.write(cx, d, n) });
     const cards = !reading && !form && placed.length > 0;
     return [
       h_flex().h(42).flex_none().pl(!wide || d.from || d.via ? 8 : 14).pr(10).gap(6).items_center()
-        .when(!wide || Boolean(d.from || d.via), el => el.child(iconButton(t, "kit-back", "chevron-left", d.via ? `Назад, ${base(d.via.path)}` : d.from ? "К изменениям" : "К списку файлов", (_e, cx) => this.back(cx), 15)))
+        .when(!wide || Boolean(d.from || d.via), el => el.child(iconButton(t, "kit-back", "chevron-left", d.via ? T`Back, ${base(d.via.path)}` : d.from ? T("Back to the changes") : T("Back to the files"), (_e, cx) => this.back(cx), 15)))
         .child(h_flex().id("kit-path").flex_1().min_w(0).gap(8).items_center().tooltip(d.full).child(div().min_w(0).truncate().font_medium().child(base(d.path))).child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(dir)))
         .children([
           cards && h_flex().id("kit-cards").h(24).px(6).gap(4).flex_none().items_center().rounded(6).cursor_pointer().text_size(12).text_color(t.accent).when(Boolean(this.cards), el => el.bg(t.selected)).hover(s => s.bg(t.hover))
-            .tooltip("Комментарии к файлу").on_click((_e, cx) => { this.cards = !this.cards; cx.notify(); }).child(icon("comment", 13)).child(String(placed.length)),
-          !cards && s && !this.draft && iconButton(t, "kit-comment", "comment", `Комментарий: ${linesLabel(s).toLowerCase()} ⌘⇧M`, (_e, cx) => { this.comment(cx, d); cx.notify(); }),
+            .tooltip(T("Comments on the file")).on_click((_e, cx) => { this.cards = !this.cards; cx.notify(); }).child(icon("comment", 13)).child(String(placed.length)),
+          !cards && s && !this.draft && iconButton(t, "kit-comment", "comment", tip(T`Comment: ${linesLabel(s).toLowerCase()}`, "comment"), (_e, cx) => { this.comment(cx, d); cx.notify(); }),
           views.length > 1 && segments(t, "kit-view", reading || form ? "page" : "text", views),
           !["loading", "gone"].includes(d.kind) && iconButton(t, "kit-out", "open", opener(d), () => { openOut(d); }),
-          d.dirty && !d.gone && action(t, "kit-save", "Сохранить", !d.newer, () => { this.save(d); }),
+          d.dirty && !d.gone && action(t, "kit-save", tip(T("Save"), "save"), !d.newer, () => { this.save(d); }),
           sendButton(t, place),
         ].filter(Boolean)),
-      ...(d.newer ? [bar("Файл изменился на диске, пока ты его правил", action(t, "kit-theirs", "Взять с диска", false, () => this.take(d, false)), action(t, "kit-mine", "Оставить мой", true, () => this.take(d, true)))] : []),
-      ...(d.gone && text ? [bar("Файла больше нет на диске", ...(d.dirty ? [action(t, "kit-drop", "Выбросить правки", false, () => { d.dirty = false; this.jot(d); this.back(); })] : []), action(t, "kit-again", "Создать заново", true, () => { this.save(d, true); }))] : []),
+      ...(d.newer ? [bar(T("The file changed on disk while you were editing it"), action(t, "kit-theirs", T("Take the one on disk"), false, () => this.take(d, false)), action(t, "kit-mine", T("Keep mine"), true, () => this.take(d, true)))] : []),
+      ...(d.gone && text ? [bar(T("The file is no longer on disk"), ...(d.dirty ? [action(t, "kit-drop", T("Discard the edits"), false, () => { d.dirty = false; this.jot(d); this.back(); })] : []), action(t, "kit-again", T("Create it again"), true, () => { this.save(d, true); }))] : []),
       ...(d.failed ? [bar(d.failed)] : []),
-      ...(text && !form && d.part ? [bar(`Это начало файла: первый мегабайт из ${Math.round(d.size / 1048576)} МБ`)] : text && !form && d.letters ? [bar(`Файл записан в ${d.letters}, здесь его можно только читать`)] : []),
+      ...(text && !form && d.part ? [bar(T`This is the beginning of the file: the first megabyte of ${Math.round(d.size / 1048576)} MB`)] : text && !form && d.letters ? [bar(T`The file is in ${d.letters}, here it can only be read`)] : []),
       form ? this.motion.box(`${form}-${d.full}`, this.viewer.render(t, cx, d, form, (wide ? this.width - SIDE : this.width) || 500, (this.height ?? 700) - 42 - (d.newer || d.gone && text ? 44 : 0)), x => x.flex_1().min_h(0).w_full().flex().flex_col())
         : text ? this.motion.box(`${reading ? "page" : "text"}-${d.full}`, reading ? this.page(t, d, placed, card) : this.source(t, d, cards && this.cards ? placed.map(p => card(p, true)) : []), x => x.flex_1().min_h(0).w_full().flex().flex_col())
-          : v_flex().flex_1().child(empty(t, { loading: "Открываю…", gone: `Такого файла нет: ${d.full}`, binary: "Этот формат здесь не показать" }[d.kind]))
+          : v_flex().flex_1().child(empty(t, { loading: T("Opening…"), gone: T`There is no such file: ${d.full}`, binary: T("This format can't be shown here") }[d.kind]))
             .children(d.kind === "binary" ? [h_flex().px(14).child(action(t, "kit-open", opener(d), false, () => { openOut(d); }))] : []),
     ];
   }
@@ -526,8 +528,8 @@ export class Files {
     return this.body(t, d, "kit-page", [
       v_flex().id(`kit-page-${d.full}`).absolute().inset_0().overflow_y_scroll().track_scroll(d.scroll).pt(2).pb(40).children([
         ...shown.map((b, i) => v_flex().id(`kit-block-${i}`).w_full().flex_none().children([this.block(t, d, b, i, placed), ...(under.get(i) ?? []).map(el => div().pl(LANE).pr(16).py(5).w_full().child(el))])),
-        list.length > d.limit && h_flex().flex_none().py(14).pl(LANE).child(action(t, "kit-page-more", `Показать ещё ${Math.min(PORTION, list.length - d.limit)} из ${list.length - d.limit}`, false, () => { d.limit += PORTION; })),
-        !list.length && empty(t, "Файл пуст. Написать в него можно в режиме «Текст»"),
+        list.length > d.limit && h_flex().flex_none().py(14).pl(LANE).child(action(t, "kit-page-more", T`Show ${Math.min(PORTION, list.length - d.limit)} more of ${list.length - d.limit}`, false, () => { d.limit += PORTION; })),
+        !list.length && empty(t, T("The file is empty. Switch to \"Text\" to write in it")),
       ].filter(Boolean)),
       Scrollbar.vertical(`kit-page-${d.full}`).absolute().inset_0(),
     ]);

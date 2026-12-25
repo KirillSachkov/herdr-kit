@@ -7,7 +7,9 @@ import { execFileSync as x, spawn } from "node:child_process";
 const bin = join(import.meta.dir, "../target/release/herdr-kitd"), root = mkdtempSync(join(tmpdir(), "kit-load-")), home = join(root, "home"), path = join(root, "bin"), 
   // Not in a scratch folder: threads of those aren't listed.
   cwd = join(import.meta.dir, `../target/load-${process.pid}`);
-for (const d of [home, path, cwd, join(home, ".codex/sessions"), join(home, ".claude/projects")]) mkdirSync(d, { recursive: true });
+for (const d of [home, path, cwd, join(root, "state"), join(home, ".codex/sessions"), join(home, ".claude/projects")]) mkdirSync(d, { recursive: true });
+// The checks read the engine's English texts, whatever the system speaks.
+writeFileSync(join(root, "state/lang"), "en");
 copyFileSync(join(import.meta.dir, "visuals.ts"), join(path, "visuals.ts")); copyFileSync(join(import.meta.dir, "fake-claude.ts"), join(path, "claude")); chmodSync(join(path, "claude"), 0o755);
 writeFileSync(join(path, "codex"), `#!/bin/sh\necho $$ >> ${root}/codex.pids\nexec sleep 300\n`); chmodSync(join(path, "codex"), 0o755);
 const env = { ...process.env, HOME: home, HERDR_KIT_STATE: join(root, "state"), PATH: `${path}:${dirname(process.execPath)}:/usr/bin:/bin` };
@@ -69,7 +71,7 @@ try {
   // A codex that never answers: Claude's side goes on, nothing piles up.
   const list = main.send("chat.new", { agent: "codex", cwd }).then(r => r.ok && main.send("chat.send", { chat: r.data.chat, text: "x", files: [] }));
   writeFileSync(join(home, ".codex/sessions/x.jsonl"), "{}"); await sleep(2500);
-  const l0 = await Link.open(), c0 = await start(l0, "Новый разговор");
+  const l0 = await Link.open(), c0 = await start(l0, "A new conversation");
   const seen = await until(8000, () => (main.topics.sessions ?? []).some((s: any) => s.session === l0.st.session));
   check(seen !== null, "a new thread is listed while Codex hangs", seen === null ? "not in 8 s" : `${seen} ms`);
   const r = await Promise.race([list, sleep(20_000).then(() => null)]); check(r !== null && r !== undefined && r.ok === false, "a hung Codex becomes an error", r?.error ?? "nothing in 20 s");
@@ -77,44 +79,44 @@ try {
 
   const o = await Link.open(); await start(o, "orphan"); await until(5000, () => o.st.status === "working");
   const fell = await until(8000, () => o.st.status === "idle"); check(fell !== null, "an agent that was killed is noticed", fell === null ? "not in 8 s" : `${fell} ms`);
-  const b = await Link.open(); await start(b, "bytes"); const over = await until(6000, () => b.st.status === "idle" && [...b.items.values()].some(i => i.text?.startsWith("Готово")));
+  const b = await Link.open(); await start(b, "bytes"); const over = await until(6000, () => b.st.status === "idle" && [...b.items.values()].some(i => i.text?.startsWith("Done")));
   check(over !== null, "a line that is not text is skipped");
-  const d = await Link.open(), dc = await start(d, "deaf"); await until(4000, () => [...d.items.values()].some(i => i.text === "Не слышу.")); await d.call("chat.stop", { chat: dc });
+  const d = await Link.open(), dc = await start(d, "deaf"); await until(4000, () => [...d.items.values()].some(i => i.text === "I can't hear you.")); await d.call("chat.stop", { chat: dc });
   const quiet = await until(25_000, () => d.st.status === "idle"); check(quiet !== null, "an agent that ignores Stop is ended", quiet === null ? "not in 25 s" : `${quiet} ms`);
   const alive = x("ps", ["-axo", "command="]).toString().split("\n").filter(s => s.includes(d.st.session)).length; check(alive === 0, "and its process is gone");
 
   // Settings changed in the middle of a turn are for the next one: this one goes on, and hears what is said on the way.
-  const m = await Link.open(), mc = await start(m, "storm 4 настройки"); await until(4000, () => m.st.status === "working" && m.items.size > 2);
-  await m.call("chat.set", { chat: mc, mode: "edits" }); const items = m.items.size; await m.call("chat.send", { chat: mc, text: "и ещё одно", files: [] });
-  await sleep(700); check(m.st.status === "working" && m.items.size > items && ![...m.items.values()].some(i => i.kind === "error" || i.text === "Остановлено"), "a changed setting doesn't cut the turn", `${m.st.status}, ${items} → ${m.items.size}`);
+  const m = await Link.open(), mc = await start(m, "storm 4 settings"); await until(4000, () => m.st.status === "working" && m.items.size > 2);
+  await m.call("chat.set", { chat: mc, mode: "edits" }); const items = m.items.size; await m.call("chat.send", { chat: mc, text: "and one more thing", files: [] });
+  await sleep(700); check(m.st.status === "working" && m.items.size > items && ![...m.items.values()].some(i => i.kind === "error" || i.text === "Stopped"), "a changed setting doesn't cut the turn", `${m.st.status}, ${items} → ${m.items.size}`);
   await until(15_000, () => m.st.status === "idle");
 
   // A waiting message that can't go stays in the queue and says why.
-  const q = await Link.open(), qc = await start(q, "storm 2 stiff очередь"); await until(4000, () => q.st.status === "working");
+  const q = await Link.open(), qc = await start(q, "storm 2 stiff queue"); await until(4000, () => q.st.status === "working");
   // `stiff`: it takes no new settings as it runs, so another one must start.
-  await q.call("chat.send", { chat: qc, text: "потом", files: [], later: true }); await q.call("chat.set", { chat: qc, mode: "edits" });
+  await q.call("chat.send", { chat: qc, text: "later on", files: [], later: true }); await q.call("chat.set", { chat: qc, mode: "edits" });
   chmodSync(join(path, "claude"), 0o644); const why = await until(20_000, () => q.st.status === "idle" && [...q.items.values()].some(i => i.kind === "error"));
   // Asked anew: a view alone may still show what the engine has forgotten.
   await q.call("chat.open", { chat: qc, limit: 200 }); await sleep(200);
-  const shown = [...q.items.values()]; check(shown.some(i => i.text === "потом") || q.st.queue.some((x: any) => x.text === "потом"), "a waiting message is never lost"); check(why !== null, "and its trouble is told", shown.find(i => i.kind === "error")?.text ?? "");
+  const shown = [...q.items.values()]; check(shown.some(i => i.text === "later on") || q.st.queue.some((x: any) => x.text === "later on"), "a waiting message is never lost"); check(why !== null, "and its trouble is told", shown.find(i => i.kind === "error")?.text ?? "");
   check(shown.some(i => i.kind === "error"), "and stays when the chat is opened anew");
   chmodSync(join(path, "claude"), 0o755);
 
   // Settings go to the agent that runs: what it does in the background goes on.
   const count = (s: string) => x("ps", ["-axo", "command="]).toString().split("\n").filter(l => l.trim() === s).length, second = 100_000 + process.pid, sh = `sleep ${second}`;
-  const g = await Link.open(), gc = await start(g, `shell ${second} и back`); await until(6000, () => g.st.status === "idle" && g.st.jobs.length === 1);
-  await g.call("chat.set", { chat: gc, mode: "edits", effort: "low" }); await g.call("chat.send", { chat: gc, text: "дальше", files: [] }); await until(6000, () => g.st.status === "idle");
+  const g = await Link.open(), gc = await start(g, `shell ${second} and back`); await until(6000, () => g.st.status === "idle" && g.st.jobs.length === 1);
+  await g.call("chat.set", { chat: gc, mode: "edits", effort: "low" }); await g.call("chat.send", { chat: gc, text: "carry on", files: [] }); await until(6000, () => g.st.status === "idle");
   check(count(sh) === 1 && g.st.jobs.length === 1, "new settings leave background work alone", `${count(sh)} running, ${g.st.jobs.length} listed`);
 
   // `/clear` goes on in another session, and the chat with it.
   const before = g.st.session; await g.call("chat.send", { chat: gc, text: "/clear", files: [] }); await until(6000, () => g.st.status === "idle" && g.st.session !== before);
-  await g.call("chat.send", { chat: gc, text: "после очистки", files: [] }); await until(6000, () => g.st.status === "idle");
-  const after = [...g.items.values()].map(i => i.text); check(g.st.session !== before && after[0] === "Разговор начат заново. Прежний есть в поиске" && !after.some(t => t?.includes("дальше")), "a cleared chat shows its new conversation", after.join(" | "));
+  await g.call("chat.send", { chat: gc, text: "after the clear", files: [] }); await until(6000, () => g.st.status === "idle");
+  const after = [...g.items.values()].map(i => i.text); check(g.st.session !== before && after[0] === "The conversation starts anew. The previous one is in the search" && !after.some(t => t?.includes("carry on")), "a cleared chat shows its new conversation", after.join(" | "));
 
   // Said on the way and not taken when Stop came: back to the queue, and there it stays.
   await g.call("chat.send", { chat: gc, text: "slow", files: [] }); await until(4000, () => g.st.status === "working" && g.items.size > after.length + 1);
-  await g.call("chat.send", { chat: gc, text: "не дошло", files: [] }); await g.call("chat.stop", { chat: gc }); await until(6000, () => g.st.status === "idle"); await sleep(300);
-  check(g.st.status === "idle" && g.st.queue.length === 1 && g.st.queue[0].text === "не дошло" && ![...g.items.values()].some(i => i.text === "не дошло" && i.kind === "user"), "a message the agent didn't take waits after Stop", JSON.stringify(g.st.queue));
+  await g.call("chat.send", { chat: gc, text: "never arrived", files: [] }); await g.call("chat.stop", { chat: gc }); await until(6000, () => g.st.status === "idle"); await sleep(300);
+  check(g.st.status === "idle" && g.st.queue.length === 1 && g.st.queue[0].text === "never arrived" && ![...g.items.values()].some(i => i.text === "never arrived" && i.kind === "user"), "a message the agent didn't take waits after Stop", JSON.stringify(g.st.queue));
 
   // Of the agents started ahead of time only the last one is kept.
   for (const effort of ["low", "medium", "high"]) await g.call("chat.prepare", { agent: "claude", cwd, mode: "ask", effort });
@@ -129,8 +131,8 @@ try {
   await sleep(300); check(count(sh) === 0 && agents() === 0, "and the next daemon ends them with their commands", `${count(sh)} and ${agents()}`);
   const h = await Link.open(); await h.call("chat.open", { chat: gc, limit: 200 }); await until(2000, () => !!h.st.queue);
   check(h.st.status === "idle" && h.st.queue.length === 1 && [...h.items.values()].at(-1).kind === "error", "the queue is still there and the feed ends with what happened", [...h.items.values()].at(-1).text);
-  await h.call("chat.queue", { chat: gc, of: h.st.queue[0].id, do: "now" }); await until(8000, () => h.st.status === "idle" && [...h.items.values()].at(-1)?.text?.includes("не дошло"));
-  check(h.st.queue.length === 0 && [...h.items.values()].at(-1).text.startsWith("Готово"), "and goes when asked", [...h.items.values()].at(-1).text);
+  await h.call("chat.queue", { chat: gc, of: h.st.queue[0].id, do: "now" }); await until(8000, () => h.st.status === "idle" && [...h.items.values()].at(-1)?.text?.includes("never arrived"));
+  check(h.st.queue.length === 0 && [...h.items.values()].at(-1).text.startsWith("Done"), "and goes when asked", [...h.items.values()].at(-1).text);
 
   // More windows than the system lets in.
   const many: WebSocket[] = []; for (let i = 0; i < 300; i++) { const w = new WebSocket(`ws://127.0.0.1:${a.port}`); w.onerror = () => {}; many.push(w); }

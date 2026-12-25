@@ -8,7 +8,7 @@ For the agent that installs, updates or removes herdr-kit on the user's computer
 
 1. **Look.** Run `uname -sm`, `herdr-app --version` and `~/.local/bin/herdr-kitd --version`.
    - `herdr-kitd` answers: herdr-kit is here already, go to “Update”.
-   - The system is macOS on Apple Silicon or Linux on x86-64 or ARM64: go on. An Intel Mac needs [a build from the source](CONTRIBUTING.md#building). Windows isn't supported: tell the user and stop.
+   - The system is macOS on Apple Silicon or Linux on x86-64 or ARM64: go on. An Intel Mac needs [a build from the source](CONTRIBUTING.md#building). On Windows work inside its Linux (WSL): follow [docs/windows.md](docs/windows.md) and come back to step 3.
    - `herdr-app` is missing: look for `~/.local/bin/herdr-app`, `~/Applications/Herdr.app` and `/Applications/Herdr.app`. None there: offer the user to install the Herdr app the way <https://github.com/herdrdev/herdr-app#install> describes, and wait for their yes.
 2. **Herdr has been opened once.** The file `~/.config/herdr-app/layouts/main.json` is there. Otherwise ask the user to open Herdr, or open it with their consent.
 3. **Say what will change and get a yes.** A program at `~/.local/bin/herdr-kitd`; in `~/.config/herdr-app` the folder `mods/kit`, the file `layouts/kit.json` and the sections `layout:kit` and `mod:kit` of `keys.json`; the state in `~/.local/state/herdr-kit`. Herdr itself keeps the kit's view settings in its `shared.json`. Herdr's own window and the user's keys stay. A request to install herdr-kit that already followed such a list is the yes.
@@ -23,10 +23,11 @@ For the agent that installs, updates or removes herdr-kit on the user's computer
 6. **Check.** The installation is done when both hold:
    - `herdr-app status` shows `"layout": "kit"` and an empty `errors`;
    - `~/.local/bin/herdr-kitd ensure >/dev/null && echo ok` prints `ok`. Keep the redirect: the output holds a secret token.
-7. **See to an agent.** The chat needs at least one of `claude`, `codex`, `opencode`, `kimi` or another from the [list](README.md#agents). None there: ask which one the user wants and install it the way its makers say; the button “Поставить агента” in the window does it too. Logging in is theirs to do.
+7. **See to an agent.** The chat needs at least one of `claude`, `codex`, `opencode`, `kimi` or another from the [list](README.md#agents). None there: ask which one the user wants and install it the way its makers say; the button “Install an agent” in the window does it too. Logging in is theirs to do.
 8. **Hand it over.** Tell the user:
    - a Herdr that is new greets them with a “Welcome” dialog, which they can close;
-   - ⌘N, on Linux Super+N, begins a thread, and the texts of the window are in Russian;
+   - ⌘N, on Linux and Windows Ctrl+Shift+N, begins a thread, ⌘/ or Ctrl+? lists the keys;
+   - the window speaks the language of the system, `~/.local/bin/herdr-kitd lang en` or `ru` chooses another;
    - the button with a shield under the field sets what the agent may do without asking;
    - the guide is at <https://github.com/KirillSachkov/herdr-kit/blob/main/docs/guide.md>.
 

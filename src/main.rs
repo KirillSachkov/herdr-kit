@@ -1,5 +1,7 @@
 //! herdr-kitd: one small daemon behind the `kit` mod of the Herdr app.
 //! Files, git, agent chats and plan limits over a token-guarded local WebSocket.
+#[macro_use]
+mod lang;
 mod acp;
 mod agent;
 mod attach;
@@ -26,6 +28,7 @@ mod usage;
 mod view;
 mod watch;
 mod web;
+mod windows;
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
@@ -129,7 +132,8 @@ fn ensure() -> Result<()> {
             return Ok(());
         }
     }
-    anyhow::bail!("Движок не запустился, причина в {}", state_dir().join("daemon.log").display())
+    lang::take();
+    anyhow::bail!(said!("The engine didn't start, the reason is in {0}", state_dir().join("daemon.log").display()))
 }
 
 fn stop() {
@@ -158,6 +162,11 @@ fn main() -> Result<()> {
             if let Some(a) = std::env::args().skip(2).find(|a| a != "--all" && a != "--now") { anyhow::bail!("herdr-kitd remove takes --all and --now, not {a}") }
             setup::remove(std::env::args().any(|a| a == "--all"), std::env::args().any(|a| a == "--now"))
         }
+        Some("lang") => {
+            if let Some(to) = std::env::args().nth(2) { lang::choose(&to)?; setup::dress()?; }
+            println!("{}", match lang::choice().as_str() { "auto" => format!("{} (auto: the language of the system)", lang::now()), l => l.to_owned() });
+            Ok(())
+        }
         Some("--version" | "-V" | "version") => {
             println!("herdr-kitd {}", env!("CARGO_PKG_VERSION"));
             Ok(())
@@ -165,7 +174,7 @@ fn main() -> Result<()> {
         Some("kit") => kit::main(std::env::args().skip(2).collect()),
         Some("serve") => tokio::runtime::Builder::new_multi_thread().worker_threads(3).enable_all().build()?.block_on(serve()),
         _ => {
-            println!("herdr-kitd {}\n\nensure  print the daemon's address, starting it if needed\nserve   run in the foreground\nstop    end the daemon and its agents\nkit     what agents do with threads\nsetup   <folder of the mod> [--now]  put the kit into Herdr\nremove  [--all] [--now]  take it out; --all also forgets the threads", env!("CARGO_PKG_VERSION"));
+            println!("herdr-kitd {}\n\nensure  print the daemon's address, starting it if needed\nserve   run in the foreground\nstop    end the daemon and its agents\nkit     what agents do with threads\nsetup   <folder of the mod> [--now]  put the kit into Herdr\nremove  [--all] [--now]  take it out; --all also forgets the threads\nlang    [en|ru|auto]  the language of the window; auto is that of the system", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
     }

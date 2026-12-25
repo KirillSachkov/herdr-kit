@@ -1,58 +1,60 @@
-# Треды и список слева
+# Threads and the list on the left
 
-Как ведут себя треды для человека и что для этого делает программа. Почему именно так – в [решениях](decisions.md).
+English · [Русский](threads.ru.md)
 
-- Тред – это один разговор. Агента и модель в нём можно менять по ходу, [ниже](#смена-агента). Он в списке с первого сообщения и до тех пор, пока его не закроют, хоть месяц. Новые сверху, закреплённые отдельно над ними, строки сами не двигаются: меняется только значок. Таймеров, архива и «отложить» нет.
-- Крестик или ⌘⇧⌫ закрывает тред: он уходит из списка и отпускает агента, сессия остаётся на диске. Закрытый находит поиск, последний возвращает ⌘⇧T. Возвращённый встаёт наверх, как новый. Работающий сначала останавливают. С терминалом то же самое, чем бы его ни закрыли: ⌘⇧⌫, ⌘W или крестиком.
-- Терминал без агента стоит в том же списке. ⌘T открывает его там, где сейчас окно: в папке чата, открытого терминала или нового треда, с выбранным New worktree – в новом worktree. Кнопка терминала над списком предлагает эту же папку, проекты, домашнюю и любую другую; то же есть в меню проекта и треда. Название строки – имя, которое ему дали, или запущенная программа, под ним проект, папка внутри него и ветка (`whereOf` в `model.js`). Статуса у него нет: долгая команда вроде сервера ничего не ждёт. Закрытый терминал, и сам завершившийся тоже, возвращает чат, из которого его открыли (`backToChat` в `store.js`). ⌘⇧T его не вернёт: у него нет сессии.
-- В списке только то, что открыто в Herdr. Сессии, начатые в других программах, есть в поиске; открытая оттуда становится обычным тредом.
-- Дочерний тред – только тот, чей ответ должен вернуться к родителю, проект значения не имеет. Он стоит с отступом под родителем, уровень один. Свёрнутый родитель показывает самый срочный значок из дочерних. Итог дочернего уходит родителю, поэтому человека зовёт только его вопрос. Этот вопрос виден и в чате родителя, над полем, с подписью, кто спрашивает: ответ кнопкой уходит дочернему, агент родителя о нём не узнаёт. Ответить словами – в самом дочернем, туда ведёт подпись. Сначала идут вопросы своего агента, но карточка на экране не меняется, пока на неё не ответят. Звука нет, если родитель открыт. Закрыли родителя – законченные дочерние закрываются с ним, работающие становятся обычными.
-- «Передать» в меню треда и в чате просит агента написать короткий бриф и открывает с ним новый тред, у того же агента или у другого. Если агент оборвался, например на лимите, движок сам берёт конец разговора. Дочерние и долг перед родителем переходят к новому, старый остаётся в списке, пока его не закроют.
-- Статус один и тот же везде: в списке, у проекта, в поиске и по ⌘⇧U. Правила – в комментарии к `buildThreads` в `model.js`:
+How threads behave for the person and what the program does to make that happen. The reasons are in [decisions](decisions.md).
 
-  | Значок | Когда | Как уходит |
+- A thread is one conversation. The agent and the model in it can be changed along the way, [see below](#changing-the-agent). It is in the list from the first message until it is closed, even if that takes a month. New ones are on top, pinned ones stand apart above them, rows do not move by themselves: only the mark changes. There are no timers, no archive and no "snooze".
+- The cross, ⌘W or ⌘⇧⌫ closes a thread: it leaves the list and lets its agent go, the session stays on disk, and its neighbour comes on screen. ⌘W first closes what is open over the thread, ⌘⇧⌫ closes the thread at once. The keys named here are those of a Mac, the others are in the [guide](guide.md#keys). Search finds a closed one, ⌘⇧T brings back the last one. A thread that is brought back goes to the top, like a new one. A working thread asks for a second press of the key, which stops the agent. The same applies to a terminal, however it is closed: ⌘⇧⌫, ⌘W or the cross.
+- A terminal without an agent is in the same list. ⌘T opens it where the window is now: in the folder of the chat, of the open terminal or of the new thread, and in a new worktree if New worktree is selected. The terminal button above the list offers this same folder, the projects, the home folder and any other one; the menus of a project and of a thread have the same. The title of the row is the name it was given or the program that is running, under it are the project, the folder inside it and the branch (`whereOf` in `model.js`). It has no status: a long command such as a server is not waiting for anything. A closed terminal, including one that ended by itself, brings back the chat it was opened from (`backToChat` in `store.js`). ⌘⇧T does not bring it back: it has no session.
+- The list holds only what is open in Herdr. Sessions started in other programs are in search; one opened from there becomes an ordinary thread.
+- A child thread is only one whose answer has to return to the parent; the project does not matter. It stands indented under the parent, there is one level. A collapsed parent shows the most urgent mark of its child threads. The result of a child thread goes to the parent, so only its question calls for the person. That question is also shown in the parent's chat, above the input field, with a caption that says who is asking: an answer given with a button goes to the child thread, the parent's agent does not learn of it. To answer in words, do it in the child thread itself; the caption leads there. Questions of the thread's own agent come first, but the card on screen does not change until it is answered. There is no sound if the parent is open. When the parent is closed, finished child threads close with it, working ones become ordinary threads.
+- "Hand over" in the thread menu and in the chat asks the agent to write a short brief and opens a new thread with it, with the same agent or another one. If the agent broke off, for example on a limit, the engine takes the end of the conversation itself. The child threads and the debt to the parent move to the new thread, the old one stays in the list until it is closed.
+- The status is the same everywhere: in the list, on the project, in search and for ⌘⇧U. The rules are in the comment on `buildThreads` in `model.js`:
+
+  | Mark | When | How it goes away |
   | --- | --- | --- |
-  | жёлтый «?» | агент спросил | ответить |
-  | красный «!» | ответ оборвался ошибкой, и тред с тех пор не открывали | открыть |
-  | зелёная галочка | агент закончил, и тред с тех пор не открывали | открыть |
-  | синее кольцо | агент занят | закончит сам |
+  | yellow "?" | the agent asked | answer |
+  | red "!" | the answer broke off with an error, and the thread has not been opened since | open |
+  | green tick | the agent finished, and the thread has not been opened since | open |
+  | blue ring | the agent is busy | it finishes by itself |
 
-  У терминала статус говорит сам Herdr. «Отметить непрочитанным» возвращает галочку. Остановленный руками ответ ничего не просит. Ответ, который оборвал перезапуск движка, – ошибка.
-- Слов «думает» и «работает» нет ни в списке, ни в чате, только значок. Рисует все `mark` в `ui.js`, цвета – `tone` там же. Под названием – слова самого агента: вопрос, ошибка или начало ответа (`line` в `talk.rs`), пока он работает – ветка.
-- Кнопка с ползунками открывает «Вид списка»: семь готовых вариантов (T3 Code, Orca, Herdr, Внимание, Пульт, Проекты, Плотно) и отдельные настройки. Когда выбор не совпал ни с одним вариантом, это видно по метке «Свой». Группы по статусу и по времени включаются там же, по умолчанию их нет. Вариант не трогает список проектов, высоту и размер. Наборы и значения по умолчанию – `LOOKS` и `LOOK` в `model.js`. ⌘⇧U открывает следующий тред, которому нужен человек.
-- «Проекты: Мой список» оставляет только закреплённые и добавленные проекты, в том порядке, в каком их добавили; добавить и убрать можно из меню проекта. В виде «Проекты» чужой проект появляется в конце, пока в нём что-то идёт: больше его треды показать негде.
-- «Внутри: Worktree» ставит под проект его основную папку и те worktree, где есть живые треды. Буквы и цвета проектов считает `badges` в `model.js`.
-- Копия, в которой ничего не написали, есть в списке, только пока она на экране или в ней лежит черновик.
-- Жизнь треда целиком (копия, закрытие, поиск, терминал, дочерние) проверяет `tests/life.test.ts` на настоящих `store.js` и `model.js`.
-- Поиск идёт по всем сессиям на диске, а не только по двумстам последним из списка. Переименованный тред находится и по новому имени, и по старому. Выбранный в поиске проект открывает новый тред в нём.
-- Простаивающих агентов движок держит не больше четырёх и не дольше 20 минут (`READY`, `REST` в `chat.rs`), тогда же выгружает разговоры, которые никто не смотрит.
+  For a terminal, Herdr itself tells the status. "Mark as unread" brings the tick back. An answer stopped by hand asks for nothing. An answer cut off by a restart of the engine is an error.
+- The words "thinking" and "working" appear neither in the list nor in the chat, only the mark. `mark` in `ui.js` draws all of them, the colours are in `tone` there. Under the title are the agent's own words: the question, the error or the beginning of the answer (`line` in `talk.rs`); while it works, the branch.
+- The button with sliders opens "Look of the list": seven ready-made variants (T3 Code, Orca, Herdr, Attention, Desk, Projects, Dense) and separate settings. When the choice matches none of the variants, the label "Your own" shows it. Groups by status and by time are turned on there too, by default there are none. A variant does not touch the list of projects, the height or the size. The sets and the default values are `LOOKS` and `LOOK` in `model.js`. ⌘⇧U opens the next thread that needs the person.
+- "Projects: My list" keeps only the pinned and the added projects, in the order in which they were added; they can be added and removed from the project menu. In the "Projects" view another project appears at the end while something is going on in it: there is nowhere else to show its threads.
+- "Inside: Worktree" puts under a project its main folder and those worktrees that have live threads. The letters and colours of projects are computed by `badges` in `model.js`.
+- A copy in which nothing has been written is in the list only while it is on screen or has a draft in it.
+- The whole life of a thread (copy, closing, search, terminal, child threads) is checked by `tests/life.test.ts` on the real `store.js` and `model.js`.
+- Search goes through all sessions on disk, not only the last two hundred of the list. A renamed thread is found both by the new name and by the old one. A project chosen in search opens a new thread in it.
+- The engine keeps no more than four idle agents and no longer than 20 minutes (`READY`, `REST` in `chat.rs`); at the same time it unloads conversations that nobody is looking at.
 
-## Смена агента
+## Changing the agent
 
-- Кнопка модели под полем в любом чате выбирает и агента. Выбор ждёт следующего сообщения: над полем стоит «Дальше отвечает Codex» и что он узнает, крестик возвращает прежнего. После обрыва, например на лимите, то же делает кнопка «Продолжить с Codex» в строке ошибки: она повторяет последнее сообщение другому агенту.
-- Пока прежний занят, сообщение другому ждёт в очереди: до конца хода, ответа на вопрос, субагентов и фоновых команд. «Отправить сейчас» останавливает всё это. Слова в поле идут тому, кто назван над полем, а не в ответ на вопрос прежнего. Остановил человек – очередь стоит, оборвала ошибка – идёт дальше.
-- Название, место в списке, закрепление, папка и доступ остаются. Доступ другого агента не бывает шире, чем был. В ленте на месте смены черта «Claude › Codex».
-- Часть разговора у одного агента – `Leg` в `chat/legs.rs`, у каждой своя сессия на диске. Лента собирается из них по порядку, сообщения частей после первой помечены `leg`. Ключ треда в окне – первая своя сессия (`root`), сессии остальных частей в поиске отдельно не стоят.
-- Новый агент получает пересказ (`excerpt`) отдельным текстом перед сообщением, до 48 000 знаков: первая просьба, дальше самое свежее, список задач и команда `kit read <id> --all` для остального. Человек его не видит. Вернувшийся продолжает свою сессию с той же моделью и получает только пропущенное.
-- Правка старого сообщения и копия работают в любой части. Сессию, в которой есть отменённое, агент больше не продолжает: он бы его помнил, поэтому начинает новую с пересказом.
+- The model button under the input field in any chat chooses the agent too. The choice waits for the next message: above the input field stands "Codex answers next" and what it will learn, the cross brings the previous one back. After a break-off, for example on a limit, the button "Continue with Codex" in the error line does the same: it repeats the last message to the other agent.
+- While the previous agent is busy, a message to the other one waits in the queue: until the end of the turn, of the answer to a question, of sub-agents and of background commands. "Send now" stops all of that. Words in the input field go to the agent named above the field, not as an answer to the previous one's question. If the person stopped it, the queue stays put; if an error cut it off, the queue moves on.
+- The title, the place in the list, the pin, the folder and the access stay. The other agent's access is never wider than it was. In the feed a line "Claude › Codex" marks the place of the change.
+- The part of a conversation with one agent is a `Leg` in `chat/legs.rs`, each has its own session on disk. The feed is assembled from them in order, messages of the parts after the first are tagged `leg`. The key of the thread in the window is its first own session (`root`), the sessions of the other parts are not listed separately in search.
+- The new agent gets a retelling (`excerpt`) as a separate text before the message, up to 48,000 characters: the first request, then the most recent, the task list and the command `kit read <id> --all` for the rest. The person does not see it. An agent that comes back continues its session with the same model and gets only what it missed.
+- Editing an old message and copying work in any part. An agent no longer continues a session that contains undone content: it would remember it, so it starts a new one with a retelling.
 
-## Что делает движок
+## What the engine does
 
-- Открыт ли тред, чей он дочерний, кому должен ответ и от кого продолжен, помнит движок, а не окно: `Meta` в `chat.rs`, правила – в `chat/threads.rs`. Окно только просит `chat.close` и `chat.handoff`.
-- Сообщение от другого треда приходит в чат в обёртке `<thread kind="…">`, окно рисует его карточкой. Итог дочернего движок отправляет родителю сам, как только тому можно писать, и этим будит его; опрашивать никого не нужно.
-- Когда дочерний отвечает родителю:
+- Whether a thread is open, whose child it is, whom it owes an answer and from whom it was continued is remembered by the engine, not the window: `Meta` in `chat.rs`, the rules are in `chat/threads.rs`. The window only asks for `chat.close` and `chat.handoff`.
+- A message from another thread arrives in the chat in a `<thread kind="…">` wrapper, the window draws it as a card. The engine sends the result of a child thread to the parent itself, as soon as the parent can be written to, and wakes it with that; nobody has to be polled.
+- When a child thread answers the parent:
 
-  | Ход дочернего | Что получает родитель |
+  | The child thread's turn | What the parent gets |
   | --- | --- |
-  | закончился | ответ: слова после последнего шага, до 12 000 знаков. Весь печатает `kit read <id> --answer` |
-  | оборвался ошибкой или перезапуском движка | сообщение об обрыве, один раз. Ответ дочерний всё ещё должен и отдаст, когда человек или родитель продолжит его или передаст другому агенту |
-  | закончился, но в фоне идёт команда | ответ с пометкой, что ещё идёт. Если её конец разбудит агента, его слова придут следом |
-  | закончился, работают суб-агенты | ничего, пока они не закончат |
-  | остановлен человеком | ничего. Ответ придёт, когда тред продолжат |
-  | только сжал контекст | ничего |
+  | finished | the answer: the words after the last step, up to 12,000 characters. `kit read <id> --answer` prints all of it |
+  | broke off with an error or a restart of the engine | a message about the break-off, once. The child thread still owes the answer and gives it when the person or the parent continues it or hands it over to another agent |
+  | finished, but a command is running in the background | the answer with a note on what is still running. If the end of the command wakes the agent, its words follow |
+  | finished, sub-agents are working | nothing until they finish |
+  | stopped by the person | nothing. The answer comes when the thread is continued |
+  | only compacted the context | nothing |
 
-- Ответ сначала ложится в очередь родителя и вместе с этим списывается с дочернего, одной записью на диск: когда бы движок ни упал, ответ есть у одного из них (`hand_in` в `chat/threads.rs`). Из очереди он уходит, только попав в чат. Агент родителя не запустился – ещё три попытки за шесть минут, потом у треда красный «!», а ответ остаётся в очереди.
-- При передаче новый тред получает список дочерних и те их ответы, которые старый не успел прочитать.
-- Команду `kit` движок кладёт в `~/.local/state/herdr-kit/agent/bin` и добавляет в PATH только своим агентам. Кто её вызвал, она узнаёт по `HERDR_KIT_CHAT` у Claude и `CODEX_THREAD_ID` у Codex. Правила для агента – `herdr/agent/skills/threads/SKILL.md`, он вшит в движок.
-- Читать агент может любой тред, управлять – только теми, что завёл сам; для остальных нужен `--confirmed` после согласия человека. Это правило навыка и отказ команды, а не замок. Одновременно у одного треда работает не больше четырёх дочерних (`AT_WORK`).
-- `kit` видит чаты, но не агентов в терминалах. Codex в режиме с ограничениями спрашивает разрешение на `kit`: его песочница закрывает сеть.
+- The answer is first put into the parent's queue and at the same moment written off the child thread, in one write to disk: whenever the engine crashes, one of them has the answer (`hand_in` in `chat/threads.rs`). It leaves the queue only once it has reached the chat. If the parent's agent did not start, there are three more attempts over six minutes, then the thread gets a red "!" and the answer stays in the queue.
+- On a handoff the new thread gets the list of child threads and those of their answers that the old one had not yet read.
+- The engine puts the `kit` command into `~/.local/state/herdr-kit/agent/bin` and adds it to PATH only for its own agents. The command learns who called it from `HERDR_KIT_CHAT` for Claude and `CODEX_THREAD_ID` for Codex. The rules for the agent are in `herdr/agent/skills/threads/SKILL.md`, which is built into the engine.
+- An agent may read any thread, but manage only those it started itself; for the others `--confirmed` is needed after the person agrees. This is a rule of the skill and a refusal of the command, not a lock. No more than four child threads of one thread work at the same time (`AT_WORK`).
+- `kit` sees chats, but not agents in terminals. Codex in a restricted mode asks for permission to run `kit`: its sandbox blocks the network.

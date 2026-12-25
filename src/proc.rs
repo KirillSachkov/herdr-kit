@@ -19,7 +19,7 @@ impl Proc {
         clean_env(&mut cmd);
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
         let name = cmd.as_std().get_program().to_string_lossy().into_owned();
-        let mut child = cmd.spawn().with_context(|| format!("Не удалось запустить {name}"))?;
+        let mut child = cmd.spawn().with_context(|| said!("Couldn't start {0}", name))?;
         let (tx, mut rx) = mpsc::unbounded_channel::<Value>();
         let (mut stdin, mut stderr) = (child.stdin.take().context("stdin")?, child.stderr.take().context("stderr")?);
         let me = Self { pid: child.id().context("pid")? as i32, up: Arc::new(AtomicBool::new(true)), clear: Default::default(), tx };
@@ -62,7 +62,7 @@ impl Proc {
         self.up.load(Ordering::Relaxed)
     }
     pub fn write(&self, v: Value) -> Result<()> {
-        self.tx.send(v).ok().context("Агент завершился")
+        self.tx.send(v).ok().context(said!("The agent has exited"))
     }
     /// Asks the group to end, and makes it if it doesn't listen.
     fn stop(&self) {
@@ -103,7 +103,7 @@ pub async fn ask<T: Send + 'static>(cmd: Command, question: Value, pick: impl Fn
     match tokio::time::timeout(Duration::from_secs(20), rx.recv()).await {
         Ok(Some(Ok(r))) => Ok(r),
         Ok(Some(Err(words))) if !words.is_empty() => Err(anyhow!("{name}: {words}")),
-        _ => Err(anyhow!("{name} не ответил")),
+        _ => Err(anyhow!(said!("{0} didn't answer", name))),
     }
 }
 
@@ -129,7 +129,7 @@ async fn listen(child: &mut Child, mut on: impl FnMut(Value)) {
 /// What an agent says and nobody here understands, by its name and once in a run: after an update of the agent it tells what the window lacks.
 pub fn unknown(agent: &str, what: &str) {
     static SEEN: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
-    if SEEN.lock().unwrap().insert(format!("{agent} {what}")) { eprintln!("{agent}: не знаю сообщения {what}"); }
+    if SEEN.lock().unwrap().insert(format!("{agent} {what}")) { eprintln!("{agent}: unknown message {what}"); }
 }
 
 /// The agent must not think it runs inside the terminal or app that started the daemon.
@@ -197,6 +197,6 @@ mod tests {
         let pick = |v: &Value| v["r"].as_i64();
         assert_eq!(ask(sh(r#"read l; echo '{"x":1}'; echo '{"r":7}'; sleep 300"#), json!({}), pick).await.unwrap(), 7);
         assert_eq!(ask(sh("echo net >&2; exit 1"), json!({}), pick).await.unwrap_err().to_string(), "sh: net");
-        assert_eq!(ask(sh("exit 0"), json!({}), pick).await.unwrap_err().to_string(), "sh не ответил");
+        assert_eq!(ask(sh("exit 0"), json!({}), pick).await.unwrap_err().to_string(), "sh didn't answer");
     }
 }

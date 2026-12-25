@@ -13,8 +13,8 @@ struct Pack { zip: zip::ZipArchive<std::fs::File>, to: PathBuf }
 type Links = HashMap<String, (String, bool)>;
 impl Pack {
     fn open(p: &Path) -> Result<Self> {
-        let f = std::fs::File::open(p).with_context(|| format!("Нет файла {}", p.display()))?;
-        Ok(Self { zip: zip::ZipArchive::new(f).context("Документ не открылся: возможно, он закрыт паролем")?, to: parts(p)? })
+        let f = std::fs::File::open(p).with_context(|| said!("There is no file {0}", p.display()))?;
+        Ok(Self { zip: zip::ZipArchive::new(f).context(said!("The document didn't open: it may be protected by a password"))?, to: parts(p)? })
     }
     fn bytes(&mut self, name: &str) -> Option<Vec<u8>> {
         let mut out = Vec::new();
@@ -34,7 +34,7 @@ impl Pack {
     /// A picture of the document, put where the window can take it.
     fn picture(&mut self, name: &str, about: &str) -> String {
         let end = name.rsplit('.').next().unwrap_or("").to_lowercase();
-        if !["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "svg"].contains(&end.as_str()) { return format!("*(рисунок {end})*") }
+        if !["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "svg"].contains(&end.as_str()) { return tr!("*(picture {0})*", end) }
         let to = self.to.join(name.replace('/', "-"));
         if !to.exists() { let Some(b) = self.bytes(name) else { return String::new() }; if cache::write(&to, b).is_err() { return String::new() } }
         format!("![{}](<{}>)", plain(about).replace('\n', " "), to.display())
@@ -118,8 +118,8 @@ struct Word { pack: Pack, links: Links, heads: HashMap<String, usize>, marks: Ha
 
 pub fn document(p: &Path) -> Result<Value> {
     let mut pack = Pack::open(p)?;
-    let x = pack.text("word/document.xml").context("Это не документ Word")?;
-    let d = Document::parse(&x).context("Документ повреждён")?;
+    let x = pack.text("word/document.xml").context(said!("This isn't a Word document"))?;
+    let d = Document::parse(&x).context(said!("The document is damaged"))?;
     let links = pack.links("word/document.xml");
     let mut w = Word { links, heads: HashMap::new(), marks: HashMap::new(), lists: HashMap::new(), counts: HashMap::new(), notes: HashMap::new(), pack };
     w.styles();
@@ -130,7 +130,7 @@ pub fn document(p: &Path) -> Result<Value> {
             if let Some(id) = n.attr("id") { w.notes.insert(id.into(), page(l).replace('\n', " ")); }
         }
     }
-    let body = d.root_element().child("body").context("Документ пуст")?;
+    let body = d.root_element().child("body").context(said!("The document is empty"))?;
     let mut l = w.blocks(body);
     let mut notes: Vec<_> = w.notes.into_iter().collect();
     notes.sort_by_key(|n| n.0.parse::<i64>().unwrap_or(0));
@@ -263,8 +263,8 @@ impl Word {
 
 pub fn slides(p: &Path) -> Result<Value> {
     let mut pack = Pack::open(p)?;
-    let x = pack.text("ppt/presentation.xml").context("Это не презентация")?;
-    let d = Document::parse(&x).context("Презентация повреждена")?;
+    let x = pack.text("ppt/presentation.xml").context(said!("This isn't a presentation"))?;
+    let d = Document::parse(&x).context(said!("The presentation is damaged"))?;
     let links = pack.links("ppt/presentation.xml");
     let order: Vec<String> = d.descendants().filter(|n| n.is_element() && n.tag_name().name() == "sldId").filter_map(|n| n.attributes().find(|a| a.name() == "id" && a.namespace().is_some()).and_then(|a| links.get(a.value())).map(|l| l.0.clone())).collect();
     let mut out = vec![];
@@ -275,7 +275,7 @@ pub fn slides(p: &Path) -> Result<Value> {
         let (mut title, mut body) = (String::new(), vec![]);
         if let Some(t) = d.descendants().find(|n| n.is_element() && n.tag_name().name() == "spTree") { shapes(&mut pack, &links, t, &mut title, &mut body); }
         if i > 0 { out.push((false, "---".into())); }
-        out.push((false, format!("## {}. {}", i + 1, if title.is_empty() { "Слайд".into() } else { title.replace('\n', " ") })));
+        out.push((false, format!("## {}. {}", i + 1, if title.is_empty() { tr!("Slide").into() } else { title.replace('\n', " ") })));
         out.extend(body);
         // What the speaker meant to say.
         if let Some((notes, _)) = links.values().find(|l| l.0.contains("notesSlide")) && let Some(x) = pack.text(notes) && let Ok(d) = Document::parse(&x) {
@@ -283,7 +283,7 @@ pub fn slides(p: &Path) -> Result<Value> {
             if !s.is_empty() { out.push((false, s.iter().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n>\n"))); }
         }
     }
-    if out.is_empty() { bail!("В презентации нет слайдов") }
+    if out.is_empty() { bail!(said!("The presentation has no slides")) }
     Ok(json!({"page": page(out)}))
 }
 /// What place of the slide a shape takes: "title", "body"… None: it stands on its own.
@@ -348,7 +348,7 @@ fn fence(lang: &str, s: &str) -> String {
     format!("{0}{lang}\n{1}\n{0}", "`".repeat(n), s.trim_end())
 }
 pub fn notebook(p: &Path) -> Result<Value> {
-    let v: Value = serde_json::from_slice(&std::fs::read(p).with_context(|| format!("Нет файла {}", p.display()))?).context("Notebook повреждён")?;
+    let v: Value = serde_json::from_slice(&std::fs::read(p).with_context(|| said!("There is no file {0}", p.display()))?).context(said!("The notebook is damaged"))?;
     let to = parts(p)?;
     // Text comes as lines or in one piece.
     let text = |v: &Value| match v { Value::Array(l) => l.iter().filter_map(Value::as_str).collect::<String>(), v => v.as_str().unwrap_or("").to_owned() };
@@ -357,7 +357,7 @@ pub fn notebook(p: &Path) -> Result<Value> {
     let mut out = vec![];
     let mut n = 0;
     // Older ones keep their cells in sheets.
-    for c in v["cells"].as_array().or(v["worksheets"][0]["cells"].as_array()).context("Это не notebook")? {
+    for c in v["cells"].as_array().or(v["worksheets"][0]["cells"].as_array()).context(said!("This isn't a notebook"))? {
         let source = text(if c["source"].is_null() { &c["input"] } else { &c["source"] });
         if c["cell_type"] != "code" { out.push((false, source.trim().to_owned())); continue }
         if !source.trim().is_empty() { out.push((false, fence(lang, &source))); }

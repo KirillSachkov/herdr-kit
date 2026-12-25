@@ -3,6 +3,6 @@
   "link_handlers": [{ "kind": "file", "pattern": "." }, { "kind": "url", "pattern": "." }],
   "overlay": { "width": 560, "height": 440 },
   "palette": [
-    { "title": "Найти тред или проект", "command": "mod.open", "args": { "name": "kit" }, "group": "Треды", "words": "search thread project" }
+    { "title": "Find a thread or project", "command": "mod.open", "args": { "name": "kit" }, "group": "Threads", "words": "search тред проект найти поиск" }
   ]
 }

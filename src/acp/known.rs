@@ -106,8 +106,8 @@ impl Row {
     pub fn about(&self) -> Value {
         // A sandbox isn't a question: it's told by other words.
         let word = |w: &Way| match (w.env.is_some(), w.id) {
-            (true, "edits") => json!({"id": w.id, "name": "В папке проекта", "about": "Меняет файлы и запускает команды только в ней, без вопросов"}),
-            (true, "plan") => json!({"id": w.id, "name": "Только чтение", "about": "Ничего не меняет на диске"}),
+            (true, "edits") => json!({"id": w.id, "name": tr!("In the project folder"), "about": tr!("Changes files and runs commands only there, without asking")}),
+            (true, "plan") => json!({"id": w.id, "name": tr!("Read only"), "about": tr!("Changes nothing on disk")}),
             _ => json!({"id": w.id}),
         };
         let run = |l: &[&str]| -> Value { std::iter::once(self.bin).chain(l.iter().copied()).collect::<Vec<_>>().into() };

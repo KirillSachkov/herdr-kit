@@ -116,7 +116,7 @@ impl Claude {
             if session.is_none_or(|s| !history::claude_live().contains_key(&s)) { return Ok(()) }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        bail!("Этот разговор открыт в терминале. Закрой его там, и чат продолжит")
+        bail!(said!("This conversation is open in a terminal. Close it there and the chat will go on"))
     }
     /// Gives a running agent the settings chosen since it began: a new one would end what goes on in the background.
     async fn adapt(&self, c: &Chat, to: &Choice) -> Result<()> {
@@ -180,7 +180,7 @@ impl Claude {
             let Some(c) = last.upgrade() else { return };
             // Ours to clear only if no newer one took over.
             let mine = { let mut h = c.claude.lock(); let mine = h.proc.as_ref().is_some_and(|p| p.pid() == pid); if mine { h.proc = None; h.asked.clear(); } mine };
-            if mine { left(&c, Some(if words.is_empty() { "Claude Code завершился".into() } else { words })) }
+            if mine { left(&c, Some(if words.is_empty() { tr!("Claude Code has exited").into() } else { words })) }
         })?;
         p.write(hello())?;
         (h.proc, h.cut, h.runs) = (Some(p), None, Choice::of(&meta));
@@ -190,7 +190,7 @@ impl Claude {
     }
 }
 fn write(c: &Chat, v: Value) -> Result<()> {
-    c.claude.lock().proc.as_ref().context("Claude Code не запущен")?.write(v)
+    c.claude.lock().proc.as_ref().context(said!("Claude Code isn't running"))?.write(v)
 }
 fn control(c: &Chat, request: Value) -> Result<()> {
     write(c, json!({"type": "control_request", "request_id": uuid::Uuid::new_v4().to_string(), "request": request}))
@@ -201,8 +201,8 @@ async fn request(c: &Chat, request: Value) -> Result<Value> {
     c.claude.lock().asked.insert(id.clone(), tx);
     write(c, json!({"type": "control_request", "request_id": id, "request": request}))?;
     match tokio::time::timeout(Duration::from_secs(10), rx).await {
-        Ok(r) => r.context("Claude Code завершился")?,
-        Err(_) => { c.claude.lock().asked.remove(&id); bail!("Claude Code не ответил") }
+        Ok(r) => r.context(said!("Claude Code has exited"))?,
+        Err(_) => { c.claude.lock().asked.remove(&id); bail!(said!("Claude Code didn't answer")) }
     }
 }
 fn answered(c: &Chat, r: &Value) {
@@ -311,7 +311,7 @@ impl Agent for Claude {
                 return self.leave(c).await;
             }
             let cut = match file {
-                Some(f) => tokio::task::spawn_blocking(move || history::claude_before(&f, &id)).await?.context("К этому сообщению вернуться нельзя: оно ушло посреди работы")?,
+                Some(f) => tokio::task::spawn_blocking(move || history::claude_before(&f, &id)).await?.context(said!("Can't return to this message: it was sent in the middle of the work"))?,
                 None => None,
             };
             {
@@ -369,7 +369,7 @@ impl Agent for Claude {
                 // One that fell in the middle of a turn has cut it.
                 let fell = !p.alive();
                 p.end().await;
-                left(c, fell.then(|| "Claude Code завершился".into()));
+                left(c, fell.then(|| tr!("Claude Code has exited").into()));
             }
             Ok(())
         })
@@ -402,19 +402,19 @@ pub fn after_plan(m: &Meta, usual: Option<&str>) -> (Option<String>, String) {
         _ => (Some("ask".into()), "ask".into()),
     }
 }
-/// What «Всегда» will allow and for how long.
+/// What "Always" will allow and for how long.
 fn always(l: &Value) -> Option<String> {
     let all: Vec<String> = l.as_array().into_iter().flatten().filter_map(|s| {
         let what = match s["type"].as_str()? {
-            "addRules" | "replaceRules" => s["rules"].as_array()?.iter().filter_map(|r| { let n = r["toolName"].as_str()?; Some(match r["ruleContent"].as_str() { Some(c) => format!("{n}({c})"), None => format!("{n} – любые вызовы") }) }).collect::<Vec<_>>().join(", "),
-            "addDirectories" => format!("работа в {}", s["directories"].as_array()?.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")),
-            "setMode" => match s["mode"].as_str()? { "acceptEdits" => "все правки файлов".into(), "bypassPermissions" => "всё без вопросов".into(), m => format!("режим {m}") },
+            "addRules" | "replaceRules" => s["rules"].as_array()?.iter().filter_map(|r| { let n = r["toolName"].as_str()?; Some(match r["ruleContent"].as_str() { Some(c) => format!("{n}({c})"), None => tr!("{0}: any call", n) }) }).collect::<Vec<_>>().join(", "),
+            "addDirectories" => tr!("work in {0}", s["directories"].as_array()?.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")),
+            "setMode" => match s["mode"].as_str()? { "acceptEdits" => tr!("all file edits").into(), "bypassPermissions" => tr!("everything without asking").into(), m => tr!("the mode {0}", m) },
             _ => return None,
         };
-        let long = match s["destination"].as_str() { Some("userSettings") => "во всех проектах", Some("projectSettings") => "в этом проекте, для всех", Some("localSettings") => "в этом проекте", _ => "до конца сессии" };
+        let long = match s["destination"].as_str() { Some("userSettings") => tr!("in all projects"), Some("projectSettings") => tr!("in this project, for everyone"), Some("localSettings") => tr!("in this project"), _ => tr!("until the session ends") };
         Some(format!("{} – {long}", tools::clip(&what, 300)))
     }).collect();
-    (!all.is_empty()).then(|| format!("«Всегда»: {}", all.join("; ")))
+    (!all.is_empty()).then(|| tr!("Always: {0}", all.join("; ")))
 }
 
 /// The person's answer in the words of the protocol.
@@ -431,7 +431,7 @@ fn reply(ask: &Value, a: &Value) -> Value {
     match a["choice"].as_str() {
         Some("allow") => json!({"behavior": "allow", "updatedInput": input}),
         Some("always") => json!({"behavior": "allow", "updatedInput": input, "updatedPermissions": ask["raw"]["permission_suggestions"]}),
-        _ => json!({"behavior": "deny", "message": a["message"].as_str().filter(|s| !s.is_empty()).unwrap_or("Пользователь отклонил действие")}),
+        _ => json!({"behavior": "deny", "message": a["message"].as_str().filter(|s| !s.is_empty()).unwrap_or(tr!("The user declined the action"))}),
     }
 }
 
@@ -482,7 +482,7 @@ impl Mapper {
                 "init" => {
                     t.model = v["model"].as_str().map(str::to_owned);
                     for m in v["mcp_servers"].as_array().into_iter().flatten().filter(|m| m["status"] == "failed") {
-                        t.note_once(&format!("Не запустился MCP-сервер {}: его инструментов у агента нет", m["name"].as_str().unwrap_or("?")));
+                        t.note_once(&tr!("The MCP server {0} didn't start: the agent doesn't have its tools", m["name"].as_str().unwrap_or("?")));
                     }
                     // A turn the CLI began itself (a background task reported back).
                     t.begin();
@@ -491,19 +491,19 @@ impl Mapper {
                 "compact_boundary" => {
                     t.doing(Value::Null);
                     let m = &v["compact_metadata"];
-                    t.note("note", &match (thousands(&m["pre_tokens"]), thousands(&m["post_tokens"])) { (Some(a), Some(b)) => format!("Контекст сжат: {a} → {b} тыс."), _ => "Контекст сжат".into() });
+                    t.note("note", &match (thousands(&m["pre_tokens"]), thousands(&m["post_tokens"])) { (Some(a), Some(b)) => tr!("Context compacted: {0}K → {1}K", a, b), _ => tr!("Context compacted").into() });
                 }
                 "status" => {
                     if v["status"] == "compacting" { t.doing(json!({"k": "compact"})) } else { t.done_with("compact") }
-                    if v["compact_result"] == "failed" { t.note("note", &format!("Сжать контекст не вышло. {}", v["compact_error"].as_str().unwrap_or("")).trim()); }
+                    if v["compact_result"] == "failed" { t.note("note", tr!("Couldn't compact the context. {0}", v["compact_error"].as_str().unwrap_or("")).trim()); }
                 }
                 "api_retry" => {
-                    let why = match v["error_status"].as_u64() { None => "Нет связи", Some(429) => "Слишком много запросов", Some(500..) => "Сервер перегружен", _ => "Ошибка запроса" };
+                    let why = match v["error_status"].as_u64() { None => tr!("No connection"), Some(429) => tr!("Too many requests"), Some(500..) => tr!("The server is overloaded"), _ => tr!("The request failed") };
                     t.doing(json!({"k": "retry", "n": v["attempt"], "max": v["max_retries"], "until": history::now() + v["retry_delay_ms"].as_u64().unwrap_or(0), "why": why}));
                 }
                 "model_refusal_fallback" if v["scope"] != "local" => {
                     t.model = v["fallback_model"].as_str().map(str::to_owned);
-                    t.note("note", &format!("Модель сменилась: {} → {}", v["original_model"].as_str().unwrap_or(""), v["fallback_model"].as_str().unwrap_or("")));
+                    t.note("note", &tr!("The model has changed: {0} → {1}", v["original_model"].as_str().unwrap_or(""), v["fallback_model"].as_str().unwrap_or("")));
                 }
                 // Nothing is left, not even in the background. A message sent since then begins a turn that this isn't the end of.
                 "session_state_changed" if v["state"] == "idle" && t.heard() => { if !t.idle() { t.done(None); } if !self.held { t.next(); } }
@@ -519,15 +519,15 @@ impl Mapper {
                 let stopped = v["terminal_reason"].as_str().is_some_and(|r| r.starts_with("aborted"));
                 let bad = v["is_error"] == true && !stopped;
                 let text = v["result"].as_str().filter(|s| !s.is_empty()).map(str::to_owned).or_else(|| v["errors"][0].as_str().map(str::to_owned));
-                if stopped { t.stopped = true; t.note("note", "Остановлено"); }
+                if stopped { t.stopped = true; t.note("note", tr!("Stopped")); }
                 let said = self.failed.take();
                 self.held = stopped || bad;
                 t.done((bad || said.is_some() && !stopped).then(|| {
                     let (why, words) = said.unwrap_or_default();
                     match why.as_str() {
-                        "authentication_failed" | "oauth_org_not_allowed" => json!({"why": "login", "text": "Claude Code вышел из аккаунта. Открой терминал и выполни /login"}),
-                        "rate_limit" => json!({"why": "limit", "until": self.limit, "text": if self.limit.is_some() { "Лимит Claude исчерпан".into() } else { words }}),
-                        _ => problem(text.filter(|t| !t.is_empty()).unwrap_or(if words.is_empty() { "Ход завершился ошибкой".into() } else { words })),
+                        "authentication_failed" | "oauth_org_not_allowed" => json!({"why": "login", "text": tr!("Claude Code has logged out. Open a terminal and run /login")}),
+                        "rate_limit" => json!({"why": "limit", "until": self.limit, "text": if self.limit.is_some() { tr!("The Claude limit is used up").into() } else { words }}),
+                        _ => problem(text.filter(|t| !t.is_empty()).unwrap_or(if words.is_empty() { tr!("The turn ended with an error").into() } else { words })),
                     }
                 }));
                 // A sub-agent in the background holds nobody up. A message on its way gets a turn of its own first.
@@ -640,12 +640,12 @@ fn question(v: &Value, cwd: &str) -> Value {
     } else {
         let t = tools::claude(name, i, cwd);
         let plan = name == "ExitPlanMode";
-        let mut choices = vec![json!({"id": "allow", "label": if plan { "Принять план" } else { "Разрешить" }})];
+        let mut choices = vec![json!({"id": "allow", "label": if plan { tr!("Accept the plan") } else { tr!("Allow") }})];
         if !plan && r["permission_suggestions"].as_array().is_some_and(|s| !s.is_empty()) {
-            choices.push(json!({"id": "always", "label": "Всегда"}));
+            choices.push(json!({"id": "always", "label": tr!("Always")}));
         }
-        choices.push(json!({"id": "deny", "label": if plan { "Доработать" } else { "Отклонить" }}));
-        json!({"id": id, "kind": "tool", "from": r["agent_id"], "title": if plan { "План готов".into() } else { t["title"].clone() }, "detail": if plan { i["plan"].clone() } else { t["detail"].clone() },
+        choices.push(json!({"id": "deny", "label": if plan { tr!("Keep planning") } else { tr!("Deny") }}));
+        json!({"id": id, "kind": "tool", "from": r["agent_id"], "title": if plan { tr!("The plan is ready").into() } else { t["title"].clone() }, "detail": if plan { i["plan"].clone() } else { t["detail"].clone() },
             "markdown": plan, "diff": t["diff"], "about": if plan { None } else { always(&r["permission_suggestions"]) }, "choices": choices, "raw": {"input": i, "permission_suggestions": r["permission_suggestions"]}})
     }
 }
@@ -678,7 +678,7 @@ mod tests {
         assert_eq!(of(Some("plan"), None, Some("edits")), (None, "edits".into()));
         assert_eq!(of(Some("plan"), None, Some("plan")), (Some("ask".into()), "ask".into()));
         assert_eq!(of(Some("edits"), None, None), (Some("edits".into()), "edits".into()));
-        assert_eq!(always(&json!([{"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": "git push:*"}], "behavior": "allow", "destination": "localSettings"}])).unwrap(), "«Всегда»: Bash(git push:*) – в этом проекте");
+        assert_eq!(always(&json!([{"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": "git push:*"}], "behavior": "allow", "destination": "localSettings"}])).unwrap(), "Always: Bash(git push:*) – in this project");
         assert_eq!(always(&json!([])), None);
     }
     #[test]
@@ -768,7 +768,7 @@ mod tests {
     fn a_retry_is_told_until_the_answer_goes_on() {
         let (mut t, mut m) = begun();
         hear(&mut t, &mut m, &[sys("api_retry", json!({"attempt": 2, "max_retries": 10, "error_status": 529}))]);
-        assert_eq!(t.state()["doing"]["why"], "Сервер перегружен");
+        assert_eq!(t.state()["doing"]["why"], "The server is overloaded");
         hear(&mut t, &mut m, &[json!({"type": "stream_event", "event": {"type": "message_start", "message": {"id": "a"}}})]);
         assert_eq!(t.state()["doing"], Value::Null);
     }

@@ -7,7 +7,7 @@ test("a finished turn folds the way and keeps the answer", () => {
   const [t] = turns([user("u"), text("смотрю"), tool("a"), { id: "th", kind: "think", text: "x" }, text("готово", { end: 14_000 })]);
   expect(t.steps.map((i: any) => i.id)).toEqual(["смотрю", "a", "th"]);
   expect(t.answer.map((i: any) => i.id)).toEqual(["готово"]);
-  expect(took(t.ms)).toBe("13 с");
+  expect(took(t.ms)).toBe("13s");
 });
 test("a running turn and one without an answer hide nothing", () => {
   const items = [user("u"), text("смотрю"), tool("a")];
@@ -18,13 +18,13 @@ test("a running turn and one without an answer hide nothing", () => {
 test("neighbouring actions are one group", () => {
   const p = parts([tool("a"), tool("b", "file"), text("t"), tool("c", "edit")]);
   expect(p.map((x: any) => x.group?.length ?? x.item.id)).toEqual([2, "t", 1]);
-  expect(summary([tool("a"), tool("b"), tool("c", "file"), tool("d", "search")])).toBe("2 команды, 1 файл прочитан, 1 поиск");
-  expect(summary([{ id: "x", kind: "think", text: "" }])).toBe("Размышление");
+  expect(summary([tool("a"), tool("b"), tool("c", "file"), tool("d", "search")])).toBe("2 commands, 1 file read, 1 search");
+  expect(summary([{ id: "x", kind: "think", text: "" }])).toBe("Thinking");
   expect(parts([tool("a"), tool("p", "list", { md: true }), tool("b")]).map((x: any) => x.group?.length ?? x.item.id)).toEqual([1, "p", 1]);
-  expect(summary([text("t"), tool("a", "image")])).toBe("1 действие");
+  expect(summary([text("t"), tool("a", "image")])).toBe("1 action");
 });
 test("sub-agents stand apart, the task list stays out, made pictures are kept", () => {
-  const items = [user("u"), tool("a"), tool("x", "agent", { title: "Субагент: проверка" }), tool("t", "list", { quiet: true }), tool("b"), tool("i", "image", { pics: ["/a.png"] }), text("готово")];
+  const items = [user("u"), tool("a"), tool("x", "agent", { title: "check", sub: true }), tool("t", "list", { quiet: true }), tool("b"), tool("i", "image", { pics: ["/a.png"] }), text("готово")];
   const [t] = turns(items);
   expect(parts(t.steps).map((x: any) => x.group?.map((i: any) => i.id).join() ?? x.item.id)).toEqual(["a", "x", "b,i"]);
   expect(t.pics).toEqual(["/a.png"]);
@@ -35,7 +35,7 @@ test("a long paste is told from typing", () => {
   expect(pasted("aa", "aaaaa", 3)).toEqual([2, 5]);
   expect(pasted("a", "ab", 3)).toBeNull();
 });
-test("clocks", () => { expect([ago(-5), ago(9_900), ago(65_000), ago(900_000), ago(3_700_000)]).toEqual(["0 с", "9 с", "1 мин 5 с", "15 мин", "1 ч 1 мин"]); });
+test("clocks", () => { expect([ago(-5), ago(9_900), ago(65_000), ago(900_000), ago(3_700_000)]).toEqual(["0s", "9s", "1m 5s", "15m", "1h 1m"]); });
 test("edits add up by file, refused ones don't count", () => {
   const files = [{ path: "/r/a", add: 2, del: 1 }];
   expect(changed([tool("a", "edit", { files }), tool("b", "edit", { files: [...files, { path: "/r/c", add: 1, del: 0 }] }), tool("c", "edit", { files, st: "error" })])).toEqual([{ path: "/r/a", add: 4, del: 2 }, { path: "/r/c", add: 1, del: 0 }]);
@@ -57,16 +57,16 @@ test("names and places", () => {
   expect(modelName("gpt-6.2-sol", [{ id: "gpt-6.2-sol", name: "GPT-6.2-Sol" }])).toBe("6.2-Sol");
   expect(place("/a/b.js:12")).toEqual({ path: "/a/b.js", line: 12 });
   expect(place("b%20c.js#L3-L9")).toEqual({ path: "b c.js", line: 3 });
-  expect(took(125_000)).toBe("2 мин 5 с");
+  expect(took(125_000)).toBe("2m 5s");
 });
 test("words stand under a turn only when something keeps it from going on", () => {
-  const now = 1000, retry = (more = {}) => ({ status: "working", doing: { k: "retry", until: 4000, why: "Сервер перегружен", ...more } });
+  const now = 1000, retry = (more = {}) => ({ status: "working", doing: { k: "retry", until: 4000, why: "Overloaded", ...more } });
   expect([stuck({ status: "working" }, now), stuck({ status: "blocked" }, now), stuck({ status: "working", doing: { k: "compact" } }, now), stuck(null, now)]).toEqual([null, null, null, null]);
-  expect(stuck(retry({ n: 2, max: 10 }), now)?.text).toBe("Сервер перегружен. Попытка 2 из 10 через 3 с");
-  expect(stuck(retry({ until: null }), now)).toEqual({ text: "Нет связи. Пробую снова", why: "Сервер перегружен" });
+  expect(stuck(retry({ n: 2, max: 10 }), now)?.text).toBe("Overloaded. Attempt 2 of 10 in 3s");
+  expect(stuck(retry({ until: null }), now)).toEqual({ text: "No connection. Trying again", why: "Overloaded" });
 });
 test("work left in the background is known: its clock runs after the turn", () => {
-  const back = tool("d", "agent", { title: "Субагент: x", st: "run", back: true });
+  const back = tool("d", "agent", { title: "x", sub: true, st: "run", back: true });
   expect(turns([user("u"), back, text("готово"), user("v"), text("ок")]).map((t: any) => t.back)).toEqual([true, false]);
 });
 test("an agent in a terminal is started the way it was chosen for the chat", () => {
@@ -75,15 +75,15 @@ test("an agent in a terminal is started the way it was chosen for the chat", () 
   expect([flags("claude", {}), flags("codex")]).toEqual([[], []]);
 });
 test("what others say in their own words is only the detail of an error", () => {
-  expect(wrong(new Error("Папки /a больше нет")).text).toBe("Папки /a больше нет");
-  const e = wrong(new Error("ZBus Error: x"), "Файл не записался");
-  expect([/ZBus/.test(e.text), e.text.startsWith("Файл не записался"), e.why]).toEqual([false, true, "ZBus Error: x"]);
-  expect(["Движок перезапускается", "Движок ещё не готов", "Движок сломан", null].map(unlinked)).toEqual([true, true, false, false]);
+  expect(wrong(Object.assign(new Error("The folder /a is gone"), { said: true })).text).toBe("The folder /a is gone");
+  const e = wrong(new Error("ZBus Error: x"), "Couldn't save the file");
+  expect([/ZBus/.test(e.text), e.text.startsWith("Couldn't save the file"), e.why]).toEqual([false, true, "ZBus Error: x"]);
+  expect(["The engine is restarting", "The engine isn't ready yet", "The engine is broken", null].map(unlinked)).toEqual([true, true, false, false]);
 });
 test("a message of another thread is told from the person's own words", () => {
   const text = `<thread kind="report" id="a1" agent="codex" title="Проверка входа" project="blog" end="ok">\n## Итог\n\nВсё **хорошо**\n<note>The answer.</note>\n</thread>`, l = letter(text);
-  expect([l.id, l.agent, l.title, l.text, l.says, opening(l.text)]).toEqual(["a1", "codex", "Проверка входа", "## Итог\n\nВсё **хорошо**", "Ответ", "Итог"]);
-  expect([letter(text.replace('"ok"', '"error"')).says, letter("просто <thread kind="), letter(`Смотри: ${text}`), letter(undefined)]).toEqual(["Прервался", null, null, null]);
+  expect([l.id, l.agent, l.title, l.text, l.says, opening(l.text)]).toEqual(["a1", "codex", "Проверка входа", "## Итог\n\nВсё **хорошо**", "Reply from", "Итог"]);
+  expect([letter(text.replace('"ok"', '"error"')).says, letter("просто <thread kind="), letter(`Смотри: ${text}`), letter(undefined)]).toEqual(["Broke off", null, null, null]);
 });
 
 test("every link leads into the window, but for what belongs to another program", () => {
@@ -102,13 +102,13 @@ test("another agent's part begins at its first message", () => {
 test("the one chosen to go on is told with what it will know", () => {
   const s = { agent: "claude", status: "idle", jobs: [], legs: [], to: { agent: "codex" } }, said = [user("a")];
   expect([upNext(s), upNext({ agent: "claude" }), agentsOf({ agent: "codex", legs: [{ agent: "claude" }] })]).toEqual(["codex", "claude", ["claude", "codex"]]);
-  expect(handover(s, said)).toEqual({ name: "Codex", back: "claude", waits: false, how: "получит краткий пересказ разговора" });
-  expect(handover({ ...s, legs: [{ agent: "codex", theirs: false }] }, said)!.how).toBe("узнает, что было без него");
-  expect(handover({ ...s, legs: [{ agent: "codex", theirs: true }] }, said)!.how).toBe("получит краткий пересказ разговора");
-  expect([handover({ ...s, status: "working" }, said)!.how, handover({ ...s, jobs: [{}] }, said)!.how]).toEqual(["когда Claude закончит", "когда закончится фоновая работа Claude"]);
+  expect(handover(s, said)).toEqual({ name: "Codex", back: "claude", waits: false, how: "will get a short summary of the conversation" });
+  expect(handover({ ...s, legs: [{ agent: "codex", theirs: false }] }, said)!.how).toBe("will learn what happened without it");
+  expect(handover({ ...s, legs: [{ agent: "codex", theirs: true }] }, said)!.how).toBe("will get a short summary of the conversation");
+  expect([handover({ ...s, status: "working" }, said)!.how, handover({ ...s, jobs: [{}] }, said)!.how]).toEqual(["when Claude finishes", "when the background work of Claude ends"]);
   expect([handover({ ...s, to: null }, said), handover(s, [])]).toEqual([null, null]);
   // It has the chat, and its first message is on the way.
   const on = { agent: "codex", status: "idle", jobs: [], legs: [{ agent: "claude" }], to: null };
-  expect(handover(on, said)).toEqual({ name: "Codex", back: "claude", waits: false, how: "получит краткий пересказ разговора" });
+  expect(handover(on, said)).toEqual({ name: "Codex", back: "claude", waits: false, how: "will get a short summary of the conversation" });
   expect([handover(on, [...said, { ...user("b"), leg: 1 }]), handover(on, [text("хвост")])]).toEqual([null, null]);
 });

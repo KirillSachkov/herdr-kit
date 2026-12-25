@@ -488,7 +488,7 @@ mod tests {
     fn a_line_for_the_list_says_what_matters_now() {
         let mut t = Talk::new(0);
         t.said("u", &json!({"text": "сделай"}));
-        t.put(row("Чтение a.rs"));
+        t.put(row("Read a.rs"));
         assert_eq!(t.line(), "");
         t.ask(json!({"id": "1", "title": "Запустить?", "questions": [{"text": "Какой цвет?"}]}));
         assert_eq!(t.line(), "Какой цвет?");
@@ -502,8 +502,8 @@ mod tests {
         t.done(None);
         assert_eq!((t.line().as_str(), t.end()), ("", "stopped"));
         t.said("u3", &json!({"text": "ещё"}));
-        t.done(Some(problem("Лимит")));
-        assert_eq!((t.line().as_str(), t.end()), ("Лимит", "error"));
+        t.done(Some(problem("Limit")));
+        assert_eq!((t.line().as_str(), t.end()), ("Limit", "error"));
     }
     #[test]
     fn a_cut_conversation_keeps_no_trace_of_the_rest() {

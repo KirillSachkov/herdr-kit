@@ -33,7 +33,7 @@ pub fn kind(p: &Path) -> Option<&'static str> {
 
 /// A name for what is made of a file: another one once the file changes.
 fn stamp(p: &Path, more: impl Hash) -> Result<String> {
-    let m = std::fs::metadata(p).with_context(|| format!("Нет файла {}", p.display()))?;
+    let m = std::fs::metadata(p).with_context(|| said!("There is no file {0}", p.display()))?;
     let mut h = DefaultHasher::new();
     (p, m.mtime(), m.mtime_nsec(), m.len(), more, env!("CARGO_PKG_VERSION")).hash(&mut h);
     Ok(format!("{:016x}", h.finish()))
@@ -55,14 +55,14 @@ pub fn parts(p: &Path) -> Result<PathBuf> {
 /// `how`: a word of `kind`, or "player" for a video and "sheet" or "page" for a text that has such a look.
 /// Told: {tables}, {page}, {pages}, {shots}, {player} or {seconds}. `dir`: Herdr's own folder for pictures.
 pub async fn show(path: PathBuf, how: &str, dir: PathBuf) -> Result<Value> {
-    async fn off(f: impl FnOnce() -> Result<Value> + Send + 'static) -> Result<Value> { tokio::task::spawn_blocking(f).await.context("Файл не разобрался")? }
+    async fn off(f: impl FnOnce() -> Result<Value> + Send + 'static) -> Result<Value> { tokio::task::spawn_blocking(f).await.context(said!("Couldn't make sense of the file"))? }
     match (how, ext(&path).as_str()) {
         ("sheet", "csv" | "tsv") => off(move || text_table(&path)).await,
         ("sheet", _) => off(move || book(&path)).await,
         ("page", "doc" | "rtf" | "odt") => {
             // macOS knows these and writes them anew as .docx.
             let to = parts(&path)?.join("as.docx");
-            if !to.exists() { run(Command::new("textutil").args(["-convert", "docx", "-output"]).arg(&to).arg(&path), 20).await.context("Этот формат открывается только на macOS")?; }
+            if !to.exists() { run(Command::new("textutil").args(["-convert", "docx", "-output"]).arg(&to).arg(&path), 20).await.context(said!("This format opens only on macOS"))?; }
             off(move || office::document(&to)).await
         }
         ("page", "pptx" | "pptm") => off(move || office::slides(&path)).await,
@@ -89,13 +89,13 @@ fn tool(name: &str) -> Command {
 /// Runs a program for its output, for so many seconds at most.
 async fn run(cmd: &mut Command, limit: u64) -> Result<Vec<u8>> {
     let name = cmd.as_std().get_program().to_string_lossy().into_owned();
-    let o = tokio::time::timeout(Duration::from_secs(limit), cmd.stdin(std::process::Stdio::null()).kill_on_drop(true).output()).await.context("слишком долго")?;
-    let o = o.map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { anyhow::anyhow!("нет программы {name}") } else { e.into() })?;
-    if !o.status.success() { bail!("{}", String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("не получилось").to_owned()) }
+    let o = tokio::time::timeout(Duration::from_secs(limit), cmd.stdin(std::process::Stdio::null()).kill_on_drop(true).output()).await.context(said!("took too long"))?;
+    let o = o.map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { anyhow::anyhow!(said!("there is no program {0}", name)) } else { e.into() })?;
+    if !o.status.success() { bail!("{}", String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or(tr!("it didn't work")).to_owned()) }
     Ok(o.stdout)
 }
 fn told(to: &Path, scale: f32) -> Result<Value> {
-    let (w, h) = crate::diagram::size(to).context("Нет картинки")?;
+    let (w, h) = crate::diagram::size(to).context(said!("There is no picture"))?;
     Ok(json!({"name": to.file_name().unwrap_or_default().to_string_lossy(), "w": w as f32 / scale, "h": h as f32 / scale}))
 }
 
@@ -125,8 +125,8 @@ fn between(text: &str) -> u8 {
 }
 fn text_table(p: &Path) -> Result<Value> {
     let mut bytes = Vec::new();
-    std::fs::File::open(p).with_context(|| format!("Нет файла {}", p.display()))?.take(200 << 20).read_to_end(&mut bytes)?;
-    let (text, _) = decode(&bytes).context("Это не таблица")?;
+    std::fs::File::open(p).with_context(|| said!("There is no file {0}", p.display()))?.take(200 << 20).read_to_end(&mut bytes)?;
+    let (text, _) = decode(&bytes).context(said!("This isn't a table"))?;
     let text = text.trim_start_matches('\u{feff}');
     let d = if ext(p) == "tsv" { b'\t' } else { between(text.get(..text.floor_char_boundary(64 << 10)).unwrap_or(text)) };
     // Tab-separated files are mostly written without any quoting.
@@ -137,7 +137,7 @@ fn text_table(p: &Path) -> Result<Value> {
 }
 fn book(p: &Path) -> Result<Value> {
     use calamine::{Data, Reader};
-    let mut b = calamine::open_workbook_auto(p).context("Таблица не открылась")?;
+    let mut b = calamine::open_workbook_auto(p).context(said!("Couldn't open the table"))?;
     let mut tables = vec![];
     for name in b.sheet_names().into_iter().take(40) {
         let Ok(range) = b.worksheet_range(&name) else { continue };
@@ -150,22 +150,22 @@ fn book(p: &Path) -> Result<Value> {
         }).collect()).collect();
         tables.push(json!({"name": name, "total": range.height(), "rows": rows}));
     }
-    if tables.is_empty() { bail!("В книге нет таблиц") }
+    if tables.is_empty() { bail!(said!("The workbook has no tables")) }
     Ok(json!({"tables": tables}))
 }
 fn list(rows: Vec<Value>, total: usize) -> Value {
-    let mut all = vec![json!(["Файл", "Размер"])];
+    let mut all = vec![json!([tr!("File"), tr!("Size")])];
     all.extend(rows);
     json!({"tables": [{"name": "", "rows": all, "total": total + 1}]})
 }
-fn weight(n: u64) -> String { match n { 0..1024 => format!("{n} Б"), 1024..1_048_576 => format!("{:.1} КБ", n as f64 / 1024.0), _ => format!("{:.1} МБ", n as f64 / 1_048_576.0) } }
+fn weight(n: u64) -> String { match n { 0..1024 => tr!("{0} B", n), 1024..1_048_576 => tr!("{0} KB", format!("{:.1}", n as f64 / 1024.0)), _ => tr!("{0} MB", format!("{:.1}", n as f64 / 1_048_576.0)) } }
 fn zipped(p: &Path) -> Result<Value> {
-    let mut z = zip::ZipArchive::new(std::fs::File::open(p)?).context("Архив не открылся")?;
+    let mut z = zip::ZipArchive::new(std::fs::File::open(p)?).context(said!("Couldn't open the archive"))?;
     let rows = (0..z.len().min(ROWS)).filter_map(|i| { let f = z.by_index_raw(i).ok()?; Some(json!([f.name().ok()?, if f.is_dir() { String::new() } else { weight(f.size()) }])) }).collect();
     Ok(list(rows, z.len()))
 }
 async fn archive(p: &Path) -> Result<Value> {
-    let out = run(Command::new("tar").arg("-tf").arg(p), 20).await.context("Архив не открылся")?;
+    let out = run(Command::new("tar").arg("-tf").arg(p), 20).await.context(said!("Couldn't open the archive"))?;
     let all = String::from_utf8_lossy(&out);
     Ok(list(all.lines().take(ROWS).map(|l| json!([l, ""])).collect(), all.lines().count()))
 }
@@ -186,7 +186,7 @@ async fn base(p: &Path) -> Result<Value> {
         }
         tables.push(json!({"name": name, "rows": rows, "total": total + 1}));
     }
-    if tables.is_empty() { bail!("В базе нет таблиц") }
+    if tables.is_empty() { bail!(said!("The database has no tables")) }
     Ok(json!({"tables": tables}))
 }
 
@@ -194,12 +194,12 @@ async fn base(p: &Path) -> Result<Value> {
 
 fn open_pdf(p: &Path) -> Result<hayro::hayro_syntax::Pdf> {
     use hayro::hayro_syntax::{LoadPdfError, Pdf};
-    Pdf::new(std::fs::read(p)?).map_err(|e| anyhow::anyhow!(if matches!(e, LoadPdfError::Decryption(_)) { "PDF закрыт паролем" } else { "PDF не прочитался" }))
+    Pdf::new(std::fs::read(p)?).map_err(|e| anyhow::anyhow!(if matches!(e, LoadPdfError::Decryption(_)) { tr!("The PDF is protected by a password") } else { tr!("Couldn't read the PDF") }))
 }
 fn pdf(p: &Path) -> Result<Value> {
     let d = open_pdf(p)?;
     let pages: Vec<_> = d.pages().iter().take(3000).map(|p| p.render_dimensions()).collect();
-    if pages.is_empty() { bail!("В PDF нет страниц") }
+    if pages.is_empty() { bail!(said!("The PDF has no pages")) }
     Ok(json!({"pages": pages}))
 }
 /// One page, as wide as the window has room for it.
@@ -208,7 +208,7 @@ pub fn leaf(p: &Path, n: usize, width: f64, dir: &Path) -> Result<Value> {
     let to = cache::made(dir, &format!("{}.png", stamp(p, (n, width as u32))?), || {
         cache::expire(dir, 7);
         let d = open_pdf(p)?;
-        let page = d.pages().get(n).context("Нет такой страницы")?;
+        let page = d.pages().get(n).context(said!("There is no such page"))?;
         let (w, h) = page.render_dimensions();
         let s = (width as f32 * SCALE / w).min((24_000_000.0 / (w * h)).sqrt());
         let m = hayro::render(page, &RenderCache::new(), &InterpreterSettings::default(), &RenderSettings::default(), &PixmapSettings { x_scale: s, y_scale: s, bg_color: WHITE });
@@ -221,14 +221,14 @@ fn font(p: &Path, dir: &Path) -> Result<Value> {
     let to = cache::made(dir, &format!("{}.png", stamp(p, 0)?), || {
         let mut fonts = Database::new();
         fonts.load_font_data(std::fs::read(p)?);
-        let family = fonts.faces().next().and_then(|f| f.families.first()).context("Шрифт не прочитался")?.0.clone();
+        let family = fonts.faces().next().and_then(|f| f.families.first()).context(said!("Couldn't read the font"))?.0.clone();
         let name = family.replace('&', "&amp;").replace('<', "&lt;").replace('"', "&quot;");
         let lines = [(&name[..], 44), ("Съешь же ещё этих мягких французских булок", 26), ("The quick brown fox jumps over the lazy dog", 26), ("АБВГДЕЁЖЗ абвгдеёжз ABCDEFG abcdefg", 26), ("0123456789 ₽ $ € % № «» – … { } [ ] =&gt;", 26)];
         let (mut y, mut body) = (20, String::new());
         for (s, size) in lines { y += size + 22; body += &format!("<text x=\"28\" y=\"{y}\" font-size=\"{size}\">{s}</text>"); }
         let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"720\" height=\"{}\" font-family=\"{name}\">{body}</svg>", y + 34);
         let tree = Tree::from_str(&svg, &Options { font_family: family, fontdb: fonts.into(), ..Default::default() })?;
-        let mut m = Pixmap::new((tree.size().width() * SCALE) as u32, (tree.size().height() * SCALE) as u32).context("Пустой шрифт")?;
+        let mut m = Pixmap::new((tree.size().width() * SCALE) as u32, (tree.size().height() * SCALE) as u32).context(said!("The font is empty"))?;
         m.fill(Color::WHITE);
         resvg::render(&tree, Transform::from_scale(SCALE, SCALE), &mut m.as_mut());
         Ok(m.encode_png()?)
@@ -267,9 +267,9 @@ async fn quick(p: &Path, dir: &Path) -> Result<Value> {
     let to = dir.join(format!("{}.png", stamp(p, "quick")?));
     if !to.exists() {
         let out = parts(p)?;
-        run(Command::new("qlmanage").args(["-t", "-s", "1600", "-o"]).arg(&out).arg(p), 20).await.context("Такой формат показать нечем")?;
+        run(Command::new("qlmanage").args(["-t", "-s", "1600", "-o"]).arg(&out).arg(p), 20).await.context(said!("Nothing here can show this format"))?;
         let made = out.join(format!("{}.png", p.file_name().unwrap_or_default().to_string_lossy()));
-        if !made.exists() { bail!("Такой формат показать нечем") }
+        if !made.exists() { bail!(said!("Nothing here can show this format")) }
         cache::write(&to, std::fs::read(&made)?)?;
     }
     Ok(json!({"shots": [told(&to, SCALE)?]}))
@@ -280,7 +280,7 @@ pub async fn familiar(p: &Path) -> Result<PathBuf> {
     let to = parts(p)?.join("as.png");
     if to.exists() { return Ok(to) }
     if run(Command::new("sips").args(["-s", "format", "png"]).arg(p).arg("--out").arg(&to), 20).await.is_err() {
-        run(tool("ffmpeg").args(["-v", "error", "-i"]).arg(p).args(["-frames:v", "1", "-y"]).arg(&to), 20).await.context("Такую картинку показать нечем")?;
+        run(tool("ffmpeg").args(["-v", "error", "-i"]).arg(p).args(["-frames:v", "1", "-y"]).arg(&to), 20).await.context(said!("Nothing here can show this picture"))?;
     }
     Ok(to)
 }
@@ -294,8 +294,8 @@ pub async fn play(p: &Path) -> Result<Value> {
     let start = |c: &mut Command| c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).kill_on_drop(true).spawn();
     // The player of macOS knows the common ones; ffmpeg's knows all.
     let own = if ["mp3", "wav", "m4a", "aac", "flac", "aif", "aiff"].contains(&ext(p).as_str()) { start(Command::new("afplay").arg(p)).ok() } else { None };
-    let mut c = match own { Some(c) => c, None => start(tool("ffplay").args(["-v", "error", "-nodisp", "-autoexit"]).arg(p)).context("Проиграть нечем: поставь ffmpeg")? };
-    tokio::select! { s = c.wait() => if !s?.success() { bail!("Звук не проигрался") }, _ = quiet => {} }
+    let mut c = match own { Some(c) => c, None => start(tool("ffplay").args(["-v", "error", "-nodisp", "-autoexit"]).arg(p)).context(said!("Nothing to play it with: install ffmpeg"))? };
+    tokio::select! { s = c.wait() => if !s?.success() { bail!(said!("Couldn't play the sound")) }, _ = quiet => {} }
     Ok(Value::Null)
 }
 

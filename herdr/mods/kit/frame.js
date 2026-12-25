@@ -4,13 +4,14 @@ import { checking, exec, nextCommand, panes, pickFolder, playSound, run, spaces,
 import { Chats } from "./chats.js";
 import { Engine } from "./engine.js";
 import { Folders } from "./folders.js";
-import { ago, base, busy, closable, lastClosed, limitsOf, lookId, LOOKS, nextUp } from "./model.js";
+import { T, Tn } from "./lang.js";
+import { ago, base, busy, closable, lastClosed, limitsOf, lookId, LOOKS, nextUp, step } from "./model.js";
 import { toggle as measure } from "./perf.js";
 import { measured, zoom } from "./size.js";
 import { all as sides, end as endSide, seen, typing } from "./side.js";
 import { left } from "./slots.js";
 import * as store from "./store.js";
-import { flags, plural, unlinked, wrong } from "./talk.js";
+import { flags, unlinked, wrong } from "./talk.js";
 import { nameOf, resumeOf, startOf } from "./agents.js";
 import { icon, iconButton, programIcon, spinner } from "./ui.js";
 
@@ -22,21 +23,32 @@ export class Bar {
     this.folders = new Folders(this.engine);
     this.wishes = store.wishes.reader(); this.pastes = store.pastes.reader();
     // For keys.json and `herdr-app do`. The bar listens: it's on screen whatever else is hidden.
+    store.setRest(() => this.threads(), () => this.chats.list);
+    this.cx = cx;
     if (!checking()) cx.spawn(async cx => {
       const commands = {
         search: store.openSearch, new: () => store.openNew(), file: store.findFile,
         mode: () => { const { id, name, about, ...l } = LOOKS[(LOOKS.findIndex(x => x.id === lookId(store.look())) + 1) % LOOKS.length]; store.setLook(l); },
         next: () => { const r = nextUp(this.threads()); if (r) store.openThread(r); },
-        archive: async () => { const l = this.threads().filter(r => r.active), r = l.find(r => r.focused) ?? l[0]; if (r && closable(r)) await store.putAway(r, this.engine); else if (r) store.say("Агент ещё работает", "Останови его, и тред можно будет закрыть"); },
+        archive: () => { const r = this.current(); if (r) return this.putAway(r); },
+        up: () => this.go(step(store.order(), this.current()?.id, -1)), down: () => this.go(step(store.order(), this.current()?.id, 1)),
+        // With the terminals cut in two or more, up and down is between them.
+        above: () => this.cut() ? run("pane.go", { direction: "up" }) : commands.up(), below: () => this.cut() ? run("pane.go", { direction: "down" }) : commands.down(),
+        rename: () => { const r = this.current(); if (r?.session) store.openRename(r); else if (r && r.kind !== "past") run("tab.rename", { id: r.tab }); },
+        write: store.backToThread, keys: store.openKeys,
+        sidebar: () => store.showSidebar(Boolean(store.node("sidebar")?.hidden)),
+        // A chat on screen hides the terminals: what can't be seen isn't cut.
+        "split-right": () => { if (!store.chatShown()) run("pane.split", { direction: "right" }); }, "split-down": () => { if (!store.chatShown()) run("pane.split", { direction: "down" }); },
         // On another machine only Herdr can open one.
         terminal: () => !store.chatShown() && spaces().find(s => s.active)?.machine ? run("tab.new") : store.startHere(),
         // Like a tab of a browser: the last closed one comes back, open.
         reopen: () => { const c = lastClosed(this.chats.list); if (c) store.goTo(c); },
         perf: measure,
         // A chat on screen hides the terminals: a key must not end what can't be seen.
-        "end-tab": async () => { if (typing()) return endSide(cx, typing(), store.backToThread); const p = store.chatShown() ? null : panes().find(p => p.focused); if (!p) return; run("tab.close", { confirmed: true }); await this.shut(l => l.tab === p.tab); },
-        "end-pane": async () => { if (typing()) return endSide(cx, typing(), store.backToThread); const p = store.chatShown() ? null : panes().find(p => p.focused); if (!p) return; const gone = this.shut(r => r.pane === p.pane); store.end(p); await gone; },
-        close: () => store.uncover(),
+        "end-tab": () => store.covered() ? store.uncover() : typing() ? endSide(cx, typing(), store.backToThread) : this.closeTop(),
+        "end-pane": () => commands["end-tab"](),
+        // The files and the changes close themselves, when the keyboard is in them.
+        close: () => store.covered() ? store.uncover() : store.inChat() || !["files", "changes"].includes(store.panelShown()) ? this.closeTop() : null,
         files: () => this.toggle("files"), changes: () => this.toggle("changes"),
         // The key brings the keyboard first; pressed in the terminal it takes the panel away.
         side: () => typing() ? this.toggle("side") : store.askSide(),
@@ -57,14 +69,36 @@ export class Bar {
       for (;;) {
         const c = await nextCommand();
         // One that fails must not take the keys of all others with it.
-        try { await commands[c]?.(); } catch (e) { store.say("Не получилось", unlinked(wrong(e).text) ? "Движок перезапускается, попробуй ещё раз" : wrong(e).why); }
+        try { await (c.startsWith("go-") ? this.go(store.order()[Number(c.slice(3)) - 1]) : commands[c]?.()); } catch (e) { store.say(T("It didn't work"), unlinked(wrong(e).text) ? T("The engine is restarting, try again") : wrong(e).why); }
         cx.notify();
       }
     });
   }
   threads() { return store.threads(this.sessions, this.folders, this.chats.list); }
-  /** A thread that goes with its terminal is closed like any other: ⌘⇧T brings it back. */
-  async shut(of) { for (const r of this.threads()) if (r.kind === "agent" && of(r)) await store.shut(r, this.engine); }
+  /** The thread on screen; null on the page of a new one. */
+  current() { const l = this.threads().filter(r => r.active); return l.find(r => r.focused) ?? l.find(r => r.pane && r.pane === this.pane) ?? l[0] ?? null; }
+  go(r) { if (r && !r.focused && !(r.active && r.kind === "past")) store.openThread(r); }
+  /** Whether the terminals on screen stand side by side. */
+  cut() { const l = store.chatShown() ? [] : panes(), at = l.find(p => p.focused)?.tab; return l.filter(p => p.tab === at).length > 1; }
+  async putAway(r) {
+    if (closable(r)) return store.putAway(r, this.engine);
+    if (!store.insisted(r)) return store.say(T("The agent is still working"), T("Press again to stop it and close the thread"));
+    // Not waited for: other keys go on meanwhile.
+    this.cx.spawn(async cx => { try { await store.stopAndPutAway(r, this.engine, ms => cx.sleep(ms)); } catch (e) { store.say(T("Couldn't close it"), wrong(e).why); } });
+  }
+  /** The thread itself, when nothing is over it. A key held down closes one, not all of them. */
+  async closeTop() {
+    const now = Date.now(), held = now - (this.closedAt ?? 0) < 250;
+    this.closedAt = now;
+    if (held) return;
+    const p = store.chatShown() ? null : panes().find(p => p.focused), r = p ? this.threads().find(r => r.pane === p.pane) : this.current();
+    // A shell beside an agent has no row of its own.
+    if (p && !r) return store.end(p);
+    // The page of a new thread goes like an empty tab: to the thread it was opened from.
+    if (!r) return this.go(store.order().find(x => x.id === this.last) ?? store.order()[0]);
+    // A terminal asks nothing: its session stays on disk.
+    return p ? store.putAway(r, this.engine) : this.putAway(r);
+  }
   /** What other parts ask for with `store.please`, by name. */
   acts = {
     rename: r => store.openRename(r),
@@ -73,7 +107,7 @@ export class Bar {
     /** The chat lets go of the conversation, and a terminal goes on with it. */
     terminal: async r => {
       // It may have begun to work since the menu was opened.
-      if (["working", "blocked"].includes(this.chats.list.find(c => c.id === r.chat)?.status)) return store.say("Агент ещё работает", "Останови его, и тред можно будет продолжить в терминале");
+      if (["working", "blocked"].includes(this.chats.list.find(c => c.id === r.chat)?.status)) return store.say(T("The agent is still working"), T("Stop it, then the thread can go on in a terminal"));
       const session = (r.chat ? (await this.engine.call("chat.release", { chat: r.chat })).session : null) ?? r.session;
       await this.start(r.project, session ? resumeOf(r.agent, session) : startOf(r.agent), r.cwd);
     },
@@ -85,12 +119,12 @@ export class Bar {
     },
     start: async r => {
       // The folder of an old thread may be gone by now.
-      if ((await exec("/bin/test", ["-d", r.folder])).code) return store.say("Терминал не открылся", `Папки больше нет: ${r.folder}`);
+      if ((await exec("/bin/test", ["-d", r.folder])).code) return store.say(T("Couldn't open a terminal"), T`The folder is gone: ${r.folder}`);
       const folder = r.tree ? (await this.engine.call("git.new_tree", { root: r.folder, title: "terminal", from: r.tree.from ?? undefined })).path : r.folder;
       await this.start(r.project ?? await this.projectOf(folder), r.argv, folder);
     },
     /** Any folder, chosen by hand. Not waited for: the other keys go on working. */
-    pick: () => { pickFolder({ prompt: "Открыть" }).then(dir => { if (dir) store.start(null, null, dir); }).catch(e => store.say("Терминал не открылся", wrong(e).why)); },
+    pick: () => { pickFolder({ prompt: T("Open") }).then(dir => { if (dir) store.start(null, null, dir); }).catch(e => store.say(T("Couldn't open a terminal"), wrong(e).why)); },
     /** A new chat with the comments of a folder waiting in it. */
     notes: async ({ root, agent }) => {
       const project = await this.projectOf(root);
@@ -167,8 +201,9 @@ export class Bar {
     this.tidy(cx);
     const rows = this.threads(), all = rows.filter(r => r.active);
     this.visit(all);
+    if (all.length) this.last = (all.find(r => r.focused) ?? all[0]).id;
     const o = store.chatShown() ? store.opened() : null;
-    const r = o?.new ? { title: "Новый тред", project: store.draft().project } : this.mine(all) ?? (o && { ...o, kind: "past", title: o.title || "Новый тред" });
+    const r = o?.new ? { title: T("New thread"), project: store.draft().project } : this.mine(all) ?? (o && { ...o, kind: "past", title: o.title || T("New thread") });
     const open = store.panelShown(), up = r?.parent && this.chats.list.find(c => c.id === r.parent);
     const lights = sidebar?.hidden && w?.platform === "macos" && !w.fullscreen ? 76 / zoom() : 0;
     const toggle = (id, glyph, label) => h_flex().id(`kit-${id}`).h(28).px(9).gap(6).flex_none().items_center().rounded(7).text_size(12.5).cursor_pointer()
@@ -179,30 +214,30 @@ export class Bar {
     return measured(h_flex().id("kit-bar").size_full().pl(12 + lights).pr(8).gap(6).items_center(),
       // Every part of the window hears of it: told once the edge stands still.
       (s, cx) => { const w = this.room = Math.round(s.w); cx.timer.after(120, () => { if (this.room === w) store.setRoom(w); }); })
-      .when(Boolean(sidebar?.hidden), el => el.child(iconButton(t, "kit-sidebar", "sidebar", "Показать боковую панель", () => store.showSidebar(true), 15)))
+      .when(Boolean(sidebar?.hidden), el => el.child(iconButton(t, "kit-sidebar", "sidebar", T("Show the sidebar"), () => store.showSidebar(true), 15)))
       .child(h_flex().flex_1().min_w(0).gap(8).items_center().text_size(13)
         .when(Boolean(r), el => el
           .children(r.project ? [div().flex_none().max_w(200).truncate().text_color(t.muted).child(base(r.project)), div().flex_none().text_color(t.dim).child("/")] : [])
-          .children(up ? [h_flex().id("kit-parent").flex_none().max_w(220).cursor_pointer().text_color(t.muted).hover(s => s.text_color(t.foreground)).tooltip("Открыть родительский тред").on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => store.goTo(up, rows)).child(div().min_w(0).truncate().child(up.title || "Новый тред")), div().flex_none().text_color(t.dim).child("/")] : [])
+          .children(up ? [h_flex().id("kit-parent").flex_none().max_w(220).cursor_pointer().text_color(t.muted).hover(s => s.text_color(t.foreground)).tooltip(T("Open the parent thread")).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => store.goTo(up, rows)).child(div().min_w(0).truncate().child(up.title || T("New thread"))), div().flex_none().text_color(t.dim).child("/")] : [])
           .child(div().min_w(0).truncate().text_color(t.foreground).child(r.title))
           .children([
-            o?.new && r.project && iconButton(t, "kit-in-terminal", "terminal", `${nameOf(store.lastAgent())} в терминале`, () => this.inTerminal()),
-            r.kind === "past" && r.session && !r.elsewhere && !busy(r) && iconButton(t, "kit-to-terminal", "terminal", "Продолжить в терминале", () => store.please("terminal", r)),
-            r.kind === "past" && r.chat && !r.blank && !r.elsewhere && !busy(r) && iconButton(t, "kit-handoff", "handoff", "Передать в новый тред", () => store.openHandoff(r)),
-            r.kind === "agent" && r.session && !busy(r) && iconButton(t, "kit-to-chat", "comment", "Открыть в чате", () => store.please("chat", r)),
+            o?.new && r.project && iconButton(t, "kit-in-terminal", "terminal", T`${nameOf(store.lastAgent())} in a terminal`, () => this.inTerminal()),
+            r.kind === "past" && r.session && !r.elsewhere && !busy(r) && iconButton(t, "kit-to-terminal", "terminal", T("Continue in a terminal"), () => store.please("terminal", r)),
+            r.kind === "past" && r.chat && !r.blank && !r.elsewhere && !busy(r) && iconButton(t, "kit-handoff", "handoff", T("Hand over to a new thread"), () => store.openHandoff(r)),
+            r.kind === "agent" && r.session && !busy(r) && iconButton(t, "kit-to-chat", "comment", T("Open in the chat"), () => store.please("chat", r)),
           ].filter(Boolean))))
-      .child(toggle("files", "files", "Файлы"))
-      .child(toggle("changes", "git-compare", "Изменения"))
-      .child(toggle("side", "terminal", "Терминал"));
+      .child(toggle("files", "files", T("Files")))
+      .child(toggle("changes", "git-compare", T("Changes")))
+      .child(toggle("side", "terminal", T("Terminal")));
   }
 }
 
-const SAMPLE = { claude: { windows: [{ name: "5 ч", percent: 42, resets: 1 }, { name: "Неделя", percent: 91, resets: null }] }, codex: { windows: [], error: "нет" } };
+const SAMPLE = { claude: { windows: [{ name: "5h", plan: true, percent: 42, resets: 1 }, { name: "Week", plan: true, percent: 91, resets: null }] }, codex: { windows: [], error: "no" } };
 function until(resets, now) {
   const at = typeof resets === "string" ? Date.parse(resets) : resets;
   if (!at || at <= now) return "";
   const min = Math.ceil((at - now) / 60_000), h = Math.floor(min / 60), d = Math.floor(h / 24);
-  return d > 0 ? `через ${d} ${plural(d, "день", "дня", "дней")}` : h > 0 ? `через ${h} ч ${min % 60} мин` : `через ${min} мин`;
+  return d > 0 ? Tn(d, "in {} day", "in {} days") : h > 0 ? T`in ${h}h ${min % 60}m` : T`in ${min}m`;
 }
 
 /** One line: what's left of each plan, and Herdr's settings. A click asks again. */
@@ -225,9 +260,9 @@ export class Foot {
     const now = Date.now();
     const item = id => {
       const l = limitsOf(this.data?.[id]);
-      const about = [nameOf(id), ...l.all.map(w => `${w.name}: осталось ${Math.max(0, Math.round(100 - w.percent))}%${until(w.resets, now) && `, сброс ${until(w.resets, now)}`}`)];
-      if (l.error) about.push(`Не обновилось: ${l.error}`);
-      if (this.data?.[id]?.at) about.push(`Обновлено: ${ago(this.data[id].at, now)}`);
+      const about = [nameOf(id), ...l.all.map(w => T`${w.name}: ${Math.max(0, Math.round(100 - w.percent))}% left${until(w.resets, now) && T`, resets ${until(w.resets, now)}`}`)];
+      if (l.error) about.push(T`Not updated: ${l.error}`);
+      if (this.data?.[id]?.at) about.push(T`Updated: ${ago(this.data[id].at, now)}`);
       const color = l.left === null || l.error ? t.dim : l.left <= 10 ? t.blocked : l.left <= 25 ? t.working : t.muted;
       return h_flex().id(`limit-${id}`).gap(5).items_center().tooltip(about.join("\n"))
         .child(programIcon(t, { agent: id }, 13)).child(div().text_color(color).child(l.left === null ? "–" : `${l.left}%`));
@@ -235,9 +270,9 @@ export class Foot {
     return h_flex().size_full().px(8).items_center().border_t(1).border_color(t.border).text_size(12).text_color(t.dim)
       .child(h_flex().id("kit-limits").h(26).px(8).gap(11).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => this.refresh(cx))
-        .child("Осталось").child(item("claude")).child(item("codex"))
+        .child(T("Left")).child(item("claude")).child(item("codex"))
         .when(Boolean(this.busy), el => el.child(spinner(12))))
       .child(div().flex_1())
-      .child(iconButton(t, "kit-settings", "settings", "Настройки", () => run("app.settings"), 15));
+      .child(iconButton(t, "kit-settings", "settings", T("Settings"), () => run("app.settings"), 15));
   }
 }

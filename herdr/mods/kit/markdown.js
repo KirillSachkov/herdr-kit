@@ -128,15 +128,17 @@ const PATH = /^(?:~\/|\.{0,2}\/)?[^\s`'"<>|*?(){}[\]$;,=\\:]+(?::\d+(?:[:-]\d+)?
 const pathy = s => s.length < 400 && !/^(?:\.{1,2}|-.*|\/+)$/.test(s) && PATH.test(s) && (s.includes("/") || /\.[a-z][a-z0-9]{0,8}(?::\d+(?:[:-]\d+)?)?$/i.test(s));
 /** Words written as code that may be the path of a file. */
 export const paths = source => source.includes("`") ? [...source.matchAll(CODE)].map(m => m[3].trim()).filter(pathy) : [];
-/** What makes links of them: [{ at, add }] to put in, in their order. `to` tells the whole path of one, or nothing; without `to` there are none. */
+/** Herdr takes "$15** and 8, then $" for a formula, draws it as it's written and loses the bold in it: a dollar is a dollar. Code and addresses keep theirs. */
+const DOLLAR = /(`+)[\s\S]*?[^`]\1(?!`)|\S*:\/\/\S*|\\[\s\S]|\$/g;
+/** What makes links of them: [{ at, add }] to put in, in their order. `to` tells the whole path of one, or nothing; without `to` there are none. A dollar gets its backslash here too. */
 export function linkMarks(source, to) {
-  const out = [];
+  const out = to && source.includes("$") ? [...source.matchAll(DOLLAR)].filter(m => m[0] === "$").map(m => ({ at: m.index, add: "\\" })) : [];
   if (to && source.includes("`")) for (const m of source.matchAll(CODE)) {
     const s = m[3].trim(), full = pathy(s) && to(s), at = m.index + m[1].length, end = m.index + m[0].length;
     const url = /^https?:\/\/[^\s<>]+$/i.test(s) ? s : full ? `${full.replaceAll("%", "%25")}${/:\d+/.exec(s)?.[0] ?? ""}` : null;
     if (url) out.push({ at, add: "[" }, { at: end, add: `](<${url}>)` });
   }
-  return out;
+  return out.sort((a, b) => a.at - b.at);
 }
 const put = (source, marks) => { let s = "", from = 0; for (const { at, add } of marks) { s += source.slice(from, at) + add; from = at; } return s + source.slice(from); };
 /** The same words as links. */

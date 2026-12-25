@@ -9,8 +9,9 @@ pub struct Usage {
     busy: tokio::sync::Mutex<()>,
 }
 
-fn window(name: &str, percent: &Value, resets: Value) -> Option<Value> {
-    Some(json!({"name": name, "percent": percent.as_f64()?, "resets": resets}))
+/// `plan`: the limit of the whole plan, not of one model.
+fn window(name: &str, plan: bool, percent: &Value, resets: Value) -> Option<Value> {
+    Some(json!({"name": name, "plan": plan, "percent": percent.as_f64()?, "resets": resets}))
 }
 
 fn claude_windows(r: &Value) -> Vec<Value> {
@@ -18,11 +19,11 @@ fn claude_windows(r: &Value) -> Vec<Value> {
     if let Some(l) = rl["limits"].as_array().filter(|l| !l.is_empty()) {
         return l.iter().filter_map(|l| {
             let scope = l["scope"]["model"]["display_name"].as_str().or(l["scope"]["surface"].as_str());
-            let name = match (l["kind"].as_str()?, scope) { ("session", _) => "5 ч", ("weekly_all", _) => "Неделя", (_, Some(s)) => s, (k, _) => k };
-            window(name, &l["percent"], l["resets_at"].clone())
+            let (name, plan) = match (l["kind"].as_str()?, scope) { ("session", _) => (tr!("5h").into(), true), ("weekly_all", _) => (tr!("Week").into(), true), (_, Some(s)) => (s.to_owned(), false), (k, _) => (k.to_owned(), false) };
+            window(&name, plan, &l["percent"], l["resets_at"].clone())
         }).collect();
     }
-    [("five_hour", "5 ч"), ("seven_day", "Неделя")].iter().filter_map(|(k, n)| window(n, &rl[k]["utilization"], rl[k]["resets_at"].clone())).collect()
+    [("five_hour", tr!("5h")), ("seven_day", tr!("Week"))].iter().filter_map(|(k, n)| window(n, true, &rl[k]["utilization"], rl[k]["resets_at"].clone())).collect()
 }
 
 fn codex_windows(r: &Value) -> Vec<Value> {
@@ -31,9 +32,9 @@ fn codex_windows(r: &Value) -> Vec<Value> {
     let mut out = vec![];
     for (id, s) in all.into_iter().flatten() {
         for w in [&s["primary"], &s["secondary"]] {
-            let span = match w["windowDurationMins"].as_u64() { Some(m) if m >= 10_000 => "Неделя".to_owned(), Some(m) if m >= 1440 => format!("{} дн", m / 1440), Some(m) => format!("{} ч", m / 60), None => "Лимит".into() };
+            let span = match w["windowDurationMins"].as_u64() { Some(m) if m >= 10_000 => tr!("Week").into(), Some(m) if m >= 1440 => tr!("{0}d", m / 1440), Some(m) => tr!("{0}h", m / 60), None => tr!("Limit").into() };
             let name = if id == "codex" { span } else { format!("{} · {span}", s["limitName"].as_str().unwrap_or(id)) };
-            out.extend(window(&name, &w["usedPercent"], w["resetsAt"].as_u64().map_or(Value::Null, |t| (t * 1000).into())));
+            out.extend(window(&name, id == "codex", &w["usedPercent"], w["resetsAt"].as_u64().map_or(Value::Null, |t| (t * 1000).into())));
         }
     }
     out
@@ -78,8 +79,8 @@ mod tests {
     #[test]
     fn both_shapes_become_windows() {
         let c = claude_windows(&json!({"rate_limits": {"limits": [{"kind": "session", "percent": 15, "resets_at": "x"}, {"kind": "weekly_scoped", "percent": 3, "scope": {"model": {"display_name": "Fable"}}}]}}));
-        assert_eq!((c[0]["name"].as_str(), c[1]["name"].as_str()), (Some("5 ч"), Some("Fable")));
+        assert_eq!((c[0]["name"].as_str(), c[1]["name"].as_str()), (Some("5h"), Some("Fable")));
         let x = codex_windows(&json!({"rateLimits": {"primary": {"usedPercent": 7, "windowDurationMins": 10080, "resetsAt": 5}, "secondary": null}}));
-        assert_eq!(x, [json!({"name": "Неделя", "percent": 7.0, "resets": 5000})]);
+        assert_eq!(x, [json!({"name": "Week", "plan": true, "percent": 7.0, "resets": 5000})]);
     }
 }

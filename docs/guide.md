@@ -2,21 +2,21 @@
 
 English · [Русский](guide.ru.md)
 
-How to use herdr-kit once it is [installed](../README.md#install). The texts of the window are in Russian; the ones you need are named here. On Linux ⌘ is the Super key; when your desktop takes it, set [keys of your own](#keys).
+How to use herdr-kit once it is [installed](../README.md#install). The keys named here are those of a Mac; Linux and Windows have [their own](#keys).
 
 ## The first thread
 
 1. ⌘N, or the pencil above the list.
-2. Under the field choose the project (“Добавить папку…” adds a folder), the branch and the place: **Current checkout** is the project's own folder, **New worktree** a separate folder with its own branch.
+2. Under the field choose the project (“Add a folder…” is there too), the branch and the place: **Current checkout** is the project's own folder, **New worktree** a separate folder with its own branch.
 3. On the right in the field are the agent, its model and how hard it thinks.
 4. Under the field on the right, by the shield, is what the agent does without asking:
 
    | Access | What it means |
    | --- | --- |
-   | Спрашивать (ask) | a permission for every edit and command |
-   | Правки сразу (edits at once) | edits files itself, asks about the rest |
-   | Только план (plan only) | reads and proposes, changes nothing |
-   | Полный доступ (full access) | works without questions |
+   | Ask first | a permission for every edit and command |
+   | Edit freely | edits files itself, asks about the rest |
+   | Plan only | reads and proposes, changes nothing |
+   | Full access | works without questions |
 
    It starts with what the agent's own settings say.
 5. Write the task and press Enter. `@` puts in a file, `/` a command or a skill of the agent; pictures and files can be pasted or dropped.
@@ -32,15 +32,15 @@ A thread keeps its place until you close it. Only the mark changes:
 | green tick | it's done, and you haven't looked yet |
 | red “!” | it broke off with an error |
 
-- ⌘⇧U opens the next thread that needs you.
-- ⌘⇧⌫ or the cross closes, ⌘⇧T brings the last one back. A closed one stays on the disk, and the search above the list finds it: it goes through all sessions, those begun in a terminal too.
+- ⌘1 … ⌘9 opens a thread by its place, ⌘⌥↓ and ⌘⌥↑ the neighbour, ⌘⇧U the next one that needs you.
+- ⌘W or the cross closes, ⌘⇧T brings the last one back. A closed one stays on the disk, and the search above the list finds it: it goes through all sessions, those begun in a terminal too.
 - The sliders beside the search change the look: seven ready ones and single settings, the font among them.
 
 ## The conversation
 
 - **While the agent works**, Enter sends a message at once, ⌘Enter when it has finished, Esc stops it. An agent that can't hear you in the middle of an answer gets the message after it.
 - **The pencil** at your message starts the conversation anew from there, **the branch** at an answer goes on in a copy. The files of the project are not rolled back.
-- **Change the agent or the model** whenever you like: pick another in the field, and it answers, knowing what was said. Out of limits? The error has a button “Продолжить с …” (continue with …).
+- **Change the agent or the model** whenever you like: pick another in the field, and it answers, knowing what was said. Out of limits? The error has a button “Continue with …”.
 - **Hand off to a new thread** (the arrow in the header): the agent writes a short brief, and a fresh one begins with it.
 - **Continue in the terminal** (the terminal icon in the header) gives the same session to the agent's own program.
 - ⌘F searches the chat, ↑ in an empty field goes through your earlier messages, `/clear` starts over.
@@ -61,7 +61,7 @@ When a child asks something, the question shows up in your chat. At most four ch
 - A path in an answer or in a terminal (there with ⌘) is a link: the file opens on the right as what it is, a page, a table, a PDF or a video. The code is one switch away.
 - A file can be edited in place, ⌘S saves.
 - **A comment for the agent:** select lines in a file or in the changes and press the comment icon or ⌘⇧M. Comments gather and go with your next message.
-- “Все изменения” (all changes) chooses what to compare: not committed, in the commits of the branch, or a single commit.
+- “All changes” chooses what to compare: not committed, in the commits of the branch, or a single commit.
 
 Sites open in your browser.
 
@@ -75,18 +75,37 @@ Ask for “a chart”, “a table to compare”, “sliders to play with the num
 
 ## Keys
 
-| Key | |
-| --- | --- |
-| ⌘N | New thread |
-| ⌘T, ⌘J | Terminal in the current folder, terminal on the right |
-| ⌘⇧U | Next thread that needs you |
-| ⌘⇧⌫, ⌘⇧T | Close a thread, bring the last one back |
-| ⌘P, ⌘⇧E, ⌘⇧G | Find a file, files, changes |
-| ⌘W | Close what is on top: a file, a terminal or a thread |
-| ⌘F | Search the chat |
-| Enter, ⌘Enter, Esc | Send, send after the answer, stop |
+⌘/ shows this list in the window, with your own changes in it: on Linux and Windows Ctrl+? does, and so does “Keys” behind the sliders above the list.
 
-Your own go to the section `layout:kit` of `~/.config/herdr-app/keys.json`, and updates leave them alone: `"ctrl-shift-n": "kit.new"`. The names of the commands are there too.
+| | macOS | Linux, Windows |
+| --- | --- | --- |
+| Thread by its place in the list | ⌘1 … ⌘9 | Ctrl+1 … Ctrl+9 |
+| Next thread down, up | ⌘⌥↓, ⌘⌥↑ or ⌃Tab, ⌃⇧Tab | Alt+↓, Alt+↑ or Ctrl+Tab, Ctrl+Shift+Tab |
+| Next thread that needs you | ⌘⇧U | Ctrl+Shift+A |
+| Find a thread or project | ⌘K | Ctrl+Shift+K |
+| New thread | ⌘N | Ctrl+Shift+N |
+| **Close what is on top, then the thread** | ⌘W | Ctrl+Shift+W |
+| Close the thread at once | ⌘⇧⌫ | Ctrl+Shift+Backspace |
+| Bring the last closed one back | ⌘⇧T | Alt+Shift+T |
+| Rename | F2 | F2 |
+| To the message field | ⌘L | Ctrl+Shift+I |
+| Send after the answer, stop the agent | ⌘Enter, Esc | Ctrl+Enter, Esc |
+| Search the chat | ⌘F | Ctrl+F |
+| Files, changes | ⌘⇧E, ⌘⇧G | Ctrl+Shift+E, Ctrl+Shift+G |
+| Find a file or a text | ⌘P | Ctrl+Shift+O |
+| New terminal, terminal on the right | ⌘T, ⌘J | Ctrl+Shift+T, Ctrl+Shift+J |
+| Split a terminal right, down | ⌘D, ⌘⇧D | Ctrl+Shift+D, Alt+Shift+D |
+| Show or hide the list | ⌘B | Ctrl+Shift+B |
+
+- **Hold ⌘ or Ctrl** for a moment: the digits appear beside the threads.
+- **⌘W never asks and loses nothing.** It closes a search, a file or a terminal first, the thread after them; the session stays on the disk, and the neighbour comes on screen. For an agent at work it takes a second press, which stops it. ⌘⇧T brings the thread back.
+- **While you aren't in a terminal** the short ones work on Linux and Windows too: Ctrl+W, Ctrl+N, Ctrl+K, Ctrl+P, Ctrl+T, Ctrl+J, Ctrl+B, Ctrl+L. In a terminal they belong to the program in it.
+
+**Your own keys** go to the section `layout:kit` of `keys.json` in Herdr's folder (`~/.config/herdr-app`), and updates leave them alone: `"cmd-e": "kit.next"` adds one, `"cmd-k": null` turns one off. The names of the commands are in the same file.
+
+## Language
+
+The window speaks the language of your system, English or Russian. To choose: the sliders above the list → Language, or `~/.local/bin/herdr-kitd lang en`, `ru` or `auto`. What agents have already done stays in the language it was written in.
 
 ## Update, turn off, remove
 

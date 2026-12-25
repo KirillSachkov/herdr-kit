@@ -59,7 +59,7 @@ impl Choice {
 }
 impl Hold {
     fn lock(&self) -> MutexGuard<'_, Held> { self.held.lock().unwrap() }
-    fn wire(&self) -> Result<Arc<Wire>> { self.lock().wire.clone().context("Агент не запущен") }
+    fn wire(&self) -> Result<Arc<Wire>> { self.lock().wire.clone().context(said!("The agent isn't running")) }
     fn take(&self) -> Held { let mut h = self.lock(); let extra = std::mem::take(&mut h.extra); let was = std::mem::take(&mut *h); h.extra = extra; was }
 }
 impl Held {
@@ -117,7 +117,7 @@ impl Known {
     }
     /// Starts the agent and says hello. Its answer is what it can do.
     async fn open(&self, row: &'static Row, cwd: &str, chat: Option<&str>, way: Option<&Way>, on: impl FnMut(Said, &dyn Fn(Value)) + Send + 'static, over: impl FnOnce(i32, String) + Send + 'static) -> Result<(Arc<Wire>, Value)> {
-        let program = row.program().with_context(|| format!("{} не установлен. Поставить: {}", row.name, row.install))?;
+        let program = row.program().with_context(|| said!("{0} isn't installed. To install: {1}", row.name, row.install))?;
         let mut cmd = Command::new(&program);
         cmd.args(row.args).envs(row.env.iter().copied()).current_dir(cwd);
         for k in row.unset { cmd.env_remove(k); }
@@ -135,7 +135,7 @@ impl Known {
             "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false, "elicitation": {"form": {}}, "session": {"configOptions": {"boolean": {}}, "compaction": {}, "notices": {}}}}), 45).await;
         let init = match init { Ok(v) => v, Err(e) => { w.end().await; return Err(plain(row, e)) } };
         let has = init["agentInfo"]["version"].as_str().unwrap_or("");
-        if known::older(has, row.from) { w.end().await; bail!("{} {has} слишком старый, нужен хотя бы {}. Обновить: {}", row.name, row.from, row.install) }
+        if known::older(has, row.from) { w.end().await; bail!(said!("{0} {1} is too old, at least {2} is needed. To update: {3}", row.name, has, row.from, row.install)) }
         Ok((w, init))
     }
     /// `began`: it's what a new session offers, its settings of now with it.
@@ -155,7 +155,7 @@ impl Known {
 }
 /// The reason, for a person.
 fn plain(row: &Row, e: anyhow::Error) -> anyhow::Error {
-    match e.downcast_ref::<Refused>() { Some(r) => anyhow!("{}", mapper::failure(&r.0, row)["text"].as_str().unwrap_or("")), None => e }
+    match e.downcast_ref::<Refused>() { Some(r) => { let f = mapper::failure(&r.0, row); anyhow!(crate::lang::Said { text: f["text"].as_str().unwrap_or("").into(), code: (f["why"] == "login").then_some("login") }) } None => e }
 }
 fn login(e: &anyhow::Error) -> bool { e.downcast_ref::<Refused>().is_some_and(|r| r.0["code"] == -32000) }
 
@@ -258,7 +258,7 @@ impl Acp {
     fn fit(&self, c: &Arc<Chat>) -> Result<()> {
         let mode = c.lock().meta.mode.clone();
         let Some(m) = mode.as_deref().filter(|m| self.row.way(m).is_none()) else { return Ok(()) };
-        if self.row.way("ask").is_none() { bail!("{} не умеет режима «Спрашивать»: сам решает, что можно. Выбери для него другой доступ под полем", self.row.name) }
+        if self.row.way("ask").is_none() { bail!(said!("{0} has no \"Ask first\" mode: it decides itself what is allowed. Choose another access for it below the field", self.row.name)) }
         eprintln!("{}: no mode {m}", self.row.id);
         c.set_mode(Some("ask".into()));
         Ok(())
@@ -268,7 +268,7 @@ impl Acp {
     fn born(&self, mode: &Option<String>) -> (Option<(&'static str, &'static str)>, bool) { self.way(mode).map_or((None, false), |w| (w.env, w.rules)) }
 
     async fn choose(&self, c: &Arc<Chat>, what: &str, value: &str) -> Result<bool> {
-        let (w, s, set) = { let h = c.acp.lock(); (h.wire.clone().context("Агент не запущен")?, h.session.clone().context("Сессия не открыта")?, h.offer.set(what, value)) };
+        let (w, s, set) = { let h = c.acp.lock(); (h.wire.clone().context(said!("The agent isn't running"))?, h.session.clone().context(said!("The session isn't open"))?, h.offer.set(what, value)) };
         let Some(set) = set else { return Ok(false) };
         let r = match &set {
             Set::Already => return Ok(true),
@@ -287,7 +287,7 @@ impl Acp {
     async fn adapt(&self, c: &Arc<Chat>, to: &Choice) -> Result<()> {
         let (was, usual) = { let h = c.acp.lock(); (h.runs.clone(), h.usual.clone()) };
         if to.model != was.model && let Some(m) = to.model.clone().or_else(|| usual.now("model")) {
-            if !self.choose(c, "model", &m).await? && to.model.is_some() { bail!("{} не знает модели {m}. Выбери другую", self.row.name) }
+            if !self.choose(c, "model", &m).await? && to.model.is_some() { bail!(said!("{0} doesn't know the model {1}. Choose another one", self.row.name, m)) }
             c.acp.lock().runs.model = to.model.clone();
         }
         // Each model has its own: what this one can't is left as it is.
@@ -297,7 +297,7 @@ impl Acp {
             let way = self.way(&to.mode);
             let mode = way.map(|w| w.mode.to_owned()).or_else(|| usual.now("mode")).filter(|m| !m.is_empty());
             // To go on with more freedom than was given is worse than not to go on.
-            if let Some(m) = mode && !self.choose(c, "mode", &m).await? && way.is_some_and(|w| !w.rules && w.id != "full") { bail!("{} не умеет этого режима доступа: в нём нет «{m}»", self.row.name) }
+            if let Some(m) = mode && !self.choose(c, "mode", &m).await? && way.is_some_and(|w| !w.rules && w.id != "full") { bail!(said!("{0} has no such access mode: it lacks \"{1}\"", self.row.name, m)) }
             if let Some((k, v)) = way.and_then(|w| w.set) { self.choose(c, k, v).await?; }
             c.acp.lock().runs.mode = to.mode.clone();
         }
@@ -365,7 +365,7 @@ impl Acp {
     async fn fresh(&self, c: &Arc<Chat>) -> Result<()> {
         let cwd = c.lock().meta.cwd.clone();
         let r = c.acp.wire()?.ask("session/new", json!({"cwd": cwd, "mcpServers": []}), 90).await?;
-        if !r["sessionId"].is_string() { bail!("{} не открыл сессию", self.row.name) }
+        if !r["sessionId"].is_string() { bail!(said!("{0} didn't open a session", self.row.name)) }
         self.opened(c, &r, false);
         let offer = c.acp.lock().offer.clone();
         self.known.learn(self.row, &offer, true);
@@ -374,9 +374,9 @@ impl Acp {
     async fn resume(&self, c: &Arc<Chat>, session: &str, cwd: &str) -> Result<()> {
         let (w, how) = {
             let mut h = c.acp.lock();
-            let how = if h.able("resume") { "session/resume" } else if h.can["loadSession"] == true { "session/load" } else { bail!("не продолжает сессий") };
+            let how = if h.able("resume") { "session/resume" } else if h.can["loadSession"] == true { "session/load" } else { bail!(said!("it can't continue sessions")) };
             (h.session, h.anew) = (Some(session.into()), Some(Box::new((Talk::new(0), Mapper::new(cwd)))));
-            (h.wire.clone().context("Агент не запущен")?, how)
+            (h.wire.clone().context(said!("The agent isn't running"))?, how)
         };
         let r = w.ask(how, json!({"sessionId": session, "cwd": cwd, "mcpServers": []}), 90).await;
         let anew = c.acp.lock().anew.take();
@@ -404,7 +404,7 @@ impl Acp {
             }
             (Some(p), told) => {
                 let extra = told.inspect_err(|e| eprintln!("{id}: {e:#}")).ok().and_then(|l| journal::later(&p.items, l))
-                    .unwrap_or_else(|| vec![json!({"id": "away", "kind": "note", "text": format!("Что говорилось в терминале, {} не показывает", self.row.name)})]);
+                    .unwrap_or_else(|| vec![json!({"id": "away", "kind": "note", "text": tr!("{0} doesn't show what was said in the terminal", self.row.name)})]);
                 Ok((p, extra))
             }
         }
@@ -431,7 +431,7 @@ impl Agent for Acp {
     fn kept<'a>(&'a self, c: &'a Arc<Chat>) -> Fut<'a, bool> {
         Box::pin(async move {
             let s = c.lock().meta.session.clone();
-            if s.is_some() && self.row.again.is_empty() { bail!("{} не открывает в терминале разговор по его номеру", self.row.name) }
+            if s.is_some() && self.row.again.is_empty() { bail!(said!("{0} can't open a conversation by its number in a terminal", self.row.name)) }
             if let Some(s) = &s { journal::away(self.row.id, s, true); }
             Ok(s.is_some())
         })
@@ -472,7 +472,7 @@ impl Agent for Acp {
                 // A command has to stand alone.
                 let brief = !h.briefed && !text.starts_with('/');
                 h.briefed |= brief;
-                (h.wire.clone().context("Агент не запущен")?, h.session.clone().context("Сессия не открыта")?, h.can["promptCapabilities"]["image"] == true, brief)
+                (h.wire.clone().context(said!("The agent isn't running"))?, h.session.clone().context(said!("The session isn't open"))?, h.can["promptCapabilities"]["image"] == true, brief)
             };
             let content = blocks(text, m.files, m.before, brief, pictures).await;
             let item = c.lock().talk.item(m.id).cloned();
@@ -486,7 +486,7 @@ impl Agent for Acp {
             };
             c.lock().meta.session = Some(session.clone());
             // Stopped before it was heard.
-            if stopped { c.with(|t| { t.taken(m.id); t.stopped = true; t.note("note", "Остановлено"); t.done(None) }); return Ok(()) }
+            if stopped { c.with(|t| { t.taken(m.id); t.stopped = true; t.note("note", tr!("Stopped")); t.done(None) }); return Ok(()) }
             if let Err(e) = w.say(n, "session/prompt", json!({"sessionId": session, "prompt": content})) { c.acp.lock().turn = None; return Err(e) }
             c.with(|t| { t.taken(m.id); if compact { t.doing(json!({"k": "compact"})); } });
             Ok(())
@@ -522,7 +522,7 @@ impl Agent for Acp {
                 if let Some(w) = &was.wire { w.end().await; }
                 c.with(|t| {
                     t.gone();
-                    if !t.idle() { t.stopped = true; t.note("note", "Остановлено"); t.done(None) }
+                    if !t.idle() { t.stopped = true; t.note("note", tr!("Stopped")); t.done(None) }
                     if let Some(s) = &was.session { journal::add(row.id, s, t.latest().iter(), Some(&t.plan)); }
                 });
             });
@@ -530,7 +530,7 @@ impl Agent for Acp {
         })
     }
     fn answer(&self, c: &Arc<Chat>, ask: &Value, a: &Value) -> Result<()> {
-        let id = c.acp.lock().asked.remove(ask["id"].as_str().unwrap_or("")).context("Агент больше не ждёт ответа")?;
+        let id = c.acp.lock().asked.remove(ask["id"].as_str().unwrap_or("")).context(said!("The agent no longer waits for an answer"))?;
         if ask["markdown"] == true && a["choice"] != "deny" {
             // An accepted plan is for doing, in the mode from before it.
             let (to, _) = after_plan(&c.lock().meta, None);
@@ -539,7 +539,7 @@ impl Agent for Acp {
         c.acp.wire()?.answer(&id, mapper::answer(ask, Some(a)))
     }
     fn compact<'a>(&'a self, _: &'a Arc<Chat>) -> Fut<'a, bool> {
-        Box::pin(async move { if self.row.compact.is_empty() { bail!("{} не умеет сжимать разговор по просьбе", self.row.name) } Ok(false) })
+        Box::pin(async move { if self.row.compact.is_empty() { bail!(said!("{0} can't compact a conversation on request", self.row.name)) } Ok(false) })
     }
     fn back<'a>(&'a self, c: &'a Arc<Chat>, to: &'a Value) -> Fut<'a> {
         Box::pin(async move {
@@ -585,7 +585,7 @@ impl Agent for Acp {
     fn read<'a>(&'a self, session: &'a str, cwd: &'a str, whole: bool) -> Fut<'a, Past> {
         Box::pin(async move { let (mut p, extra) = self.told(session, cwd, whole).await?; p.items.extend(extra); Ok(p) })
     }
-    fn stop_job<'a>(&'a self, _: &'a Arc<Chat>, _: &'a Value) -> Fut<'a> { Box::pin(async { bail!("Этого агента можно остановить только целиком") }) }
+    fn stop_job<'a>(&'a self, _: &'a Arc<Chat>, _: &'a Value) -> Fut<'a> { Box::pin(async { bail!(said!("This agent can only be stopped as a whole")) }) }
     fn leave<'a>(&'a self, c: &'a Arc<Chat>) -> Fut<'a> {
         Box::pin(async move {
             let was = c.acp.take();
@@ -593,7 +593,7 @@ impl Agent for Acp {
             let fell = !w.alive();
             if !fell && let Some(s) = was.blank() { let _ = w.ask("session/delete", json!({"sessionId": s}), 3).await; }
             w.end().await;
-            left(self.row, c, &was, fell.then(|| format!("{} завершился", self.row.name)));
+            left(self.row, c, &was, fell.then(|| tr!("{0} has exited", self.row.name)));
             Ok(())
         })
     }
@@ -645,7 +645,7 @@ impl Acp {
     /// Into the turn that goes on, at its next step, where the agent can.
     /// False: there is no such turn any more.
     async fn steer(&self, c: &Arc<Chat>, m: &Message<'_>) -> Result<bool> {
-        let (w, session, able, pictures) = { let h = c.acp.lock(); (h.wire.clone().context("Агент не запущен")?, h.session.clone(), h.can["steers"] == true, h.can["promptCapabilities"]["image"] == true) };
+        let (w, session, able, pictures) = { let h = c.acp.lock(); (h.wire.clone().context(said!("The agent isn't running"))?, h.session.clone(), h.can["steers"] == true, h.can["promptCapabilities"]["image"] == true) };
         if !able || m.text.starts_with('/') { return Err(NotNow.into()) }
         let r = w.ask("_session/steering", json!({"sessionId": session, "prompt": blocks(m.text, m.files, None, false, pictures).await}), 20).await;
         let how = r.ok().and_then(|r| r["outcome"].as_str().map(str::to_owned)).unwrap_or_default();

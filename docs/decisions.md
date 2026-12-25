@@ -1,45 +1,50 @@
-# Решения
+# Decisions
 
-Что выбрал владелец и почему. Новое решение – в конец раздела с датой. Отменённое не удаляй: допиши, чем заменено. Предложение агента решением не считается, пока владелец не согласился.
+English · [Русский](decisions.ru.md)
 
-## Рамки
+What the owner chose and why. A new decision goes at the end of its section with a date. Do not delete a cancelled one: add what replaced it. An agent's proposal does not count as a decision until the owner has agreed.
 
-- **Пишем своё** (23.12.2026). Чужие плагины Herdr не ставим и не собираем из кусков. Orca, T3 Code и bb – источник приёмов.
-- **Работаем только с Herdr** (24.12.2026). Начатое в других программах не продолжаем и не показываем в списке: такие сессии есть только в поиске.
-- **Агенты – Claude Code и Codex** (23.12.2026). Место для нового есть, `agent.rs`, но других пока не добавляем. Заменено следующим.
-- **Полноценно поддерживаем и других агентов** (24.12.2026): OpenCode, Kimi, DeepSeek Harness и остальных, как это делает Orca. Чат один для всех, у каждого в нём то, что он умеет сам.
-- **Коммитов, stage и push в окне нет** (23.12.2026). Владелец не коммитит руками. Нужны просмотр и правка файлов, изменения и комментарии для агента.
-- **Штатная раскладка `main` не меняется** (23.12.2026). Всё своё – в раскладке `kit`, вернуться можно одной командой.
-- **Репозиторий публичный, лицензия MIT** (24.12.2026). Личного в коде, тестах и картинках нет.
-- **Поставить может любой** (25.12.2026), сам или через своего агента: выпуски с готовыми сборками, одна строка для установки и обновления, инструкция для агента и руководство для человека. Rust и Bun нужны только тому, кто меняет код.
+## Scope
 
-## Окно
+- **We write our own** (23.12.2026). We do not install other people's Herdr plugins and do not assemble from pieces. Orca, T3 Code and bb are sources of techniques.
+- **We work only with Herdr** (24.12.2026). What was started in other programs we do not continue and do not show in the list: such sessions are only in search.
+- **The agents are Claude Code and Codex** (23.12.2026). There is a place for a new one, `agent.rs`, but we do not add others yet. Replaced by the next one.
+- **We fully support other agents too** (24.12.2026): OpenCode, Kimi, DeepSeek Harness and the rest, the way Orca does it. One chat for all, each has in it what it can do itself.
+- **There are no commits, stage or push in the window** (23.12.2026). The owner does not commit by hand. What is needed is viewing and editing files, changes and comments for the agent.
+- **The standard `main` layout does not change** (23.12.2026). Everything of ours is in the `kit` layout, one command brings you back.
+- **The repository is public, the licence is MIT** (24.12.2026). There is nothing personal in code, tests or pictures.
+- **Anyone can install it** (25.12.2026), themselves or through their agent: releases with ready builds, one line to install and update, an instruction for the agent and a guide for the person. Rust and Bun are needed only by those who change the code.
+- **Two languages, English and Russian** (25.12.2026): the window, the engine, all documents. The source one is English, as is usual in open projects; the window speaks the language of the system, and it can be chosen in the window itself.
+- **Windows through WSL** (25.12.2026): this is how Herdr for Windows itself works with agents. There is no separate build of the engine for Windows.
 
-- **Чат вместо терминала**, один для обоих агентов, с кнопкой «Продолжить в терминале» (23.12.2026).
-- **Терминал без агента – такая же строка в списке, как тред** (24.12.2026): открыть просто терминал в любой папке должно быть так же легко, как начать чат.
-- **Терминал рядом с тредом – третья вкладка справа** (24.12.2026), как в Orca: ⌘J, сразу в папке открытого треда. Терминал общий для папки, как файлы и изменения; новый открывается по нажатию, а не сам при переходе в тред. С последним тредом папки закрываются её тихие терминалы, а те, где что-то работает, остаются.
-- **Файлы и изменения – справа**, вкладок в центре нет (23.12.2026): разделение, к которому владелец привык в Herdr.
-- **Любой файл, который сделал агент, открывается справа** (24.12.2026), в любом формате и из любой папки, как в Orca. Наружу, в другую программу, ведёт только кнопка.
-- **Минимально и современно.** Скруглённые «островки», спокойные анимации. Больших значков проектов, лишних подписей и подсказки поверх треда нет.
-- **Статус – значок, не слово** (24.12.2026).
-- **Слово worktree – по-английски** (23.12.2026).
-- **Скорость важнее украшений.** Движок на Rust, окно не должно дёргаться. Правила – в [устройстве](architecture.md#скорость).
-- **Закрытие терминала ничего не спрашивает** (24.12.2026): сессия остаётся на диске.
-- **Всё, что выводит агент, открывается внутри Herdr** (24.12.2026): файлы, HTML, сайты, видео, ссылки для редакторов, а также то, что агент сам запускает через `open` или `code`. Страницы живые: их можно листать, нажимать и заполнять. Другая программа – только по кнопке или когда её назвали. Сайты с того же дня исключены, см. следующее.
-- **Браузера в Herdr пока нет** (24.12.2026). Вкладку с сайтами убрали: она тормозила, не открывалась второй раз и не имела своих вкладок, а сейчас и не нужна. Сайты и localhost открывает обычный браузер человека; файлы, в том числе HTML и видео, по-прежнему справа.
+## Window
 
-## Треды
+- **A chat instead of a terminal**, one for both agents, with a "Continue in a terminal" button (23.12.2026).
+- **A terminal without an agent is the same kind of row in the list as a thread** (24.12.2026): opening just a terminal in any folder must be as easy as starting a chat.
+- **A terminal next to a thread is a third tab on the right** (24.12.2026), as in Orca: ⌘J, right in the folder of the open thread. The terminal is shared by the folder, like files and changes; a new one opens on a press, not by itself on moving to a thread. With the last thread of a folder its quiet terminals close, and those where something is running stay.
+- **Files and changes are on the right**, there are no tabs in the centre (23.12.2026): a split the owner got used to in Herdr.
+- **Any file that an agent made opens on the right** (24.12.2026), in any format and from any folder, as in Orca. Only a button leads outside, to another program.
+- **Minimal and modern.** Rounded "islands", calm animations. There are no large project icons, no extra captions and no hint over a thread.
+- **A status is a mark, not a word** (24.12.2026).
+- **The word worktree stays in English** (23.12.2026).
+- **Speed matters more than decoration.** The engine is in Rust, the window must not jerk. The rules are in [architecture](architecture.md#speed).
+- **Closing a terminal asks nothing** (24.12.2026): the session stays on disk.
+- **Everything an agent puts out opens inside Herdr** (24.12.2026): files, HTML, sites, video, links for editors, and also what the agent itself runs through `open` or `code`. Pages are live: they can be scrolled, clicked and filled in. Another program only by a button or when it was named. Sites are excluded as of the same day, see the next one.
+- **No browser in Herdr for now** (24.12.2026). The tab with sites was removed: it lagged, did not open a second time and had no tabs of its own, and it is not needed now anyway. Sites and localhost are opened by the person's ordinary browser; files, including HTML and video, are still on the right.
+- **Keys are comfortable and do not get in each other's way** (25.12.2026). ⌘W closes the thread, and if something is open over it, that first; the neighbour comes on screen. ⌘1–9 is a thread by its place in the list, ⌘⌥↓ and ⌘⌥↑ the neighbouring one. The sets for Mac and for Linux with Windows differ: we take nothing away from programs in the terminal or from the system. We do not touch the person's own keys.
 
-Всё 24.12.2026.
+## Threads
 
-- **Тред открыт, пока человек его не закроет**, и стоит на своём месте. Раньше тихие треды уходили из списка по времени – владелец терял их. Таймеров, автоархива и «отложить» нет.
-- **Архива нет.** Закрытое находит поиск. Второй список пришлось бы разбирать.
-- **Главный вид – «Треды»**: один список, проект подписан в строке. Вид по проектам остаётся в настройках.
-- **Дочерний – только тот, чей ответ нужен родителю.** Проект значения не имеет. Остальное, что создал агент, – самостоятельные треды. Уровень один: дерево глубже никто не читает.
-- **Итог приходит сообщением и будит родителя.** Опрос тратил бы лимиты.
-- **Человек видит только вопрос дочернего.** Его «готово» касается родителя. Вопрос показан прямо в чате родителя, чтобы за ним не ходить; агента родителя он не будит.
-- **Закрытие родителя** закрывает законченные дочерние, работающие становятся обычными: работа не обрывается молча.
-- **Передача – короткий бриф и ссылка на старый тред**, а не копия переписки. Старый остаётся, пока его не закроют.
-- **Агента и модель меняют прямо в чате, посреди разговора** (24.12.2026): чат – общее место для любых агентов. Механизм сверен с Orca: выбор действует со следующего сообщения, новый агент получает пересказ, доступ не расширяется. Своё отличие: вернувшийся агент продолжает свою прежнюю сессию и узнаёт только то, что пропустил. Передача остаётся для другого случая: начать с чистого листа с коротким брифом.
-- **Агент заводит треды по просьбе человека или правилу проекта** и управляет только своими. Чужие – после согласия.
-- **Механизм сверен с исходниками bb** ([12ebafd](https://github.com/get-bb/bb/tree/12ebafd436d09bcdb1e5c3643d3ae234ddcde06a/apps/server/src/services/threads), 24.12.2026). Оттуда правила, когда отвечать родителю, и очередь на диске до отправки. Не взяли: четыре уровня вложенности, настройку уведомлений у каждого дочернего, ожидание командой `wait` и сборку нескольких ответов в одно сообщение – bb при этом выбрасывает сам текст ответов.
+All on 24.12.2026.
+
+- **A thread is open until the person closes it**, and it stays in its place. Before, quiet threads left the list after some time, and the owner lost them. There are no timers, no auto-archive and no "snooze".
+- **There is no archive.** Search finds what is closed. A second list would have to be sorted through.
+- **The main view is "Threads"**: one list, the project is captioned in the row. The view by projects stays in the settings.
+- **A child is only a thread whose answer the parent needs.** The project does not matter. Everything else an agent created is an independent thread. There is one level: nobody reads a deeper tree.
+- **The result comes as a message and wakes the parent.** Polling would spend limits.
+- **The person sees only the child's question.** Its "done" concerns the parent. The question is shown right in the parent's chat, so as not to go looking for it; it does not wake the parent's agent.
+- **Closing the parent** closes finished children, working ones become ordinary: work does not break off silently.
+- **A handoff is a short brief and a link to the old thread**, not a copy of the correspondence. The old one stays until it is closed.
+- **The agent and the model are changed right in the chat, in the middle of a conversation** (24.12.2026): the chat is a common place for any agents. The mechanism was checked against Orca: the choice takes effect from the next message, the new agent gets a retelling, access is not widened. Our own difference: an agent that comes back continues its previous session and learns only what it missed. A handoff remains for another case: starting with a clean slate with a short brief.
+- **An agent starts threads at the person's request or by a project rule** and manages only its own. Others' after consent.
+- **The mechanism was checked against the bb sources** ([12ebafd](https://github.com/get-bb/bb/tree/12ebafd436d09bcdb1e5c3643d3ae234ddcde06a/apps/server/src/services/threads), 24.12.2026). From there come the rules for when to answer the parent, and the queue on disk before sending. Not taken: four levels of nesting, a notification setting for each child, waiting with a `wait` command and gathering several answers into one message, as bb throws away the text of the answers in doing so.

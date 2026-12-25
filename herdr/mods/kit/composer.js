@@ -1,7 +1,9 @@
 // The message field: text, attached files, and the lists that open on "/" and "@".
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Textarea, TextareaState, Popup, ScrollHandle } from "gpui-base";
+import bindings from "./bindings.js";
 import { unbroken } from "./code.js";
+import { T } from "./lang.js";
 import { base } from "./model.js";
 import { pasted, pick, wanted } from "./talk.js";
 import { FADE } from "./motion.js";
@@ -13,13 +15,13 @@ const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 export function bindKeys(cx) {
   const list = ["up", "down", "enter", "tab", "escape"].map(k => ({ keystroke: k, action: `kit_list_${k}`, context: "KitList > Input" }));
   cx.bind_keys([...list, ...["KitWrite", "KitRecall"].map(c => ({ keystroke: "escape", action: "kit_escape", context: `${c} > Input` })), ...["up", "down"].map(k => ({ keystroke: k, action: `kit_recall_${k}`, context: "KitRecall > Input" })),
-    { keystroke: "cmd-f", action: "kit_find", context: "KitChat" }, { keystroke: "escape", action: "kit_find_close", context: "KitFind > Input" }, { keystroke: "enter", action: "kit_find_next", context: "KitFind > Input" }, { keystroke: "shift-enter", action: "kit_find_back", context: "KitFind > Input" }]);
+    { keystroke: bindings.local.find, action: "kit_find", context: "KitChat" }, { keystroke: "escape", action: "kit_find_close", context: "KitFind > Input" }, { keystroke: "enter", action: "kit_find_next", context: "KitFind > Input" }, { keystroke: "shift-enter", action: "kit_find_back", context: "KitFind > Input" }]);
 }
 
 /** An attached file or picture. `drop`: takes it off, for one not sent yet. */
 export function chip(t, id, f, { engine, open, drop } = {}) {
   const x = drop && h_flex().id(`${id}-x`).size(16).items_center().justify_center().rounded(8).cursor_pointer().bg(t.popover).border_1().border_color(t.border).text_color(t.muted).hover(s => s.text_color(t.foreground))
-    .tooltip("Убрать").accessibility_label("Убрать").on_click((_e, cx) => { cx.stop_propagation(); drop(cx); cx.notify(); }).child(icon("x", 10));
+    .tooltip(T("Remove")).accessibility_label(T("Remove")).on_click((_e, cx) => { cx.stop_propagation(); drop(cx); cx.notify(); }).child(icon("x", 10));
   const el = f.image
     ? div().id(id).relative().flex_none().size(56).child(h_flex().size_full().items_center().justify_center().rounded(9).overflow_hidden().border_1().border_color(t.border).bg(t.hover).children([picture(engine, f.path)?.max_w_full().max_h_full()].filter(Boolean)))
       .children(x ? [x.absolute().top(-5).right(-5)] : [])

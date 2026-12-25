@@ -4,7 +4,7 @@ import { expect, mock, test } from "bun:test";
 const el = () => { const set: any = {}, kids: any[] = []; const p: any = new Proxy({}, { get: (_t, k) => k === "set" ? set : k === "kids" ? kids : k === "when" ? (on: boolean, f: any) => { if (on) f(p); return p; } : k === "child" ? (x: any) => { kids.push(x); return p; } : (...a: any[]) => { set[k as string] = a[0]; return p; } }); return p; };
 mock.module("gpui-kit", () => ({ div: el }));
 mock.module("gpui-base", () => ({ h_flex: el, v_flex: el }));
-mock.module("herdr", () => ({ exec: async () => "", window: () => null, settings: () => ({}) }));
+mock.module("herdr", () => ({ keys: () => [], exec: async () => "", window: () => null, settings: () => ({}) }));
 const { Motion } = await import("../herdr/mods/kit/motion.js");
 const { keep } = await import("../herdr/mods/kit/known.js");
 

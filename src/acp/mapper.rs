@@ -70,8 +70,8 @@ impl Mapper {
             "config_option_update" => self.news.options = Some(u["configOptions"].clone()),
             "compaction_update" => match u["status"].as_str() {
                 Some("in_progress") => t.doing(json!({"k": "compact"})),
-                Some("completed") => { t.done_with("compact"); t.note("note", "Контекст сжат"); }
-                Some("failed") => { t.done_with("compact"); t.note("note", "Сжать контекст не вышло"); }
+                Some("completed") => { t.done_with("compact"); t.note("note", tr!("Context compacted")); }
+                Some("failed") => { t.done_with("compact"); t.note("note", tr!("Couldn't compact the context")); }
                 _ => t.done_with("compact"),
             },
             "notice" => if let Some(s) = u["message"].as_str().or(u["text"].as_str()).or(u["content"]["text"].as_str()) { t.note("note", &tools::clip(s, 600)); },
@@ -87,7 +87,7 @@ impl Mapper {
     fn say(&mut self, t: &mut Talk, kind: &'static str, u: &Value) {
         let Some(s) = u["content"]["text"].as_str().filter(|s| !s.is_empty()) else {
             let pics = attach::pictures(&json!([u["content"]]));
-            if !pics.is_empty() { let id = self.id("p"); self.words = None; self.put(t, json!({"id": id, "kind": "tool", "tool": {"icon": "image", "title": "Картинка", "st": "ok", "pics": pics}})); }
+            if !pics.is_empty() { let id = self.id("p"); self.words = None; self.put(t, json!({"id": id, "kind": "tool", "tool": {"icon": "image", "title": tr!("Picture"), "st": "ok", "pics": pics}})); }
             return
         };
         // Gemini tells of itself in its answers.
@@ -175,7 +175,7 @@ impl Mapper {
             // The plan is shown; what to do about it the person says in the next message.
             (_, "create_plan" | "exit_plan_mode") => {
                 let plan = p["plan"].as_str().or(p["planContent"].as_str()).or(p["overview"].as_str()).unwrap_or("").trim();
-                if !plan.is_empty() { let id = self.id("plan"); self.put(t, json!({"id": id, "kind": "tool", "tool": {"icon": "list", "title": "План", "md": true, "detail": tools::clip(plan, 40_000), "st": "ok"}})); }
+                if !plan.is_empty() { let id = self.id("plan"); self.put(t, json!({"id": id, "kind": "tool", "tool": {"icon": "list", "title": tr!("Plan"), "md": true, "detail": tools::clip(plan, 40_000), "st": "ok"}})); }
                 Ok(if end == "create_plan" { json!({"outcome": {"outcome": "accepted"}}) } else { json!({"outcome": "abandoned", "feedback": "The plan is shown to the user. Stop here: they will answer in their next message."}) })
             }
             _ if method.starts_with("cursor/") => Ok(json!({})),
@@ -202,16 +202,16 @@ fn again(s: &str) -> Option<(u64, u64, u64)> {
 }
 fn retry(t: &mut Talk, n: &Value, max: Option<u64>, until: Option<u64>, status: Option<u64>, words: Option<&str>, on: bool) {
     if !on { return t.done_with("retry") }
-    let why = match status { None if words.is_none() => "Нет связи", Some(429) => "Слишком много запросов", Some(500..) => "Сервер перегружен", _ => "Ошибка запроса" };
+    let why = match status { None if words.is_none() => tr!("No connection"), Some(429) => tr!("Too many requests"), Some(500..) => tr!("The server is overloaded"), _ => tr!("The request failed") };
     t.doing(json!({"k": "retry", "n": n, "max": max, "until": until.unwrap_or_else(now), "why": why}));
 }
 
-/// What «Всегда» will allow, in the words of the agent: when it says more than the button does.
+/// What "Always" will allow, in the words of the agent: when it says more than the button does.
 fn lasting(name: &str) -> Option<String> {
     const EMPTY: [&str; 16] = ["always", "allow", "approve", "yes", "and", "for", "this", "the", "session", "don't", "ask", "again", "all", "future", "requests", "similar"];
     let low = name.to_lowercase();
-    if low.split(|c: char| !c.is_alphanumeric() && c != '\'').filter(|w| !w.is_empty()).any(|w| !EMPTY.contains(&w)) { return Some(format!("«Всегда»: {name}")) }
-    low.contains("session").then(|| "«Всегда»: до конца сессии".into())
+    if low.split(|c: char| !c.is_alphanumeric() && c != '\'').filter(|w| !w.is_empty()).any(|w| !EMPTY.contains(&w)) { return Some(tr!("Always: {0}", name)) }
+    low.contains("session").then(|| tr!("Always: until the session ends").into())
 }
 /// Leave to do something.
 fn permission(id: &str, p: &Value, look: &Value, call: &Value, plan: bool) -> Value {
@@ -219,15 +219,15 @@ fn permission(id: &str, p: &Value, look: &Value, call: &Value, plan: bool) -> Va
     let mut choices = vec![];
     let (once, always) = (of("allow_once"), of("allow_always"));
     let name = |o: &Value| tools::clip(o["name"].as_str().unwrap_or(""), 60);
-    for (n, o) in once.iter().enumerate() { choices.push(json!({"id": o["optionId"], "label": if n > 0 || plan && once.len() > 1 { name(o) } else if plan { "Принять план".into() } else { "Разрешить".into() }})); }
-    for o in &always { choices.push(json!({"id": o["optionId"], "label": if always.len() > 1 || plan { name(o) } else { "Всегда".into() }})); }
-    choices.push(json!({"id": "deny", "label": if plan { "Доработать" } else { "Отклонить" }}));
+    for (n, o) in once.iter().enumerate() { choices.push(json!({"id": o["optionId"], "label": if n > 0 || plan && once.len() > 1 { name(o) } else if plan { tr!("Accept the plan").into() } else { tr!("Allow").into() }})); }
+    for o in &always { choices.push(json!({"id": o["optionId"], "label": if always.len() > 1 || plan { name(o) } else { tr!("Always").into() }})); }
+    choices.push(json!({"id": "deny", "label": if plan { tr!("Keep planning") } else { tr!("Deny") }}));
     let words = || call["content"].as_array().into_iter().flatten().filter_map(|b| b["content"]["text"].as_str()).collect::<Vec<_>>().join("\n");
     let detail = if plan { look["detail"].as_str().filter(|s| !s.is_empty()).map_or_else(words, str::to_owned) } else {
         // Nobody can allow what isn't shown: with nothing better known, the agent's own words.
         look["detail"].as_str().filter(|s| !s.is_empty()).map_or_else(|| if look["diff"].is_null() && look["path"].is_null() { tools::clip(&words(), 4000) } else { String::new() }, str::to_owned)
     };
-    json!({"id": id, "kind": "tool", "title": if plan { "План готов".into() } else { look["title"].clone() }, "detail": detail, "markdown": plan, "diff": look["diff"],
+    json!({"id": id, "kind": "tool", "title": if plan { tr!("The plan is ready").into() } else { look["title"].clone() }, "detail": detail, "markdown": plan, "diff": look["diff"],
         "about": if let [o] = always.as_slice() && !plan { lasting(&name(o)) } else { None }, "choices": choices, "raw": {"how": "permission", "no": option(p, &["reject_once", "reject_always"]).map(|o| o["optionId"].clone())}})
 }
 /// A question told as leave to do something: its options are the answers.
@@ -237,7 +237,7 @@ fn choose(id: &str, p: &Value, c: &Value) -> Value {
         let qs: Vec<Value> = l.iter().enumerate().map(|(n, q)| json!({"id": n.to_string(), "header": q["header"], "text": q["question"], "multi": q["multiSelect"] == true, "options": q["options"]})).collect();
         return json!({"id": id, "kind": "question", "questions": qs, "raw": {"how": "qwen"}})
     }
-    let text = c["content"].as_array().into_iter().flatten().find_map(|b| b["content"]["text"].as_str()).or(c["title"].as_str()).unwrap_or("Вопрос");
+    let text = c["content"].as_array().into_iter().flatten().find_map(|b| b["content"]["text"].as_str()).or(c["title"].as_str()).unwrap_or(tr!("Question"));
     let options: Vec<Value> = p["options"].as_array().into_iter().flatten().filter(|o| o["kind"] == "allow_once").map(|o| json!({"label": o["name"], "id": o["optionId"]})).collect();
     json!({"id": id, "kind": "question", "questions": [{"id": "0", "text": text, "options": options}], "raw": {"how": "choose"}})
 }
@@ -251,7 +251,7 @@ fn form(id: &str, p: &Value) -> Value {
         .filter(|(k, _)| k.strip_suffix("_custom").is_none_or(|of| all[of].is_null()))
         .map(|(k, f)| {
             let kind = f["type"].as_str().unwrap_or("string");
-            let l = match kind { "boolean" => vec![json!({"label": "Да", "id": true}), json!({"label": "Нет", "id": false})], "array" => list(&f["items"]), _ => list(f) };
+            let l = match kind { "boolean" => vec![json!({"label": tr!("Yes"), "id": true}), json!({"label": tr!("No"), "id": false})], "array" => list(&f["items"]), _ => list(f) };
             // Qwen Code tells the options in the words once more.
             let words = f["description"].as_str().or(f["title"].as_str()).or(p["message"].as_str()).unwrap_or(k);
             let words = if l.is_empty() { words } else { words.split_once('\n').filter(|x| x.1.lines().all(|s| l.iter().any(|o| o["label"].as_str().is_some_and(|n| s.starts_with(n))))).map_or(words, |x| x.0) };
@@ -321,10 +321,10 @@ pub fn over(t: &mut Talk, m: &mut Mapper, r: Result<&Value, &Value>, row: &Row) 
     match r {
         Ok(v) => {
             match v["stopReason"].as_str() {
-                Some("cancelled") => { t.stopped = true; t.note("note", "Остановлено"); return t.done(None) }
-                Some("refusal") => return t.done(Some(problem("Модель отказалась отвечать"))),
-                Some("max_tokens") => t.note("note", "Ответ обрезан: он длиннее, чем модель может за один раз"),
-                Some("max_turn_requests") => t.note("note", "Агент остановился сам: в ходе было слишком много шагов"),
+                Some("cancelled") => { t.stopped = true; t.note("note", tr!("Stopped")); return t.done(None) }
+                Some("refusal") => return t.done(Some(problem(tr!("The model refused to answer")))),
+                Some("max_tokens") => t.note("note", tr!("The answer is cut off: it's longer than the model can give at once")),
+                Some("max_turn_requests") => t.note("note", tr!("The agent stopped by itself: the turn had too many steps")),
                 _ => {}
             }
             t.done(None);
@@ -345,14 +345,14 @@ pub fn failure(e: &Value, row: &Row) -> Value {
     let code = e["code"].as_i64().or(e["data"]["status"].as_i64()).unwrap_or(0);
     if code == 429 || has(&["rate limit", "rate_limit", "rate-limit", "quota", "usage limit", "too many requests", "insufficient balance"]) {
         let until = [&e["data"]["resetsAt"], &e["data"]["resetAt"]].into_iter().find_map(|v| v.as_u64().map(|n| if n < 100_000_000_000 { n * 1000 } else { n }).or_else(|| v.as_str().and_then(iso)));
-        return json!({"why": "limit", "until": until, "text": format!("Лимит {} исчерпан", row.name)})
+        return json!({"why": "limit", "until": until, "text": tr!("The limit of {0} is used up", row.name)})
     }
     if code == -32000 || code == 401 || has(&["authentication required", "unauthorized", "not logged in", "invalid api key", "incorrect api key", "api key is missing", "no api key", "login required"]) { return json!({"why": "login", "text": login(row)}) }
-    problem([words.strip_prefix("Internal error: ").unwrap_or(words), more].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(". ")).as_object().map(|o| if o["text"] == "" { problem(format!("{}: ход завершился ошибкой", row.name)) } else { o.clone().into() }).unwrap_or_default()
+    problem([words.strip_prefix("Internal error: ").unwrap_or(words), more].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(". ")).as_object().map(|o| if o["text"] == "" { problem(tr!("{0}: the turn ended with an error", row.name)) } else { o.clone().into() }).unwrap_or_default()
 }
 pub fn login(row: &Row) -> String {
     let run = std::iter::once(row.bin).chain(row.login.iter().copied()).collect::<Vec<_>>().join(" ");
-    format!("{} не вошёл в аккаунт. Открой терминал и выполни {run}{}", row.name, if row.login.is_empty() { ", он сам предложит войти" } else { "" })
+    tr!("{0} isn't logged in. Open a terminal and run {1}{2}", row.name, run, if row.login.is_empty() { tr!(", it will offer to log in") } else { "" })
 }
 /// "2026-12-24T18:56:37.940Z" → ms.
 pub fn iso(s: &str) -> Option<u64> {
@@ -426,15 +426,15 @@ mod tests {
         assert!(yes(ask("execute", "", Leave::All)) && yes(ask("edit", "/r/a", Leave::Edits)));
         assert!(!yes(ask("execute", "", Leave::Edits)) && !yes(ask("edit", "/r/a", Leave::Nothing)) && !yes(ask("edit", "/etc/a", Leave::Edits)) && !yes(ask("edit", "/r/../etc/a", Leave::Edits)));
         let q = ask("edit", "/r/a", Leave::Nothing).unwrap_err().unwrap();
-        assert_eq!((q["title"].as_str(), q["about"].as_str(), q["diff"].as_array().is_some_and(|d| !d.is_empty())), (Some("Запись a"), Some("«Всегда»: Always allow rm"), true));
-        assert_eq!(q["choices"].as_array().unwrap().iter().map(|c| c["label"].as_str().unwrap()).collect::<Vec<_>>(), ["Разрешить", "Всегда", "Отклонить"]);
+        assert_eq!((q["title"].as_str(), q["about"].as_str(), q["diff"].as_array().is_some_and(|d| !d.is_empty())), (Some("Write a"), Some("Always: Always allow rm"), true));
+        assert_eq!(q["choices"].as_array().unwrap().iter().map(|c| c["label"].as_str().unwrap()).collect::<Vec<_>>(), ["Allow", "Always", "Deny"]);
         let (mut t, mut m) = begun();
         // Kimi: what it was given comes as words, and the request has none of it.
         m.on(&mut t, &up("tool_call", json!({"toolCallId": "k", "title": "Bash", "kind": "execute", "status": "pending", "content": [{"type": "content", "content": {"type": "text", "text": "{\"command\":\"rm x\"}"}}]})));
         let seen = |r: Result<Value, Option<Value>>| { let q = r.unwrap_err().unwrap(); (q["title"].as_str().unwrap().to_owned(), q["detail"].as_str().unwrap().to_owned()) };
         assert_eq!(seen(m.asked(&mut t, "session/request_permission", &json!({"toolCall": {"toolCallId": "k", "title": "Bash", "content": [{"type": "content", "content": {"type": "text", "text": "rm x"}}]}, "options": []}), Leave::Nothing, row("kimi").unwrap())), ("rm x".into(), "rm x".into()));
         assert_eq!(seen(m.asked(&mut t, "session/request_permission", &json!({"toolCall": {"toolCallId": "n", "title": "deploy", "content": [{"type": "content", "content": {"type": "text", "text": "to production"}}]}, "options": []}), Leave::Nothing, row("kimi").unwrap())).1, "to production");
-        assert_eq!([lasting("Always allow"), lasting("Yes, for this session")], [None, Some("«Всегда»: до конца сессии".into())]);
+        assert_eq!([lasting("Always allow"), lasting("Yes, for this session")], [None, Some("Always: until the session ends".into())]);
         let to = |a: Option<Value>| answer(&q, a.as_ref())["outcome"].clone();
         assert_eq!([to(Some(json!({"choice": "always"}))), to(Some(json!({"choice": "deny"}))), to(None)], [json!({"outcome": "selected", "optionId": "always"}), json!({"outcome": "selected", "optionId": "no"}), json!({"outcome": "cancelled"})]);
     }
@@ -444,7 +444,7 @@ mod tests {
         let mut p = wants("switch_mode", "");
         p["toolCall"]["rawInput"] = json!({"plan": "# Раз"});
         let q = m.asked(&mut t, "session/request_permission", &p, Leave::All, oc()).unwrap_err().unwrap();
-        assert_eq!((q["markdown"].as_bool(), q["detail"].as_str(), q["choices"][0]["label"].as_str()), (Some(true), Some("# Раз"), Some("Принять план")));
+        assert_eq!((q["markdown"].as_bool(), q["detail"].as_str(), q["choices"][0]["label"].as_str()), (Some(true), Some("# Раз"), Some("Accept the plan")));
     }
     #[test]
     fn questions_come_in_five_ways_and_go_back_in_each() {
@@ -458,7 +458,7 @@ mod tests {
         let q = asked("elicitation/create", json!({"requestedSchema": {"properties": {"l": {"type": "array", "items": {"enum": ["a", "b"]}}}}}));
         assert_eq!(reply(&q, &["a", "b"])["content"], json!({"l": ["a", "b"]}));
         let q = asked("elicitation/create", json!({"requestedSchema": {"properties": {"ok": {"type": "boolean"}}}}));
-        assert_eq!(reply(&q, &["Нет"])["content"], json!({"ok": false}));
+        assert_eq!(reply(&q, &["No"])["content"], json!({"ok": false}));
         let q = asked("session/request_permission", json!({"options": [], "toolCall": {"_meta": {"qwenInteractionKind": "user_question", "qwenQuestions": [{"question": "Какой?", "options": two}]}}}));
         assert_eq!(reply(&q, &["Синий"])["answers"], json!({"0": "Синий"}));
         let q = asked("cursor/ask_question", json!({"questions": [{"id": "c", "prompt": "Какой?", "options": [{"id": "r", "label": "Красный"}]}]}));
@@ -469,7 +469,7 @@ mod tests {
     #[test]
     fn a_failure_says_what_the_person_can_do() {
         let of = |v: Value| failure(&v, oc());
-        assert_eq!(of(json!({"code": -32603, "message": "Rate limit reached", "data": {"resetsAt": "2026-12-24T18:56:37Z"}})), json!({"why": "limit", "until": 1_798_138_597_000u64, "text": "Лимит OpenCode исчерпан"}));
+        assert_eq!(of(json!({"code": -32603, "message": "Rate limit reached", "data": {"resetsAt": "2026-12-24T18:56:37Z"}})), json!({"why": "limit", "until": 1_798_138_597_000u64, "text": "The limit of OpenCode is used up"}));
         assert!(of(json!({"code": -32000, "message": "Authentication required"}))["text"].as_str().unwrap().ends_with("opencode auth login"));
         assert_eq!(of(json!({"code": -32603, "message": "Internal error: turn failed", "data": {"details": "socket closed"}}))["text"], "turn failed. socket closed");
     }
@@ -482,7 +482,7 @@ mod tests {
         t.said("v", &json!({"text": "ещё"}));
         t.taken("v");
         m.on(&mut t, &text("agent_thought_chunk", None, "[Retry 1/10] {\"error\":{\"code\":429}}. Retrying in 4s..."));
-        assert_eq!((t.state()["doing"]["n"].as_u64(), t.state()["doing"]["max"].as_u64(), t.state()["doing"]["why"].as_str()), (Some(1), Some(10), Some("Слишком много запросов")));
+        assert_eq!((t.state()["doing"]["n"].as_u64(), t.state()["doing"]["max"].as_u64(), t.state()["doing"]["why"].as_str()), (Some(1), Some(10), Some("Too many requests")));
         m.on(&mut t, &text("agent_message_chunk", None, "Два"));
         assert_eq!(told(&t).iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["x", "Раз", "ещё", "Два"]);
     }
@@ -490,7 +490,7 @@ mod tests {
     fn a_stopped_turn_holds_the_queue_and_a_retry_is_told() {
         let (mut t, mut m) = begun();
         m.on(&mut t, &up("session_info_update", json!({"title": "New session - 1", "_meta": {"opencode/retry": {"attempt": 2, "nextRetryAt": "2026-12-24T18:56:37.940Z", "error": {"status": 429, "message": "x"}}}})));
-        assert_eq!((t.state()["doing"]["why"].as_str(), t.state()["doing"]["until"].as_u64(), m.news.title.is_none()), (Some("Слишком много запросов"), Some(1_798_138_597_940), true));
+        assert_eq!((t.state()["doing"]["why"].as_str(), t.state()["doing"]["until"].as_u64(), m.news.title.is_none()), (Some("Too many requests"), Some(1_798_138_597_940), true));
         m.on(&mut t, &text("agent_message_chunk", None, "а"));
         assert!(t.state()["doing"].is_null());
         over(&mut t, &mut m, Ok(&json!({"stopReason": "cancelled"})), oc());

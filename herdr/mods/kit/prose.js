@@ -3,6 +3,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, TextView } from "gpui-base";
 import { action } from "./comments.js";
 import { langOf, layers } from "./code.js";
+import { T } from "./lang.js";
 import { blocks, cited, definitions, linkPaths, pictures, spaceUnder, table } from "./markdown.js";
 import { codeFont, face } from "./font.js";
 import { kindColor } from "./panel.js";
@@ -105,16 +106,16 @@ export function mixed(t, key, list, width, tall, look, say) {
 function drawing(t, key, x, width, tall, look) {
   const full = resolve(look.cwd, x.pic), pic = shown(look.engine, full, look.at), room = Math.min(width, x.wide ?? width);
   if (pic) return shot(t, key, pic, room, tall, () => look.show({ ...pic, path: full }));
-  return lost(full, look.at) ? div().id(key).text_size(12.5).text_color(t.dim).child(`Нет картинки ${x.pic}`) : blank(t, key, Math.min(room, 320), Math.min(tall, 200));
+  return lost(full, look.at) ? div().id(key).text_size(12.5).text_color(t.dim).child(T`There is no picture ${x.pic}`) : blank(t, key, Math.min(room, 320), Math.min(tall, 200));
 }
 
 /** What an agent drew with our own blocks. The view comes a moment later: none can be made during a drawing. */
 function visual(t, key, source, width, look) {
   const r = read(source);
-  if (r.error) return v_flex().w_full().gap(6).child(code(t, key, source, width)).child(h_flex().gap(8).items_center().text_size(12.5).text_color(t.dim).child(`Не нарисовалось: ${r.error}`).child(action(t, `${key}-fix`, "Попросить исправить", false, () => look.say(`Блок visual не нарисовался: ${r.error}. Исправь его.`)).h(24)));
+  if (r.error) return v_flex().w_full().gap(6).child(code(t, key, source, width)).child(h_flex().gap(8).items_center().text_size(12.5).text_color(t.dim).child(T`Couldn't draw it: ${r.error}`).child(action(t, `${key}-fix`, T("Ask to fix it"), false, () => look.say(T`The visual block couldn't be drawn: ${r.error}. Fix it.`)).h(24)));
   const view = r.spec && look.visual(key, source, width);
   if (view) return div().id(`${key}-visual`).w_full().child(view);
-  return div().id(`${key}-wait`).w_full().h(120).relative().child(blank(t, `${key}-blank`, width, 120)).child(h_flex().absolute().inset_0().items_center().justify_center().text_size(13).text_color(t.muted).child(r.growing ? `Рисую: ${r.growing}` : "Рисую…"));
+  return div().id(`${key}-wait`).w_full().h(120).relative().child(blank(t, `${key}-blank`, width, 120)).child(h_flex().absolute().inset_0().items_center().justify_center().text_size(13).text_color(t.muted).child(r.growing ? T`Drawing: ${r.growing}` : T("Drawing…")));
 }
 
 /** Painted code, by its text and the room for it. */
@@ -134,7 +135,7 @@ function code(t, id, source, width) {
   return div().id(id).w_full().relative().rounded(10).bg(t.surface).border_1().border_color(t.border).px(13).py(10)
     .child(div().w_full().relative().font_family(codeFont().family).text_size(12.5).line_height("19px").whitespace_nowrap()
       .children(p.layers.map(({ kind, text }, n) => div().when(n > 0, el => el.absolute().top(0).left(0)).text_color(kindColor(t, kind) ?? t.foreground).child(text || " "))))
-    .child(div().absolute().top(6).right(6).child(copyButton(t, `${id}-copy`, "Скопировать", p.text)));
+    .child(div().absolute().top(6).right(6).child(copyButton(t, `${id}-copy`, T("Copy"), p.text)));
 }
 
 /** "#rrggbbaa" over another colour: the renderer of diagrams knows no transparency. */
@@ -148,8 +149,8 @@ export function diagram(t, id, source, width, look) {
   const d = whole ? drawn(look.engine, body, { text: c("foreground"), line: c("muted"), fill: c("raised"), border: c("input"), soft: bg, note: c("hover"), ink: bg, hues: ["ansi4", "ansi2", "ansi3", "ansi5", "ansi6", "ansi1"].map(c) }) : null;
   if (!whole || d?.failed) return code(t, id, source, width);
   return h_flex().id(`${id}-box`).w_full().min_h(90).relative().justify_center().items_center().p(16).rounded(10).bg(t.surface).border_1().border_color(t.border)
-    .child(d ? shot(t, `${id}-pic`, d, width - 34, 460, () => look.show({ ...d, grow: true })) : div().text_color(t.dim).child("Рисую схему…"))
-    .child(div().absolute().top(6).right(6).child(copyButton(t, `${id}-copy`, "Скопировать код схемы", body)));
+    .child(d ? shot(t, `${id}-pic`, d, width - 34, 460, () => look.show({ ...d, grow: true })) : div().text_color(t.dim).child(T("Drawing the diagram…")))
+    .child(div().absolute().top(6).right(6).child(copyButton(t, `${id}-copy`, T("Copy the source of the diagram"), body)));
 }
 
 /** What Markdown would read as more than plain words. A cell without it is a plain text: a Markdown view of its own costs ten times more, and a table has a hundred. */
@@ -167,5 +168,5 @@ function grid(t, id, source, go, width = 700, look = null) {
     .children(cols.map((c, x) => div().flex_grow(c.grow).flex_basis(0).min_w(0).px(11).py(6)
       .when(align[x] === "right", el => el.text_right()).when(align[x] === "center", el => el.text_center())
       .children(r[x]?.text ? [inCell(`${id}-${y}-${x}`, r[x].text, c.part * width - 24)] : [])))))
-    .child(div().absolute().top(5).right(5).rounded(6).bg(t.background).child(copyButton(t, `${id}-copy`, "Скопировать таблицу", source.trim())));
+    .child(div().absolute().top(5).right(5).rounded(6).bg(t.background).child(copyButton(t, `${id}-copy`, T("Copy the table"), source.trim())));
 }

@@ -12,9 +12,10 @@ import { face } from "./font.js";
 import { Bare, Side } from "./side.js";
 import * as store from "./store.js";
 import { measuring, Meter } from "./perf.js";
-import { Menu, Rename, Search } from "./dialogs.js";
+import { Keys, Menu, Rename, Search } from "./dialogs.js";
+import { watchHold } from "./keys.js";
 
-const PARTS = { top: Top, list: Sidebar, foot: Foot, bar: Bar, chat: Chat, files: Files, changes: Changes, side: Side, "side-none": Bare, menu: Menu, look: Look, rename: Rename, search: Search };
+const PARTS = { top: Top, list: Sidebar, foot: Foot, bar: Bar, chat: Chat, files: Files, changes: Changes, side: Side, "side-none": Bare, menu: Menu, look: Look, rename: Rename, search: Search, keys: Keys };
 /** Whose side of the window a part is in, and where from it comes in with it. */
 const SIDES = { top: ["sidebar", -18], list: ["sidebar", -18], foot: ["sidebar", -18], files: ["panel", 18], changes: ["panel", 18] };
 
@@ -37,7 +38,7 @@ export default class Kit extends View {
     return this.meter.time("draw", () => this.draw(cx));
   }
   draw(cx) {
-    const el = this.part.render(theme(), cx).font_family(face()), side = SIDES[this.name];
+    const el = this.part.render(theme(), cx).font_family(face()).on_modifiers_changed(watchHold), side = SIDES[this.name];
     return side ? this.arrival.put(el, cx, store.cameAt(side[0]), side[1]) : el;
   }
   async close() {

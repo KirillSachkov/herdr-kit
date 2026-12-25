@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ago, badges, busy, buildProjects, checkouts, buildThreads, limitsOf, matches, folderRows, near, sessionOf, unfolded, neat, whereOf, base, sections, hueOf, lively, LOOK, LOOKS, lookId, loudest, nextUp, saying, tally, UNREAD } from "../herdr/mods/kit/model.js";
+import { ago, heir, step, badges, busy, buildProjects, checkouts, buildThreads, limitsOf, matches, folderRows, near, sessionOf, unfolded, neat, whereOf, base, sections, hueOf, lively, LOOK, LOOKS, lookId, loudest, nextUp, saying, tally, UNREAD } from "../herdr/mods/kit/model.js";
 const id = (n: number) => `0000000${n}-0000-4000-8000-000000000000`;
 const now = new Date(2026, 11, 23, 15, 0).getTime(), min = 60_000;
 const claude = { key: "claude", name: "Claude Code", agent: true }, zsh = { key: "shell", name: "zsh", shell: true };
@@ -35,7 +35,7 @@ test("a new Codex thread is found by folder and start time, once", () => {
 });
 test("a plain terminal keeps a row, a shell beside an agent doesn't", () => {
   const rows = build({ panes: [pane(1, claude), { ...pane(3, zsh), tab: "tab1" }, pane(2, zsh)], spaces: [space([tab(1), tab(2)])] });
-  expect(rows.map((r: any) => [r.kind, r.title])).toEqual([["agent", "Новый тред"], ["shell", "Терминал"]]);
+  expect(rows.map((r: any) => [r.kind, r.title])).toEqual([["agent", "New thread"], ["shell", "Terminal"]]);
 });
 test("a terminal says where it has gone and on which branch", () => {
   const at = (cwd: string) => { const [r] = build({ panes: [pane(1, zsh, { cwd, branch: "fix" })], spaces: [space([tab(1)])], projectOf: () => "/w/app" }); return [whereOf(r), r.branch]; };
@@ -47,7 +47,7 @@ test("a terminal says where it has gone and on which branch", () => {
 test("Codex asking to trust a folder is waiting, and its tab's own name is no title", () => {
   const [r] = build({ panes: [pane(1, { key: "codex", name: "Codex", agent: true })], spaces: [space([tab(1, { named: true, name: "Codex" })])],
     terminals: [{ address: "t1", argv: ["codex"], records: { "startup/trust": { state: "blocked" } } }] });
-  expect([r.status, r.title]).toEqual(["blocked", "Новый тред"]);
+  expect([r.status, r.title]).toEqual(["blocked", "New thread"]);
 });
 test("pins lead in their order, and an old pinned thread doesn't vanish", () => {
   const rows = build({ sessions: [session(1), session(2)], pins: [session(9), session(2)], every: true });
@@ -88,15 +88,15 @@ test("projects with one name say where they are", () => {
 });
 test("ages read like speech", () => {
   expect([now - 1000, now - 5 * min, now - 3 * 60 * min, now - 16 * 60 * min, now - 3 * 86_400_000, new Date(2026, 10, 12).getTime()].map((a) => ago(a, now)))
-    .toEqual(["сейчас", "5 мин", "3 ч", "вчера", "3 дн", "12 ноя"]);
+    .toEqual(["now", "5m", "3h", "yesterday", "3d", "12 Nov"]);
 });
 test("search takes words in any order", () => {
   expect([matches({ title: "Починить вход", project: "/w/app" }, "app вход"), matches({ title: "Починить вход", project: "/w/app" }, "выход")]).toEqual([true, false]);
 });
 test("limits show what's left of the tightest plan window; no data is not zero", () => {
-  const w = (name: string, percent: number) => ({ name, percent });
-  expect(limitsOf({ windows: [w("5 ч", 21), w("Неделя", 24), w("Fable", 99)] }).left).toBe(76);
-  expect([limitsOf({ windows: [w("Неделя", 104)] }).left, limitsOf(null).left]).toEqual([0, null]);
+  const w = (name: string, percent: number) => ({ name, percent, plan: name !== "Fable" });
+  expect(limitsOf({ windows: [w("5h", 21), w("Week", 24), w("Fable", 99)] }).left).toBe(76);
+  expect([limitsOf({ windows: [w("Week", 104)] }).left, limitsOf(null).left]).toEqual([0, null]);
 });
 test("a busy project unfolds itself until the person folds it", () => {
   const p = { path: "/a", open: true, marks: [] };
@@ -137,7 +137,7 @@ test("the lower part has only what goes on", () => {
 });
 test("a project has its own colour and a title no noise", () => {
   expect(hueOf("/x/shop")).toBe(hueOf("/y/shop"));
-  expect(["[Image #1] Какой-то", "https://t.me/data/1", "[Image #2]"].map(neat)).toEqual(["Какой-то", "t.me/data/1", "Картинка"]);
+  expect(["[Image #1] Какой-то", "https://t.me/data/1", "[Image #2]"].map(neat)).toEqual(["Какой-то", "t.me/data/1", "Picture"]);
 });
 
 const chat = (n: number, more = {}) => ({ id: `c${n}`, agent: "claude", session: id(n), title: `t${n}`, status: "idle", fork: false, live: false, updated: now - n * min, end: "ok", line: "", project: "/w/app", cwd: "/w/app", open: 100 - n, closed: 0, parent: null, ...more });
@@ -212,4 +212,9 @@ test("a chat that had several agents is one thread by the name of its first sess
   expect([more.length, r.key, r.agent, r.session, r.pinned, r.had]).toEqual([0, `claude:${id(1)}`, "codex", id(2), true, [id(1)]]);
   // A copy's first part is another thread's session, and that one stays in the search.
   expect(build({ sessions: [session(1), session(2, { agent: "codex" })], chats: [{ ...c, root: `codex:${id(2)}`, legs: [{ ...legs[0], theirs: true }] }], every: true }).map((r: any) => r.key).sort()).toEqual([`claude:${id(1)}`, `codex:${id(2)}`]);
+});
+test("next and previous go around the list, and a closed thread leaves its place to a neighbour", () => {
+  const kid = { id: "k" }, l: any[] = [{ id: "a", kids: [kid] }, kid, { id: "b" }, { id: "c" }], to = (id: string | null, by: number) => step(l, id, by)?.id;
+  expect([to("a", 1), to("c", 1), to("a", -1), to(null, 1), to(null, -1), step([], "a", 1)]).toEqual(["k", "a", "c", "a", "c", null]);
+  expect([heir(l, l[0])?.id, heir(l, l[2])?.id, heir(l, l[3])?.id, heir([l[2]], l[2]), heir(l, { id: "z" })]).toEqual(["b", "c", "b", null, null]);
 });

@@ -5,13 +5,15 @@ import { join } from "node:path";
 import { execFileSync as x } from "node:child_process";
 import { read, scope } from "../herdr/mods/kit/spec.js";
 const bin = join(import.meta.dir, "../target/release/herdr-kitd"), state = mkdtempSync(join(tmpdir(), "kit-state-")), dir = mkdtempSync(join(tmpdir(), "kit-repo-")), env = { ...process.env, HERDR_KIT_STATE: state };
+// The checks read the engine's English texts, whatever the system speaks.
+writeFileSync(join(state, "lang"), "en");
 writeFileSync(join(dir, "speed.csv"), "day,read_ms,write_ms\n" + Array.from({ length: 14 }, (_, i) => `2026-12-${i + 1},${90 + i * 7},${200 - i * 5}`).join("\n"));
 const a = JSON.parse(x(bin, ["ensure"], { env }).toString());
 // Each: what a person would ask, and the kinds of blocks that would do.
 const asks: [string, RegExp][] = [
-  ["Покажи на графике, как менялись чтение и запись по дням в speed.csv.", /chart/],
-  ["Хочу понять, как срок и ставка влияют на вклад 100 000 ₽ со сложным процентом. Дай покрутить самому.", /inputs/],
-  ["Сравни SQLite и Postgres для маленького сайта, чтобы я мог выбрать. Файлы не читай.", /cards|table/], // a Markdown table is as good here
+  ["Show on a chart how reads and writes changed by day in speed.csv.", /chart/],
+  ["I want to understand how the term and the rate affect a $100,000 deposit with compound interest. Let me play with them myself.", /inputs/],
+  ["Compare SQLite and Postgres for a small site so that I can choose. Don't read any files.", /cards|table/], // a Markdown table is as good here
 ];
 let bad = 0;
 const check = (name: string, ok: boolean, more = "") => { if (!ok) bad++; console.log(ok ? "ok  " : "FAIL", name, more); };
@@ -22,7 +24,7 @@ async function one(agent: string, [text, want]: [string, RegExp], n: number) {
   ws.send(JSON.stringify({ token: a.token }));
   const call = (op: string, args = {}) => new Promise<any>((r, j) => { wait.set(++id, (v: any) => v.ok ? r(v.data) : j(new Error(v.error))); ws.send(JSON.stringify({ id, op, ...args })); });
   const done = new Promise<void>((r, j) => {
-    setTimeout(() => j(new Error(`${agent} ${n}: долго`)), 150_000);
+    setTimeout(() => j(new Error(`${agent} ${n}: took too long`)), 150_000);
     ws.onmessage = m => { ws.send('{"ack":1}'); for (const v of JSON.parse(m.data as string)) {
       if (!v.ev) { wait.get(v.id)?.(v); continue; }
       const d = v.data; if (d?.snapshot) { items = new Map(d.snapshot.items.map((i: any) => [i.id, i])); status = d.snapshot.state.status; } if (d?.item) items.set(d.item.id, d.item); if (d?.state) status = d.state.status;

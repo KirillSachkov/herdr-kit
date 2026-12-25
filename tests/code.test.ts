@@ -28,8 +28,8 @@ test("in a diff a comment sits under its line, or nowhere when the line isn't sh
 });
 test("the agent gets the place, the code and the words", () => {
   const n = { root: "/w/app", path: "src/a.ts", a: 14, b: 15, quote: "if (x)\n  y()", text: "Зачем?" };
-  expect(format([n], "/w/app")).toBe("src/a.ts:14-15\n> if (x)\n>   y()\n\nКомментарий: Зачем?");
-  expect(format([{ ...n, b: 14, quote: "if (x)", old: true }], "/w/other")).toBe("/w/app/src/a.ts:14 (удалённые строки)\n> if (x)\n\nКомментарий: Зачем?");
+  expect(format([n], "/w/app")).toBe("src/a.ts:14-15\n> if (x)\n>   y()\n\nComment: Зачем?");
+  expect(format([{ ...n, b: 14, quote: "if (x)", old: true }], "/w/other")).toBe("/w/app/src/a.ts:14 (deleted lines)\n> if (x)\n\nComment: Зачем?");
 });
 test("colors and changed words never lose text", () => {
   const line = "const url = 'https://x.y'; // note";

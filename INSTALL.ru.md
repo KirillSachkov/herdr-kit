@@ -8,7 +8,7 @@
 
 1. **Осмотрись.** Выполни `uname -sm`, `herdr-app --version` и `~/.local/bin/herdr-kitd --version`.
    - `herdr-kitd` отвечает: herdr-kit уже стоит, переходи к «Обновить».
-   - Система – macOS на Apple Silicon или Linux на x86-64 либо ARM64: продолжай. Для Mac на Intel нужна [сборка из исходников](CONTRIBUTING.md#building). Windows не поддерживается: скажи об этом и остановись.
+   - Система – macOS на Apple Silicon или Linux на x86-64 либо ARM64: продолжай. Для Mac на Intel нужна [сборка из исходников](CONTRIBUTING.ru.md#сборка). На Windows работай внутри её Linux (WSL): пройди [docs/windows.ru.md](docs/windows.ru.md) и вернись к шагу 3.
    - `herdr-app` не найден: поищи `~/.local/bin/herdr-app`, `~/Applications/Herdr.app` и `/Applications/Herdr.app`. Нигде нет – предложи поставить приложение Herdr, как описано в <https://github.com/herdrdev/herdr-app#install>, и дождись согласия.
 2. **Herdr хотя бы раз открывали.** Есть файл `~/.config/herdr-app/layouts/main.json`. Иначе попроси открыть Herdr или открой сам с согласия.
 3. **Скажи, что изменится, и получи согласие.** Программа `~/.local/bin/herdr-kitd`; в `~/.config/herdr-app` – папка `mods/kit`, файл `layouts/kit.json` и разделы `layout:kit` и `mod:kit` в `keys.json`; состояние в `~/.local/state/herdr-kit`. Настройки вида сам Herdr хранит в своём `shared.json`. Обычное окно Herdr и клавиши пользователя остаются. Если он попросил установить herdr-kit, уже увидев такой список, это и есть согласие.
@@ -26,7 +26,8 @@
 7. **Позаботься об агенте.** Чату нужен хотя бы один: `claude`, `codex`, `opencode`, `kimi` или другой из [списка](README.ru.md#агенты). Нет ни одного – спроси, какой нужен, и поставь, как велят его авторы; то же делает кнопка «Поставить агента» в окне. Входит в аккаунт сам пользователь.
 8. **Передай.** Скажи пользователю:
    - только что поставленный Herdr встречает окном «Welcome», его можно закрыть;
-   - ⌘N, на Linux Super+N, начинает тред;
+   - ⌘N, на Linux и Windows Ctrl+Shift+N, начинает тред, ⌘/ или Ctrl+? показывает все клавиши;
+   - окно говорит на языке системы, другой выбирает `~/.local/bin/herdr-kitd lang en` или `ru`;
    - кнопка со щитом под полем задаёт, что агент делает без вопроса;
    - руководство: <https://github.com/KirillSachkov/herdr-kit/blob/main/docs/guide.ru.md>.
 

@@ -1,152 +1,180 @@
-# Устройство
+# Architecture
 
-Две части: движок `herdr-kitd` на Rust и мод `kit` внутри окна Herdr. Говорят по локальному WebSocket с токеном. Движок живёт отдельно от окна, поэтому агенты продолжают работать, когда окно закрыто.
+English · [Русский](architecture.ru.md)
 
-- `src/` – движок: сессии, лимиты, файлы, git (читает и создаёт worktree), чаты, схемы Mermaid. Тот же файл под именем `kit` – команда агентов для работы с тредами и показа файлов (`kit.rs`), а под именами `open`, `code`, `cursor` и других – показ в Herdr вместо этих программ.
-- `herdr/mods/kit/` – интерфейс на JS, его исполняет сам Herdr.
-- `herdr/agent/` – скиллы `threads`, `visual` и `show` для агентов чата, вшиты в движок.
-- `src/setup.rs` ставит и убирает всё это: `herdr-kitd setup` и `remove`, файлы ему приносит `install.sh`. Раскладку `kit` он собирает из `main.json` установленного Herdr, поэтому новое в ней доезжает со следующей установкой. Клавиши добавляет и не трогает те, что человек задал в `keys.json`.
-- Состояние движка: `~/.local/state/herdr-kit`, другая папка – `HERDR_KIT_STATE`. Историю Claude и Codex он только читает. Состояние окна – `shared.json` в `~/.config/herdr-app`, его переписывает открытое приложение.
-- Новые worktree создаются в `~/Worktrees`, если такая папка есть, иначе в `~/.herdr/worktrees`; своё место – `HERDR_KIT_WORKTREES`.
+Two parts: the engine `herdr-kitd` in Rust and the mod `kit` inside the Herdr window. They talk over a local WebSocket with a token. The engine lives apart from the window, so agents keep working when the window is closed.
 
-## Движок
+- `src/` is the engine: sessions, limits, files, git (reads and creates worktrees), chats, Mermaid diagrams. The same binary under the name `kit` is the agents' command for working with threads and showing files (`kit.rs`), and under the names `open`, `code`, `cursor` and others it shows things in Herdr instead of those programs.
+- `herdr/mods/kit/` is the interface in JS, run by Herdr itself.
+- `herdr/agent/` holds the skills `threads`, `visual` and `show` for the agents of the chat, built into the engine.
+- `src/setup.rs` installs and removes all of this: `herdr-kitd setup` and `remove`, `install.sh` brings it the files. It assembles the `kit` layout from the `main.json` of the installed Herdr, so what is new there arrives with the next install. It takes the keys from `bindings.js` and does not touch those the person set in `keys.json`, see [below](#keys).
+- `src/lang.rs` and `src/ru.json` are the language of the engine, `lang.js` and `ru.js` the language of the window, see [below](#language). `src/windows.rs` holds the paths and folders of Herdr for Windows, see [below](#windows).
+- The state of the engine is in `~/.local/state/herdr-kit`, `HERDR_KIT_STATE` sets another folder. It only reads the history of Claude and Codex. The state of the window is `shared.json` in `~/.config/herdr-app`, the open app rewrites it.
+- New worktrees are created in `~/Worktrees` if there is such a folder, otherwise in `~/.herdr/worktrees`; `HERDR_KIT_WORKTREES` sets your own place.
 
-- `talk.rs` – разговор: сообщения, статус, вопросы, фоновая работа, очередь. Чистый, про агентов и окно не знает. Меняют его только через `Chat::with`: оттуда же расходятся изменения окнам, списку и на диск.
-- `agent.rs` – что чат просит у агента. Отвечают трое: `claude.rs` держит по процессу на чат, `codex.rs` – один сервер на всех, `acp.rs` – всех, кто говорит по [ACP](https://agentclientprotocol.com), см. [ниже](#другие-агенты). Больше имена агентов нигде не проверяются. Новый агент с ACP – строка в `acp/known.rs`, с другим протоколом – ещё один файл и строка в `server.rs`.
-- `catalog.rs` – что известно об агентах: имя, установлен ли, модели, effort, режимы, команды для терминала. Окно берёт всё это отсюда (`agents.js`) и своих списков не держит.
-- `proc.rs` – программа агента: запуск в чистом окружении, JSON построчно, конец вместе со всем, что она запустила. `kin.rs` следит за её потомками и записывает их в `agents.json`: по нему следующий движок убирает то, что осталось после падения, сверяя pid и время старта.
-- `chat.rs` – порядок отправки, очередь, отдых простаивающих и список чатов; `chat/threads.rs` – кто чей дочерний, `chat/legs.rs` – [смена агента](threads.md#смена-агента) посреди чата. `attach.rs` – сообщение человека с вложениями, `cache.rs` – файлы, которые движок делает сам.
-- `files.rs` – дерево, поиск, чтение и запись текста. `view.rs` – всё, что не просто текст: `kind` говорит, как файл показать, `show` делает из него таблицы, Markdown, страницы или картинки – больше окно Herdr ничего рисовать не умеет. `office.rs` – Word, PowerPoint и notebook в Markdown, `web.rs` – живые страницы, см. [ниже](#страницы). PDF, шрифты, Excel и Word движок читает сам; Chrome, ffmpeg и программы macOS только добавляют форматы, без них файл показывает причину и кнопку наружу. Новый формат – слово в `kind` и ветка в `show`.
-- Новая модель, режим или effort посреди хода ждут следующего, текущий ход идёт до конца. Сообщение уходит из очереди, только когда появилось в чате: если агент не запустился, оно остаётся и рядом видна причина.
-- Сообщение, отправленное посреди хода, числится на диске ждущим, пока агент его не взял (`owed` в `talk.rs`). Если Codex в эту минуту сжимает контекст, оно тоже встаёт в очередь (`NotNow`). «Сжать контекст» ждёт конца хода: Codex иначе бросил бы работу.
-- Принятый план продолжается в том режиме, который был до «Только план» (`unplanned`); не было никакого – в общем режиме Claude Code. Отказ со словами доходит до обоих агентов: Codex не принимает причину вместе с отказом, поэтому она уходит следующим сообщением.
-- Claude Code даёт разговору название, только если знает, кто его запустил: для этого `CLAUDE_CODE_ENTRYPOINT=herdr-kit` (`ENTRY`). Чужие `claude -p` с этим именем в список не попадают.
-- Сообщения агента, которых движок не знает, пишутся в лог один раз за запуск (`unknown` в `proc.rs`): так видно, что поменялось после обновления Claude или Codex.
-- `chats.json` пишется с fsync. Запись, которую не прочитать, выпадает одна, а весь файл остаётся рядом как `chats.broken-<время>.json`.
-- `git.rs` ничего не пишет в репозиторий, кроме нового worktree и строки `branch.<имя>.kit-base` – от какой ветки он начат. Просмотр изменений идёт с `diff.autoRefreshIndex=false`: иначе `git diff` переписывает индекс и коммит агента в эту секунду падает на замке.
-- Замок чата берут первым, замок агента – после него, наоборот нельзя.
+## Engine
 
-## Окно
+- `talk.rs` is a conversation: messages, status, questions, background work, the queue. It is pure and knows nothing of agents or the window. It is changed only through `Chat::with`: from there the changes also go out to the windows, the list and the disk.
+- `agent.rs` is what the chat asks of an agent. Three answer: `claude.rs` keeps a process per chat, `codex.rs` one server for all, `acp.rs` all those who speak [ACP](https://agentclientprotocol.com), see [below](#other-agents). Agent names are not checked anywhere else. A new agent with ACP is a row in `acp/known.rs`, one with another protocol is one more file and a row in `server.rs`.
+- `catalog.rs` is what is known about agents: the name, whether it is installed, models, effort, modes, commands for the terminal. The window takes all of this from here (`agents.js`) and keeps no lists of its own.
+- `proc.rs` is an agent's program: starting it in a clean environment, JSON line by line, ending it together with everything it started. `kin.rs` watches its descendants and writes them into `agents.json`: by it the next engine clears away what was left after a crash, checking the pid and the start time.
+- `chat.rs` is the order of sending, the queue, the rest of idle ones and the list of chats; `chat/threads.rs` is who is whose child, `chat/legs.rs` is [changing the agent](threads.md#changing-the-agent) in the middle of a chat. `attach.rs` is the person's message with attachments, `cache.rs` the files the engine makes itself.
+- `files.rs` is the tree, search, reading and writing text. `view.rs` is everything that is not just text: `kind` says how to show a file, `show` makes tables, Markdown, pages or pictures out of it, as the Herdr window cannot draw anything else. `office.rs` turns Word, PowerPoint and notebooks into Markdown, `web.rs` is live pages, see [below](#pages). The engine reads PDF, fonts, Excel and Word itself; Chrome, ffmpeg and macOS programs only add formats, without them a file shows the reason and a button to the outside. A new format is a word in `kind` and a branch in `show`.
+- A new model, mode or effort in the middle of a turn waits for the next one, the current turn runs to the end. A message leaves the queue only when it has appeared in the chat: if the agent did not start, it stays and the reason is shown next to it.
+- A message sent in the middle of a turn is listed on disk as waiting until the agent has taken it (`owed` in `talk.rs`). If Codex is compacting the context at that moment, it also goes into the queue (`NotNow`). "Compact the context" waits for the end of the turn: otherwise Codex would drop the work.
+- An accepted plan goes on in the mode that was there before "Plan only" (`unplanned`); if there was none, in the general mode of Claude Code. A refusal with words reaches both agents: Codex does not take a reason together with a refusal, so it goes as the next message.
+- Claude Code gives a conversation a title only if it knows who started it: that is what `CLAUDE_CODE_ENTRYPOINT=herdr-kit` (`ENTRY`) is for. Other people's `claude -p` with this name do not get into the list.
+- Messages of an agent that the engine does not know are written to the log once per run (`unknown` in `proc.rs`): this shows what changed after an update of Claude or Codex.
+- `chats.json` is written with fsync. A record that cannot be read drops out alone, and the whole file stays next to it as `chats.broken-<time>.json`.
+- `git.rs` writes nothing into a repository except a new worktree and the line `branch.<name>.kit-base`, which says from which branch it was started. Viewing changes runs with `diff.autoRefreshIndex=false`: otherwise `git diff` rewrites the index, and an agent's commit in that second fails on the lock.
+- The chat lock is taken first, the agent lock after it, never the other way round.
 
-Чистые модули ничего не рисуют и проверяются в `tests/*.test.ts`. Новую логику клади к ним, а не в рисование.
+## Window
 
-| Модуль | Что в нём |
+Pure modules draw nothing and are checked in `tests/*.test.ts`. Put new logic in them, not in the drawing.
+
+| Module | What is in it |
 | --- | --- |
-| **Чистые** | |
-| `model.js` | списки, статусы, виды сайдбара, буквы проектов |
-| `talk.js`, `feed.js` | разговор как ходы; какие ходы рисовать и где они стоят |
-| `chats.js`, `folders.js`, `where.js` | список чатов; чей это каталог; где начнётся чат |
-| `mail.js` | просьба одной части окна другой и очередь отправки: Herdr принимает лишь несколько сообщений сокета разом |
-| `code.js`, `diff.js`, `markdown.js` | строки и подсветка кода; строки диффа; страница на куски, у каждого свои строки в файле, картинки и пути в тексте |
-| `sheet.js` | столбцы и сортировка таблиц |
-| `spec.js`, `formula.js` | разбор и счёт визуализаций |
-| **Общие** | |
-| `main.js` | вход: одна копия мода на каждую часть окна |
-| `engine.js`, `known.js`, `conversation.js` | связь с движком; его последние ответы; один разговор с ним |
-| `store.js` | общее состояние, открытие и закрытие тредов, отправка комментариев |
-| `ui.js`, `motion.js`, `font.js`, `size.js`, `menus.js` | значки и кнопки; движение; шрифты; размеры и мышь с учётом масштаба; меню |
-| **Части окна** | |
-| `lists.js`, `look.js` | сайдбар; окно его вида и шрифтов |
-| `frame.js`, `dialogs.js` | полоса над тредом и лимиты; меню, поиск, переименование |
-| `chat.js`, `turn.js`, `prose.js`, `work.js` | чат и карточки вопросов и разрешений; один ход; текст ответа; субагенты и лоток над полем |
-| `composer.js`, `fresh.js` | поле; новый чат |
-| `visual.js`, `plot.js` | рисование визуализаций |
-| `panel.js`, `files.js`, `viewer.js`, `changes.js`, `comments.js` | правая панель; файлы; всё, что не текст; изменения; комментарий |
-| `side.js`, `slots.js` | терминал в правой панели; какой где стоит |
-| `live.js` | живой HTML-файл или видео: картинки, мышь и клавиши |
-| `link.js` | файл или адрес, нажатый с ⌘ в терминале |
+| **Pure** | |
+| `model.js` | lists, statuses, sidebar views, project letters |
+| `talk.js`, `feed.js` | a conversation as turns; which turns to draw and where they stand |
+| `chats.js`, `folders.js`, `where.js` | the list of chats; whose directory this is; where a chat will start |
+| `mail.js` | a request of one part of the window to another and the send queue: Herdr accepts only a few socket messages at once |
+| `code.js`, `diff.js`, `markdown.js` | lines and highlighting of code; lines of a diff; a page in pieces, each with its own lines in the file, pictures and paths in the text |
+| `sheet.js` | columns and sorting of tables |
+| `spec.js`, `formula.js` | parsing and computing of drawings |
+| **Shared** | |
+| `main.js` | the entry: one copy of the mod for each part of the window |
+| `engine.js`, `known.js`, `conversation.js` | the connection to the engine; its latest answers; one conversation with it |
+| `store.js` | shared state, opening and closing threads, sending comments |
+| `ui.js`, `motion.js`, `font.js`, `size.js`, `menus.js` | marks and buttons; motion; fonts; sizes and the mouse with the zoom taken into account; menus |
+| **Parts of the window** | |
+| `lists.js`, `look.js` | the sidebar; the window of its look and fonts |
+| `frame.js`, `dialogs.js` | the bar above the thread and limits, all key commands; menus, search, renaming, the list of keys |
+| `bindings.js`, `keys.js` | the table of keys; their names in hints and the digits in the list |
+| `lang.js`, `ru.js`, `locale.js` | the words of the window, the Russian dictionary, the chosen language |
+| `chat.js`, `turn.js`, `prose.js`, `work.js` | the chat and the cards of questions and permissions; one turn; the text of an answer; sub-agents and the tray above the field |
+| `composer.js`, `fresh.js` | the field; a new chat |
+| `visual.js`, `plot.js` | drawing of drawings |
+| `panel.js`, `files.js`, `viewer.js`, `changes.js`, `comments.js` | the right panel; files; everything that is not text; changes; a comment |
+| `side.js`, `slots.js` | the terminal in the right panel; which one stands where |
+| `live.js` | a live HTML file or video: pictures, mouse and keys |
+| `link.js` | a file or address clicked with ⌘ in a terminal |
 
-- После горячей перезагрузки мода Herdr оставляет часть окна от прежней сборки на экране. Поэтому `engine.js` отнимает связь только у тех копий, которые больше не рисуются, а показанная снова копия берёт её обратно (`drawn`). Проверяет `tests/engine.test.ts`.
-- Общая память мода (`known.js`) живёт, пока открыт Herdr, и переживает обновления. Новое поле добавляй в список в этом файле: он дополняет и то, что осталось от прежней сборки. Проверяет `tests/known.test.ts`.
-- Файл, который исчез с диска, правок не теряет: их можно выбросить или создать файл заново. Файл, изменившийся под правками, не перезаписывается молча. Править файл можно только в виде «Текст»; «Страница» и «Изменения» – для чтения и комментариев. От 760 px ширины панель сама делится на две колонки: содержимое слева, список справа.
-- Файл не из папки треда живёт в той же панели под полным путём: `fullOf` и `within` в `talk.js`, склеивать корень с путём вручную нельзя. Комментарий к нему уходит агенту с полным путём. Открытый файл перечитывается раз в 1,5 с (`FRESH`): за чужими папками и тем, что скрыл `.gitignore`, движок не следит. Файл больше 2 МБ и текст не в UTF-8 – только для чтения.
-- Путь в ответе агента становится ссылкой, когда файл найден на диске (`linked` в `ui.js`). Ссылка подставляется при самом рисовании: размер текста и места абзацев от неё не меняются.
-- Терминал справа – блок раскладки: рисовать терминал сам мод не может, а смена раскладки (`layout.set`) перерисовывает всё окно. Поэтому `setup.rs` заранее кладёт 12 мест, каждое ждёт терминал со своим именем (`kit-side-3`), а `side.js` запускает его через `hc run` и только переключает места. Папка – в метке `kit.side`; меток пространства нет, и в списке тредов такой терминал не появляется.
-- Терминал, который закончился на виду, Herdr вычёркивает вместе с местом. Поэтому оболочка работает внутри `HOST`: после `exit` он говорит об этом заголовком, окно сначала прячет место и лишь потом завершает терминал (`end`, `tidy`). `--rm` обязателен: имя законченного терминала тоже стирает место. Пропавшие места возвращает `mend`.
-- О новом и о законченном терминале Herdr узнаёт до полсекунды позже, а `focused()` молчит, пока не открыто ни одного обычного терминала. Отсюда `ended` и `typing` в `known.js`.
-- `Intl` в JavaScript Herdr нет, а тесты в Bun этого не заметят.
-- Внутри виртуального списка Herdr обработчики кликов запрещены, поэтому длинные списки рисует `Rows` из `panel.js`. Таблицы Markdown рисует `files.js`: штатные рвут слова, когда масштаб окна не 100 %. Шрифты выбирают в «Виде списка», вкладка «Шрифты»; список – в `font.js`, файлы и лицензии – в `fonts/`. По умолчанию Geist, как в Orca, со своими начертаниями: у Geist из Herdr нет жирного. Код – шрифтом терминала из настроек Herdr, пока не выбран другой. Новый шрифт должен знать кириллицу. На macOS Herdr запоминает начертания семейства, пока открыт: после установки новых файлов уже показанного шрифта его надо перезапустить.
+- After a hot reload of the mod Herdr leaves a part of the window from the previous build on screen. So `engine.js` takes the connection away only from those copies that are no longer drawn, and a copy shown again takes it back (`drawn`). Checked by `tests/engine.test.ts`.
+- The shared memory of the mod (`known.js`) lives while Herdr is open and survives updates. Add a new field to the list in this file: the list also completes what was left from the previous build. Checked by `tests/known.test.ts`.
+- A file that disappeared from disk does not lose its edits: they can be thrown away or the file created anew. A file that changed under the edits is not overwritten silently. A file can be edited only in the "Text" view; "Page" and "Changes" are for reading and commenting. From 760 px of width the panel splits itself into two columns: the content on the left, the list on the right.
+- A file that is not from the thread's folder lives in the same panel under its full path: `fullOf` and `within` in `talk.js`, do not glue the root to the path by hand. A comment on it goes to the agent with the full path. An open file is reread every 1.5 s (`FRESH`): the engine does not watch other folders or what `.gitignore` hid. A file over 2 MB and text not in UTF-8 are read only.
+- A path in an agent's answer becomes a link when the file is found on disk (`linked` in `ui.js`). The link is substituted during the drawing itself: the size of the text and the places of paragraphs do not change from it.
+- The terminal on the right is a block of the layout: the mod cannot draw a terminal itself, and changing the layout (`layout.set`) redraws the whole window. So `setup.rs` puts 12 places there in advance, each waits for a terminal with its own name (`kit-side-3`), and `side.js` starts it through `hc run` and only switches places. The folder is in the `kit.side` label; there are no workspace labels, and such a terminal does not appear in the list of threads.
+- A terminal that ended in plain view is struck out by Herdr together with its place. So the shell runs inside `HOST`: after `exit` it says so with its title, the window first hides the place and only then ends the terminal (`end`, `tidy`). `--rm` is required: the name of a finished terminal also erases the place. Missing places are brought back by `mend`.
+- Herdr learns of a new and of a finished terminal up to half a second later, and `focused()` is silent while not a single ordinary terminal is open. Hence `ended` and `typing` in `known.js`.
+- Herdr's JavaScript has no `Intl`, and tests in Bun will not notice that.
+- Click handlers are forbidden inside a virtual list of Herdr, so long lists are drawn by `Rows` from `panel.js`. Markdown tables are drawn by `files.js`: the built-in ones break words when the window zoom is not 100%. Fonts are chosen in "Look of the list", the "Fonts" tab; the list is in `font.js`, the files and licences in `fonts/`. The default is Geist, as in Orca, with its own faces: the Geist from Herdr has no bold. Code uses the terminal font from Herdr's settings until another one is chosen. A new font must know Cyrillic. On macOS Herdr remembers the faces of a family while it is open: after installing new files of an already shown font it has to be restarted.
 
-## Страницы
+## Keys
 
-Окно Herdr веб-страниц не рисует. Поэтому HTML-файл или видео открывает установленный Chrome, Edge, Brave или Chromium без окна, а в панель идут его кадры; мышь, клавиши и буфер идут обратно.
+There is one table, `bindings.js`: `mac` for macOS and `other` for Linux and Windows. From it `herdr-kitd setup` fills `keys.json`, and the window turns to it when it names a key. What is missing from `keys.json`, `setup` adds, the rest it leaves; `null` for a key means that the person turned it off. On Linux and Windows it removes our old combinations with `cmd-`: there it is the system's key.
 
-- Говорит с браузером `web.rs`, через трубу, открытого порта нет. Профиль свой, в `~/.local/state/herdr-kit/browser`, с обычным браузером не связан. Сайтов он не открывает: только пути на диске (`address`). Браузер запускается с первой страницей и закрывается, когда на страницы давно не смотрят.
-- `page.js` движок кладёт в каждую страницу: название, копирование, курсор, ссылки наружу, список `<select>`. Своего окна у браузера нет, поэтому `alert`, выбор файла и списки рисуются в панели.
-- Кадры – файлы в `cache/kit`, хранятся последние 12, три новых лежат друг на друге: так смена не моргает, пока Herdr читает файл. Кадр рисуется под настоящий масштаб окна (`sharp`), а новый масштаб запускает браузер заново. JPEG новых версий Chrome Herdr читает с искажением, тогда движок сам переходит на PNG (`readable`).
-- Куда ведёт любая ссылка, решает одно место – `leads` в `talk.js`: сайт – в браузер человека, файл и ссылка для редактора (`cursor://file/…`) – в «Файлы», чужой протокол вроде `mailto:` – наружу.
-- `kit show` из чата открывает файл, только если этот чат на экране; клавиатуру у человека не отнимает. Иначе агент получает ответ «дай ссылку». Codex запускает команды через login shell, где первым стоит системный `open`: для него работает только скилл `show`.
-- Видео, которое браузер не играет, и любое видео без браузера показывается кадрами через `ffmpeg`.
+- **A command goes to all copies of the mod**, one carries it out: `frame.js` for the thread and the window, `files.js` and `changes.js` for their own panel when the keyboard is in it.
+- **⌘W closes the top thing**: first what is open over it (search, menu, file, terminal on the right), then the thread. While the agent works, the first press only warns; a second one within five seconds stops it and closes the thread. The session stays on disk, the neighbour comes on screen (`heir` in `model.js`). A held key closes no more often than four times a second.
+- **The order for ⌘1–9 and "next one below"** is the one that is drawn: `lists.js` assembles it and hands it to `store.setOrder`. What is collapsed does not count. While ⌘ or Ctrl is held, digits are visible in the rows (`watchHold` in `keys.js`).
+- **What must not be taken.** In a terminal Ctrl with a letter belongs to the program, on a Mac Option types characters, on Windows Ctrl+Alt does the same. So on Linux and Windows we have Ctrl+Shift with a letter, and the short Ctrl+W and others work only when the keyboard is not in a terminal (the `mod:kit` section).
 
-## Чат
+## Language
 
-Claude Code работает через `claude -p` со stream-json, Codex – через `codex app-server`: вход, настройки, скиллы и MCP те же, что в терминале, история одна. «Продолжить в терминале» отдаёт ту же сессию вместе с моделью, effort и режимом (`flags` в `talk.js`), обратно её открывает клик в списке; пока агент отвечает или ждёт ответа, перейти нельзя ни туда, ни обратно.
+The source language is English, right in the code. Russian lies in dictionaries where the key is the English text: `src/ru.json` for the engine, `ru.js` for the window.
 
-- Над полем лоток: список задач агента, фоновые команды с выводом и остановкой, сообщения в очереди. Субагенты – строками в ленте, внутри шаги и отчёт.
-- Пока агент работает: ↵ отправляет сообщение сразу, агент увидит его на следующем шаге; ⌘↵ – после хода; Esc останавливает. После остановки или ошибки очередь ждёт.
-- Карандаш у своего сообщения начинает разговор с этого места заново, ветка у ответа – копию до него. Файлы проекта при этом не откатываются.
-- ⌘F – поиск по всему чату, ↑ в пустом поле – прошлые сообщения, вставка длиннее 20 000 знаков становится файлом. Очередь, неотправленные копии, черновики, правки файлов и начатые комментарии переживают перезапуск: они в общем состоянии Herdr, записываются с задержкой и ещё раз в `flush`, когда часть окна закрывают.
-- Новый чат выбирает проект, ветку и место: Current checkout или New worktree от этой ветки, и для терминала тоже. Панель справа показывает ту папку, где работает открытый чат.
-- Длинный вывод команды хранит начало и конец (`clip_middle`), а сколько строк изменено, считает движок по всему изменению (`files` у шага), даже если показана часть. Комментарии перед отправкой получают номера строк, где код стоит сейчас (`asOfNow`).
-- Карточка разрешения говорит, что именно даётся: что значит «Всегда» и надолго ли, какие права сверх обычных, с чем вызывают инструмент MCP (`about`).
-- Пока агент ждёт ответа на вопрос, отправка из очереди и правка сообщения за ответ не считаются.
-- `/clear` начинает разговор заново в том же чате, прежний находит поиск. Уходя из чата, агент завершает всё, что запустил; остаётся только запущенное через `nohup … &`.
-- Картинки из сообщения и из ответа стоят рядом, клик открывает крупно, ← и → листают.
-- Codex отдаёт вывод фоновой команды только после её конца, шаги субагентов Claude в старых чатах не восстанавливаются – остаётся отчёт.
+- Engine: `tr!("Read {0}", path)` is a text, `said!("…")` is the same as an error. By the `Said` type the window tells our words from others', and the `code` field says what to do with the error.
+- Window: `T("Close")`, ``T`Reply to ${name}` ``, `Tn(n, "{} file", "{} files")`. Identical English words with different meanings have a label: `T("Open##state")`.
+- The choice is the file `lang` in the state folder, without it the language of the system. `herdr-kitd lang ru` and the "Language" tab in "Look of the list" change it and rewrite `locale.js` and the command palette in `mod.json` in the installed mod. Herdr loads the mod anew, the window connects to the engine, and the engine rereads the choice.
+- What the agent has already done stays in the language it is written in. Texts for agents are English only.
+- A new language is one more dictionary on each side and a rule for numbers in `FORM`. Tests make sure that every text has a translation and that there are no extra ones.
 
-## Другие агенты
+## Windows
 
-OpenCode, Kimi, DeepSeek Harness, Qwen Code, Gemini, Copilot, Cursor, Grok, Goose, Kilo, Oh My Pi, Droid, Auggie и Cline работают по ACP: процесс на чат, вход и настройки человека, строки JSON.
+Herdr for Windows keeps the window in Windows and the agents in Linux (WSL), and the mod runs programs there too. So the engine on Windows is an ordinary Linux build, and `windows.rs` brings the two sides together: it translates `C:\…` and `\\wsl.localhost\…` into Linux paths, finds the Herdr folder and `herdr-app.exe`, takes the Windows clipboard. The window connects to `127.0.0.1`, WSL 2 forwards the port itself. Files and links are opened outside by `explorer.exe` and `rundll32.exe`.
 
-| Файл в `src/acp/` | Что в нём |
+## Pages
+
+The Herdr window does not draw web pages. So an HTML file or a video is opened by the installed Chrome, Edge, Brave or Chromium without a window, and its frames go into the panel; mouse, keys and clipboard go back.
+
+- `web.rs` talks to the browser, through a pipe, there is no open port. The profile is its own, in `~/.local/state/herdr-kit/browser`, not connected to the ordinary browser. It does not open sites: only paths on disk (`address`). The browser starts with the first page and closes when nobody has looked at pages for a long time.
+- The engine puts `page.js` into every page: title, copying, cursor, outward links, the `<select>` list. The browser has no window of its own, so `alert`, the file chooser and lists are drawn in the panel.
+- Frames are files in `cache/kit`, the last 12 are kept, the three newest lie on top of each other: this way the change does not blink while Herdr reads the file. A frame is drawn for the real zoom of the window (`sharp`), and a new zoom starts the browser anew. Herdr reads the JPEG of new Chrome versions with distortion, then the engine switches to PNG by itself (`readable`).
+- Where any link leads is decided in one place, `leads` in `talk.js`: a site goes to the person's browser, a file and a link for an editor (`cursor://file/…`) to "Files", another protocol such as `mailto:` goes outside.
+- `kit show` from a chat opens a file only if this chat is on screen; it does not take the keyboard away from the person. Otherwise the agent gets the answer "give a link". Codex runs commands through a login shell, where the system `open` comes first: only the `show` skill works for it.
+- A video that the browser does not play, and any video without a browser, is shown as frames through `ffmpeg`.
+
+## Chat
+
+Claude Code works through `claude -p` with stream-json, Codex through `codex app-server`: the sign-in, settings, skills and MCP are the same as in the terminal, the history is one. "Continue in a terminal" hands over the same session together with the model, effort and mode (`flags` in `talk.js`), a click in the list opens it back; while the agent is answering or waiting for an answer, you can go neither there nor back.
+
+- Above the field is a tray: the agent's task list, background commands with output and stopping, messages in the queue. Sub-agents are rows in the feed, with steps and a report inside.
+- While the agent works: ↵ sends a message at once, the agent will see it at the next step; ⌘↵ sends after the turn; Esc stops. After a stop or an error the queue waits.
+- The pencil on your own message starts the conversation anew from this place, the branch on an answer starts a copy up to it. Project files are not rolled back by this.
+- ⌘F searches the whole chat, ↑ in an empty field goes through past messages, a paste longer than 20,000 characters becomes a file. The queue, unsent copies, drafts, file edits and started comments survive a restart: they are in Herdr's shared state, written with a delay and once more in `flush` when a part of the window is closed.
+- A new chat chooses the project, the branch and the place: Current checkout or New worktree from this branch, for a terminal too. The panel on the right shows the folder where the open chat works.
+- A long output of a command keeps its beginning and end (`clip_middle`), and the engine counts how many lines were changed over the whole change (`files` of a step), even if only a part is shown. Before sending, comments get the numbers of the lines where the code stands now (`asOfNow`).
+- A permission card says what exactly is granted: what "Always" means and for how long, which rights beyond the usual ones, with what an MCP tool is called (`about`).
+- While the agent waits for an answer to a question, sending from the queue and editing a message do not count as an answer.
+- `/clear` starts the conversation anew in the same chat, search finds the previous one. When leaving a chat the agent ends everything it started; only what was started with `nohup … &` remains.
+- Pictures from a message and from an answer stand side by side, a click opens them large, ← and → page through them.
+- Codex gives the output of a background command only after it ends, steps of Claude's sub-agents in old chats are not restored: the report remains.
+
+## Other agents
+
+OpenCode, Kimi, DeepSeek Harness, Qwen Code, Gemini, Copilot, Cursor, Grok, Goose, Kilo, Oh My Pi, Droid, Auggie and Cline work over ACP: a process per chat, the person's sign-in and settings, lines of JSON.
+
+| File in `src/acp/` | What is in it |
 | --- | --- |
-| `known.rs` | таблица: чем запускать, с какой версии, как наши режимы называются у агента, как войти, продолжить в терминале и поставить |
-| `mapper.rs` | слова агента → разговор: шаги, задачи, разрешения, вопросы, ошибки |
-| `offer.rs` | модели, effort и режимы, которые предлагает сессия: новым списком или двумя старыми |
-| `journal.rs` | история чатов: `acp/<агент>/<сессия>.jsonl` в папке состояния. Своих файлов эти агенты не показывают, каждый хранит по-своему |
-| `aide.rs` | вспомогательный процесс: модели, команды, поиск сессий, чтение начатого в терминале. Гаснет через полторы минуты |
-| `wire.rs` | запросы и ответы |
+| `known.rs` | the table: what to run it with, from which version, what the agent calls our modes, how to sign in, continue in a terminal and install |
+| `mapper.rs` | the agent's words → the conversation: steps, tasks, permissions, questions, errors |
+| `offer.rs` | the models, effort and modes that a session offers: as the new list or as the two old ones |
+| `journal.rs` | the history of chats: `acp/<agent>/<session>.jsonl` in the state folder. These agents do not show their own files, each stores them its own way |
+| `aide.rs` | an auxiliary process: models, commands, session search, reading what was started in a terminal. Goes out after a minute and a half |
+| `wire.rs` | requests and responses |
 
-- Доступ. Агент спрашивает сам, движок отвечает за человека только там, где режим чата это разрешил: правки внутри папки в «Правки сразу», всё в «Полном доступе». OpenCode и Kilo сами не спрашивают ничего, поэтому запускаются с правилами (`rules`). У DeepSeek вместо вопросов песочница, у Oh My Pi нет режима «Спрашивать»: чат с ним в этом режиме не начнётся и попросит выбрать другой. Режим, которого у агента нет, заменяется только более строгим.
-- Вернуться к прошлому сообщению внутри своей сессии эти агенты не могут. Правка старого сообщения, копия до ответа и потерянная сессия начинают новую, и агент получает пересказ, как при [смене агента](threads.md#смена-агента).
-- Где человек читает ответ и какие есть скиллы, агент узнаёт из блока `<about-this-chat>` в первом сообщении (`attach::aside`): другого места, общего для всех, в ACP нет. Из показа и из названий он убирается.
-- Сообщение посреди хода доходит сразу, если агент это умеет (`_session/steering`), иначе ждёт конца хода.
-- «Стоп» повторяется несколько раз: OpenCode пропускает его между шагами. Кто не услышал за пять секунд, того движок завершает, сессия остаётся.
-- Процесс запускается с первым сообщением или когда открывают меню моделей, а не с открытием чата: некоторые стартуют секунды и занимают сотни мегабайт.
+- Access. The agent asks by itself, the engine answers for the person only where the chat mode allowed it: edits inside the folder in "Edit freely", everything in "Full access". OpenCode and Kilo ask nothing by themselves, so they are started with rules (`rules`). DeepSeek has a sandbox instead of questions, Oh My Pi has no "Ask first" mode: a chat with it in this mode does not start and asks to choose another. A mode the agent does not have is replaced only by a stricter one.
+- These agents cannot go back to a past message inside their session. Editing an old message, copying up to an answer and a lost session start a new one, and the agent gets a retelling, as when [changing the agent](threads.md#changing-the-agent).
+- Where the person reads the answer and what skills there are, the agent learns from the `<about-this-chat>` block in the first message (`attach::aside`): ACP has no other place common to all. It is removed from what is shown and from titles.
+- A message in the middle of a turn arrives at once if the agent can do that (`_session/steering`), otherwise it waits for the end of the turn.
+- "Stop" is repeated several times: OpenCode misses it between steps. One that did not hear within five seconds is ended by the engine, the session remains.
+- The process starts with the first message or when the model menu is opened, not when the chat is opened: some take seconds to start and occupy hundreds of megabytes.
 
-## Визуализации
+## Drawings
 
-Агент пишет в ответе блок ```` ```visual ```` с JSON, чат рисует его сам: графики, ползунки с формулами, вкладки, схемы, таблицы, шаги, карточки выбора. HTML внутри ответа нет: страница открывается справа.
+The agent writes a ```` ```visual ```` block with JSON in its answer, the chat draws it itself: charts, sliders with formulas, tabs, diagrams, tables, steps, choice cards. There is no HTML inside an answer: a page opens on the right.
 
-- Правила и список блоков для агента – `herdr/agent/skills/visual/SKILL.md`. Файл вшит в движок, при запуске тот кладёт его в `~/.local/state/herdr-kit/agent` и отдаёт только своим агентам: Claude через `--plugin-dir`, Codex через `skills/extraRoots/set`. Новый вид блока – это `KINDS` в `spec.js`, метод `<вид>_` в `visual.js`, строка в навыке и пример в `tests/visuals.ts`.
-- Формулы читает свой разборщик: числа, имена из самого блока и десяток функций, больше ничего не достать.
-- Каждая визуализация – отдельный вид; за одну отрисовку она строит фигуры не дольше 6 мс, остальное достраивает на следующих. Herdr прерывает отрисовку, которая длится слишком долго.
-- Неверный блок не портит соседние: на его месте причина и кнопка, которая просит агента исправить.
+- The rules and the list of blocks for the agent are in `herdr/agent/skills/visual/SKILL.md`. The file is built into the engine, at start the engine puts it into `~/.local/state/herdr-kit/agent` and gives it only to its own agents: to Claude through `--plugin-dir`, to Codex through `skills/extraRoots/set`. A new kind of block is `KINDS` in `spec.js`, a `<kind>_` method in `visual.js`, a line in the skill and an example in `tests/visuals.ts`.
+- Formulas are read by our own parser: numbers, names from the block itself and a dozen functions, nothing else can be reached.
+- Each drawing is a separate view; in one render it builds figures for no longer than 6 ms and finishes the rest in the next ones. Herdr interrupts a render that lasts too long.
+- A wrong block does not spoil its neighbours: in its place are the reason and a button that asks the agent to fix it.
 
-## Движение
+## Motion
 
-Всё движение рисует сам Herdr, код мода во время него не выполняется. Правила и длительности – в `motion.js`: появление, уход, сворачивание. При включённом «Уменьшить движение» в macOS анимаций нет. `spin` и `loop` у Herdr идут 30 раз в секунду, поэтому спиннер – дуга с тающим хвостом.
+Herdr draws all motion itself, the mod's code does not run during it. The rules and durations are in `motion.js`: appearing, leaving, collapsing. With "Reduce motion" turned on in macOS there are no animations. `spin` and `loop` in Herdr run 30 times a second, so the spinner is an arc with a fading tail.
 
-Движется то, что изменилось на глазах. То, на что человек перешёл, просто стоит на месте. Отсюда:
+What changed before your eyes moves. What the person has gone to simply stands in its place. Hence:
 
-- **Переход – один кадр.** Следующий тред готовится невидимым под прежним и сменяет его целиком (`await`, `drawn`, `land` в `chat.js`), прежние файл и изменения стоят, пока новые не прочитаны (`PATIENCE`). Перерисовка после перехода спокойная: `begin(cx, true)`.
-- **Известное показывается сразу.** Последние ответы движка лежат в `known.js` общими для всех копий мода. «Загружаю…» появляется не раньше чем через 300 мс.
-- **Место раздвигается и складывается**, а не возникает: `slot` – одно место, `rows` – строки, `turned` – то, что приходит само, `fit` – место, где сменилось содержимое.
-- **Боковые части выезжают.** Содержимое списка и панели приходит от своего края (`Arrival`), а разговор плавно едет к новой середине (`shift`), в том числе когда панель сама меняет ширину под файл. Если край тянет человек, разговор идёт за рукой.
-- **Панель открывается уже полной.** Через 300 мс после перехода в тред чат один раз читает изменения и дерево его папки (`prepare`), так что первое открытие ничего не ждёт.
-- **Конец разговора держит раскладка** (`held` в `feed`): поле внизу растёт, и лента едет вместе с ним. Прокрутка, заданная из кода, приходит на кадр позже, поэтому для этого не годится.
-- **Раннее встаёт сверху без рывка** (`lift` в `chat.js`): сначала оно раскладывается невидимым, потом всё рисуется выше на его высоту, а этот сдвиг Herdr снимает сам на том же кадре, на котором приходит прокрутка.
-- **Пишущийся ответ стоит как готовый.** Пока текст идёт, абзацы – отдельные части, а потом сливаются в один вид. Промежутки между ними повторяют те, что ставит Markdown в Herdr: таблица `spaceUnder` в `markdown.js`, снята замером.
+- **A transition is one frame.** The next thread is prepared invisible under the previous one and replaces it as a whole (`await`, `drawn`, `land` in `chat.js`), the previous file and changes stand until the new ones are read (`PATIENCE`). The redraw after a transition is calm: `begin(cx, true)`.
+- **What is known is shown at once.** The latest answers of the engine lie in `known.js`, shared by all copies of the mod. "Loading…" appears no earlier than after 300 ms.
+- **Space opens up and folds away** rather than popping up: `slot` is one place, `rows` is rows, `turned` is what comes by itself, `fit` is a place where the content changed.
+- **Side parts slide out.** The content of the list and the panel comes from its own edge (`Arrival`), and the conversation glides to its new middle (`shift`), also when the panel itself changes width to suit a file. If the person drags the edge, the conversation follows the hand.
+- **The panel opens already full.** 300 ms after moving to a thread the chat reads the changes and the tree of its folder once (`prepare`), so the first opening waits for nothing.
+- **The layout holds the end of the conversation** (`held` in `feed`): the field at the bottom grows, and the feed moves with it. Scrolling set from code arrives a frame later, so it does not do for this.
+- **Earlier things come in on top without a jerk** (`lift` in `chat.js`): first they are laid out invisible, then everything is drawn higher by their height, and Herdr removes this shift itself on the same frame on which the scroll arrives.
+- **An answer being written stands like a finished one.** While the text is coming, paragraphs are separate parts, and then they merge into one view. The gaps between them repeat those that Markdown in Herdr puts: the `spaceUnder` table in `markdown.js`, taken by measurement.
 
-Ловушки Herdr: `on_size_change` различает элементы одного вида только по их id, без пути; элемент с состоянием теряет его, когда меняется путь от корня; `TextView.markdown` разбирает текст рядом с отрисовкой, поэтому новый вид на первом кадре пуст, а новый текст в старом виде опаздывает на кадр (`flow` в `prose.js`); прозрачность меняется плавно, только если она уже была задана.
+Herdr traps: `on_size_change` tells elements of one kind apart only by their id, without the path; an element with state loses it when the path from the root changes; `TextView.markdown` parses text alongside the rendering, so a new view is empty on the first frame, and new text in an old view is a frame late (`flow` in `prose.js`); opacity changes smoothly only if it was already set.
 
-## Скорость
+## Speed
 
-Herdr на каждом кадре раскладывает всё, что есть в окне, а код мода выполняет без JIT. Поэтому:
+On every frame Herdr lays out everything there is in the window, and it runs the mod's code without JIT. So:
 
-- каждый ход разговора – отдельный вид (`turn.js`): новое слово перерисовывает один ход, а не чат; `on` движка возвращает `false`, когда рисовать нечего;
-- рисуется экран и полтора вокруг, дальше стоят пустые места той же высоты (`plan`, `laid` в `feed.js`); длинный ход показывает последние 40 частей (`PARTS`);
-- код красится слоями: один текст на цвет, а не блок на слово (`layers` в `code.js`); ячейка таблицы без разметки – простой текст;
-- скрытая панель ничего не читает и ни за чем не следит, кроме одного чтения наперёд после перехода в тред.
+- every turn of the conversation is a separate view (`turn.js`): a new word redraws one turn, not the chat; the engine's `on` returns `false` when there is nothing to draw;
+- the screen and one and a half around it are drawn, beyond that stand empty places of the same height (`plan`, `laid` in `feed.js`); a long turn shows the last 40 parts (`PARTS`);
+- code is coloured in layers: one text per colour, not a block per word (`layers` in `code.js`); a table cell without markup is plain text;
+- a hidden panel reads nothing and watches nothing, except for one read ahead after moving to a thread.
 
-Замер в самом окне: `herdr-app do kit.perf` включает и выключает, цифры – строки `kit-perf` в логе приложения (`draw` – отрисовка части, `turn` – хода, `stall` – сколько окно стояло). Наполнить пустой дом сессиями – `bun tests/seed.ts <home>`, агент со словом `storm` говорит без остановки.
+Measuring in the window itself: `herdr-app do kit.perf` turns it on and off, the numbers are the `kit-perf` lines in the app log (`draw` is the render of a part, `turn` of a turn, `stall` how long the window stood). To fill an empty home with sessions use `bun tests/seed.ts <home>`, an agent given the word `storm` talks without stopping.

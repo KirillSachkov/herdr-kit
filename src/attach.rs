@@ -1,15 +1,17 @@
 //! Files that go with a message. The agent gets their paths as lines after the text, and pictures
 //! as pictures too; a view gets them back as a list, live and from the history alike.
-use crate::{cache, state_dir};
+use crate::{cache, state_dir, windows};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use tokio::process::Command;
 
-const IMAGE: &str = "[Изображение: ";
-const FILE: &str = "[Файл: ";
+const IMAGE: &str = "[Image: ";
+const FILE: &str = "[File: ";
+/// The same in chats of 0.1.
+const BEFORE: [&str; 2] = ["[Изображение: ", "[Файл: "];
 /// Stands for a picture that can't be shown.
-pub const PICTURE: &str = "[изображение]";
+pub const PICTURE: &str = "[picture]";
 
 fn media(p: &str) -> Option<&'static str> {
     match Path::new(p).extension()?.to_str()?.to_lowercase().as_str() {
@@ -34,7 +36,7 @@ pub fn join(text: &str, files: &[String]) -> String {
 pub fn split(text: &str) -> Value {
     let (mut own, mut files) = (vec![], vec![]);
     for l in text.lines() {
-        let path = l.strip_prefix(IMAGE).or(l.strip_prefix(FILE)).and_then(|p| p.strip_suffix(']')).filter(|p| p.starts_with('/'));
+        let path = [IMAGE, FILE].iter().chain(&BEFORE).find_map(|k| l.strip_prefix(k)).and_then(|p| p.strip_suffix(']')).filter(|p| p.starts_with('/'));
         match path {
             Some(p) => files.push(json!({"path": p, "name": Path::new(p).file_name().unwrap_or_default().to_string_lossy(), "image": is_image(p)})),
             None => own.push(l),
@@ -100,7 +102,7 @@ pub fn received(content: &Value) -> Value {
     // Marks another app left in the words for them.
     for n in 1..=found.len().max(20) { t = t.replace(&format!("[Image #{n}] "), "").replace(&format!("[Image #{n}]"), ""); }
     m["text"] = t.trim().into();
-    if let Some(f) = m["files"].as_array_mut() { f.splice(0..0, found.iter().map(|p| json!({"path": p, "name": "Картинка", "image": true}))); }
+    if let Some(f) = m["files"].as_array_mut() { f.splice(0..0, found.iter().map(|p| json!({"path": p, "name": tr!("Picture"), "image": true}))); }
     m
 }
 
@@ -157,6 +159,9 @@ function run(argv) {
   return JSON.stringify(out);
 }"#;
 
+/// The same of Windows, a path in a line.
+const COPIED: &str = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $c = [Windows.Forms.Clipboard]; if ($c::ContainsFileDropList()) { $c::GetFileDropList() } elseif ($c::ContainsImage()) { $c::GetImage().Save('TO', [Drawing.Imaging.ImageFormat]::Png); 'TO' }";
+
 /// Files copied in Finder, or a copied picture saved as a file. `board`: a pasteboard's name, for tests.
 pub async fn clipboard(board: &str) -> Result<Value> {
     let dir = state_dir().join("pasted");
@@ -165,6 +170,13 @@ pub async fn clipboard(board: &str) -> Result<Value> {
     if cfg!(target_os = "macos") {
         let o = Command::new("osascript").args(["-l", "JavaScript", "-e", PASTEBOARD]).arg(&to).args(Some(board).filter(|b| !b.is_empty())).output().await?;
         return serde_json::from_slice(&o.stdout).with_context(|| String::from_utf8_lossy(&o.stderr).trim().to_owned());
+    }
+    if windows::is() {
+        // The clipboard is of Windows, and so are the paths in it.
+        let at = Command::new("wslpath").arg("-w").arg(&dir).output().await?;
+        let win = format!("{}\\{}", String::from_utf8_lossy(&at.stdout).trim(), to.file_name().unwrap_or_default().to_string_lossy()).replace('\'', "''");
+        let o = Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &COPIED.replace("TO", &win)]).output().await?;
+        return Ok(String::from_utf8_lossy(&o.stdout).lines().map(str::trim).filter(|l| !l.is_empty()).map(windows::here).collect());
     }
     let o = Command::new("xclip").args(["-selection", "clipboard", "-t", "image/png", "-o"]).output().await?;
     if !o.status.success() || o.stdout.is_empty() { return Ok(json!([])) }
@@ -183,10 +195,11 @@ mod tests {
     #[test]
     fn a_message_comes_back_as_it_was_sent() {
         let sent = join("Смотри\nсюда ", &["/a/b c.png".into(), "/a/x.rs".into()]);
-        assert_eq!(sent, "Смотри\nсюда\n\n[Изображение: /a/b c.png]\n[Файл: /a/x.rs]");
+        assert_eq!(sent, "Смотри\nсюда\n\n[Image: /a/b c.png]\n[File: /a/x.rs]");
+        assert_eq!(split("a\n\n[Изображение: /a/b.png]\n[Файл: /x]")["files"].as_array().unwrap().len(), 2);
         assert_eq!(split(&sent), json!({"text": "Смотри\nсюда", "files": [{"path": "/a/b c.png", "name": "b c.png", "image": true}, {"path": "/a/x.rs", "name": "x.rs", "image": false}]}));
-        assert_eq!(split("a [Файл: x] b")["files"], json!([]));
-        assert_eq!(join("", &["/x.rs".into()]), "[Файл: /x.rs]");
+        assert_eq!(split("a [File: x] b")["files"], json!([]));
+        assert_eq!(join("", &["/x.rs".into()]), "[File: /x.rs]");
     }
     #[test]
     fn a_message_from_any_app_and_agent_gives_its_words_and_pictures() {

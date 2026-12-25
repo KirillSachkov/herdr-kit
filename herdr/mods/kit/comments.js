@@ -3,6 +3,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, Textarea, TextareaState } from "gpui-base";
 import { linesLabel, unbroken } from "./code.js";
 import { draftHeight, noteAbout, ROOM } from "./diff.js";
+import { T } from "./lang.js";
 import * as store from "./store.js";
 import { icon, iconButton } from "./ui.js";
 
@@ -19,7 +20,7 @@ export class Draft {
     this.target = target;
     this.done = done;
     const at = linesLabel(target);
-    this.input = TextareaState.new({ placeholder: `Комментарий – ${at[0].toLowerCase()}${at.slice(1)}`, value: target.text ?? "" });
+    this.input = TextareaState.new({ placeholder: T`Comment on ${at[0].toLowerCase()}${at.slice(1)}`, value: target.text ?? "" });
     this.input.set_auto_grow(1, 8);
     this.input.on("change", (_e, cx) => cx.notify());
     this.input.on("submit", (e, cx) => {
@@ -53,7 +54,7 @@ export class Draft {
       .on_key_down((e, cx) => { if (e.key === "escape") { this.close(); cx.stop_propagation(); cx.notify(); } })
       .child(div().flex_1().min_w(0).py(2).child(Textarea.new(this.input).w_full().text_size(13).line_height(`${LINE}px`).text_color(t.foreground)))
       .child(h_flex().id("kit-draft-yes").size(24).flex_none().items_center().justify_center().rounded(7).cursor_pointer().bg(full ? t.accent : t.hover).text_color(full ? t.accent_foreground : t.dim)
-        .tooltip("Добавить ↵").accessibility_label("Добавить").on_click((_e, cx) => { this.save(); cx.notify(); }).child(icon("arrow-up", 13)));
+        .tooltip(T("Add ↵")).accessibility_label(T("Add")).on_click((_e, cx) => { this.save(); cx.notify(); }).child(icon("arrow-up", 13)));
   }
 }
 
@@ -66,18 +67,18 @@ export function noteCard(t, n, at, { go, edit, label }) {
       .when(Boolean(about), el => el.child(div().h(17).text_size(11.5).text_color(t.dim).child(about)))
       .child(div().text_size(13).line_height(`${LINE}px`).text_color(t.foreground).child(n.text)))
     .child(h_flex().h(LINE).flex_none().items_center()
-      .child(iconButton(t, `kit-note-edit-${n.id}`, "square-pen", "Изменить", (_e, cx) => { edit(n, cx); cx.notify(); }, 12))
-      .child(iconButton(t, `kit-note-del-${n.id}`, "x", "Удалить", (_e, cx) => { store.removeNote(n.id); cx.notify(); }, 13)));
+      .child(iconButton(t, `kit-note-edit-${n.id}`, "square-pen", T("Edit"), (_e, cx) => { edit(n, cx); cx.notify(); }, 12))
+      .child(iconButton(t, `kit-note-del-${n.id}`, "x", T("Delete"), (_e, cx) => { store.removeNote(n.id); cx.notify(); }, 13)));
 }
 
 /** Under the pointer when it has selected something. */
 export const bubble = (t, x, y, run) => h_flex().id("kit-bubble").absolute().left(x).top(y).h(28).px(9).gap(6).items_center().rounded(8).bg(t.popover).border_1().border_color(t.border).shadow_lg()
   .text_size(12.5).text_color(t.foreground).cursor_pointer().hover(s => s.bg(t.hover)).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-  .on_click((_e, cx) => { cx.stop_propagation(); run(cx); cx.notify(); }).child(icon("plus", 13).text_color(t.accent)).child("Комментарий");
+  .on_click((_e, cx) => { cx.stop_propagation(); run(cx); cx.notify(); }).child(icon("plus", 13).text_color(t.accent)).child(T("Comment"));
 
-/** "Отправить 3", or nothing while there's nothing to send. */
+/** "Send 3", or nothing while there's nothing to send. */
 export function sendButton(t, place) {
   const n = store.waiting(place.root).length;
   if (!n) return null;
-  return action(t, "kit-send", `Отправить ${n}`, true, () => store.chatShown() ? store.said.post({ root: place.root }) : store.openMenu({ send: { root: place.root, home: place.home, pane: place.pane } }));
+  return action(t, "kit-send", T`Send ${n}`, true, () => store.chatShown() ? store.said.post({ root: place.root }) : store.openMenu({ send: { root: place.root, home: place.home, pane: place.pane } }));
 }

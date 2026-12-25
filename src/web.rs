@@ -41,10 +41,10 @@ impl Browser {
         {
             // Held over the send: the answer may come before the next line.
             let mut w = self.waiting.lock().unwrap();
-            if self.out.is_closed() { bail!("Браузер закрылся") }
+            if self.out.is_closed() { bail!(said!("The browser has closed")) }
             w.insert(self.put(session, method, params), tx);
         }
-        rx.await.context("Браузер закрылся")?
+        rx.await.context(said!("The browser has closed"))?
     }
 }
 
@@ -107,7 +107,7 @@ impl Web {
         let mut slot = self.link.lock().await;
         if let Some(b) = slot.as_ref().filter(|b| !b.out.is_closed()) { return Ok(b.clone()) }
         *slot = None;
-        let bin = browser().context("Чтобы показать страницу здесь, нужен Chrome, Edge, Brave или Chromium")?;
+        let bin = browser().context(said!("Showing a page here needs Chrome, Edge, Brave or Chromium"))?;
         for _ in 0..4 {
             let b = self.start(&bin, scale)?;
             // One that found the last one still closing ends at once.
@@ -122,7 +122,7 @@ impl Web {
             }
             tokio::time::sleep(Duration::from_millis(400)).await;
         }
-        bail!("Браузер не запустился: {}", bin.display())
+        bail!(said!("The browser didn't start: {0}", bin.display()))
     }
     fn start(&self, bin: &Path, scale: f64) -> Result<Arc<Browser>> {
         let (child, from, to) = spawn(bin, &self.home, scale)?;
@@ -175,8 +175,8 @@ impl Web {
             match has(self) {
                 Some(s) => s,
                 None => {
-                    let target = b.ask("", "Target.createTarget", json!({"url": "about:blank#kit"})).await?["targetId"].as_str().context("Браузер не открыл страницу")?.to_owned();
-                    let session = b.sessions.lock().unwrap().get(&target).cloned().context("Браузер не открыл страницу")?;
+                    let target = b.ask("", "Target.createTarget", json!({"url": "about:blank#kit"})).await?["targetId"].as_str().context(said!("The browser didn't open the page"))?.to_owned();
+                    let session = b.sessions.lock().unwrap().get(&target).cloned().context(said!("The browser didn't open the page"))?;
                     let leaf = Leaf { target, session: session.clone(), ..Leaf::default() };
                     let now = Instant::now();
                     // No name is used twice: the window knows a picture by its name.
@@ -192,7 +192,7 @@ impl Web {
         self.size(id, look).await;
         let there = {
             let mut tabs = self.tabs.lock().unwrap();
-            let Some(l) = tabs.get_mut(id).map(|t| &mut t.leaf) else { bail!("Страница закрылась") };
+            let Some(l) = tabs.get_mut(id).map(|t| &mut t.leaf) else { bail!(said!("The page has closed")) };
             let there = l.url == *url && l.error.is_none();
             if !there { l.url = url.clone(); l.title.clear(); }
             if !there || again { l.loading = true; l.error = None; }
@@ -275,7 +275,7 @@ impl Web {
                 let took = b.ask(&s, "Runtime.evaluate", json!({"returnByValue": true, "userGesture": true, "expression": format!("(t => {{ const d = new DataTransfer(); d.setData('text/plain', t); return !(document.activeElement ?? document.body).dispatchEvent(new ClipboardEvent('paste', {{ clipboardData: d, bubbles: true, cancelable: true }})); }})({})", json!(text))})).await?;
                 if took["result"]["value"] != true { b.put(&s, "Input.insertText", json!({"text": text})); }
             }
-            _ => bail!("Что такое {what}?"),
+            _ => bail!(said!("What is {0}?", what)),
         }
         Ok(Value::Null)
     }
@@ -382,7 +382,7 @@ impl Web {
             }
             "Page.javascriptDialogClosed" => if let Some(id) = self.with(s, |l, _| l.dialog = Value::Null) { self.told(&id); },
             "Page.fileChooserOpened" => if let Some(id) = self.with(s, |l, _| l.chooser = p["backendNodeId"].as_i64()) { self.hub.publish(&topic(&id), None, json!({"choose": {"many": p["mode"] == "selectMultiple"}})); },
-            "Inspector.targetCrashed" => if let Some(id) = self.with(s, |l, _| { l.loading = false; l.error = Some("Страница упала".into()); }) { self.told(&id); },
+            "Inspector.targetCrashed" => if let Some(id) = self.with(s, |l, _| { l.loading = false; l.error = Some(tr!("The page crashed").into()); }) { self.told(&id); },
             "Runtime.bindingCalled" if p["name"] == "__kit" => {
                 let Ok(m) = serde_json::from_str::<Value>(p["payload"].as_str().unwrap_or("")) else { return };
                 if let Some(title) = m["title"].as_str() {
@@ -456,13 +456,13 @@ fn dress(b: &Browser, session: &str, l: Look) {
 }
 /// Why a page didn't come.
 fn said(code: &str) -> String {
-    if code.contains("FILE_NOT_FOUND") { "Такого файла больше нет" }
-    else { return format!("Страница не открылась: {code}") }.into()
+    if code.contains("FILE_NOT_FOUND") { tr!("The file is no longer there") }
+    else { return tr!("Couldn't open the page: {0}", code) }.into()
 }
 /// The address of a file.
 fn address(path: &str) -> Result<String> {
     use std::fmt::Write;
-    if !path.starts_with('/') { bail!("Это не файл: {path}") }
+    if !path.starts_with('/') { bail!(said!("This isn't a file: {0}", path)) }
     Ok(path.bytes().fold("file://".into(), |mut s, b| { if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) { s.push(b as char) } else { let _ = write!(s, "%{b:02X}"); } s }))
 }
 
@@ -636,7 +636,7 @@ mod tests {
         p.title("тут").await;
         assert!(!p.heard.iter().any(|v| v["copied"].is_string()));
         p.open("нет.html").await.unwrap();
-        assert_eq!(p.until(|v| v["state"]["error"].is_string()).await["state"]["error"], "Такого файла больше нет");
+        assert_eq!(p.until(|v| v["state"]["error"].is_string()).await["state"]["error"], "The file is no longer there");
         // Killed, it is told of, and the next page starts it anew.
         let b = p.web.link.lock().await.clone().unwrap();
         b.child.lock().await.kill().await.unwrap();

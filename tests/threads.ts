@@ -1,12 +1,14 @@
 // Agents that begin, answer and close threads with the real `kit`, over the real engine. No model: agents are tests/fake-claude.ts
 // and tests/fake-codex.ts,
 // in a home of their own. `cargo build --release && bun tests/threads.ts`, about 15 seconds.
-import { mkdtempSync, mkdirSync, copyFileSync, chmodSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, copyFileSync, chmodSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { execFileSync as x, spawn } from "node:child_process";
 const bin = join(import.meta.dir, "../target/release/herdr-kitd"), root = realpathSync(mkdtempSync(join(tmpdir(), "kit-threads-"))), home = join(root, "home"), path = join(root, "bin"), cwd = join(root, "shop"), other = join(root, "blog"), state = join(root, "state");
-for (const d of [path, cwd, other, join(home, ".claude/projects")]) mkdirSync(d, { recursive: true });
+for (const d of [path, cwd, other, state, join(home, ".claude/projects")]) mkdirSync(d, { recursive: true });
+// The checks read the engine's English texts, whatever the system speaks.
+writeFileSync(join(state, "lang"), "en");
 copyFileSync(join(import.meta.dir, "visuals.ts"), join(path, "visuals.ts")); copyFileSync(join(import.meta.dir, "fake-claude.ts"), join(path, "claude")); chmodSync(join(path, "claude"), 0o755);
 copyFileSync(join(import.meta.dir, "fake-codex.ts"), join(path, "codex")); chmodSync(join(path, "codex"), 0o755);
 for (const a of [["init", "-q", "-b", "main"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"]]) x("git", a, { cwd });
@@ -33,65 +35,65 @@ try {
   /** What the last command of an agent printed. */
   const out = async (id: string) => (await items(id)).filter(i => i.tool?.icon === "terminal").at(-1)?.tool.out ?? "";
   await call("sub", { topic: "chats" });
-  const boss = (await call("chat.new", { agent: "claude", cwd, title: "Главный", mode: "edits" })).chat, mine = (await call("chat.new", { agent: "claude", cwd: other, title: "Мой" })).chat;
-  await tell(mine, "привет");
+  const boss = (await call("chat.new", { agent: "claude", cwd, title: "Lead", mode: "edits" })).chat, mine = (await call("chat.new", { agent: "claude", cwd: other, title: "Mine" })).chat;
+  await tell(mine, "hello");
 
-  await tell(boss, "$ kit new --report --title 'Проверка входа' 'Проверь вход'");
+  await tell(boss, "$ kit new --report --title 'Login check' 'Check the login'");
   const child = chats.find(c => c.parent === boss);
-  check(child?.title === "Проверка входа" && child.from === boss && child.mode === "edits", "an agent starts a child with its own rights", await out(boss));
+  check(child?.title === "Login check" && child.from === boss && child.mode === "edits", "an agent starts a child with its own rights", await out(boss));
   check(await until(() => of(boss).status === "idle" && !of(child.id).owes && of(child.id).status === "idle"), "the child ends");
   await turn(boss);
   const heard = (await items(boss)).filter(i => i.kind === "user").at(-1).text;
-  check(heard.startsWith(`<thread kind="report" id="${child.id}"`) && heard.includes("Получил: «Проверь вход»"), "and its answer wakes the parent by itself", heard);
+  check(heard.startsWith(`<thread kind="report" id="${child.id}"`) && heard.includes('Got: "Check the login"'), "and its answer wakes the parent by itself", heard);
 
-  await tell(boss, `$ kit send ${child.id} Перепроверь`); await turn(boss);
-  check((await items(boss)).filter(i => i.kind === "user").at(-1).text.includes("Перепроверь"), "more words to it are answered the same way");
+  await tell(boss, `$ kit send ${child.id} Recheck`); await turn(boss);
+  check((await items(boss)).filter(i => i.kind === "user").at(-1).text.includes("Recheck"), "more words to it are answered the same way");
 
   await tell(boss, `$ kit send ${child.id} fail`); await turn(boss);
   const broke = (await items(boss)).filter(i => i.kind === "user").at(-1).text;
   check(broke.includes('end="error"') && of(child.id).owes, "a child that broke off tells of it and still owes the answer", broke);
-  await tell(child.id, "продолжай"); await turn(boss);
-  check((await items(boss)).filter(i => i.kind === "user").at(-1).text.includes("продолжай") && !of(child.id).owes, "helped on by the person, it answers the parent");
-  await tell(boss, `$ kit read ${child.id} --answer`); check((await out(boss)).includes("продолжай"), "the last answer is read alone", await out(boss));
+  await tell(child.id, "carry on"); await turn(boss);
+  check((await items(boss)).filter(i => i.kind === "user").at(-1).text.includes("carry on") && !of(child.id).owes, "helped on by the person, it answers the parent");
+  await tell(boss, `$ kit read ${child.id} --answer`); check((await out(boss)).includes("carry on"), "the last answer is read alone", await out(boss));
 
   await tell(boss, `$ kit close ${mine}`);
   check((await out(boss)).includes("--confirmed") && of(mine).open > 0, "a thread of the person needs their yes", await out(boss));
-  await tell(boss, `$ kit read ${mine} --turns 1`); check((await out(boss)).includes("привет"), "but may be read");
+  await tell(boss, `$ kit read ${mine} --turns 1`); check((await out(boss)).includes("hello"), "but may be read");
   await tell(boss, "$ kit threads"); const list = await out(boss);
   check(list.trim().split("\n").length === 3 && /this thread/.test(list) && /child of/.test(list), "the list has all that is open", list);
   await tell(boss, "$ kit new --project nowhere x"); check((await out(boss)).includes("No project is called nowhere"), "an unknown project is told", await out(boss));
-  await tell(boss, "$ kit new --worktree --title 'Новый вход' 'Сделай'");
-  const apart = chats.find(c => c.title === "Новый вход"); check(apart && !apart.parent && apart.cwd.startsWith(join(root, "trees")), "an independent thread in a worktree of its own", apart?.cwd);
-  await tell(boss, `$ kit new --project ${other} 'Напиши пост'`); check(chats.some(c => c.from === boss && c.title === "Напиши пост" && c.cwd === other), "one in another project");
+  await tell(boss, "$ kit new --worktree --title 'New login' 'Do it'");
+  const apart = chats.find(c => c.title === "New login"); check(apart && !apart.parent && apart.cwd.startsWith(join(root, "trees")), "an independent thread in a worktree of its own", apart?.cwd);
+  await tell(boss, `$ kit new --project ${other} 'Write a post'`); check(chats.some(c => c.from === boss && c.title === "Write a post" && c.cwd === other), "one in another project");
 
   await rest(boss); await call("chat.handoff", { chat: boss, agent: "claude" }); await until(() => chats.some(c => c.handoff)); const heir = chats.find(c => c.handoff);
   await rest(heir.id); const first = (await items(heir.id))[0].text;
-  check(heir.title === "Главный" && first.includes("Починить вход") && first.includes(`kit read ${boss}`), "the button hands the work over with a brief", first);
+  check(heir.title === "Lead" && first.includes("Get the login fixed") && first.includes(`kit read ${boss}`), "the button hands the work over with a brief", first);
   check(await until(() => of(child.id).parent === heir.id) && of(boss).open > 0, "with the children, and the old thread stays");
   await tell(mine, "fail"); const { chat: next } = await call("chat.handoff", { chat: mine, agent: "claude" });
-  check((await items(next))[0].text.includes("привет"), "one that broke off is handed over by the engine");
+  check((await items(next))[0].text.includes("hello"), "one that broke off is handed over by the engine");
 
   await rest(heir.id); await call("chat.close", { chat: heir.id }); await until(() => !of(child.id).open);
   check(!of(heir.id).open && !of(child.id).open, "a closed thread takes its finished child with it");
   await call("chat.open", { chat: heir.id, limit: 1, show: true }); check(await until(() => of(child.id).open && of(heir.id).open), "and both come back");
 
-  const { chat: both } = await call("chat.new", { agent: "claude", cwd: other, title: "Вдвоём", mode: "edits" }), last = async () => (await items(both)).at(-1)?.text ?? "";
-  await tell(both, "начнём"); const key = of(both).root ?? `claude:${of(both).session}`;
+  const { chat: both } = await call("chat.new", { agent: "claude", cwd: other, title: "Two of us", mode: "edits" }), last = async () => (await items(both)).at(-1)?.text ?? "";
+  await tell(both, "here we start"); const key = of(both).root ?? `claude:${of(both).session}`;
   await call("chat.set", { chat: both, agent: "codex", model: "gpt-5.6-mini", effort: "high" });
   await until(() => of(both).to); check(of(both).to?.agent === "codex" && of(both).agent === "claude", "another agent is chosen and waits for the next message");
   await tell(both, "recall");
-  check(of(both).agent === "codex" && !of(both).to && of(both).mode === "edits" && (await last()).includes("Получил: «начнём»"), "it goes on in the same chat and knows what was said", await last());
-  check(of(both).root === key && of(both).title === "Вдвоём" && !(await items(both)).some(i => i.kind === "user" && i.text.includes("<earlier")), "one thread by the same name, without a trace of the retelling", of(both).root);
-  await call("chat.set", { chat: both, agent: "claude" }); await tell(both, "и снова ты");
+  check(of(both).agent === "codex" && !of(both).to && of(both).mode === "edits" && (await last()).includes('Got: "here we start"'), "it goes on in the same chat and knows what was said", await last());
+  check(of(both).root === key && of(both).title === "Two of us" && !(await items(both)).some(i => i.kind === "user" && i.text.includes("<earlier")), "one thread by the same name, without a trace of the retelling", of(both).root);
+  await call("chat.set", { chat: both, agent: "claude" }); await tell(both, "you again");
   check(of(both).agent === "claude" && of(both).session === key.slice(7) && (await items(both)).filter(i => i.kind === "user").map(i => i.leg ?? 0).join() === "0,1,2", "the first one comes back to its own session", of(both).session);
-  await tell(both, "limit"); await call("chat.set", { chat: both, agent: "codex" }); await tell(both, "продолжай за него");
-  check((await last()).includes("Codex на месте"), "after a limit the other one goes on", await last());
+  await tell(both, "limit"); await call("chat.set", { chat: both, agent: "codex" }); await tell(both, "carry on for it");
+  check((await last()).includes("Codex here"), "after a limit the other one goes on", await last());
   await call("chat.send", { chat: both, text: "slow", files: [] }); await until(() => of(both).status === "working");
-  await call("chat.set", { chat: both, agent: "claude" }); await call("chat.send", { chat: both, text: "теперь ты", files: [] }); await Bun.sleep(400);
+  await call("chat.set", { chat: both, agent: "claude" }); await call("chat.send", { chat: both, text: "your turn now", files: [] }); await Bun.sleep(400);
   check(of(both).agent === "codex" && of(both).status === "working", "a busy agent ends its work first");
-  check(await until(() => of(both).agent === "claude" && of(both).status === "idle", 15000) && (await last()).includes("теперь ты"), "and then the waiting message goes to the other one", await last());
+  check(await until(() => of(both).agent === "claude" && of(both).status === "idle", 15000) && (await last()).includes("your turn now"), "and then the waiting message goes to the other one", await last());
 
-  const alone = Bun.spawnSync([join(state, "agent/bin/kit"), "threads"], { env }).stdout.toString(); check(alone.includes("Главный"), "a person may call it too");
+  const alone = Bun.spawnSync([join(state, "agent/bin/kit"), "threads"], { env }).stdout.toString(); check(alone.includes("Lead"), "a person may call it too");
   const lost = Bun.spawnSync([join(state, "agent/bin/kit"), "new", "x"], { env: { ...env, HERDR_KIT_CHAT: "gone" } }); check(lost.exitCode === 1 && lost.stderr.toString().includes("no thread in Herdr"), "a stranger may not");
 } finally {
   daemon.kill("SIGTERM"); await until(() => daemon.exitCode !== null); daemon.kill("SIGKILL");

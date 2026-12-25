@@ -1,9 +1,9 @@
 // The feed of a conversation: which turns and pieces of them are drawn, and where they stand. No drawing here, tests/chat.test.ts runs it.
 
 /** The room between things. A place in the feed is counted from these, so whoever draws takes them from here.
- *  `more`: the button «Показать раньше»; `cut`: between two halves of a turn; `piece`: between the pieces of one. */
+ *  `more`: the button "Show earlier"; `cut`: between two halves of a turn; `piece`: between the pieces of one. */
 export const PAD = { top: 26, more: 28, gap: 30, cut: 12, piece: 12 };
-/** What «Показать раньше» takes over the first turn. */
+/** What "Show earlier" takes over the first turn. */
 export const HEAD = PAD.top + PAD.more + PAD.gap;
 
 /** Parts of one turn drawn at once: an agent makes a thousand steps in one. */

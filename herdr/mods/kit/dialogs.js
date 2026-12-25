@@ -2,6 +2,8 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState, ScrollHandle } from "gpui-base";
 import { checking, exec, home, props, run } from "herdr";
 import { Engine } from "./engine.js";
+import { hint, sheet } from "./keys.js";
+import { T } from "./lang.js";
 import { ago, appName, base, buildProjects, busy, closable, matches } from "./model.js";
 import { asOfNow } from "./conversation.js";
 import { Chats } from "./chats.js";
@@ -51,57 +53,57 @@ export class Menu {
     // `cx` is of the press: the one of the drawing is over by then.
     const item = (glyph, label, action) => ({ glyph, label, action: cx => { store.dismiss(); action(cx); } });
     const fresh = path => [
-      item("comment", "Новый чат", () => store.openNew({ project: path, tree: null })),
-      item("terminal", "Терминал", () => store.start(path, null)),
-      ...here().map((a, i) => ({ ...item(null, `${a.name} в терминале`, () => store.start(path, startOf(a.id))), agent: a.id, separated: i === 0 })),
+      item("comment", T("New chat"), () => store.openNew({ project: path, tree: null })),
+      item("terminal", T("Terminal"), () => store.start(path, null)),
+      ...here().map((a, i) => ({ ...item(null, T`${a.name} in a terminal`, () => store.start(path, startOf(a.id))), agent: a.id, separated: i === 0 })),
     ];
     // What the new thread is told the old agent writes itself.
-    const hand = r => here().map(({ id: agent, name }, i) => ({ ...item(null, `Передать ${name}`, () => store.please("handoff", { ...r, to: agent })), agent, separated: i === 0 && !handoff }));
+    const hand = r => here().map(({ id: agent, name }, i) => ({ ...item(null, T`Hand over to ${name}`, () => store.please("handoff", { ...r, to: agent })), agent, separated: i === 0 && !handoff }));
     if (handoff) return hand(handoff);
     if (places) {
       const at = store.here(), others = this.projects.filter(p => p.path.startsWith("/") && ![at.project ?? at.folder, home()].includes(p.path)).slice(0, 7);
       return [
-        { ...item("terminal", at.tree ? `${base(at.folder)}, New worktree` : base(at.folder), () => store.startHere()), about: "⌘T" },
+        { ...item("terminal", at.tree ? `${base(at.folder)}, New worktree` : base(at.folder), () => store.startHere()), about: hint("terminal") },
         ...others.map((p, i) => ({ ...item("folder", p.name, () => store.start(p.path, null)), about: p.hint, separated: i === 0 })),
-        ...(at.folder === home() ? [] : [{ ...item("folder", "Домашняя папка", () => store.start(null, null, home())), separated: true }]),
-        { ...item("search", "Выбрать папку…", () => store.please("pick")), separated: at.folder === home() },
+        ...(at.folder === home() ? [] : [{ ...item("folder", T("Home folder"), () => store.start(null, null, home())), separated: true }]),
+        { ...item("search", T("Choose a folder…"), () => store.please("pick")), separated: at.folder === home() },
       ];
     }
     if (r) return [
-      ...(r.session ? [item(r.pinned ? "pin-off" : "pin", r.pinned ? "Открепить" : "Закрепить", () => store.togglePinnedThread(r))] : []),
-      ...(r.session ? [item("square-pen", "Переименовать", () => store.please("rename", r))] : r.kind !== "past" ? [item("square-pen", "Переименовать", () => run("tab.rename", { id: r.tab }))] : []),
-      ...(r.kind === "agent" && r.session && !busy(r) ? [item("comment", "Открыть в чате", () => store.please("chat", r))] : []),
-      ...(r.kind === "past" && r.session && !r.elsewhere && !busy(r) && resumeOf(r.agent, r.session) ? [item("terminal", "Продолжить в терминале", () => store.please("terminal", r))] : []),
-      ...(r.session ? [item("git-branch", "Продолжить в копии", () => store.openCopy(r))] : []),
-      ...(r.status === "idle" && r.session && !r.under ? [item("unread", "Отметить непрочитанным", () => store.markUnread(r))] : []),
-      ...(r.project?.startsWith("/") ? [item("terminal", "Терминал в этой папке", () => store.start(null, null, r.cwd ?? r.project))] : []),
-      item("folder", "Скопировать путь", cx => cx.write_to_clipboard(r.cwd ?? r.project)),
+      ...(r.session ? [item(r.pinned ? "pin-off" : "pin", r.pinned ? T("Unpin") : T("Pin"), () => store.togglePinnedThread(r))] : []),
+      ...(r.session ? [item("square-pen", T("Rename"), () => store.please("rename", r))] : r.kind !== "past" ? [item("square-pen", T("Rename"), () => run("tab.rename", { id: r.tab }))] : []),
+      ...(r.kind === "agent" && r.session && !busy(r) ? [item("comment", T("Open in the chat"), () => store.please("chat", r))] : []),
+      ...(r.kind === "past" && r.session && !r.elsewhere && !busy(r) && resumeOf(r.agent, r.session) ? [item("terminal", T("Continue in a terminal"), () => store.please("terminal", r))] : []),
+      ...(r.session ? [item("git-branch", T("Continue in a copy"), () => store.openCopy(r))] : []),
+      ...(r.status === "idle" && r.session && !r.under ? [item("unread", T("Mark as unread"), () => store.markUnread(r))] : []),
+      ...(r.project?.startsWith("/") ? [item("terminal", T("Terminal in this folder"), () => store.start(null, null, r.cwd ?? r.project))] : []),
+      item("folder", T("Copy the path"), cx => cx.write_to_clipboard(r.cwd ?? r.project)),
       ...(r.kind === "past" && r.chat && !r.blank && !r.elsewhere && !busy(r) ? hand(r) : []),
-      ...(closable(r) ? [{ ...item("x", "Закрыть", () => store.please("away", r)), separated: true }] : []),
+      ...(closable(r) ? [{ ...item("x", T("Close"), () => store.please("away", r)), separated: true }] : []),
     ];
     if (send) {
       const list = store.waiting(send.root).map(n => ({ ...n, ...this.moved?.get(n.id) }));
       return [
-        ...(send.pane ? [item("chevron-right", "В открытый тред", cx => store.sendHere(cx, list, send.home, send.pane))] : []),
-        ...here().map(({ id: agent, name }) => ({ ...item(null, `Новый чат ${name}`, () => store.please("notes", { root: send.root, agent })), agent })),
-        { ...item("files", "Скопировать текстом", cx => store.copyNotes(cx, list, send.home)), separated: true },
+        ...(send.pane ? [item("chevron-right", T("Into the open thread"), cx => store.sendHere(cx, list, send.home, send.pane))] : []),
+        ...here().map(({ id: agent, name }) => ({ ...item(null, T`New chat with ${name}`, () => store.please("notes", { root: send.root, agent })), agent })),
+        { ...item("files", T("Copy as text"), cx => store.copyNotes(cx, list, send.home)), separated: true },
       ];
     }
     if (view) {
       const pick = (s, label, glyph, more) => ({ ...item(view.now === s.id ? "check" : glyph, label, () => store.setScope(view.root, s)), ...more });
-      return [pick({ id: "all" }, "Все изменения", "layers"), pick({ id: "work" }, "Не в коммите", "square-pen"),
+      return [pick({ id: "all" }, T("All changes"), "layers"), pick({ id: "work" }, T("Not committed"), "square-pen"),
         ...view.commits.map((c, i) => pick(c, c.title, "git-branch", { separated: i === 0, about: ago(c.at, Date.now()) }))];
     }
-    if (trees) return trees.list.map(w => item(w.path === trees.root ? "check" : "git-branch", `${w.branch ?? "без ветки"} · ${base(w.path)}`, () => store.setTree(trees.home, w.path)));
+    if (trees) return trees.list.map(w => item(w.path === trees.root ? "check" : "git-branch", `${w.branch ?? T("no branch")} · ${base(w.path)}`, () => store.setTree(trees.home, w.path)));
     if (file) return [
-      item("files", "Скопировать путь", cx => cx.write_to_clipboard(file.path)),
-      item("folder", "Показать в Finder", () => { exec("open", ["-R", file.path]).catch(() => {}); }),
+      item("files", T("Copy the path"), cx => cx.write_to_clipboard(file.path)),
+      item("folder", store.revealed(), () => store.reveal(file.path)),
     ];
     return [
       ...fresh(project.path),
-      { ...item(project.pinned ? "pin-off" : "pin", project.pinned ? "Открепить" : "Закрепить", () => store.togglePinnedProject(project.path)), separated: true },
-      item("folder", "Скопировать путь", cx => cx.write_to_clipboard(project.path)),
-      ...(store.addedProjects().includes(project.path) ? [item("x", "Убрать из моего списка", () => store.removeProject(project.path))] : [item("folder-plus", "Добавить в мой список", () => store.keepProject(project.path))]),
+      { ...item(project.pinned ? "pin-off" : "pin", project.pinned ? T("Unpin") : T("Pin"), () => store.togglePinnedProject(project.path)), separated: true },
+      item("folder", T("Copy the path"), cx => cx.write_to_clipboard(project.path)),
+      ...(store.addedProjects().includes(project.path) ? [item("x", T("Remove from my list"), () => store.removeProject(project.path))] : [item("folder-plus", T("Add to my list"), () => store.keepProject(project.path))]),
     ];
   }
   render(t) {
@@ -121,7 +123,7 @@ export class Rename {
   constructor(cx) {
     const { row } = props();
     this.engine = new Engine(cx, [], () => {});
-    this.input = InputState.new({ placeholder: "Название", value: row.title });
+    this.input = InputState.new({ placeholder: T("Name"), value: row.title });
     this.input.on("submit", (_e, cx) => cx.spawn(async () => {
       const title = this.input.value().trim();
       // What failed keeps the window: the new name is still in it.
@@ -131,7 +133,7 @@ export class Rename {
           await this.engine.call("chat.set", { chat, title });
         }
         store.dismiss();
-      } catch (e) { store.say("Не переименовалось", wrong(e).why); }
+      } catch (e) { store.say(T("Couldn't rename it"), wrong(e).why); }
     }));
     if (checking()) return;
     this.input.focus();
@@ -140,6 +142,22 @@ export class Rename {
   render(t) {
     return h_flex().id("kit-rename").size_full().px(16).gap(10).items_center().rounded(8).bg(t.popover).on_key_down((e, cx) => { if (e.key === "escape") { store.dismiss(); cx.stop_propagation(); } })
       .child(icon("square-pen", 15).text_color(t.dim)).child(Input.new(this.input).flex_1().h(32).text_size(14).text_color(t.foreground));
+  }
+}
+
+/** The list of the keys, as they are set now. */
+export class Keys {
+  constructor(cx) { this.focus = cx.focus_handle(); if (!checking()) this.focus.focus(); this.scroll = ScrollHandle.new(); }
+  render(t) {
+    const parts = sheet(), key = k => div().flex_none().px(6).rounded(5).border_1().border_color(t.border).bg(t.hover).text_size(12).line_height("19px").text_color(t.foreground).child(k);
+    const part = p => v_flex().w_full().gap(1).child(div().h(28).text_size(12).text_color(t.dim).child(p.title))
+      .children(p.rows.map(([what, l]) => h_flex().w_full().min_h(28).gap(10).items_center().child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(what)).child(h_flex().flex_none().gap(5).children(l.map(key)))));
+    // Two columns of about the same height, the threads alone in the first.
+    return v_flex().id("kit-keys").track_focus(this.focus).size_full().min_h(0).rounded(8).bg(t.popover).text_size(13).on_key_down((e, cx) => { if (e.key === "escape") { store.dismiss(); cx.stop_propagation(); } })
+      .child(h_flex().h(46).flex_none().px(18).items_center().border_b(1).border_color(t.border).child(div().flex_1().font_medium().child(T("Keyboard shortcuts")))
+        .child(h_flex().id("kit-keys-all").h(26).px(9).items_center().rounded(7).cursor_pointer().text_size(12.5).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).on_click(() => { store.dismiss(); run("app.help"); }).child(T("All keys of Herdr"))))
+      .child(h_flex().id("kit-keys-list").flex_1().min_h(0).items_start().gap(28).px(18).py(12).overflow_y_scrollbar().track_scroll(this.scroll)
+        .child(v_flex().flex_1().min_w(0).gap(14).children(parts.slice(0, 1).concat(parts.slice(3)).map(part))).child(v_flex().flex_1().min_w(0).gap(14).children(parts.slice(1, 3).map(part))));
   }
 }
 
@@ -153,7 +171,7 @@ export class Search {
     this.chats = new Chats();
     this.engine = new Engine(cx, ["sessions", "chats"], (topic, d) => { if (topic === "chats") return this.chats.hear(d).shown; this.sessions = d; this.folders.learn(d); });
     this.folders = new Folders(this.engine);
-    this.input = InputState.new({ placeholder: "Название треда или проекта" });
+    this.input = InputState.new({ placeholder: T("Name of a thread or project") });
     this.input.on("change", (_e, cx) => { this.query = this.input.value().trim(); this.at = 0; this.dig(cx); cx.notify(); });
     this.input.on("submit", () => this.found?.[this.at]?.action());
     if (!checking()) this.input.focus();
@@ -194,9 +212,9 @@ export class Search {
           .child(x.project ? icon("folder", 14).text_color(t.muted) : programIcon(t, x.thread))
           .child(div().flex_1().min_w(0).truncate().child(x.project ? x.project.name : x.thread.title))
           .child(div().flex_none().max_w(220).truncate().text_size(11.5).text_color(t.dim)
-            .child(x.project ? "новый тред в проекте" : [x.thread.elsewhere && `в ${appName(x.thread.elsewhere)}`, base(x.thread.project), ago(x.thread.at, now)].filter(Boolean).join(" · ")))
+            .child(x.project ? T("new thread in the project") : [x.thread.elsewhere && T`in ${appName(x.thread.elsewhere)}`, base(x.thread.project), ago(x.thread.at, now)].filter(Boolean).join(" · ")))
           .when(Boolean(x.thread) && x.thread.status !== "idle", el => el.child(mark(t, x.thread.status))))
-          : this.digging ? [] : this.engine.error || this.chats.heard ? [div().p(12).text_color(t.dim).child(this.engine.error ?? "Ничего не нашлось")] : [])
-        .children(this.digging ? [h_flex().h(34).px(9).gap(9).flex_none().items_center().text_color(t.dim).child(spinner(13)).child("Ищу и в старых тредах")] : []));
+          : this.digging ? [] : this.engine.error || this.chats.heard ? [div().p(12).text_color(t.dim).child(this.engine.error ?? T("Nothing found"))] : [])
+        .children(this.digging ? [h_flex().h(34).px(9).gap(9).flex_none().items_center().text_color(t.dim).child(spinner(13)).child(T("Searching old threads too"))] : []));
   }
 }

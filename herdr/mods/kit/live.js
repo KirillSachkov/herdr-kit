@@ -3,6 +3,7 @@ import { div, image, View } from "gpui-kit";
 import { h_flex, Input, InputState, v_flex } from "gpui-base";
 import { appHome, pickFiles, theme, window } from "herdr";
 import { action } from "./comments.js";
+import { T } from "./lang.js";
 import { empty } from "./panel.js";
 import { inside, zoom } from "./size.js";
 import * as store from "./store.js";
@@ -72,7 +73,7 @@ export class Live {
     const was = this.state;
     this.state = d.state;
     // The browser ended or was put to rest: whoever looks gets the page again. Not at once a second time.
-    if (!d.state && was) { this.frames = []; this.asked = null; if (Date.now() - (this.began ?? 0) < 3000) this.error = "Браузер закрылся"; }
+    if (!d.state && was) { this.frames = []; this.asked = null; if (Date.now() - (this.began ?? 0) < 3000) this.error = T("The browser has closed"); }
     const ask = d.state?.dialog;
     if (!ask) this.field = null; else if (ask.kind === "prompt" && !was?.dialog) { this.field = InputState.new({ value: ask.value ?? "" }); this.field.on("submit", (_e, cx) => { this.reply(true); cx.notify(); }); this.field.focus(); }
     return true;
@@ -98,7 +99,7 @@ export class Live {
       Object.assign(this, { asked: want, tried: want, sharp: look.scale, url, size, began: Date.now(), error: null, failed: false });
       this.engine.call("web.open", { tab: this.tab, url, ...look, dir: `${appHome()}/cache/kit`, again }, true)
         // The old link took the question with it.
-        .catch(e => { if (this.asked !== want) return; if (unlinked(e.message)) this.asked = null; else this.error = wrong(e, "Страница не открылась").text; this.redraw(); });
+        .catch(e => { if (this.asked !== want) return; if (unlinked(e.message)) this.asked = null; else this.error = wrong(e, T("Couldn't open the page")).text; this.redraw(); });
     } else if (this.size !== size && !this.sizing) {
       // The panel is being pulled: a page set anew at every step would only stutter.
       this.sizing = true;
@@ -140,14 +141,14 @@ export class Live {
     return true;
   }
   reply(accept) { this.act("dialog", { accept, text: this.field?.value() ?? "" }); this.field = null; this.focus.focus(); }
-  choose(many) { pickFiles({ prompt: "Выбрать", multiple: many }).then(paths => { if (paths?.length) this.act("files", { paths }); }).catch(() => {}); }
+  choose(many) { pickFiles({ prompt: T("Choose"), multiple: many }).then(paths => { if (paths?.length) this.act("files", { paths }); }).catch(() => {}); }
 
   /** The picture and what stands over it, in a box of this size. */
   render(t, w, h, { url }) {
     const why = this.error ?? this.state?.error, ask = this.state?.dialog;
     return div().w(w).h(h).flex_none().relative().overflow_hidden().children([
       !why && this.view,
-      why && v_flex().absolute().inset_0().child(empty(t, why)).child(h_flex().px(14).gap(6).child(action(t, "kit-live-again", "Повторить", true, () => this.retry())).child(action(t, "kit-live-out", "Открыть в браузере", false, () => store.outside(url)))),
+      why && v_flex().absolute().inset_0().child(empty(t, why)).child(h_flex().px(14).gap(6).child(action(t, "kit-live-again", T("Try again"), true, () => this.retry())).child(action(t, "kit-live-out", T("Open in the browser"), false, () => store.outside(url)))),
       ask && h_flex().absolute().inset_0().items_start().justify_center().pt(48).bg("#00000055").on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_key_down((e, cx) => { if (e.key === "escape") { this.reply(false); cx.stop_propagation(); cx.notify(); } }).child(this.ask(t, ask, w)),
     ].filter(Boolean));
@@ -156,7 +157,7 @@ export class Live {
     return v_flex().w(Math.min(380, w - 32)).p(14).gap(12).rounded(12).bg(t.popover).border_1().border_color(t.border).shadow_lg().text_size(13).line_height("19px").children([
       v_flex().id("kit-live-said").max_h(240).overflow_y_scroll().child(text || " "),
       this.field && h_flex().h(30).px(8).items_center().rounded(7).bg(t.hover).child(Input.new(this.field).flex_1().h(24)),
-      h_flex().justify_end().gap(6).children([kind !== "alert" && action(t, "kit-live-no", "Отмена", false, () => this.reply(false)), action(t, "kit-live-yes", "OK", true, () => this.reply(true))].filter(Boolean)),
+      h_flex().justify_end().gap(6).children([kind !== "alert" && action(t, "kit-live-no", T("Cancel"), false, () => this.reply(false)), action(t, "kit-live-yes", "OK", true, () => this.reply(true))].filter(Boolean)),
     ].filter(Boolean));
   }
 }

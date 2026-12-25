@@ -21,7 +21,7 @@ case "${1:-}" in
     docker build -q -t $name "$here" >/dev/null
     docker rm -f $name >/dev/null 2>&1 || true
     docker run -d --name $name --init --cpus 6 -m 4g -v "$repo":/repo:ro -v "$here/shots":/shots -v $name-target:/target:ro $name >/dev/null
-    engine; in_ bash /repo/bench/start.sh; echo "Готово: bench/bench do" ;;
+    engine; in_ bash /repo/bench/start.sh; echo "Ready: bench/bench do" ;;
   push) in_ sh /repo/bench/push.sh; in_ sh -c 'herdr-app check ~/.config/herdr-app/mods/kit' ;;
   engine) engine ;;
   do) { echo '. /repo/bench/steps.sh'; cat; } | in_ bash -s ;;

@@ -37,7 +37,7 @@ test("inputs feed the names, names feed the values and the words", () => {
   expect([s.twice, s.more, s.k]).toEqual([10, 11, "a"]);
   expect(val("= more / 2", s)).toBe(5.5);
   expect(val("more", s)).toBe("more");
-  expect(fill("Всего {more} и {twice * 1000}, но {unknown} и { a: 1 }", s)).toBe("Всего 11 и 10 000, но {unknown} и { a: 1 }");
+  expect(fill("Всего {more} и {twice * 1000}, но {unknown} и { a: 1 }", s)).toBe("Всего 11 и 10,000, но {unknown} и { a: 1 }");
 });
 test("a chart takes lists and formulas, holes stay holes", () => {
   const b = (v: any) => read(fence({ type: "chart", ...v })).spec.body[0], s = Object.assign(Object.create(null), { k: 3 });
@@ -45,7 +45,7 @@ test("a chart takes lists and formulas, holes stay holes", () => {
   expect(d.labels).toEqual(["0", "2", "4"]);
   expect(d.series.map((r: any) => r.values)).toEqual([[0, 7, 14], [1, null, 3]]);
   expect(data(b({ x: { from: 0, to: 1e9, step: 1 }, series: [{ values: "= x" }] }), s).labels.length).toBeLessThanOrEqual(400);
-  expect(data(b({ x: { from: 0, to: 0.3, step: 0.1 }, series: [{ values: "= x" }] }), s).labels).toEqual(["0", "0,1", "0,2", "0,3"]);
+  expect(data(b({ x: { from: 0, to: 0.3, step: 0.1 }, series: [{ values: "= x" }] }), s).labels).toEqual(["0", "0.1", "0.2", "0.3"]);
   expect(b({ x: ["a"], series: [] }).type).toBe("fault");
 });
 test("a scale has round steps, and zero where bars stand on it", () => {
@@ -59,14 +59,14 @@ test("a scale has round steps, and zero where bars stand on it", () => {
   expect(scale([0.1, 0.3], { zero: true }).ticks.every((v: number) => String(v).length < 6)).toBe(true);
 });
 test("numbers read as numbers", () => {
-  expect(num(1234567.8)).toBe("1 234 568");
-  expect(num(12.345)).toBe("12,35");
-  expect(num(0.01234)).toBe("0,0123");
+  expect(num(1234567.8)).toBe("1,234,568");
+  expect(num(12.345)).toBe("12.35");
+  expect(num(0.01234)).toBe("0.0123");
   expect(num(-3, "%")).toBe("−3 %");
   expect(num(20, "$")).toBe("$20");
   expect(num(null)).toBe("–");
-  expect(num("да")).toBe("да");
-  expect([short(950), short(12_500), short(3_400_000)]).toEqual(["950", "12,5 тыс.", "3,4 млн"]);
+  expect(num("yes")).toBe("yes");
+  expect([short(950), short(12_500), short(3_400_000)]).toEqual(["950", "12.5K", "3.4M"]);
 });
 test("labels that don't fit give way evenly", () => {
   expect(thin(["a", "b", "c"], 300)).toEqual([0, 1, 2]);
