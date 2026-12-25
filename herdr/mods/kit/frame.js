@@ -5,7 +5,7 @@ import { Chats } from "./chats.js";
 import { Engine } from "./engine.js";
 import { Folders } from "./folders.js";
 import { T, Tn } from "./lang.js";
-import { ago, base, busy, closable, lastClosed, limitsOf, lookId, LOOKS, nextUp, step } from "./model.js";
+import { ago, base, busy, closable, lastClosed, limitsOf, lookId, LOOKS, nextUp, step, only } from "./model.js";
 import { toggle as measure } from "./perf.js";
 import { measured, zoom } from "./size.js";
 import { all as sides, end as endSide, seen, typing } from "./side.js";
@@ -218,7 +218,7 @@ export class Bar {
       .child(h_flex().flex_1().min_w(0).gap(8).items_center().text_size(13)
         .when(Boolean(r), el => el
           .children(r.project ? [div().flex_none().max_w(200).truncate().text_color(t.muted).child(base(r.project)), div().flex_none().text_color(t.dim).child("/")] : [])
-          .children(up ? [h_flex().id("kit-parent").flex_none().max_w(220).cursor_pointer().text_color(t.muted).hover(s => s.text_color(t.foreground)).tooltip(T("Open the parent thread")).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => store.goTo(up, rows)).child(div().min_w(0).truncate().child(up.title || T("New thread"))), div().flex_none().text_color(t.dim).child("/")] : [])
+          .children(up ? [h_flex().id("kit-parent").flex_none().max_w(220).cursor_pointer().text_color(t.muted).hover(s => s.text_color(t.foreground)).tooltip(T("Open the parent thread")).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => store.goTo(up, rows)).child(div().min_w(0).truncate().child(only(up.title) || T("New thread"))), div().flex_none().text_color(t.dim).child("/")] : [])
           .child(div().min_w(0).truncate().text_color(t.foreground).child(r.title))
           .children([
             o?.new && r.project && iconButton(t, "kit-in-terminal", "terminal", T`${nameOf(store.lastAgent())} in a terminal`, () => this.inTerminal()),

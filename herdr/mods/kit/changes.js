@@ -194,7 +194,7 @@ export class Changes {
   write(cx, key, target, back = false) {
     this.draft?.leave();
     this.draftAt = key;
-    this.draft = new Draft(cx, target, left => { this.draft = null; if (!left) this.focus.focus(); }, back);
+    this.draft = new Draft(cx, this.engine, target, left => { this.draft = null; if (!left) this.focus.focus(); }, back);
   }
   /** A comment begun before comes back with the diff it was written under. */
   resume(cx) {
@@ -316,7 +316,7 @@ export class Changes {
       return h_flex().h(x.h).w_full().px(14).py(12).items_start().children(p ? [shot(t, `kit-pic-${i}`, p, (this.geom?.[2] ?? 500) - 28, x.h - 24, () => this.openFile(x.f, ""))] : [div().text_size(12.5).text_color(t.dim).child(T("Loading…"))]);
     }
     if (x.k === "gap") return h_flex().h(x.h).w_full().pl(at.gutter).items_center().text_size(11.5).text_color(t.dim).child(div().min_w(0).truncate().child(x.text ? `⋯ ${x.text}` : "⋯"));
-    if (x.k === "draft") return div().h(x.h).w_full().px(14).py(5).child(this.draft ? this.motion.enter("draft", this.draft.render(t)) : "");
+    if (x.k === "draft") return div().h(x.h).w_full().px(14).py(5).child(this.draft ? this.motion.enter("draft", this.draft.render(t, (this.geom?.[2] ?? 500) - 28)) : "");
     if (x.k === "note") return div().h(x.h).w_full().px(14).py(4).child(noteCard(t, x.n, x.at, { label: x.label,
       edit: (n, cx) => this.write(cx, x.key, n),
     }));

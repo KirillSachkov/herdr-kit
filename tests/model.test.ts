@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ago, heir, step, badges, busy, buildProjects, checkouts, buildThreads, limitsOf, matches, folderRows, near, sessionOf, unfolded, neat, whereOf, base, sections, hueOf, lively, LOOK, LOOKS, lookId, loudest, nextUp, saying, tally, UNREAD } from "../herdr/mods/kit/model.js";
+import { ago, heir, step, badges, busy, buildProjects, checkouts, buildThreads, limitsOf, matches, folderRows, near, sessionOf, unfolded, neat, only, whereOf, base, sections, hueOf, lively, LOOK, LOOKS, lookId, loudest, nextUp, saying, tally, UNREAD } from "../herdr/mods/kit/model.js";
 const id = (n: number) => `0000000${n}-0000-4000-8000-000000000000`;
 const now = new Date(2026, 11, 23, 15, 0).getTime(), min = 60_000;
 const claude = { key: "claude", name: "Claude Code", agent: true }, zsh = { key: "shell", name: "zsh", shell: true };
@@ -217,4 +217,8 @@ test("next and previous go around the list, and a closed thread leaves its place
   const kid = { id: "k" }, l: any[] = [{ id: "a", kids: [kid] }, kid, { id: "b" }, { id: "c" }], to = (id: string | null, by: number) => step(l, id, by)?.id;
   expect([to("a", 1), to("c", 1), to("a", -1), to(null, 1), to(null, -1), step([], "a", 1)]).toEqual(["k", "a", "c", "a", "c", null]);
   expect([heir(l, l[0])?.id, heir(l, l[2])?.id, heir(l, l[3])?.id, heir([l[2]], l[2]), heir(l, { id: "z" })]).toEqual(["b", "c", "b", null, null]);
+});
+test("a text from outside takes one line", () => {
+  expect(["cd shop; python3 - <<'E'\nimport json\nE", "\n one \r\n", "one", null].map(only)).toEqual(["cd shop; python3 - <<'E' …", "one", "one", ""]);
+  expect(neat("[Image #1]\nLook\nhere")).toBe("Look …");
 });

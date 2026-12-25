@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Claude Code's protocol without a model, to try the chat in a window: put it on PATH as `claude`.
-// Words in a message choose what it does: ask, question, plan, edit, long, slow, fail, table, mixed, agent, back, tasks, picture, mermaid, visual (calc, charts, more, map, heavy, bad), tell <file>, retry, limit, squeeze, shell, stiff; a line `$ command` is run; `/clear` begins a new session.
+// Words in a message choose what it does: ask, question, plan, edit, long, slow, fail, table, mixed, agent, back, heredoc, tasks, picture, mermaid, visual (calc, charts, more, map, heavy, bad), tell <file>, retry, limit, squeeze, shell, stiff; a line `$ command` is run; `/clear` begins a new session.
 import { appendFileSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { pages } from "./visuals.ts";
@@ -51,13 +51,13 @@ const helper = async (description: string, steps: number) => {
   out({ type: "system", subtype: "task_notification", task_id: task, tool_use_id: id, status: over ? "stopped" : "completed", summary: text });
   const r = { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: [{ type: "text", text }], is_error: over }] }, toolUseResult: { status: "completed", content: [{ type: "text", text }] } }; out({ ...r, tool_use_result: r.toolUseResult }); keep(r);
 };
-/** A command that goes on in the background. */
-const dev = async () => {
-  const id = `tool${process.pid}-${++n}`, task = `b${n}`, f = `/tmp/${task}-${process.pid}.txt`, input = { command: "npm run dev", description: "Start the server", run_in_background: true };
-  writeFileSync(f, "> vite dev\n\n  Local: http://localhost:5173/\n");
+/** A command that goes on in the background. `script`: one of many lines that says nothing, as an agent runs it without a description. */
+const dev = async (script?: string) => {
+  const id = `tool${process.pid}-${++n}`, task = `b${n}`, f = `/tmp/${task}-${process.pid}.txt`, input = script ? { command: script, run_in_background: true } : { command: "npm run dev", description: "Start the server", run_in_background: true };
+  writeFileSync(f, script ? "" : "> vite dev\n\n  Local: http://localhost:5173/\n");
   const m = { type: "assistant", message: { id: `m${id}`, role: "assistant", content: [{ type: "tool_use", id, name: "Bash", input }] } }; out(m); keep(m);
-  out({ type: "system", subtype: "task_started", task_id: task, tool_use_id: id, description: input.description, task_type: "local_bash", is_backgrounded: true });
-  const more = setInterval(() => appendFileSync(f, `${new Date().toISOString().slice(11, 19)} [vite] hmr update /src/app.js\n`), 1000);
+  out({ type: "system", subtype: "task_started", task_id: task, tool_use_id: id, description: input.description ?? script, task_type: "local_bash", is_backgrounded: true });
+  const more = setInterval(() => script || appendFileSync(f, `${new Date().toISOString().slice(11, 19)} [vite] hmr update /src/app.js\n`), 1000);
   const end = (status: string) => { clearInterval(more); tasks.delete(task); out({ type: "system", subtype: "task_notification", task_id: task, tool_use_id: id, status, summary: status, output_file: f }); };
   tasks.set(task, () => end("stopped"));
   const r = { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: `Command running in background with ID: ${task}` }] }, toolUseResult: { backgroundTaskId: task, backgroundOutputPath: f } }; out({ ...r, tool_use_result: r.toolUseResult }); keep(r);
@@ -89,6 +89,7 @@ async function turn({ content, uuid }: any) {
   if (has("squeeze")) { out({ type: "system", subtype: "status", status: "compacting" }); await sleep(3000); out({ type: "system", subtype: "compact_boundary", compact_metadata: { pre_tokens: 182_000, post_tokens: 21_000 } }); }
   if (has("agent")) { await say("I'll split the check between two helpers."); await Promise.all([helper("Check the login", 9), helper("Find outdated pages in the project docs", 5)]); }
   if (has("back")) await dev();
+  if (has("heredoc")) await dev("cd ~/work/shop; python3 - <<'E'\nimport json\nd=json.load(open('prices.json'));print(json.dumps(d,indent=1)[:9000])\nE\nls src | wc -l; git log --oneline -8");
   // A command in a group of its own, as Claude's shells are.
   if (has("shell")) Bun.spawn(["sleep", /shell (\d+)/.exec(text)?.[1] ?? "977"], { detached: true, stdio: ["ignore", "ignore", "ignore"] });
   if (has("stiff")) stiff = true;
@@ -146,7 +147,7 @@ for await (const l of console) {
   let v: any; try { v = JSON.parse(l); } catch { continue; }
   if (v.type === "control_request" && v.request.subtype === "initialize") out({ type: "control_response", response: { subtype: "success", request_id: v.request_id, response: {
     models: [model("default", "Default (recommended)"), model("opus", "Opus 5.6"), model("fable", "Fable 5.2"), model("sonnet", "Sonnet 5.6"), model("haiku", "Haiku 5.5"), model("claude-opus-5-5", "Opus 5.5"), model("claude-sonnet-5-5", "Sonnet 5.5"), model("claude-opus-5", "Opus 5")],
-    commands: [["review", "Review the changes"], ["code-review", "Two-axis code review"], ["compact", "Compact the context"], ["init", "Create CLAUDE.md"], ["research", "Research a question"]].map(([name, description]) => ({ name, description })) } } });
+    commands: [["review", "Review the changes"], ["code-review", "Two-axis code review"], ["compact", "Compact the context"], ["init", "Create CLAUDE.md"], ["research", "Research a question"]].map(([name, description]) => ({ name, description, ...(["compact", "init"].includes(name) ? { builtin: true } : {}) })) } } });
   else if (v.type === "control_request" && v.request.subtype === "stop_task") { tasks.get(v.request.task_id)?.(); out({ type: "control_response", response: { subtype: "success", request_id: v.request_id } }); }
   else if (v.type === "control_request" && v.request.subtype !== "interrupt") out({ type: "control_response", response: stiff ? { subtype: "error", request_id: v.request_id, error: "not now" } : { subtype: "success", request_id: v.request_id } });
   else if (v.type === "control_request") { stop = true; if (v.request.cancel_queued) for (const m of queue.splice(0)) life(m.uuid, "cancelled"); for (const f of waiting.values()) f({ behavior: "deny", message: "stop" }); waiting.clear(); out({ type: "control_response", response: { subtype: "success", request_id: v.request_id } }); }

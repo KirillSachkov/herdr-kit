@@ -2,7 +2,7 @@
 use crate::{agent::{Agent, Fut, Message, Past}, attach, catalog::Catalog, chat::{cleared, Chat, Meta}, history, proc::{self, Proc}, talk::{Talk, problem}, tools};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
-use std::{collections::HashMap, path::Path, sync::{Arc, Mutex, MutexGuard}, time::Duration};
+use std::{collections::HashMap, path::Path, sync::{Arc, Mutex, MutexGuard}, time::{Duration, Instant}};
 use tokio::{process::Command, sync::oneshot};
 
 /// What Claude Code keeps of a chat between its calls. Only this module looks inside.
@@ -53,19 +53,22 @@ pub struct Claude {
 }
 struct Known {
     catalog: Arc<Catalog>,
-    /// Commands by folder: projects have their own.
-    commands: Mutex<HashMap<String, Value>>,
+    /// Commands by folder, for projects have their own, and when they were heard. `first`: one of the CLI itself, which it reads only at the start of a message.
+    commands: Mutex<HashMap<String, (Instant, Value)>>,
 }
 impl Known {
     /// The CLI's answer to `hello`.
     fn learn(&self, cwd: &str, v: &Value) -> Value {
         let r = &v["response"]["response"];
-        let commands: Value = r["commands"].as_array().into_iter().flatten().map(|m| json!({"name": m["name"], "about": m["description"]})).collect();
-        self.commands.lock().unwrap().insert(cwd.into(), commands.clone());
+        let commands: Value = r["commands"].as_array().into_iter().flatten().filter(|m| { let w = |k: &str| m[k].as_str().unwrap_or(""); !w("name").starts_with("__") && !w("description").starts_with("(removed)") })
+            .map(|m| { let mut c = json!({"name": m["name"], "about": m["description"]}); if m["builtin"] == true { c["first"] = true.into(); } c }).collect();
+        self.commands.lock().unwrap().insert(cwd.into(), (Instant::now(), commands.clone()));
         self.catalog.learn("claude", r["models"].as_array().into_iter().flatten().map(|m| json!({"id": m["value"], "name": m["displayName"], "about": m["description"], "efforts": m["supportedEffortLevels"]})).collect());
         commands
     }
 }
+/// How old a list of commands may get.
+const STALE: Duration = Duration::from_secs(30);
 fn is_hello(v: &Value) -> bool { v["type"] == "control_response" && v["response"]["request_id"] == "init" }
 
 /// What Claude Code writes of who began a session.
@@ -376,9 +379,17 @@ impl Agent for Claude {
     }
     fn commands<'a>(&'a self, cwd: &'a str) -> Fut<'a, Value> {
         Box::pin(async move {
-            if let Some(v) = self.known.commands.lock().unwrap().get(cwd) { return Ok(v.clone()) }
-            let v = proc::ask(command(cwd), hello(), |v| is_hello(v).then(|| v.clone())).await?;
-            Ok(self.known.learn(cwd, &v))
+            async fn ask(k: Arc<Known>, cwd: String) -> Result<Value> {
+                let v = proc::ask(command(&cwd), hello(), |v| is_hello(v).then(|| v.clone())).await?;
+                Ok(k.learn(&cwd, &v))
+            }
+            let had = self.known.commands.lock().unwrap().get_mut(cwd).map(|(at, v)| {
+                // A skill may have come since: whoever asks next hears of it.
+                let old = at.elapsed() > STALE;
+                if old { *at = Instant::now(); tokio::spawn(ask(self.known.clone(), cwd.into())); }
+                v.clone()
+            });
+            match had { Some(v) => Ok(v), None => ask(self.known.clone(), cwd.into()).await }
         })
     }
     fn close<'a>(&'a self, chats: &'a [Arc<Chat>]) -> Fut<'a> {

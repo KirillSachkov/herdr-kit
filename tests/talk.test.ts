@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { agentsOf, handover, upNext, leads, letter, opening, ago, changed, flags, stuck, unlinked, wrong, modelName, parts, pasted, pick, place, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
+import { agentsOf, handover, offered, upNext, leads, letter, opening, ago, changed, flags, stuck, unlinked, wrong, modelName, parts, pasted, pick, place, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
 const user = (id: string, ts = 1000) => ({ id, kind: "user", text: id, ts }), text = (id: string, more = {}) => ({ id, kind: "text", text: id, ts: 5000, ...more });
 const tool = (id: string, icon = "terminal", more = {}) => ({ id, kind: "tool", tool: { icon, title: id, st: "ok", ...more }, ts: 3000 });
 
@@ -41,8 +41,12 @@ test("edits add up by file, refused ones don't count", () => {
   expect(changed([tool("a", "edit", { files }), tool("b", "edit", { files: [...files, { path: "/r/c", add: 1, del: 0 }] }), tool("c", "edit", { files, st: "error" })])).toEqual([{ path: "/r/a", add: 4, del: 2 }, { path: "/r/c", add: 1, del: 0 }]);
 });
 test("what is being typed", () => {
-  expect(wanted("/rev", 4, "claude")).toEqual({ kind: "command", q: "rev", start: 0, end: 4 });
-  expect(wanted("сделай /rev", 11, "claude")).toBeNull();
+  expect(wanted("/rev", 4, "claude")).toEqual({ kind: "command", q: "rev", start: 0, end: 4, first: true });
+  expect(wanted("сделай /rev", 11, "claude")).toEqual({ kind: "command", q: "rev", start: 7, end: 11, first: false });
+  expect(wanted("скилл /a, да? /", 15, "claude")).toMatchObject({ q: "", start: 14 });
+  expect(["one\n/", "(/", "«/", "и/", "1/", "http:/"].map(s => Boolean(wanted(s, s.length, "claude")))).toEqual([true, true, true, false, false, false]);
+  const all = [{ name: "clear", first: true }, { name: "review" }];
+  expect([true, false].map(first => offered(all, "", first).map((x: any) => x.name).join())).toEqual(["clear,review", "review"]);
   expect(wanted("сделай $rev", 11, "codex")).toMatchObject({ kind: "command", start: 7 });
   expect(wanted("/usr/bin", 8, "claude")).toBeNull();
   expect(wanted("глянь @src/ap и", 13, "claude")).toMatchObject({ kind: "file", q: "src/ap", start: 6, end: 13 });

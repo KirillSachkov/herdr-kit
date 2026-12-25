@@ -18,12 +18,14 @@ const AUTO = new Set(["Claude Code", "Codex", "claude", "codex"]);
 /** An agent can ask something before its first status, like Codex about trusting the folder. */
 const asks = term => Object.values(term?.records ?? {}).some(r => r.state === "blocked");
 
+/** The one line there is room for, of a text from outside: a command or a description may have many, and what cuts off the end of a line doesn't cut off the others. */
+export const only = text => { const s = String(text ?? "").trim(), n = s.search(/[\r\n]/); return n < 0 ? s : `${s.slice(0, n).trimEnd()} …`; };
 /** A title without the agent's own status glyph in front. */
 export const clean = s => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}~/]+/u, "").trim();
 /** Marks of pictures and the start of an address say nothing in a list. */
-export const neat = s => (s ?? "").replace(/\[Image #\d+\]\s*/g, "").replace(/^https?:\/\/(www\.)?/, "").trim() || T("Picture");
+export const neat = s => only((s ?? "").replace(/\[Image #\d+\]\s*/g, "").replace(/^https?:\/\/(www\.)?/, "")) || T("Picture");
 const telling = (title, program) => {
-  const s = clean(title);
+  const s = only(clean(title));
   return s && !/^[~/]/.test(s) && !s.includes("@") && s.toLowerCase() !== program?.key && s !== program?.name ? s : null;
 };
 
@@ -94,7 +96,7 @@ export function buildThreads({ sessions, agents, terminals, panes, spaces, pins,
       if (s) taken.add(s.session);
       const key = (s && chatOf.get(s.session)?.root) ?? (s ? `${s.agent}:${s.session}` : null), own = a?.status ?? (asks(t) ? "blocked" : "idle"), status = own === "idle" ? news(key) : own;
       // The name the person gave the thread stays with it wherever it goes on.
-      const c = s && chatOf.get(s.session), name = c?.named && c.title || (tab.named && tab.name !== p.program?.name && !AUTO.has(tab.name) ? tab.name : null);
+      const c = s && chatOf.get(s.session), name = c?.named && only(c.title) || (tab.named && tab.name !== p.program?.name && !AUTO.has(tab.name) ? tab.name : null);
       rows.push({
         ...common, kind: "agent", key, id: p.pane, project: s?.project ?? project,
         title: name ?? (s?.title ? neat(s.title) : null) ?? telling(a?.title ?? p.title, p.program) ?? T("New thread"),
@@ -119,7 +121,7 @@ export function buildThreads({ sessions, agents, terminals, panes, spaces, pins,
     // One that the person stopped has nothing to tell.
     const status = busy ? c.status : s.live?.busy && !driven ? "working" : c?.parent || gave.get(c?.id) > said - 120_000 ? "idle" : news(key, said && c.open ? { ok: "done", error: "failed" }[c.end] : null, said);
     const r = {
-      kind: "past", key, id: s === c ? `chat:${c.id}` : key, line: said || busy ? c.line || null : null, project: s.project, title: c?.named && c.title || (s.title ? neat(s.title) : T("New thread")), agent: s.agent, session: s.session ?? null, chat: c?.id,
+      kind: "past", key, id: s === c ? `chat:${c.id}` : key, line: said || busy ? c.line || null : null, project: s.project, title: c?.named && only(c.title) || (s.title ? neat(s.title) : T("New thread")), agent: s.agent, session: s.session ?? null, chat: c?.id,
       cwd: s.cwd, status, elsewhere: driven ? null : s.live?.app ?? null, branch: s.branch ?? null, at: Math.max(s.updated ?? 0, said), order: c?.open || 0, parent: c?.parent ?? null, had: c?.legs?.map(l => l.session) ?? [],
     };
     return { ...r, active: here(r) };
@@ -302,7 +304,7 @@ export function ago(at, now) {
 const APPS = { orca: "Orca", cli: T("the terminal"), "claude-desktop": "Claude", "claude-vscode": "VS Code" };
 export const appName = a => APPS[a] ?? T("another program");
 /** Words of the agent itself: its question, its trouble, its answer. What state it's in the mark tells. */
-export const saying = r => r.blank ? T("A copy, no messages yet") : ["blocked", "failed", "done"].includes(r.status) ? r.line || null : null;
+export const saying = r => r.blank ? T("A copy, no messages yet") : ["blocked", "failed", "done"].includes(r.status) ? only(r.line) || null : null;
 
 /** Words in any order, anywhere in the title or the project's name. */
 export function matches(r, query) {

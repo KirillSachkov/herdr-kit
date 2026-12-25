@@ -16,7 +16,7 @@ import { Fresh } from "./fresh.js";
 import { tip } from "./keys.js";
 import { point, T } from "./lang.js";
 import { down, Menus, sift } from "./menus.js";
-import { appName, base } from "./model.js";
+import { appName, base, only } from "./model.js";
 import { prose } from "./prose.js";
 import { keep, known } from "./known.js";
 import { measured, zoom } from "./size.js";
@@ -61,7 +61,6 @@ export class Chat {
     this.cx = cx;
     /** Everything known about a chat on this screen, by the engine's id; "new" is the one being written. */
     this.pages = new Map();
-    this.skills = new Map();
     this.motion = new Motion();
     this.menus = new Menus(this.motion, () => this.now?.composer.focus());
     this.engine = new Engine(cx, ["chats", "catalog", "sessions"], (topic, d) => this.hear(topic, d));
@@ -97,12 +96,7 @@ export class Chat {
       past: () => p.items.filter(i => i.kind === "user" && i.text && !letter(i.text)).map(i => i.text).reverse(),
       paste: cx => this.paste(cx, p), escape: cx => this.escape(cx, p),
       // As the agent will read it: from the folder it works in.
-      find: q => this.engine.call("find", { root: p.cwd, q }),
-      commands: async () => {
-        const agent = upNext(p.state) ?? p.agent, key = `${agent} ${p.cwd}`;
-        if (!this.skills.has(key)) this.skills.set(key, this.engine.call("commands", { agent, cwd: p.cwd }).catch(e => { this.skills.delete(key); throw e; }));
-        return this.skills.get(key);
-      },
+      cwd: () => p.cwd,
     });
     const d = store.draftOf(id);
     if (d) p.composer.put(d);
@@ -833,17 +827,17 @@ export class Chat {
   /** A child asks: whose question it is. Its own words are said in it: the field here is for this thread. */
   whose(t, { of }) {
     return h_flex().id("kit-ask-of").self_start().max_w_full().mb(-4).gap(5).items_center().text_size(12).text_color(t.dim).cursor_pointer().hover(s => s.text_color(t.foreground)).on_click(() => store.goTo(of)).tooltip(T("Open the child thread"))
-      .child(div().flex_none().child(T("A child thread asks:"))).child(div().min_w(0).truncate().text_color(t.muted).child(of.title || T("New thread"))).child(icon("chevron-right", 12));
+      .child(div().flex_none().child(T("A child thread asks:"))).child(div().min_w(0).truncate().text_color(t.muted).child(only(of.title) || T("New thread"))).child(icon("chevron-right", 12));
   }
   /** What to do when no button fits. */
   words(t, p, of, text) {
     return of ? h_flex().flex_1().min_w(0).child(div().id("kit-ask-words").min_w(0).truncate().text_size(12).text_color(t.dim).cursor_pointer().hover(s => s.text_color(t.foreground)).on_click(() => store.goTo(of)).child(T("Answer in words in its thread")))
-      : div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(p.state.to ? "" : text);
+      : div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(p.state.to ? "" : only(text));
   }
   permission(t, p, x) {
     const { ask, of, more } = x, go = url => this.go(of ? { ...p, id: of.id, cwd: of.cwd } : p, url);
     return [
-      h_flex().gap(8).items_center().child(mark(t, "blocked")).child(div().flex_1().min_w(0).truncate().font_medium().text_size(13.5).child(ask.title)).children(more ? [div().flex_none().text_size(12).text_color(t.dim).child(T`and ${more} more`)] : []),
+      h_flex().gap(8).items_center().child(mark(t, "blocked")).child(div().flex_1().min_w(0).truncate().font_medium().text_size(13.5).child(only(ask.title))).children(more ? [div().flex_none().text_size(12).text_color(t.dim).child(T`and ${more} more`)] : []),
       (ask.detail || ask.diff?.length) && v_flex().id(`kit-ask-body-${ask.id}`).w_full().max_h(Math.max(140, (window()?.height ?? 900) / zoom() * 0.32)).overflow_y_scroll().children([
         ask.detail && ask.detail !== ask.title && (ask.markdown ? prose(t, `kit-plan-${ask.id}`, ask.detail, go, this.wide - 28) : output(t, ask.detail).text_color(t.foreground)),
         ask.diff?.length > 0 && changes(t, ask.diff, 200),

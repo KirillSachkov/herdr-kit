@@ -121,16 +121,18 @@ export function pasted(was, now, min = 20_000) {
   return [a, now.length - z];
 }
 
-/** What the text before the cursor asks for: `/name` at a word's start, or `@file`. */
+/** What the text before the cursor asks for: `/name` or `@file`, at the start of any word. `first`: nothing stands before it. */
 export function wanted(text, cursor, agent) {
-  const head = text.slice(0, cursor), m = /(^|\s)([/$@])([^\s/@$]*(?:[/.][^\s@]*)?)$/.exec(head);
+  const head = text.slice(0, cursor), m = /(^|[\s(\[{«“„"'])([/$@])([^\s/@$]*(?:[/.][^\s@]*)?)$/.exec(head);
   if (!m) return null;
   const start = head.length - m[3].length - 1;
   if (m[2] === "@") return { kind: "file", q: m[3], start, end: cursor };
-  // A path isn't a command, and Claude reads one only at the very start.
-  if (m[3].includes("/") || m[2] === "$" && agent !== "codex" || agent === "claude" && start > 0) return null;
-  return { kind: "command", q: m[3], start, end: cursor };
+  // A path isn't a command.
+  if (m[3].includes("/") || m[2] === "$" && agent !== "codex") return null;
+  return { kind: "command", q: m[3], start, end: cursor, first: !head.slice(0, start).trim() };
 }
+/** The commands to choose from. `first`: at the start of a message; elsewhere the agent reads a skill, but not a command of its own. */
+export const offered = (list, q, first) => pick(first ? list : list.filter(x => !x.first), q);
 /** Names that start with it, then ones with a word that does, then the rest that have it. */
 export function pick(list, q, max = 40) {
   q = q.toLowerCase();

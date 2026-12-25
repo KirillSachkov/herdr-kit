@@ -377,6 +377,8 @@ export default {
   "Subagent": "Субагент",
   "Stop the command": "Остановить команду",
   "Codex gives the output when the command ends": "Codex отдаст вывод, когда команда закончится",
+  "Reading the commands…": "Читаю команды…",
+  "Couldn't get the agent's commands": "Не удалось получить команды агента",
   "No output yet": "Пока ничего не вывела",
   "Reading…": "Читаю…",
   "Then": "Затем",

@@ -3,7 +3,9 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex, Textarea, TextareaState } from "gpui-base";
 import { linesLabel, unbroken } from "./code.js";
 import { draftHeight, noteAbout, ROOM } from "./diff.js";
+import { Hints } from "./hints.js";
 import { T } from "./lang.js";
+import { zoom } from "./size.js";
 import * as store from "./store.js";
 import { icon, iconButton } from "./ui.js";
 
@@ -15,14 +17,17 @@ const LINE = ROOM.note;
 
 /** Writing one, in a field as tall as its text: Enter adds it, Shift+Enter is a new line, Esc drops it. Left by a press elsewhere, it waits in its file. */
 export class Draft {
-  /** `target`: { root, path, a, b, quote, old? }, or a saved comment to change. */
-  constructor(cx, target, done, quiet = false) {
+  /** `engine`: answers what stands in the list on "/" and "@". `target`: { root, path, a, b, quote, old? }, or a saved comment to change. */
+  constructor(cx, engine, target, done, quiet = false) {
     this.target = target;
     this.done = done;
     const at = linesLabel(target);
     this.input = TextareaState.new({ placeholder: T`Comment on ${at[0].toLowerCase()}${at.slice(1)}`, value: target.text ?? "" });
     this.input.set_auto_grow(1, 8);
-    this.input.on("change", (_e, cx) => cx.notify());
+    // It goes to the agent on screen, in words of a message: a command that must stand first is of no use here. The field opens where the pointer is.
+    const to = () => store.chatShown() ? store.opened() : {};
+    this.hints = new Hints(this.input, { engine, inner: true, y: window.mouse_position().y / zoom(), agent: () => to().agent ?? store.lastAgent(), cwd: () => to().cwd ?? target.root });
+    this.input.on("change", (_e, cx) => { this.hints.look(cx); cx.notify(); });
     this.input.on("submit", (e, cx) => {
       if (e.shift) return;
       this.save(unbroken(this.input.value(), this.input.selected_range().start));
@@ -45,16 +50,17 @@ export class Draft {
     this.close(true);
   }
   /** `left`: by a press elsewhere, which has the keyboard now. */
-  close(left = false) { if (this.closed) return; this.closed = true; this.input.blur(); this.input.release(); this.done(left); }
+  close(left = false) { if (this.closed) return; this.closed = true; this.input.blur(); this.hints.release(); this.input.release(); this.done(left); }
   height(width) { return draftHeight(this.input.value(), width); }
-  render(t) {
+  /** `width`: how wide it is drawn. */
+  render(t, width) {
     const full = Boolean(this.input.value().trim());
-    return h_flex().id("kit-draft").w_full().pl(11).pr(5).py(4).gap(6).items_end().bg(t.background).border_1().border_color(t.accent).rounded(9)
+    return this.hints.over(t, "kit-draft-list", this.hints.keys(h_flex().id("kit-draft")).w_full().pl(11).pr(5).py(4).gap(6).items_end().bg(t.background).border_1().border_color(t.accent).rounded(9)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_key_down((e, cx) => { if (e.key === "escape") { this.close(); cx.stop_propagation(); cx.notify(); } })
       .child(div().flex_1().min_w(0).py(2).child(Textarea.new(this.input).w_full().text_size(13).line_height(`${LINE}px`).text_color(t.foreground)))
       .child(h_flex().id("kit-draft-yes").size(24).flex_none().items_center().justify_center().rounded(7).cursor_pointer().bg(full ? t.accent : t.hover).text_color(full ? t.accent_foreground : t.dim)
-        .tooltip(T("Add ↵")).accessibility_label(T("Add")).on_click((_e, cx) => { this.save(); cx.notify(); }).child(icon("arrow-up", 13)));
+        .tooltip(T("Add ↵")).accessibility_label(T("Add")).on_click((_e, cx) => { this.save(); cx.notify(); }).child(icon("arrow-up", 13))), Math.max(220, Math.min(width, 560)));
   }
 }
 

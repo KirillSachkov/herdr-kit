@@ -19,7 +19,7 @@ How to use herdr-kit once it is [installed](../README.md#install). The keys name
    | Full access | works without questions |
 
    It starts with what the agent's own settings say.
-5. Write the task and press Enter. `@` puts in a file, `/` a command or a skill of the agent; pictures and files can be pasted or dropped.
+5. Write the task and press Enter. `@` puts in a file, `/` a skill of the agent, both anywhere in the text; at its very start `/` also lists the commands of the CLI. Pictures and files can be pasted or dropped.
 
 ## The list on the left
 

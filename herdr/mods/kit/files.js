@@ -342,7 +342,7 @@ export class Files {
     const text = !target.id && !this.draft?.target.id && this.draft?.input.value().trim();
     if (text) this.draft.close(); else this.draft?.leave();
     this.cards = false;
-    this.draft = new Draft(cx, text ? { ...target, text } : target, left => { this.draft = null; d.range = d.spot = null; if (!left) this.focus.focus(); }, back);
+    this.draft = new Draft(cx, this.engine, text ? { ...target, text } : target, left => { this.draft = null; d.range = d.spot = null; if (!left) this.focus.focus(); }, back);
   }
   /** A Markdown page, drawn from its text and commented on. */
   reading(d) { return d.kind === "text" && isMarkdown(d.path) && !d.source && store.preview(); }
@@ -444,7 +444,8 @@ export class Files {
       ...(text || !page ? [{ id: "text", glyph: "code", label: T("Text"), run: () => { if (reading || form) this.showAs(d, false); } }] : []),
       ...(changed ? [{ id: "diff", glyph: "git-compare", label: T("Changes"), run: () => store.openChange(d.root, d.path) }] : []),
     ];
-    const card = ({ n, at }, label) => this.draft?.target.id === n.id ? this.draft.render(t)
+    const room = (this.box?.w ?? 500) - 58;
+    const card = ({ n, at }, label) => this.draft?.target.id === n.id ? this.draft.render(t, room)
       : noteCard(t, n, at, { label, ...(reading ? {} : { go: at => { d.goto = at; this.reveal(d); } }), edit: (n, cx) => this.write(cx, d, n) });
     const cards = !reading && !form && placed.length > 0;
     return [
@@ -502,7 +503,7 @@ export class Files {
         d.formY = y; this.hover = null;
         cx.timer.after(40, cx => { d.at = d.editor.selected_range(); this.comment(cx, d); cx.notify(); });
       })),
-      form && div().absolute().left(44).right(14).top(Math.max(6, Math.min((d.formY ?? 0) + 14, h - 180))).child(this.motion.enter("draft", div().w_full().rounded(9).shadow_lg().child(form.render(t)))),
+      form && div().absolute().left(44).right(14).top(Math.max(6, Math.min((d.formY ?? 0) + 14, h - 180))).child(this.motion.enter("draft", div().w_full().rounded(9).shadow_lg().child(form.render(t, (this.box?.w ?? 500) - 58)))),
       cards.length > 0 && v_flex().id("kit-notes").absolute().top(0).right(10).left(44).max_h(Math.max(120, h * 0.6)).p(6).gap(6).rounded(11).bg(t.popover).border_1().border_color(t.border).shadow_lg().overflow_y_scroll()
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).children(cards),
     ].filter(Boolean))
@@ -524,7 +525,7 @@ export class Files {
     const under = new Map(), home = line => { const i = shown.findIndex(b => b.b >= line); return i < 0 ? shown.length - 1 : i; };
     const put = (i, el) => under.set(i, [...(under.get(i) ?? []), el]);
     for (const p of placed) put(home(p.at.b), card(p));
-    if (draft) { put(home(draft.target.b), this.motion.enter("draft", draft.render(t))); placed = [...placed, { n: draft.target, at: draft.target }]; }
+    if (draft) { put(home(draft.target.b), this.motion.enter("draft", draft.render(t, (this.box?.w ?? 500) - LANE - 16))); placed = [...placed, { n: draft.target, at: draft.target }]; }
     return this.body(t, d, "kit-page", [
       v_flex().id(`kit-page-${d.full}`).absolute().inset_0().overflow_y_scroll().track_scroll(d.scroll).pt(2).pb(40).children([
         ...shown.map((b, i) => v_flex().id(`kit-block-${i}`).w_full().flex_none().children([this.block(t, d, b, i, placed), ...(under.get(i) ?? []).map(el => div().pl(LANE).pr(16).py(5).w_full().child(el))])),

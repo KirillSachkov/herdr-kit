@@ -1,5 +1,6 @@
 // The link of the window's parts to the engine across a hot reload: Herdr leaves copies of the older build behind, some of them on screen.
 import { expect, mock, test } from "bun:test";
+import { unlinked } from "../herdr/mods/kit/talk.js";
 
 const open: any[] = [];
 class Socket {
@@ -36,4 +37,15 @@ test("a newer build takes the links nobody sees and leaves those on screen", asy
   await rest(150);
   expect([seen, hidden, fresh].map(p => Boolean(p.engine.ws))).toEqual([true, true, true]);
   expect(open.filter(s => !s.gone).length).toBe(3);
+});
+test("a question on its way when the engine goes gets an answer, and the link comes back", async () => {
+  const One = await build(3), part = new Part(One);
+  await rest(120);
+  const asked = part.engine.call("find").catch((e: Error) => e);
+  await rest(1);
+  for (const s of open) s.close();
+  expect(unlinked((await asked).message)).toBe(true);
+  expect(unlinked((await part.engine.call("find").catch((e: Error) => e)).message)).toBe(true);
+  await rest(150);
+  expect(Boolean(part.engine.ws)).toBe(true);
 });

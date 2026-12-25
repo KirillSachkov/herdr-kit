@@ -54,7 +54,7 @@ Pure modules draw nothing and are checked in `tests/*.test.ts`. Put new logic in
 | `bindings.js`, `keys.js` | the table of keys; their names in hints and the digits in the list |
 | `lang.js`, `ru.js`, `locale.js` | the words of the window, the Russian dictionary, the chosen language |
 | `chat.js`, `turn.js`, `prose.js`, `work.js` | the chat and the cards of questions and permissions; one turn; the text of an answer; sub-agents and the tray above the field |
-| `composer.js`, `fresh.js` | the field; a new chat |
+| `composer.js`, `hints.js`, `fresh.js` | the field; the lists on `/` and `@`, for the field and a comment; a new chat |
 | `visual.js`, `plot.js` | drawing of drawings |
 | `panel.js`, `files.js`, `viewer.js`, `changes.js`, `comments.js` | the right panel; files; everything that is not text; changes; a comment |
 | `side.js`, `slots.js` | the terminal in the right panel; which one stands where |
@@ -62,6 +62,7 @@ Pure modules draw nothing and are checked in `tests/*.test.ts`. Put new logic in
 | `link.js` | a file or address clicked with ⌘ in a terminal |
 
 - After a hot reload of the mod Herdr leaves a part of the window from the previous build on screen. So `engine.js` takes the connection away only from those copies that are no longer drawn, and a copy shown again takes it back (`drawn`). Checked by `tests/engine.test.ts`.
+- A text from outside (a command, a title, a description) goes into a row of one line through `only` in `model.js`: `truncate` cuts the end of a line, not the lines after it.
 - The shared memory of the mod (`known.js`) lives while Herdr is open and survives updates. Add a new field to the list in this file: the list also completes what was left from the previous build. Checked by `tests/known.test.ts`.
 - A file that disappeared from disk does not lose its edits: they can be thrown away or the file created anew. A file that changed under the edits is not overwritten silently. A file can be edited only in the "Text" view; "Page" and "Changes" are for reading and commenting. From 760 px of width the panel splits itself into two columns: the content on the left, the list on the right.
 - A file that is not from the thread's folder lives in the same panel under its full path: `fullOf` and `within` in `talk.js`, do not glue the root to the path by hand. A comment on it goes to the agent with the full path. An open file is reread every 1.5 s (`FRESH`): the engine does not watch other folders or what `.gitignore` hid. A file over 2 MB and text not in UTF-8 are read only.

@@ -7,7 +7,7 @@ import { action } from "./comments.js";
 import { chip } from "./composer.js";
 import { laid, PAD, PARTS, since } from "./feed.js";
 import { T } from "./lang.js";
-import { base } from "./model.js";
+import { base, only } from "./model.js";
 import { FADE, Motion } from "./motion.js";
 import { codeFont, fontKey } from "./font.js";
 import { prose } from "./prose.js";
@@ -214,7 +214,7 @@ export class Turn extends View {
   }
   quiet(t, id, glyph, label, more, run, busy) {
     return h_flex().id(id).w_full().h(26).ml(-6).px(6).gap(8).flex_none().items_center().rounded(7).text_color(t.muted).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground)).on_click(run)
-      .child(busy ? spinner(13).text_color(tone(t, "working")) : icon(glyph, 13).text_color(t.dim)).child(div().min_w(0).truncate().child(label)).children(more ?? []);
+      .child(busy ? spinner(13).text_color(tone(t, "working")) : icon(glyph, 13).text_color(t.dim)).child(div().min_w(0).truncate().child(only(label))).children(more ?? []);
   }
   step(t, p, i) {
     const open = p.open.has(i.id), flip = (_e, cx) => { this.unfold(p, i.id); cx.notify(); };
@@ -224,7 +224,7 @@ export class Turn extends View {
     const read = x.icon === "file" && x.path;
     return [this.born(p, i.id, this.quiet(t, `kit-step-${i.id}`, GLYPH[x.icon] ?? "tool", x.title, [
       add > 0 && div().flex_none().text_size(12).text_color(t.ansi2).child(`+${add}`), del > 0 && div().flex_none().text_size(12).text_color(t.ansi1).child(`−${del}`),
-      x.now && x.st === "run" && div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(x.now),
+      x.now && x.st === "run" && div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(only(x.now)),
       x.back && div().flex_none().text_size(12).text_color(t.dim).child(T("in the background")),
       bad && div().flex_none().text_size(12).text_color(t.blocked).child(T("failed")), x.st === "stopped" && div().flex_none().text_size(12).text_color(t.dim).child(T("stopped")),
     ].filter(Boolean), read && !x.pics ? () => this.chat.open(p, x.path) : flip, x.st === "run" && !x.back)), x.pics?.length > 0 && div().pl(21).pt(3).pb(7).children([this.pics(t, p, i.id, x.pics, x.icon === "image" || open ? 420 : 96, i.end ?? i.ts)].filter(Boolean)), !(read && x.pics) && this.motion.fold(i.id, open, () => this.detail(t, p, i))].filter(Boolean);

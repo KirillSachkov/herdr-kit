@@ -12,6 +12,7 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 - **⌘W closes the thread** and shows its neighbour. A search, a menu, a file or a terminal over it goes first. ⌘⇧T brings the thread back.
 - **Keys of their own for Linux and Windows**, on Ctrl+Shift instead of the Super key, so that neither the system nor the program in the terminal loses one. ⌘/ or Ctrl+? shows them all.
 - **English and Russian** in the window, the engine and every document. The window follows the language of the system; the sliders above the list or `herdr-kitd lang` choose another.
+- **The list of skills on `/` opens anywhere in a message** and in a comment on the code, not only at the start. The CLI's own commands, such as `/compact`, stay at the start: elsewhere the agent doesn't run them. `@` puts a file into a comment too.
 - **Windows**, with the agents in WSL: [how to install](docs/windows.md).
 
 ### Changed
@@ -22,6 +23,8 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 ### Fixed
 
 - ⌘1 … ⌘9 no longer end with “tab.select failed: no such tab”.
+- A command of many lines no longer spills over its card above the message field. The same holds for the names of threads, steps and questions.
+- `/` works in a new thread before a project is chosen, says that it is reading the commands, and finds a skill added a minute ago.
 - Bold text with a price in it, `**$15**`, is drawn as bold.
 - “Open in its app” in the file panel works again.
 

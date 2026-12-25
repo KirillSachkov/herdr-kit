@@ -35,7 +35,7 @@ try {
   ok(kitd("--version").stdout.toString().startsWith("herdr-kitd "), "the engine runs");
   ok(await exists(`${app}/mods/kit/main.js`) && await exists(`${app}/layouts/kit.json`), "the mod and the layout are in place");
   const keys = await json(`${app}/keys.json`);
-  ok(keys["layout:kit"]["cmd-j"] === "mine" && keys["layout:kit"]["cmd-n"] === "kit.new" && keys.global["cmd-k"], "keys of the person stay");
+  ok(keys["layout:kit"]["cmd-j"] === "mine" && keys["layout:kit"][process.platform === "darwin" ? "cmd-n" : "ctrl-shift-n"] === "kit.new" && keys.global["cmd-k"], "keys of the person stay");
   ok((await Bun.file(`${dir}/called`).text()).startsWith("check "), "Herdr has looked at the mod first");
 
   const pid = JSON.parse(kitd("ensure").stdout.toString()).pid;

@@ -4,6 +4,7 @@ import { exec, home, checking } from "herdr";
 import { keep, known } from "./known.js";
 import { T } from "./lang.js";
 import { inTurn } from "./mail.js";
+import { EARLY, GONE, unlinked } from "./talk.js";
 
 export const BIN = `${home()}/.local/bin/herdr-kitd`;
 const LINKS = Symbol.for("herdr-kit.links");
