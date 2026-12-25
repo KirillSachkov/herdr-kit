@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { captionMode, ago, heir, step, badges, busy, buildProjects, checkouts, buildThreads, limitsOf, matches, folderRows, guestsOf, near, sessionOf, unfolded, neat, only, whereOf, base, sections, turned, hueOf, lively, LOOK, LOOKS, lookId, loudest, nextUp, saying, tally, UNREAD } from "../herdr/mods/kit/model.js";
+import { captionMode, ago, heir, step, badges, busy, buildProjects, checkouts, buildThreads, limitsOf, matches, folderRows, guestsOf, near, sessionOf, unfolded, neat, only, whereOf, base, sections, turned, usedOf, hueOf, lively, LOOK, LOOKS, lookId, loudest, nextUp, saying, tally, UNREAD } from "../herdr/mods/kit/model.js";
 const id = (n: number) => `0000000${n}-0000-4000-8000-000000000000`;
 const now = new Date(2026, 11, 23, 15, 0).getTime(), min = 60_000;
 const claude = { key: "claude", name: "Claude Code", agent: true }, zsh = { key: "shell", name: "zsh", shell: true };
@@ -246,6 +246,14 @@ test("Windows caption buttons leave room for the title and never duplicate syste
   expect(captionMode({ ...w, fullscreen: true }, 1200)).toBeNull();
   for (const platform of ["linux", "macos"]) expect(captionMode({ ...w, platform }, 480)).toBeNull();
   expect(captionMode(null, 480)).toBeNull();
+});
+
+test("of many sessions a drawing asks only for their projects, with the latest day of each", () => {
+  const all = [session(3), session(1, { project: "/w/site" }), session(2)];
+  expect(usedOf(all)).toEqual([{ project: "/w/app", updated: now - 2 * min }, { project: "/w/site", updated: now - min }]);
+  expect(usedOf(all)).toBe(usedOf(all));
+  const names = (used: any) => buildProjects({ threads: [], used, pins: [], now }).map((p: any) => [p.path, p.at]);
+  expect(names(usedOf(all))).toEqual(names(all));
 });
 
 test("a tab of another mod has its name in the language of the window", () => {

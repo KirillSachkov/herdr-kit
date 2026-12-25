@@ -49,6 +49,21 @@ export function sessionOf(term, sessions, taken) {
     .sort((a, b) => a.created - b.created)[0] ?? null;
 }
 
+/** What a long list of sessions is asked at every drawing, kept as long as the list is the same one. */
+const about = new WeakMap();
+function knownOf(sessions) {
+  let k = about.get(sessions);
+  if (!k) about.set(sessions, k = { onDisk: new Map(sessions.map(s => [s.session, s])), used: usedIn(sessions) });
+  return k;
+}
+/** The projects somebody has worked in, one entry for each: { project, updated }, the latest. */
+function usedIn(sessions) {
+  const last = new Map();
+  for (const { project, updated } of sessions) { const u = last.get(project); if (!u) last.set(project, { project, updated }); else if (u.updated < updated) u.updated = updated; }
+  return [...last.values()];
+}
+export const usedOf = sessions => knownOf(sessions).used;
+
 /** In `visits.at`: the person wants to come back to it. */
 export const UNREAD = -1;
 /**
@@ -84,7 +99,9 @@ export function buildThreads({ sessions, agents, terminals, panes, spaces, pins,
   const withAgent = new Set(panes.filter(isAgent).map(p => p.tab));
   const taken = new Set(), shells = new Set(), rows = [];
   // Not every agent has its sessions on the disk where the engine could read them: those of our chats are known all the same.
-  const listed = new Set(sessions.map(s => s.session)), all = [...sessions, ...chats.filter(c => c.session && !listed.has(c.session)).map(({ session, agent, cwd, project, title }) => ({ session, agent, cwd, project, title }))];
+  const { onDisk } = knownOf(sessions);
+  let whole = null;
+  const all = () => whole ??= [...sessions, ...chats.filter(c => c.session && !onDisk.has(c.session)).map(({ session, agent, cwd, project, title }) => ({ session, agent, cwd, project, title }))];
 
   for (const p of panes) {
     const at = place.get(p.tab);
@@ -95,7 +112,7 @@ export function buildThreads({ sessions, agents, terminals, panes, spaces, pins,
     const project = where ?? `${space.machine ?? ""}/${space.name}`;
     if (isAgent(p)) {
       const a = agentAt.get(p.pane), t = term.get(p.terminal);
-      const s = space.machine ? null : sessionOf(t, all, taken);
+      const s = space.machine ? null : sessionOf(t, all(), taken);
       if (s) taken.add(s.session);
       const key = (s && chatOf.get(s.session)?.root) ?? (s ? `${s.agent}:${s.session}` : null), own = a?.status ?? (asks(t) ? "blocked" : "idle"), status = own === "idle" ? news(key) : own;
       // The name the person gave the thread stays with it wherever it goes on.
@@ -129,7 +146,6 @@ export function buildThreads({ sessions, agents, terminals, panes, spaces, pins,
     };
     return { ...r, active: here(r) };
   };
-  const onDisk = new Map(sessions.map(s => [s.session, s]));
   for (const c of chats) if (!(c.session && taken.has(c.session))) {
     const r = past(onDisk.get(c.session) ?? c, c), blank = !c.updated && c.status === "idle" && Boolean(c.fork);
     if (r.active || (blank ? c.open > 0 && drafts.includes(c.id) : c.open > 0 || every && c.updated)) rows.push(blank ? { ...r, blank, at: c.open } : r);

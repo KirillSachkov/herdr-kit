@@ -33,7 +33,7 @@ bench/bench up            # первый раз несколько минут
 bench/bench demo          # несколько тредов, похожих на работу
 bench/bench push          # после правки в herdr/ или tests/
 bench/bench engine        # после правки в src/
-bench/bench speed         # минута: чего стоят окно и движок при тысяче сессий; `speed switching` – одна часть
+bench/bench speed         # минута: чего стоят окно и движок при тысяче сессий; `speed switching` – одна часть, `speed switching 5` – пять раз, с серединой
 bench/bench do <<'S'
 at 610 640                # клик по точке снимка
 say 'ask'                 # вставить текст
@@ -43,7 +43,7 @@ S
 bench/bench down
 ```
 
-Координаты – пиксели снимка. Тему меняет `theme dark` и `theme light`, окно открывает заново `again`, остальные шаги – в `bench/steps.sh`. Клавиши на стенде – для Linux: `key ctrl+shift+n`. Двум агентам рядом нужны стенды с разными именами: `BENCH=my-bench bench/bench up`.
+Координаты – пиксели снимка. Тему меняет `theme dark` и `theme light`, окно открывает заново `again`, остальные шаги – в `bench/steps.sh`. `BENCH=<имя>` перед любой из этих команд даёт второй стенд рядом с первым. Клавиши на стенде – для Linux: `key ctrl+shift+n`.
 
 ### Съёмка переходов
 

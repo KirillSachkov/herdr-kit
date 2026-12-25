@@ -15,7 +15,7 @@ rm -f /tmp/.X7-lock /tmp/.X11-unix/X7
 mkdir -p ~/.config/openbox; python3 -c 'import re, sys; sys.stdout.write(re.sub("(?s)<keyboard>.*?</keyboard>", "<keyboard/>", open("/etc/xdg/openbox/rc.xml").read()))' > ~/.config/openbox/rc.xml
 (setsid Xvfb :7 -screen 0 2600x1500x24 >/dev/null 2>&1 &); sleep 1; (setsid openbox >/dev/null 2>&1 &); sleep 0.5
 sh /repo/bench/push.sh
-cd ~/work/shop; (setsid herdr-app >>/tmp/app.log 2>&1 &)
+cd ~/work/shop; (HERDR_APP_BENCH=/tmp/frames.jsonl setsid herdr-app >>/tmp/app.log 2>&1 &)
 app=~/.config/herdr-app
 for _ in $(seq 60); do [ -f $app/layouts/main.json ] && break; sleep 0.5; done
 sleep 2; echo '{"zoom":1.5,"appearance":"light"}' > $app/settings.json
