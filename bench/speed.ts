@@ -3,7 +3,7 @@
 // `main` is the window's own thread, where the mod runs and the frame is laid out; the pixels are drawn by the processor here, not by a graphics card, and aren't counted.
 // `js` is the mod's code, `build` its description made into elements, `frame` the whole of a frame with the layout: Herdr counts these itself (HERDR_APP_BENCH). `at work`: the longest it was busy without a break, that is what a person feels; `late`: how long a timer of the mod had to wait, which here is half waiting for the drawn pixels.
 // Run several times, each number is the middle one: compare by that.
-import { existsSync, openSync, readFileSync, readSync } from "node:fs";
+import { existsSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
 import { execFileSync, execSync } from "node:child_process";
 // A thread of its own watches the window's: this one waits for each key.
 if (!Bun.isMainThread) {
@@ -28,6 +28,8 @@ ws.onmessage = m => { ws.send('{"ack":1}'); for (const v of JSON.parse(m.data as
 const call = async (op: string, o = {}) => { const id = ++n, v = await new Promise<any>(r => { wait.set(id, r); ws.send(JSON.stringify({ id, op, ...o })); }); if (!v.ok) throw new Error(`${op}: ${v.error}`); return v.data; };
 // A repository with a long file and a long list of changes.
 if (!existsSync(`${home}/work/big`)) sh(`mkdir -p ${home}/work/big/src && cd ${home}/work/big && git init -q && for i in $(seq 400); do for j in $(seq 30); do echo "export const value$j = compute($i, \\"part $j\\"); // check the form"; done > src/part-$i.ts; done && for j in $(seq 8000); do echo "export function step$j(form, list) { return list.map(x => form.check(x, $j)); } // the error stays"; done > src/huge.ts && git add . && git commit -qm "Initial commit" && for i in $(seq 120); do sed -i "3,20s/compute/reckon/" src/part-$i.ts; done && sed -i "100,2600s/check/verify/" src/huge.ts`);
+// And a long page to read.
+if (!existsSync(`${home}/work/big/long.md`)) { writeFileSync(`${home}/work/big/long.md`, Array.from({ length: 120 }, (_, i) => `## Part ${i}\n\nThe **form** checks \`part-${i}.ts\` and [shows](src/part-${i}.ts) what is wrong with it, a line for each field that needs a look.\n\n- the first field of ${i}\n- the second one\n`).join("\n")); sh(`cd ${home}/work/big && git add long.md && git commit -qm "A long page"`); }
 const list = await call("sub", { topic: "chats" }), uid = (k: number) => `${k.toString(16).padStart(8, "0")}-0000-4000-8000-000000000000`;
 const chats: Record<string, string> = {};
 for (const k of [9, 8, 7, 6, 5, 4, 3, 2, 1]) chats[k] = list.find((c: any) => c.session === uid(k))?.id ?? (await call("chat.new", { agent: "claude", session: uid(k), cwd: `${home}/work/project-${k - 1}`, title: k === 1 ? "Huge talk" : `Task ${k - 1}` })).chat;
@@ -84,6 +86,7 @@ await measure("three at work behind", async () => { for (const id of [live, chat
 await measure("work in the background", async () => { await call("chat.send", { chat: live, text: "back beside", files: [] }); await sleep(5000); await call("chat.stop", { chat: live }).catch(() => {}); }, () => go(live));
 await measure("files, changes and back", async () => { for (let i = 0; i < 6; i++) { key("ctrl+shift+e"); await sleep(400); key("ctrl+shift+g"); await sleep(400); } key("ctrl+shift+g"); }, () => go(chats[5]));
 await measure("a file of 8000 lines", async () => { key("ctrl+shift+o"); await sleep(400); type("huge"); await sleep(400); key("Return"); await sleep(800); at(1100, 400); await wheel(30, 5); await wheel(10, 4); at(700, 400); }, async () => { await go(big); await closed(); });
+await measure("a long page of Markdown", async () => { key("ctrl+shift+o"); await sleep(400); type("long.md"); await sleep(400); key("Return"); await sleep(800); at(1100, 400); await wheel(30, 5); for (let y = 200; y < 600; y += 20) { at(1100, y); await sleep(30); } await wheel(10, 4); at(700, 400); }, async () => { await go(big); await closed(); });
 await measure("changes in 121 files", async () => { key("ctrl+shift+g"); await sleep(1000); at(1150, 500); await wheel(30, 5); await wheel(10, 4); at(700, 400); }, async () => { await go(big); await closed(); });
 await closed();
 await measure("the terminal on the right", async () => { for (let i = 0; i < 3; i++) { key("ctrl+shift+j"); await sleep(700); key("ctrl+shift+j"); await sleep(500); } }, () => go(big));

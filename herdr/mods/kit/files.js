@@ -5,25 +5,27 @@ import { checking, nextCommand, theme, window } from "herdr";
 import { Engine } from "./engine.js";
 import { pressed, tip } from "./keys.js";
 import { T } from "./lang.js";
-import { base } from "./model.js";
+import { base, near } from "./model.js";
 import { isMarkdown, langOf, linesLabel, linesOf, locate, spanOf } from "./code.js";
 import { action, bubble, Draft, noteCard, sendButton } from "./comments.js";
 import { SIDE, WIDE } from "./changes.js";
 import { blocks, definitions, pictures, placedLinks, table, target } from "./markdown.js";
 import { keep } from "./known.js";
 import { Motion } from "./motion.js";
-import { empty, MARK, markColor, Place, Repo, Rows, treeName } from "./panel.js";
-import { codeFont, face } from "./font.js";
+import { empty, MARK, markColor, Place, Repo, Rows, treeName, Turning } from "./panel.js";
+import { codeFont, face, fontKey } from "./font.js";
 import { diagram, mixed, shares } from "./prose.js";
-import { inside, measured } from "./size.js";
+import { inside, measured, zoom } from "./size.js";
 import * as store from "./store.js";
 import { fullOf, unlinked, within, wrong } from "./talk.js";
 import { icon, iconButton, plus, segments, stood } from "./ui.js";
 import { formOf, opener, openOut, Viewer, viewOf } from "./viewer.js";
 
 const ROW = 27;
-/** A page is drawn whole; a huge one in portions. */
+/** A page opens whole; a huge one in portions. */
 const PORTION = 300;
+/** So many blocks of it are made in one frame: the first are more than a screen. */
+const FRAME = 60;
 /** Checkouts whose open file stays ready. */
 const CHECKOUTS = 4;
 /** How long what was on screen may stay after a press, in milliseconds. */
@@ -49,7 +51,7 @@ export class Files {
     /** The file each root shows, and files with unsaved edits by full path. */
     this.shown = new Map();
     this.docs = new Map();
-    this.at = 0;
+    this.at = 0; this.wheel = new Turning();
     this.view = new Rows(cx, "kit-tree");
     this.engine = new Engine(cx, [], (topic, d) => { if (topic === this.viewer.live.topic) return this.viewer.live.hear(d); if (this.repo.event(topic)) this.reread(); });
     this.place = new Place(this.engine);
@@ -61,6 +63,8 @@ export class Files {
     this.asks = store.files.reader();
     this.focus = cx.focus_handle();
     if (checking()) return;
+    // The wheel redraws at once; this catches the scrollbar.
+    cx.timer.every(100, cx => this.follow(cx));
     // The editor doesn't tell when its selection moves.
     cx.timer.every(200, cx => {
       if ((this.late || this.repo.late || !this.listed && this.root) && !this.repo.away) cx.notify();
@@ -489,7 +493,7 @@ export class Files {
           cx.notify();
         });
       })
-      .on_scroll_wheel((_e, cx) => { if (d.spot || this.hover) { d.spot = this.hover = null; cx.notify(); } })
+      .on_scroll_wheel((_e, cx) => { this.wheel.turn(); this.follow(cx); if (d.spot || this.hover) { d.spot = this.hover = null; cx.notify(); } })
       .children([...children, s && bubble(t, Math.max(8, Math.min(d.spot.x - 16, w - 132)), d.spot.y + 46 > h ? d.spot.y - 40 : d.spot.y + 12, cx => { d.formY = d.spot.y; this.comment(cx, d); })].filter(Boolean));
   }
 
@@ -516,20 +520,44 @@ export class Files {
       .on_hover((over, cx) => { if (!over && this.hover != null) { this.hover = null; cx.notify(); } });
   }
 
+  /** Which blocks of the page are drawn: the screen and one and a half around it. Of the rest stand empty places as tall as they were,
+   *  once every one has been seen by the layout. While a text is selected all are there: the selection lives in them. */
+  around(d, n) {
+    const room = `${this.box?.w} ${zoom()} ${fontKey()}`;
+    if (d.tall?.text !== d.text || d.tall.room !== room) d.tall = { text: d.text, room, of: [], loose: new Set() };
+    const { of, loose } = d.tall, view = d.scroll.viewport_size().height;
+    d.tall.range = null;
+    if (!view || this.held || d.range) return () => true;
+    for (let i = 0; i < n; i++) if (of[i] === undefined) return () => true;
+    const top = d.scroll.offset().y, [a, b] = d.tall.range = near(of.slice(0, n), top, view, view * 1.5);
+    return i => i >= a && i < b || loose.has(i);
+  }
+  /** The page was scrolled: draws it when the drawn part is about to end. */
+  follow(cx) {
+    const d = this.doc, { range, of } = d?.tall ?? {};
+    if (!range || store.panelShown() !== "files" || window()?.visible === false || !this.reading(d)) return;
+    const view = d.scroll.viewport_size().height, [a, b] = near(of, d.scroll.offset().y, view, view * 0.5);
+    if (a < range[0] || Math.min(b, d.limit) > range[1]) cx.notify();
+  }
+
   // Markdown as a page, to read and comment on. Every block is drawn on its own: a "+" stands at its start
 
   page(t, d, placed, card) {
     if (d.parts?.text !== d.text) d.parts = { text: d.text, list: blocks(d.text), links: definitions(d.text) };
-    const list = d.parts.list, shown = list.slice(0, d.limit), draft = this.draft && !this.draft.target.id ? this.draft : null;
+    const list = d.parts.list, most = Math.min(list.length, d.limit), shown = list.slice(0, Math.min(d.limit, d.made ??= FRAME)), draft = this.draft && !this.draft.target.id ? this.draft : null;
     // Comments stand under the block their last line is in; lost ones under the nearest.
     const under = new Map(), home = line => { const i = shown.findIndex(b => b.b >= line); return i < 0 ? shown.length - 1 : i; };
     const put = (i, el) => under.set(i, [...(under.get(i) ?? []), el]);
     for (const p of placed) put(home(p.at.b), card(p));
     if (draft) { put(home(draft.target.b), this.motion.enter("draft", draft.render(t, (this.box?.w ?? 500) - LANE - 16))); placed = [...placed, { n: draft.target, at: draft.target }]; }
+    if (d.made < most && !d.making) { d.making = true; this.cx.spawn(async cx => { await cx.sleep(1); d.making = false; d.made += FRAME; cx.notify(); }); }
+    const here = this.around(d, shown.length), { of, loose } = d.tall;
+    // A comment under a block changes its height as it's written, a picture in it when it has come.
+    const whole = (b, i) => { const el = v_flex().id(`kit-block-${i}`).w_full().flex_none(), cards = under.get(i) ?? []; if (cards.length) loose.add(i); return here(i) ? measured(el, ({ h }) => { of[i] = h; }).children([this.block(t, d, b, i, placed), ...cards.map(el => div().pl(LANE).pr(16).py(5).w_full().child(el))]) : el.h(of[i]); };
     return this.body(t, d, "kit-page", [
       v_flex().id(`kit-page-${d.full}`).absolute().inset_0().overflow_y_scroll().track_scroll(d.scroll).pt(2).pb(40).children([
-        ...shown.map((b, i) => v_flex().id(`kit-block-${i}`).w_full().flex_none().children([this.block(t, d, b, i, placed), ...(under.get(i) ?? []).map(el => div().pl(LANE).pr(16).py(5).w_full().child(el))])),
-        list.length > d.limit && h_flex().flex_none().py(14).pl(LANE).child(action(t, "kit-page-more", T`Show ${Math.min(PORTION, list.length - d.limit)} more of ${list.length - d.limit}`, false, () => { d.limit += PORTION; })),
+        ...shown.map(whole),
+        list.length > d.limit && shown.length === most && h_flex().flex_none().py(14).pl(LANE).child(action(t, "kit-page-more", T`Show ${Math.min(PORTION, list.length - d.limit)} more of ${list.length - d.limit}`, false, () => { d.limit += PORTION; })),
         !list.length && empty(t, T("The file is empty. Switch to \"Text\" to write in it")),
       ].filter(Boolean)),
       Scrollbar.vertical(`kit-page-${d.full}`).absolute().inset_0(),
@@ -538,7 +566,7 @@ export class Files {
   /** A block or a table's row: under the pointer it gets a "+" in the lane on the left. */
   line(t, d, id, a, b, el, left, top) {
     return el.id(id).relative()
-      .on_hover((over, cx) => { if (over) this.over = id; else if (this.over === id) this.over = null; else return; cx.notify(); })
+      .on_hover((over, cx) => { if (over) this.over = id; else if (this.over === id) this.over = null; else return; this.wheel.settled(cx); })
       .children(this.over === id && !this.draft && !this.held ? [div().absolute().left(left).top(top).child(plus(t, `${id}-plus`, cx => this.comment(cx, d, { a, b, quote: d.text.split("\n").slice(a - 1, b).join("\n") })).on_mouse_down("left", (_e, cx) => cx.stop_propagation()))] : []);
   }
   block(t, d, b, i, placed) {
@@ -546,6 +574,7 @@ export class Files {
     const wide = Math.max(100, (this.box?.w ?? 500) - LANE - 20), look = this.look_(d);
     const el = div().w_full().flex_none().pl(LANE).pr(20).pt(pad).pb(head ? 4 : pad).font_family(face()).text_size(PAGE).line_height(`${LINE}px`);
     if (b.kind === "table") return el.child(this.grid(t, d, b, i, source, placed, wide, look));
+    if (b.kind === "code" ? /^\s*(`{3,}|~{3,})\s*mermaid\b/.test(source) : pictures(source)) d.tall.loose.add(i);
     if (b.kind === "rule") return el.py(12).child(div().h(1).w_full().bg(t.border));
     return this.line(t, d, `kit-text-${i}`, b.a, b.b, el.child(b.kind === "front"
       ? div().w_full().p(10).rounded(8).bg(t.hover).font_family(codeFont().family).text_size(12).line_height("18px").text_color(t.muted).child(source.replace(/^---\n|\n?---$/g, ""))
