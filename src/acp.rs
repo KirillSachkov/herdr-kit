@@ -419,7 +419,7 @@ fn retell(c: &Chat, until: Option<String>) {
     let (before, since) = (m.before.take(), m.since.take());
     (m.fork, m.named) = (None, m.named || !m.title.is_empty());
     let Some((session, theirs)) = was.filter(|_| !empty) else { return };
-    m.legs.push(Leg { agent: m.agent.clone(), session, model: m.model.clone(), effort: m.effort.clone(), since, until: until.or(before), theirs });
+    m.legs.push(Leg { agent: m.agent.clone(), session, model: m.model.clone(), effort: m.effort.clone(), speed: m.speed.clone(), since, until: until.or(before), theirs });
 }
 
 impl Agent for Acp {

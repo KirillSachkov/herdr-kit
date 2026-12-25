@@ -8,7 +8,7 @@ How to use herdr-kit once it is [installed](../README.md#install). The keys name
 
 1. ⌘N, or the pencil above the list.
 2. Under the field choose the project (“Add a folder…” is there too), the branch and the place: **Current checkout** is the project's own folder, **New worktree** a separate folder with its own branch. A project you don't need leaves the list by the cross on its row, see [Projects](#projects).
-3. On the right in the field are the agent, its model and how hard it thinks.
+3. On the right in the field are the agent, its model, how hard it thinks and, where the model has it, its [speed](#fast-mode).
 4. Under the field on the right, by the shield, is what the agent does without asking:
 
    | Access | What it means |
@@ -54,6 +54,18 @@ Say it in plain words:
 - “what is being worked on?”: the agent looks at the other threads.
 
 When a child asks something, the question shows up in your chat. At most four children of a thread work at once. An agent manages threads it didn't make only after you agree.
+
+## Fast mode
+
+Some models answer faster for a higher price. Then the menu of the model has a row “Speed”, and a lightning in the field shows that it is on. It can be changed at any time and works from the next message.
+
+| Agent | Speeds | What it costs |
+| --- | --- | --- |
+| Codex | Fast, for some models Ultrafast | uses up the limits of the plan sooner |
+| Claude Code | Fast: Fable 5.2, Opus 5.5, Opus 5 | usage credits, beyond the plan; they are turned on at claude.ai, Settings, Usage |
+| OpenCode | separate models with “fast” in the name | as its provider says |
+
+The lists come from the agents themselves. If Claude refuses, the chat says why and the answer comes at the usual speed. A model without fast mode turns it off, and it doesn't come back by itself. A new thread starts at the speed you chose last for this agent; the threads an agent starts don't take it over.
 
 ## Projects
 

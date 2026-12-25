@@ -31,6 +31,9 @@ pub struct Meta {
     pub model: Option<String>,
     #[serde(default)]
     pub effort: Option<String>,
+    /// How fast it answers, by the agent's own word; "default": as usual. None: as the agent is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<String>,
     #[serde(default)]
     pub mode: Option<String>,
     /// What the mode was before "plan": an accepted plan goes back to it.
@@ -219,8 +222,8 @@ impl Chat {
     fn state(&self, i: &Inner) -> Value {
         static REV: std::sync::LazyLock<AtomicU64> = std::sync::LazyLock::new(|| AtomicU64::new(now() * 1000));
         let (m, mut v) = (&i.meta, i.talk.state());
-        for (k, x) in [("id", json!(m.id)), ("agent", json!(m.agent)), ("cwd", json!(m.cwd)), ("project", json!(m.project)), ("session", json!(m.session)), ("title", json!(m.title)), ("model", json!(m.model)), ("effort", json!(m.effort)), ("mode", json!(m.mode)),
-            ("updated", json!(m.updated)), ("named", json!(m.named)), ("open", json!(m.open)), ("closed", json!(m.closed)), ("parent", json!(m.parent)), ("from", json!(m.from)), ("handoff", json!(m.handoff)), ("owes", json!(m.owes)), ("fork", json!(m.fork.is_some())), ("to", json!(m.to)), ("root", m.legs.iter().find(|l| !l.theirs).map(|l| format!("{}:{}", l.agent, l.session)).into()), ("legs", m.legs.iter().map(|l| json!({"agent": l.agent, "session": l.session, "theirs": l.theirs, "model": l.model, "effort": l.effort})).collect()), ("live", json!(self.agent().live(self))), ("end", json!(m.end)), ("line", if i.talk.idle() { json!(m.line) } else { json!(i.talk.line()) }), ("rev", json!(REV.fetch_add(1, Ordering::Relaxed)))] { v[k] = x; }
+        for (k, x) in [("id", json!(m.id)), ("agent", json!(m.agent)), ("cwd", json!(m.cwd)), ("project", json!(m.project)), ("session", json!(m.session)), ("title", json!(m.title)), ("model", json!(m.model)), ("effort", json!(m.effort)), ("speed", json!(m.speed)), ("mode", json!(m.mode)),
+            ("updated", json!(m.updated)), ("named", json!(m.named)), ("open", json!(m.open)), ("closed", json!(m.closed)), ("parent", json!(m.parent)), ("from", json!(m.from)), ("handoff", json!(m.handoff)), ("owes", json!(m.owes)), ("fork", json!(m.fork.is_some())), ("to", json!(m.to)), ("root", m.legs.iter().find(|l| !l.theirs).map(|l| format!("{}:{}", l.agent, l.session)).into()), ("legs", m.legs.iter().map(|l| json!({"agent": l.agent, "session": l.session, "theirs": l.theirs, "model": l.model, "effort": l.effort, "speed": l.speed})).collect()), ("live", json!(self.agent().live(self))), ("end", json!(m.end)), ("line", if i.talk.idle() { json!(m.line) } else { json!(i.talk.line()) }), ("rev", json!(REV.fetch_add(1, Ordering::Relaxed)))] { v[k] = x; }
         v
     }
     /// A view opens it: everything at once, later changes come as patches on the same topic. `early`: what was said before the part that is here.
@@ -461,16 +464,16 @@ impl Chats {
         let (agent, cwd) = (s("agent").context("agent")?, s("cwd").context("cwd")?);
         Ok(Meta {
             id: some_id(), project: history::project_of(&cwd), agent, cwd, session: s("session"), title: s("title").unwrap_or_default(),
-            model: s("model"), effort: s("effort"), mode: s("mode"), fork: s("fork"), before: s("before"), made: now(), open: if a["open"] == false { 0 } else { a["open"].as_u64().filter(|n| *n > 0).unwrap_or_else(now) }, updated: a["updated"].as_u64().unwrap_or_else(now), ..Default::default()
+            model: s("model"), effort: s("effort"), speed: s("speed"), mode: s("mode"), fork: s("fork"), before: s("before"), made: now(), open: if a["open"] == false { 0 } else { a["open"].as_u64().filter(|n| *n > 0).unwrap_or_else(now) }, updated: a["updated"].as_u64().unwrap_or_else(now), ..Default::default()
         })
     }
     /// A started agent fits another chat only if everything it was started with is the same.
     fn key(m: &Meta) -> String {
-        json!([m.agent, m.cwd, m.model, m.effort, m.mode, m.session, m.fork, m.before]).to_string()
+        json!([m.agent, m.cwd, m.model, m.effort, m.speed, m.mode, m.session, m.fork, m.before]).to_string()
     }
     /// The person began to write: an agent of its own takes a second or two to start, so it starts now.
     pub async fn prepare(&self, a: &Value) -> Result<()> {
-        let c = self.make(Self::meta(&json!({"agent": a["agent"], "cwd": a["cwd"], "model": a["model"], "effort": a["effort"], "mode": a["mode"]}))?)?;
+        let c = self.make(Self::meta(&json!({"agent": a["agent"], "cwd": a["cwd"], "model": a["model"], "effort": a["effort"], "speed": a["speed"], "mode": a["mode"]}))?)?;
         let key = Self::key(&c.lock().meta);
         if !c.agent().solo() || self.spare.lock().unwrap().as_ref().is_some_and(|(k, c)| *k == key && c.agent().live(c)) { return Ok(()) }
         let n = self.wanted.fetch_add(1, Ordering::Relaxed) + 1;
@@ -702,13 +705,14 @@ impl Chats {
                 let was = i.meta.to.take().filter(|t| t.agent == agent).unwrap_or_else(|| {
                     // One that comes back works as it did here.
                     let l = i.meta.legs.iter().rev().find(|l| l.agent == agent && !l.theirs);
-                    Next { model: l.and_then(|l| l.model.clone()), effort: l.and_then(|l| l.effort.clone()), agent }
+                    Next { model: l.and_then(|l| l.model.clone()), effort: l.and_then(|l| l.effort.clone()), speed: l.and_then(|l| l.speed.clone()), agent }
                 });
-                i.meta.to = Some(Next { model: v("model").unwrap_or(was.model), effort: v("effort").unwrap_or(was.effort), agent: was.agent });
+                i.meta.to = Some(Next { model: v("model").unwrap_or(was.model), effort: v("effort").unwrap_or(was.effort), speed: v("speed").unwrap_or(was.speed), agent: was.agent });
             } else {
                 if v("agent").is_some() { go = i.meta.to.take().is_some() && i.meta.end == "ok"; }
                 if let Some(m) = v("model") { i.meta.model = m; }
                 if let Some(m) = v("effort") { i.meta.effort = m; }
+                if let Some(m) = v("speed") { i.meta.speed = m; }
             }
             if let Some(m) = v("mode") {
                 if m.as_deref() == Some("plan") && i.meta.mode != m { i.meta.unplanned = i.meta.mode.take(); }

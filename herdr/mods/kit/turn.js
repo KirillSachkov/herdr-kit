@@ -194,7 +194,7 @@ export class Turn extends View {
     if (i.kind === "text") return prose(t, `kit-say-${i.id}`, i.text, url => this.chat.go(p, url), this.chat.wide, Object.assign(this.media ??= { ...this.chat.media(p), visual: (...a) => this.visual(p, ...a), say: text => this.chat.say(p, text) }, { at: i.end ?? i.ts }), this.motion, last);
     if (i.kind === "error") return this.fault(t, p, i);
     if (i.kind === "tool") return v_flex().w_full().children(this.step(t, p, i));
-    return h_flex().w_full().gap(10).items_center().text_size(12).text_color(t.dim).child(div().flex_1().h(1).bg(t.border)).child(i.text).child(div().flex_1().h(1).bg(t.border));
+    return h_flex().w_full().gap(10).items_center().text_size(12).text_color(t.dim).child(div().flex_1().h(1).bg(t.border)).child(div().min_w(0).max_w(Math.max(120, this.chat.wide - 60)).line_height("17px").text_center().child(i.text)).child(div().flex_1().h(1).bg(t.border));
   }
   fault(t, p, i) {
     const x = p.turns.at(-1), last = p.items.at(-1) === i, fresh = Boolean(x?.user) && !x.user.mid && x.rest.every(r => r.kind === "error");

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { agentsOf, handover, offered, upNext, leads, letter, opening, ago, changed, flags, stuck, unlinked, wrong, modelName, parts, pasted, pick, place, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
+import { agentsOf, handover, offered, upNext, leads, letter, opening, ago, changed, flags, speedsOf, suits, stuck, unlinked, wrong, modelName, parts, pasted, pick, place, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
 const user = (id: string, ts = 1000) => ({ id, kind: "user", text: id, ts }), text = (id: string, more = {}) => ({ id, kind: "text", text: id, ts: 5000, ...more });
 const tool = (id: string, icon = "terminal", more = {}) => ({ id, kind: "tool", tool: { icon, title: id, st: "ok", ...more }, ts: 3000 });
 
@@ -87,6 +87,16 @@ test("an agent in a terminal is started the way it was chosen for the chat", () 
   expect(flags("claude", { model: "opus", effort: "high", mode: "plan" })).toEqual(["--model", "opus", "--effort", "high", "--permission-mode", "plan"]);
   expect(flags("codex", { model: "gpt-x", effort: "low", mode: "plan" })).toEqual(["-m", "gpt-x", "-c", 'model_reasoning_effort="low"', "-a", "on-request", "-s", "read-only"]);
   expect([flags("claude", {}), flags("codex")]).toEqual([[], []]);
+  expect([flags("claude", { speed: "fast" }), flags("claude", { speed: "default" }), flags("codex", { speed: "priority" })]).toEqual([["--settings", '{"fastMode":true}'], [], ["-c", 'service_tier="priority"']]);
+});
+test("a model without the chosen speed goes at the usual one, and it stays so", () => {
+  const sol = { id: "sol", efforts: ["low", "high"], speeds: [{ id: "priority", name: "Fast" }] }, small = { id: "small", efforts: ["low"], speeds: [] };
+  expect(speedsOf(sol).map((s: any) => s.id)).toEqual(["default", "priority"]);
+  expect([speedsOf(small), speedsOf({ id: "old" }), speedsOf(undefined)]).toEqual([[], [], []]);
+  expect(suits(small, { effort: "high", speed: "priority" })).toEqual({ model: "small", effort: null, speed: "default" });
+  expect(suits(sol, { effort: "high", speed: "priority" })).toEqual({ model: "sol" });
+  expect(suits(sol, { speed: "ultrafast" })).toEqual({ model: "sol", speed: "default" });
+  expect(suits(small, { speed: "default" })).toEqual({ model: "small" });
 });
 test("what others say in their own words is only the detail of an error", () => {
   expect(wrong(Object.assign(new Error("The folder /a is gone"), { said: true })).text).toBe("The folder /a is gone");

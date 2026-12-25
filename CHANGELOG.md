@@ -6,6 +6,16 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-25
+
+### Added
+
+- **Fast mode.** Where the model has it, its menu shows “Speed”: Fast and Ultrafast for Codex, Fast for Claude. A lightning in the field shows that it is on, and the chat says so when Claude refuses. [What it costs](docs/guide.md#fast-mode).
+
+### Fixed
+
+- A long remark in the chat goes on in the next line instead of running over the edge.
+
 ## [0.3.0] - 2026-12-25
 
 ### Added
@@ -66,7 +76,8 @@ The first release. Tested with Herdr 0.1.21 on macOS (Apple Silicon) and Linux.
 
 The texts of the window are in Russian.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.1.0...v0.1.1

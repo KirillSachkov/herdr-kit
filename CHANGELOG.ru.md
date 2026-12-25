@@ -6,6 +6,16 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-25
+
+### Добавлено
+
+- **Быстрый режим.** Если модель его умеет, в её меню есть «Скорость»: Fast и Ultrafast у Codex, Fast у Claude. Молния в поле показывает, что он включён, а если Claude отказал, чат об этом говорит. [Чего это стоит](docs/guide.ru.md#быстрый-режим).
+
+### Исправлено
+
+- Длинное пояснение агента в чате переносится на новую строку, а не уходит за край.
+
 ## [0.3.0] - 2026-12-25
 
 ### Добавлено
@@ -66,7 +76,8 @@
 
 Тексты окна – на русском.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.1.0...v0.1.1

@@ -22,7 +22,7 @@ import { keep, known } from "./known.js";
 import { measured, zoom } from "./size.js";
 import * as store from "./store.js";
 import { absent, agentOf, here, inShell, loginOf, modesOf, nameOf } from "./agents.js";
-import { EFFORTS, handover, letter, modelName, leads, parts, resolve, unlinked, upNext, within, wrong } from "./talk.js";
+import { EFFORTS, handover, letter, modelName, leads, parts, resolve, speedsOf, suits, unlinked, upNext, within, wrong } from "./talk.js";
 import { FADE, GLIDE, MOVE, Motion, pill } from "./motion.js";
 import { changes, drop, output, Turn } from "./turn.js";
 import { icon, iconButton, line, linked, mark, pictures, relinked, shot, shown, programIcon, spinner } from "./ui.js";
@@ -554,7 +554,7 @@ export class Chat {
   /** What this chat runs with: chosen here, else the agent's own settings. */
   chosen(p) {
     const s = p.id === "new" ? store.taste(p.agent) : p.state?.to ? { mode: p.state.mode, ...p.state.to } : p.state ?? {};
-    return { model: s.model ?? undefined, effort: s.effort ?? undefined, mode: s.mode ?? undefined };
+    return { model: s.model ?? undefined, effort: s.effort ?? undefined, speed: s.speed ?? undefined, mode: s.mode ?? undefined };
   }
   choose(cx, p, set) {
     if (set.model) this.offer(cx, p.id === "new" ? p.agent : upNext(p.state) ?? p.agent, set.model);
@@ -570,9 +570,9 @@ export class Chat {
   }
   /** Another agent goes on with the chat from the next message on, as it was last set; the one of now: it stays. */
   hire(p, agent) {
-    const had = p.state?.legs?.findLast(l => l.agent === agent && !l.theirs), { model = null, effort = null } = had ?? store.taste(agent), to = agent === p.agent ? null : { agent, model, effort };
+    const had = p.state?.legs?.findLast(l => l.agent === agent && !l.theirs), { model = null, effort = null, speed = null } = had ?? store.taste(agent), to = agent === p.agent ? null : { agent, model, effort, speed };
     if (p.state) p.state = { ...p.state, to };
-    return this.engine.call("chat.set", { chat: p.id, agent, ...(to ? { model, effort } : {}) });
+    return this.engine.call("chat.set", { chat: p.id, agent, ...(to ? { model, effort, speed } : {}) });
   }
   /** What an agent offers it tells when it's started: that waits for the person to choose it. With a model: how hard that one thinks. */
   offer(cx, agent, model) {
@@ -716,22 +716,25 @@ export class Chat {
   }
   pickModel(t, p, set, now) {
     const agent = p.id === "new" ? p.agent : upNext(p.state) ?? p.agent, models = (this.catalog[agent]?.models ?? []).filter(m => m.id !== "default"), id = set.model ?? (agent === p.agent ? p.state?.actual_model : null) ?? now.model;
-    const none = !here().length, name = none ? T("Install an agent") : modelName(id, models) ?? T("Model"), known = models.find(m => m.id === id) ?? models.find(m => modelName(m.id, models) === name), effort = set.effort ?? now.effort;
-    const label = [...(none ? [] : [programIcon(t, { agent }, 13)]), div().min_w(0).truncate().text_color(t.foreground).child(name), ...(effort && this.wide >= 330 ? [div().flex_none().text_color(t.dim).child(EFFORTS[effort] ?? effort)] : []), down(t)];
-    return this.menus.menu(t, "model", label, { about: T("Agent and model"), width: 290, anchor: "bottom_right", opened: cx => { this.every = this.more = false; this.models.set_value(""); this.recount(cx); this.offer(cx, agent); if (known) this.offer(cx, agent, known.id); }, items: () => {
+    const none = !here().length, name = none ? T("Install an agent") : modelName(id, models) ?? T("Model"), known = models.find(m => m.id === id) ?? models.find(m => modelName(m.id, models) === name), effort = set.effort ?? now.effort, speeds = speedsOf(known), speed = speeds.find(s => s.id === (set.speed ?? now.speed)) ?? speeds[0], fast = speed && speed !== speeds[0];
+    const label = [...(none ? [] : [programIcon(t, { agent }, 13)]), div().min_w(0).truncate().text_color(t.foreground).child(name), ...(effort && this.wide >= 330 ? [div().flex_none().text_color(t.dim).child(EFFORTS[effort] ?? effort)] : []), ...(fast ? [icon("bolt", 12).text_color(t.accent)] : []), down(t)];
+    const chips = (title, key, all, on) => [div().px(9).pt(3).pb(5).flex_none().text_size(12).text_color(t.dim).child(title),
+      h_flex().px(5).pb(4).gap(3).flex_none().flex_wrap().children(all.map(x => h_flex().id(`kit-${key}-${x.id}`).h(26).px(9).items_center().rounded(7).cursor_pointer().text_size(12.5).text_color(x.id === on ? t.foreground : t.muted).when(x.id === on, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
+        .on_click((_e, cx) => { this.choose(cx, p, { [key]: x.id }); this.menus.close(); }).child(x.name)))];
+    return this.menus.menu(t, "model", label, { about: fast ? T`Agent and model, speed: ${speed.name}` : T("Agent and model"), width: 290, anchor: "bottom_right", opened: cx => { this.every = this.more = false; this.models.set_value(""); this.recount(cx); this.offer(cx, agent); if (known) this.offer(cx, agent, known.id); }, items: () => {
       if (this.more || !here().length) return this.others(t);
       const q = this.every ? this.models.value().trim().toLowerCase() : "", fit = models.filter(m => m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q)), few = this.every ? fit.slice(0, 80) : models.filter((m, i) => i < 5 || m === known), efforts = known?.efforts ?? [], said = this.offered?.get(`${agent}:`);
       return [
         this.team(t, p, agent),
         ...(this.every && models.length > 12 ? [sift(t, this.models), line(t)] : []),
-        ...few.map(m => this.menus.item(t, `kit-model-${m.id}`, m === known, modelName(m.id, models), null, cx => this.choose(cx, p, { model: m.id, ...(set.effort && m.efforts && !m.efforts.includes(set.effort) ? { effort: null } : {}) }))),
+        ...few.map(m => this.menus.item(t, `kit-model-${m.id}`, m === known, modelName(m.id, models), null, cx => this.choose(cx, p, suits(m, { effort: set.effort, speed: set.speed ?? now.speed })))),
         ...(this.every && fit.length > few.length ? [div().px(9).py(6).flex_none().text_size(12).text_color(t.dim).child(T`And ${fit.length - few.length} more, narrow the search`)] : []),
         ...(!this.every && few.length < models.length ? [h_flex().id("kit-models-all").h(29).px(9).flex_none().items_center().rounded(8).cursor_pointer().text_size(12.5).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { this.every = true; cx.notify(); }).child(T`${models.length - few.length} more`)] : []),
         ...(!models.length || said ? [v_flex().p(9).gap(8).flex_none().items_start().text_color(t.dim).child(div().line_height("18px").child(said || (said === null ? T("The agent chooses the model itself") : T("Asking for the list of models…"))))
           .children(this.offered?.get(`why:${agent}:`) === "login" ? [action(t, "kit-agent-login", T("Log in"), false, () => { this.menus.close(); store.start(p.state?.project ?? store.draft().project ?? null, loginOf(agent), p.cwd ?? home()); })] : [])] : []),
-        ...(efforts.length ? [line(t), div().px(9).pt(3).pb(5).flex_none().text_size(12).text_color(t.dim).child(T("Effort")),
-          h_flex().px(5).pb(4).gap(3).flex_none().flex_wrap().children(efforts.map(e => h_flex().id(`kit-effort-${e}`).h(26).px(9).items_center().rounded(7).cursor_pointer().text_size(12.5).text_color(e === effort ? t.foreground : t.muted).when(e === effort, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
-            .on_click((_e, cx) => { this.choose(cx, p, { effort: e }); this.menus.close(); }).child(EFFORTS[e] ?? e)))] : []),
+        ...(efforts.length ? [line(t), ...chips(T("Effort"), "effort", efforts.map(e => ({ id: e, name: EFFORTS[e] ?? e })), effort)] : []),
+        ...(speeds.length ? [line(t), ...chips(T("Speed"), "speed", speeds, speed.id),
+          div().px(9).pb(6).flex_none().text_size(12).line_height("16px").text_color(t.dim).child(agent === "claude" ? T("Fast is paid from usage credits, beyond the plan") : T("A faster answer uses up the limits sooner"))] : []),
       ];
     } });
   }
@@ -874,7 +877,7 @@ export class Chat {
   /** `herdr-app check` has no engine: one of each, so it tests the drawing too. */
   sample(cx) {
     this.at = "s"; this.want = store.opened().at; this.width = 900;
-    this.catalog = { claude: { models: [{ id: "opus", name: "Opus 5.6", efforts: ["low", "high"] }], now: { model: "opus", mode: "full" } } };
+    this.catalog = { claude: { models: [{ id: "opus", name: "Opus 5.6", efforts: ["low", "high"], speeds: [{ id: "fast", name: "Fast" }] }], now: { model: "opus", mode: "full" } } };
     const p = this.page(cx, "s", "claude", "/a"), tool = (id, x) => ({ id, kind: "tool", tool: { icon: "terminal", title: id, st: "ok", ...x }, ts: 2000 });
     p.ready = true; p.branch = "main"; p.stick = false; p.older = 3;
     p.items = [{ id: "u", kind: "user", text: "Hello\nworld", files: [{ path: "/a/x.rs", name: "x.rs" }], ts: 1000 }, { id: "th", kind: "think", text: "Thinking" }, tool("ls", { detail: "ls -la", out: "a" }),

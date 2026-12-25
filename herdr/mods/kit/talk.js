@@ -175,12 +175,17 @@ export function handover(s, items) {
 }
 export const EFFORTS = { none: "None", off: "Off", on: "On", auto: "Auto", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "XHigh", max: "Max", ultra: "Ultra", persistent: "Persistent", default: "Default" };
 
-/** The same choice for an agent in a terminal: { model, effort, mode } as its own arguments. */
-export function flags(agent, { model, effort, mode } = {}) {
-  if (agent === "claude") return [...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(mode ? ["--permission-mode", { ask: "default", edits: "acceptEdits", plan: "plan", full: "bypassPermissions" }[mode]] : [])];
+/** The speeds of a model, the usual one first; none when there is nothing to choose. */
+export const speedsOf = model => model?.speeds?.length ? [{ id: "default", name: "Standard" }, ...model.speeds] : [];
+/** What a choice of `model` changes besides: what the new one can't do goes back to the usual. A faster answer costs more, so it never comes back by itself. */
+export const suits = (model, { effort, speed }) => ({ model: model.id, ...(effort && model.efforts && !model.efforts.includes(effort) ? { effort: null } : {}), ...(speed && speed !== "default" && !model.speeds?.some(s => s.id === speed) ? { speed: "default" } : {}) });
+
+/** The same choice for an agent in a terminal: { model, effort, speed, mode } as its own arguments. */
+export function flags(agent, { model, effort, speed, mode } = {}) {
+  if (agent === "claude") return [...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : []), ...(speed === "fast" ? ["--settings", '{"fastMode":true}'] : []), ...(mode ? ["--permission-mode", { ask: "default", edits: "acceptEdits", plan: "plan", full: "bypassPermissions" }[mode]] : [])];
   if (agent !== "codex") return [];
   const [approval, sandbox] = { ask: ["untrusted", "workspace-write"], edits: ["on-request", "workspace-write"], plan: ["on-request", "read-only"], full: ["never", "danger-full-access"] }[mode] ?? [];
-  return [...(model ? ["-m", model] : []), ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : []), ...(mode ? ["-a", approval, "-s", sandbox] : [])];
+  return [...(model ? ["-m", model] : []), ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : []), ...(speed ? ["-c", `service_tier="${speed}"`] : []), ...(mode ? ["-a", approval, "-s", sandbox] : [])];
 }
 
 export const GONE = T("The engine is restarting"), EARLY = T("The engine isn't ready yet");
