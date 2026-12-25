@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-25
+
 ### Изменено
 
 - **Несколько фоновых команд занимают одну строку** над полем сообщения: «3 команды в фоне». По нажатию она раскрывается, у каждой команды своё время, вывод и кнопка остановки.
@@ -92,7 +94,8 @@
 
 Тексты окна – на русском.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.2.0...v0.3.0
