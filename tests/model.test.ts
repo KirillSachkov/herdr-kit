@@ -132,7 +132,7 @@ test("the list is cut by what it wants from the person, by time or not at all", 
 });
 test("every starting look is known by its choices", () => {
   expect(LOOKS.map(({ id, name, about, ...x }) => lookId({ ...LOOK, scale: 1.2, ...x }))).toEqual(LOOKS.map(x => x.id));
-  expect(lookId({ ...LOOK, icon: "none" })).toBe(null);
+  expect([lookId(LOOK), lookId({ ...LOOK, icon: "none" })]).toEqual(["t3", null]);
 });
 test("the lower part has only what goes on", () => {
   const r = (id: string, more = {}) => ({ id, key: id, kind: "past", status: "idle", at: 1e12, ...more });

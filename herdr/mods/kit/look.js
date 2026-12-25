@@ -14,7 +14,7 @@ import { icon, iconButton } from "./ui.js";
 const hasProjects = l => l.list !== "threads", under = l => l.list === "split" || l.list === "projects", nests = l => under(l) && l.under !== "none", folds = l => under(l) && l.under === "threads", hasThreads = l => l.list !== "projects", split = l => l.list === "split";
 /** Some threads stand in more than one line: there's room for what they say. */
 const tall = l => hasThreads(l) && l.row !== "line" || nests(l) && l.nest !== "line";
-// [title, rows of [setting, label, choices, when it does anything]]. The first part is always there, the others unfold.
+// [title, rows of [setting, label, choices, when it does anything, what the label means]]. The first part is always there, the others unfold.
 const PARTS = [
   [null, [
     ["list", T("List##look"), [["threads", T("Threads")], ["projects", T("Projects")], ["both", T("Both")], ["split", T("Two parts")]]],
@@ -23,7 +23,7 @@ const PARTS = [
   [T("Threads"), [
     ["row", T("Row"), [["line", T("One##line")], ["two", T("Two##line")], ["card", T("Card")]], hasThreads],
     ["group", T("Groups"), [["none", T("None")], ["status", T("Status")], ["time", T("Time")]], hasThreads],
-    ["calm", T("Quiet"), [["same", T("Like the rest")], ["line", T("One line")]], tall],
+    ["calm", T("Idle"), [["same", T("Like the rest")], ["line", T("One line")]], tall, T("Threads where nothing goes on and nothing waits for you")],
     ["lower", T("Which"), [["live", T("Active")], ["all", T("All")]], split],
     // Under its project a thread needs no mark of it.
     ["icon", T("Icon"), [["agent", T("Agent")], ["project", T("Folder")], ["letters", T("Letters")], ["none", T("None")]], hasThreads],
@@ -84,7 +84,7 @@ export class Look {
   list(t) {
     const l = { ...store.look() }, now = lookId(l), set = x => (_e, cx) => { store.setLook(x); cx.notify(); };
     const size = d => () => store.setLook({ scale: Math.round(Math.min(MAX, Math.max(MIN, l.scale + d)) * 100) / 100 });
-    const row = (label, more) => h_flex().w_full().h(30).flex_none().items_center().child(div().w(66).flex_none().text_color(t.muted).child(label)).child(more);
+    const row = (id, label, more, about) => h_flex().w_full().h(30).flex_none().items_center().child(div().id(`kit-look-of-${id}`).w(66).flex_none().text_color(t.muted).when(Boolean(about), el => el.tooltip(about)).child(label)).child(more);
     const choice = (id, items) => h_flex().flex_1().min_w(0).p(2).gap(1).rounded(8).bg(t.hover).children(items.map(([v, name]) => h_flex().id(`kit-look-${id}-${v}`).flex_auto().h(22).items_center().justify_center().rounded(6).cursor_pointer().text_size(12)
       .text_color(l[id] === v ? t.foreground : t.dim).when(l[id] === v, el => el.bg(t.selected)).hover(s => s.text_color(t.foreground)).on_click(set({ [id]: v })).child(name)));
     // In a list of projects these two marks of a thread are the same as the agent's.
@@ -95,7 +95,7 @@ export class Look {
     return this.area("kit-look-list")
       .child(h_flex().w_full().flex_wrap().gap(5).pb(4).children([...LOOKS.map(({ id, name, about, ...x }) => on(id, name, about, id === now, set(x))), ...(now ? [] : [on("own", T("Your own"), T("Made of the settings below"), true, null)])]))
       .child(div().pt(2).pb(4).flex_none().text_size(12).text_color(t.dim).child(LOOKS.find(x => x.id === now)?.about ?? T("A look of your own, made of the settings below")))
-      .children(parts.flatMap(([title, rows]) => [...(title ? [div().pt(8).pb(3).flex_none().text_size(11.5).text_color(t.dim).child(title)] : []), ...rows.map(([id, label, items]) => row(label, choice(id, items)))]))
+      .children(parts.flatMap(([title, rows]) => [...(title ? [div().pt(8).pb(3).flex_none().text_size(11.5).text_color(t.dim).child(title)] : []), ...rows.map(([id, label, items, , about]) => row(id, label, choice(id, items), about))]))
       .child(h_flex().id("kit-look-all").h(28).mt(4).gap(5).flex_none().items_center().cursor_pointer().text_color(t.dim).hover(s => s.text_color(t.foreground)).on_click((_e, cx) => { this.more = !this.more; cx.notify(); }).child(this.more ? T("Fewer settings") : T("All settings")).child(icon(this.more ? "chevron-down" : "chevron-right", 11)))
       .child(h_flex().w_full().h(34).mt(7).pt(4).flex_none().items_center().border_t(1).border_color(t.border).child(div().w(62).flex_none().text_color(t.muted).child(T("Size"))).child(iconButton(t, "kit-look-less", "minus", T("Smaller"), size(-STEP), 13)).child(div().w(44).text_center().child(`${Math.round(l.scale * 100)}%`)).child(iconButton(t, "kit-look-more", "plus", T("Larger"), size(STEP), 13))
         .child(div().flex_1()).child(h_flex().id("kit-look-reset").h(26).px(8).gap(6).items_center().rounded(7).cursor_pointer().text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { store.setLook(LOOK); cx.notify(); }).child(icon("undo", 12)).child(T("Reset"))));

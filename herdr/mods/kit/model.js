@@ -248,7 +248,7 @@ export function checkouts(path, rows, topOf, known) {
 /** How the sidebar can look.
  *  `mine`: only the projects the person has put in the list.
  *  `list`: split (two parts, `first` is the upper one), both (projects pick what is listed), threads, projects.
- *  Threads – `row`: line | two | card; `calm`, the quiet ones: line | same; `step`: its question or the beginning of its answer; `icon`: agent | project (its folder) | letters (of the project) | none; `group`: status | time | none; `branch`; `lower`, beside the projects: live | all.
+ *  Threads – `row`: line | two | card; `calm`, the idle ones: line | same; `step`: its question or the beginning of its answer; `icon`: agent | project (its folder) | letters (of the project) | none; `group`: status | time | none; `branch`; `lower`, beside the projects: live | all.
  *  Projects – `mark`: folder | letters | none; `under`: what is under one – threads | trees (its checkouts with the open threads) | none (a press picks whose threads are listed); `nest`, a thread under its project: line | two; `few`: how many of them, 0 for all; `unfold`: one | many; `count`: how many threads it has.
  *  `high` and `scale`: height of the rows and size of everything. */
 const THREADS = { group: "none", row: "two", calm: "same", step: true, icon: "agent", branch: true };
@@ -258,12 +258,13 @@ export const LOOKS = [
   { id: "t3", name: "T3 Code", about: T("Cards: the project, the thread and its branch"), list: "threads", ...THREADS, row: "card", icon: "letters" },
   { id: "orca", name: "Orca", about: T("Projects with branches on top, all threads below"), list: "split", first: "projects", lower: "all", ...THREADS, ...PROJECTS, mark: "letters", under: "trees" },
   { id: "herdr", name: "Herdr", about: T("Projects on top, agents by urgency below"), list: "split", first: "projects", lower: "live", ...THREADS, row: "line", step: false, group: "status", ...PROJECTS, mark: "letters", under: "none" },
-  { id: "focus", name: T("Attention"), about: T("What needs you is on top, the quiet ones take one line"), list: "threads", ...THREADS, group: "status", calm: "line" },
+  { id: "focus", name: T("Attention"), about: T("What needs you is on top, the idle ones take one line"), list: "threads", ...THREADS, group: "status", calm: "line" },
   { id: "desk", name: T("Desk"), about: T("Live threads on top, all projects below them"), list: "split", first: "threads", lower: "live", ...THREADS, ...PROJECTS },
   { id: "tree", name: T("Projects"), about: T("One tree, threads show what they are busy with"), list: "projects", icon: "agent", calm: "same", step: true, branch: true, ...PROJECTS, nest: "two" },
   { id: "dense", name: T("Dense"), about: T("A line for a thread, fits the most"), list: "threads", ...THREADS, row: "line", step: false, branch: false },
 ];
-export const LOOK = { mine: false, first: "projects", lower: "live", ...THREADS, ...PROJECTS, list: "threads", high: 1, scale: 1 };
+/** What a new person sees, the first of them. */
+export const LOOK = { mine: false, first: "projects", lower: "live", ...THREADS, ...PROJECTS, list: "threads", row: "card", icon: "letters", high: 1, scale: 1 };
 export const lookId = l => LOOKS.find(x => Object.entries(x).every(([k, v]) => ["id", "name", "about"].includes(k) || l[k] === v))?.id ?? null;
 
 const NAMES = { pinned: T("Pinned"), waits: T("Need you"), check: T("Done"), works: T("Working##many"), recent: T("Recent"), all: T("Threads"), today: T("Today"), yesterday: T("Yesterday"), week: T("This week"), older: T("Earlier") };

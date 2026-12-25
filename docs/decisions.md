@@ -26,6 +26,7 @@ What the owner chose and why. A new decision goes at the end of its section with
 - **Any file that an agent made opens on the right** (24.12.2026), in any format and from any folder, as in Orca. Only a button leads outside, to another program.
 - **Minimal and modern.** Rounded "islands", calm animations. There are no large project icons, no extra captions and no hint over a thread.
 - **A status is a mark, not a word** (24.12.2026).
+- **The list starts as in T3 Code** (25.12.2026): cards with the project, the thread and its answer. The owner chose it out of the seven; the others stay a press away.
 - **The word worktree stays in English** (23.12.2026).
 - **Speed matters more than decoration.** The engine is in Rust, the window must not jerk. The rules are in [architecture](architecture.md#speed).
 - **Closing a terminal asks nothing** (24.12.2026): the session stays on disk.
@@ -46,6 +47,7 @@ All on 24.12.2026.
 - **Closing the parent** closes finished children, working ones become ordinary: work does not break off silently.
 - **A handoff is a short brief and a link to the old thread**, not a copy of the correspondence. The old one stays until it is closed.
 - **The agent and the model are changed right in the chat, in the middle of a conversation** (24.12.2026): the chat is a common place for any agents. The mechanism was checked against Orca: the choice takes effect from the next message, the new agent gets a retelling, access is not widened. Our own difference: an agent that comes back continues its previous session and learns only what it missed. A handoff remains for another case: starting with a clean slate with a short brief.
+- **While the agent works, Enter queues** (25.12.2026), as in Orca: a thought on the way doesn't push into the work that goes on. Into the turn it goes by ⌘Enter or from the queue, by the person's own hand. An answer to the agent's question doesn't wait.
 - **Fast mode is only ever turned on by the person** (25.12.2026): it costs more, with Claude money beyond the plan. So it goes off with a model that lacks it and stays off, and the threads an agent starts don't take it over. Which models have it, the agents say themselves; the one exception is Opus 4.8, which the CLI still names and the API [refuses](https://code.claude.com/docs/en/fast-mode).
 - **An agent starts threads at the person's request or by a project rule** and manages only its own. Others' after consent.
 - **The person rules the list of projects, by hand or through an agent** (25.12.2026). A project taken out stays out, though sessions go on there: before, it came back by itself. Removing touches nothing on the disk.

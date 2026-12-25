@@ -38,7 +38,7 @@ A thread keeps its place until you close it. Only the mark changes:
 
 ## The conversation
 
-- **While the agent works**, Enter sends a message at once, ⌘Enter when it has finished, Esc stops it. An agent that can't hear you in the middle of an answer gets the message after it.
+- **While the agent works**, Enter puts a message into the queue over the field, and it goes when the agent has finished; ⌘Enter sends it at once, Esc stops the agent. The arrow at a waiting message, or ⌘Enter in an empty field, sends it into the conversation right away; the pencil takes it back to edit. An agent that can't hear you in the middle of an answer gets the message after it.
 - **The pencil** at your message starts the conversation anew from there, **the branch** at an answer goes on in a copy. The files of the project are not rolled back.
 - **Change the agent or the model** whenever you like: pick another in the field, and it answers, knowing what was said. Out of limits? The error has a button “Continue with …”.
 - **Hand off to a new thread** (the arrow in the header): the agent writes a short brief, and a fresh one begins with it.
@@ -110,7 +110,7 @@ Ask for “a chart”, “a table to compare”, “sliders to play with the num
 | Bring the last closed one back | ⌘⇧T | Alt+Shift+T |
 | Rename | F2 | F2 |
 | To the message field | ⌘L | Ctrl+Shift+I |
-| Send after the answer, stop the agent | ⌘Enter, Esc | Ctrl+Enter, Esc |
+| Send at once while the agent works, stop the agent | ⌘Enter, Esc | Ctrl+Enter, Esc |
 | Search the chat | ⌘F | Ctrl+F |
 | Files, changes | ⌘⇧E, ⌘⇧G | Ctrl+Shift+E, Ctrl+Shift+G |
 | Find a file or a text | ⌘P | Ctrl+Shift+O |

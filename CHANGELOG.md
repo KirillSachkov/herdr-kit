@@ -6,6 +6,14 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-25
+
+### Changed
+
+- **While the agent works, Enter puts a message into the queue**, and ⌘Enter (Ctrl+Enter) sends it at once; before, it was the other way round. The arrow at a waiting message, or ⌘Enter in an empty field, sends it into the conversation right away.
+- The list of threads starts with the look of T3 Code. A look you have chosen stays.
+- In the look of the list “Quiet” is now “Idle”, with a hint: threads where nothing goes on and nothing waits for you.
+
 ### Fixed
 
 - On Windows the top bar now has buttons to minimize, maximize or restore, and close the window.
@@ -80,7 +88,8 @@ The first release. Tested with Herdr 0.1.21 on macOS (Apple Silicon) and Linux.
 
 The texts of the window are in Russian.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.1.1...v0.2.0

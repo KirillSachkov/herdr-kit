@@ -66,7 +66,7 @@ export function sheet() {
   return [
     { title: T("Threads"), rows: [[T("Thread by its place in the list"), first && last ? [`${first} … ${last}`] : []], [T("Next one down"), both("below", "down")], [T("Next one up"), both("above", "up")], row(T("Next one that needs you"), "next"), row(T("Find a thread or project"), "search"),
       row(T("New thread"), "new"), row(T("Close the thread or what is over it"), "end-tab"), row(T("Close the thread at once"), "archive"), row(T("Bring back the last closed one"), "reopen"), row(T("Rename"), "rename")] },
-    { title: T("Message"), rows: [[T("Send"), [label("enter")]], [T("New line"), [label("shift-enter")]], row(T("Send when it finishes"), "later"), [T("Stop the agent"), [label("escape")]], row(T("Go to the message field"), "write"), row(T("Find in the chat"), "find")] },
+    { title: T("Message"), rows: [[T("Send"), [label("enter")]], [T("New line"), [label("shift-enter")]], row(T("Send now, in the middle of the work"), "now"), [T("Stop the agent"), [label("escape")]], row(T("Go to the message field"), "write"), row(T("Find in the chat"), "find")] },
     { title: T("Window"), rows: [row(T("Files"), "files"), row(T("Changes"), "changes"), row(T("Terminal beside the thread"), "side"), row(T("Find a file or text"), "file"), row(T("Save the file"), "save"), row(T("Comment on the lines"), "comment"), row(T("Sidebar"), "sidebar")] },
     { title: T("Terminals"), rows: [row(T("New terminal"), "terminal"), row(T("Split to the right"), "split-right"), row(T("Split down"), "split-down")] },
   ].map(p => ({ ...p, rows: p.rows.filter(([, k]) => k.length) })).filter(p => p.rows.length);

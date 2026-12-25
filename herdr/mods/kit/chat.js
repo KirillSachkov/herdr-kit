@@ -92,7 +92,7 @@ export class Chat {
     p.composer = new Composer(cx, {
       rows: id === "new" ? 2 : 1, placeholder: id === "new" ? T("Describe the task. @ for files, / for commands") : T("Message"),
       engine: this.engine, agent: () => upNext(p.state) ?? p.agent, focused: on => { store.keyboard.chat = on; if (on) known().typing = null; this.light(on); },
-      send: (cx, later) => this.send(cx, p, later), long: (cx, text) => this.long(cx, p, text), changed: cx => this.keep(cx, p),
+      send: (cx, swift) => this.send(cx, p, swift), long: (cx, text) => this.long(cx, p, text), changed: cx => this.keep(cx, p),
       past: () => p.items.filter(i => i.kind === "user" && i.text && !letter(i.text)).map(i => i.text).reverse(),
       paste: cx => this.paste(cx, p), escape: cx => this.escape(cx, p),
       // As the agent will read it: from the folder it works in.
@@ -449,26 +449,33 @@ export class Chat {
   /** Comments left in the files of this chat go with the message. */
   notes(p, root) { return p.notes(store.notes(), [this.top(p), p.cwd, root]); }
 
-  /** `later`: after the turn that is going, not into it. `root`: sent from beside the code: all comments of that folder. `now`: the comments with the lines they are about by now. */
-  send(cx, p, later, root, now) {
+  /** Words in the field answer the question of the thread's own agent. */
+  replies(p) { return Boolean(p.state?.asks?.length) && !p.waits[0].of && !p.composer.files.length && !p.edit && !p.state.to; }
+  /** After the turn that is going; `swift`: into it, and from an empty field the first that waits goes. `root`: sent from beside the code: all comments of that folder. `now`: the comments with the lines they are about by now. */
+  send(cx, p, swift, root, now) {
     if (p.busy) return;
     if (!now && this.notes(p, root).length) {
       p.busy = true;
       cx.spawn(async cx => {
         const old = this.notes(p, root), now = await Promise.race([asOfNow(this.engine, old), cx.sleep(1000).then(() => old)]);
         p.busy = false;
-        this.send(cx, p, later, root, now); cx.notify();
+        this.send(cx, p, swift, root, now); cx.notify();
       });
       return;
     }
     const ask = p.state?.asks?.[0], edit = p.edit, beside = root !== undefined;
     // Comments sent from beside the code answer no question, and what is half written here stays: it may be the answer.
     const apart = beside && (ask || edit), list = now ?? [], kept = p.composer.held, { text, title } = outgoing(apart ? "" : p.composer.text, list), files = apart ? [] : kept.files.map(f => f.path);
-    if (!text && !files.length) return;
+    if (!text && !files.length) {
+      const first = p.state?.queue?.[0];
+      // One for another agent would stop the work of this one: that takes its own button.
+      if (swift && first && !edit && !beside && !p.state.to) this.acts(p).now(cx, first);
+      return;
+    }
     // Its question stands behind a child's: these words wait for it, they don't answer what the person hasn't seen.
-    if (ask && p.waits[0].of) later = true;
+    if (ask && p.waits[0].of) swift = false;
     // Words instead of a button: an answer to a question, or why not. An earlier message said anew is neither, nor are words for the agent that goes on.
-    else if (ask && !files.length && !edit && !beside && !p.state.to) {
+    else if (!beside && this.replies(p)) {
       p.composer.clear(); this.keep(null, p);
       if (ask.kind === "question") this.reply(cx, p, [...p.asked.on, text], list, kept);
       else this.answer(cx, p, { ask }, { choice: "deny", message: text }, list, kept);
@@ -491,7 +498,7 @@ export class Chat {
         this.settle(q);
         cx.notify();
         if (p !== q && shown) await this.engine.call("chat.open", { chat: q.id, limit: ITEMS });
-        await this.engine.call("chat.send", { chat: q.id, text, files, ...(edit && !apart ? { instead: edit.id } : later ? { later: true } : {}) });
+        await this.engine.call("chat.send", { chat: q.id, text, files, ...(edit && !apart ? { instead: edit.id } : swift ? {} : { later: true }) });
         if (list.length) store.markSent(list);
         if (shown && this.now === q) q.composer.focus();
       } catch (e) {
@@ -684,14 +691,14 @@ export class Chat {
   // The field, with everything the message goes with
 
   write(t, p) {
-    const c = p.composer, s = p.state, working = p.working, agent = upNext(s) ?? p.agent, next = p.id === "new" ? null : handover(s, p.items), now = this.catalog[agent]?.now ?? {}, set = this.chosen(p), stop = working && !c.full;
+    const c = p.composer, s = p.state, working = p.working, agent = upNext(s) ?? p.agent, next = p.id === "new" ? null : handover(s, p.items), now = this.catalog[agent]?.now ?? {}, set = this.chosen(p), stop = working && !c.full, later = working && c.full && !p.edit && !next && !this.replies(p);
     const list = this.notes(p), ready = c.full || list.length > 0;
     const button = h_flex().id("kit-go").size(30).ml(5).flex_none().items_center().justify_center().rounded(15).cursor_pointer()
       .bg(stop || ready ? t.solid : t.hover).text_color(stop || ready ? t.solid_foreground : t.dim).hover(s => s.opacity(0.85)).active(s => s.opacity(0.65))
-      .tooltip(stop ? T("Stop Esc") : next?.waits ? T`Send, ${next.how} ↵` : working ? T("Send now ↵") : T("Send ↵")).accessibility_label(stop ? T("Stop") : T("Send"))
+      .tooltip(stop ? T("Stop Esc") : next?.waits ? T`Send, ${next.how} ↵` : later ? T("Send when it finishes ↵") : T("Send ↵")).accessibility_label(stop ? T("Stop") : T("Send"))
       .on_click((_e, cx) => { cx.stop_propagation(); if (stop) this.stop(cx, p); else this.send(cx, p); cx.notify(); })
-      .child(p.busy ? spinner(14) : icon(stop ? "stop" : "arrow-up", stop ? 13 : 16));
-    const later = working && c.full && !p.edit && !next ? [iconButton(t, "kit-later", "clock", tip(T("Send when it finishes"), "later"), (_e, cx) => { this.send(cx, p, true); cx.notify(); }, 15).size(28).rounded(8)] : [];
+      .child(p.busy ? spinner(14) : icon(stop ? "stop" : later ? "clock" : "arrow-up", stop ? 13 : 16));
+    const swift = later ? [iconButton(t, "kit-swift", "arrow-up", tip(T("Send now"), "now"), (_e, cx) => { this.send(cx, p, true); cx.notify(); }, 15).size(28).rounded(8)] : [];
     return c.render(t, {
       note: p.edit && h_flex().w_full().h(34).pl(15).pr(9).gap(8).items_center().border_b(1).border_color(t.border).text_size(12.5).text_color(t.muted).child(icon("square-pen", 13)).child(div().flex_1().min_w(0).truncate().child(T("You are editing a message. The conversation after it starts anew, files stay as they are")))
         .child(iconButton(t, "kit-edit-off", "x", T("Don't edit Esc"), (_e, cx) => { this.unedit(cx, p); cx.notify(); }, 12)) || next && h_flex().id("kit-next").w_full().h(34).pl(15).pr(9).gap(8).items_center().border_b(1).border_color(t.border).text_size(12.5).text_color(t.muted).child(programIcon(t, { agent }, 13))
@@ -702,7 +709,7 @@ export class Chat {
       left: [
         iconButton(t, "kit-attach", "plus", T("Attach files"), (_e, cx) => this.attach(cx, p), 16).size(28).rounded(8),
       ],
-      right: [...(p.id === "new" || next ? [] : [this.ring(t, p, s)]), this.pickModel(t, p, set, now), ...later],
+      right: [...(p.id === "new" || next ? [] : [this.ring(t, p, s)]), this.pickModel(t, p, set, now), ...swift],
     });
   }
   /** How full the agent's memory is. */

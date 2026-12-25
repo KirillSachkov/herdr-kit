@@ -6,6 +6,14 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-25
+
+### Изменено
+
+- **Пока агент работает, Enter ставит сообщение в очередь**, а ⌘Enter (Ctrl+Enter) отправляет сразу; раньше было наоборот. Стрелка у ждущего сообщения или ⌘Enter в пустом поле отправляет его в разговор тут же.
+- Список тредов начинается с вида T3 Code. Вид, который ты выбрал сам, остаётся.
+- В виде списка «Тихие» теперь «Без дела», с подсказкой: треды, где ничего не происходит и ничто тебя не ждёт.
+
 ### Исправлено
 
 - В Windows на верхней панели появились кнопки «Свернуть», «Развернуть» или «Восстановить» и «Закрыть окно».
@@ -80,7 +88,8 @@
 
 Тексты окна – на русском.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.1.1...v0.2.0

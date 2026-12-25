@@ -2,6 +2,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { codeFont, face } from "./font.js";
+import { tip } from "./keys.js";
 import { day, T, Tn } from "./lang.js";
 import { only } from "./model.js";
 import { prose } from "./prose.js";
@@ -96,7 +97,7 @@ function job(t, p, j, act, motion) {
 /** `to`: the agent it waits for, when that isn't the one at work. */
 const waiting = (t, q, n, act, to, l = letter(q.text)) => row(t, `kit-queue-${q.id}`)
   .child(icon("clock", 13).text_color(t.dim)).child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(`${n ? T("Then") : T("Up next")}${to ? T` for ${to}` : ""}: ${l ? `${l.says.toLowerCase()} ${T`“${only(l.title)}”`} – ${opening(l.text)}` : only(q.text) || T`files, ${q.files.length}`}`))
-  .child(iconButton(t, `kit-queue-now-${q.id}`, "arrow-up", to ? T("Send now: the current work stops") : T("Send now"), (_e, cx) => act.now(cx, q), 14))
+  .child(iconButton(t, `kit-queue-now-${q.id}`, "arrow-up", to ? T("Send now: the current work stops") : n ? T("Send now") : tip(T("Send now"), "now"), (_e, cx) => act.now(cx, q), 14))
   .children(l ? [] : [iconButton(t, `kit-queue-edit-${q.id}`, "square-pen", T("Edit"), (_e, cx) => act.edit(cx, q), 13)])
   .child(iconButton(t, `kit-queue-drop-${q.id}`, "x", T("Remove"), (_e, cx) => act.drop(cx, q), 12));
 

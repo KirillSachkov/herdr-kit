@@ -33,7 +33,7 @@ export function chip(t, id, f, { engine, open, drop } = {}) {
 }
 
 export class Composer {
-  /** `host`: { rows, send(cx, later), paste(cx), long(cx, text), past(), changed(), escape(cx), focused(on) }, and what Hints asks of it. */
+  /** `host`: { rows, send(cx, swift), paste(cx), long(cx, text), past(), changed(), escape(cx), focused(on) }, and what Hints asks of it. */
   constructor(cx, host) {
     this.host = host;
     this.files = [];
