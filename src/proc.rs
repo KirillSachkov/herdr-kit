@@ -161,6 +161,14 @@ mod tests {
         c.args(["-c", script]);
         c
     }
+    // An orphan may be a zombie until init reaps it. kill(pid, 0) still sees its PID.
+    fn gone(pid: i32) -> bool {
+        if unsafe { libc::kill(pid, 0) } != 0 {
+            return std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+        }
+        std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output()
+            .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim_start().starts_with('Z'))
+    }
     async fn until(f: impl Fn() -> bool) -> bool {
         for _ in 0..300 { if f() { return true } tokio::time::sleep(Duration::from_millis(20)).await; }
         false
@@ -183,9 +191,7 @@ mod tests {
         assert!(until(|| *kid.lock().unwrap() > 0).await);
         p.end().await;
         let kid = *kid.lock().unwrap();
-        // Dead for sure, or a zombie nobody has buried yet.
-        let gone = || std::process::Command::new("ps").args(["-o", "stat=", "-p", &kid.to_string()]).output().is_ok_and(|o| { let s = String::from_utf8_lossy(&o.stdout).trim().to_owned(); s.is_empty() || s.starts_with('Z') });
-        assert!(!p.alive() && until(gone).await);
+        assert!(!p.alive() && until(|| gone(kid)).await);
     }
     #[tokio::test]
     async fn one_that_crashes_takes_its_background_commands_with_it() {
@@ -193,10 +199,11 @@ mod tests {
         let k = kid.clone();
         let p = Proc::start(sh(r#"set -m; sleep 300 & echo "{\"kid\":$!}"; wait"#), move |v, _| *k.lock().unwrap() = v["kid"].as_i64().unwrap() as i32, |_, _| {}).unwrap();
         assert!(until(|| *kid.lock().unwrap() > 0).await);
-        kin::see();
-        unsafe { libc::kill(p.pid(), libc::SIGKILL) };
         let kid = *kid.lock().unwrap();
-        assert!(until(|| unsafe { libc::kill(kid, 0) } != 0).await);
+        assert!(!gone(kid));
+        kin::see();
+        assert_eq!(unsafe { libc::kill(p.pid(), libc::SIGKILL) }, 0);
+        assert!(until(|| gone(kid)).await);
     }
     #[tokio::test]
     async fn a_question_gets_its_answer_or_the_reason_there_is_none() {
