@@ -34,7 +34,7 @@ Open work and ideas are the [GitHub issues](https://github.com/KirillSachkov/her
 1. Work on `main`. A big change made beside another agent's goes to a worktree.
 2. Run the checks that [docs/testing.md](docs/testing.md) names for what you touched. What is seen is also tried with a mouse on the bench: `bench/bench`. The owner's screen, mouse and running threads stay theirs.
 3. Update the document that describes the behaviour, in the same commit, and `CHANGELOG.md` under Unreleased when users will notice.
-4. Commit and push to `main`, then check that the Linux job of CI is green. The macOS one may wait in GitHub's queue for hours: the same tests run on this Mac stand in for it.
+4. Commit and push to `main`, then check that CI is green. It runs on Linux; for macOS the same tests on this Mac count, and a release runs them on both.
 5. `./install.sh`, which builds from the source in a clone, puts it into the owner's Herdr; bring `main` up to date first. A change in `src/` restarts the engine, so the script refuses while an agent works: wait for it, `--now` needs the owner's yes. If you yourself run in a chat of Herdr, the busy one is you: finish the turn with the command for the owner. Then `herdr-app status` has empty `errors`.
 
 An assigned change includes its commit, push and install. Ask the owner before: a change of what [docs/decisions.md](docs/decisions.md) says, a new dependency on an outside service, a release, a change of the repository's settings, deleting anything in `~/.local/state/herdr-kit` or `~/.config/herdr-app`.
@@ -46,7 +46,7 @@ A decision of the owner goes to [docs/decisions.md](docs/decisions.md) with its 
 Everybody else gets herdr-kit from the newest release, so a fix reaches them only with one. The owner says when.
 
 1. In one commit set the version in `Cargo.toml`, run `cargo build` for `Cargo.lock`, and turn Unreleased in `CHANGELOG.md` into `## [x.y.z] - date` with its link at the end.
-2. With CI green on Linux, `git tag vX.Y.Z && git push origin vX.Y.Z`. `.github/workflows/release.yml` tests, builds for the three systems and publishes.
+2. With CI green, `git tag vX.Y.Z && git push origin vX.Y.Z`. `.github/workflows/release.yml` tests, builds for the three systems and publishes. “Not acquired by Runner” means GitHub had no free Mac: `gh run rerun <id> --failed`.
 3. Done when the line from the README installs that version on a clean Linux with Herdr: `bench/bench sh`.
 
 A published version stays as it is; a mistake in it is fixed by the next one.
