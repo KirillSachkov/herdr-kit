@@ -1,7 +1,9 @@
 // Russian, by the English text in the code. Forms for 1, 2 and 5 are divided by "|"; "##" tells apart meanings that Russian says differently.
 export default {
-  "Choose a non-empty file up to 5 MB": "Выберите непустой файл до 5 МБ",
-  "Could not read the file": "Не удалось прочитать файл",
+  "Choose a non-empty file up to {0} MB": "Выберите непустой файл до {0} МБ",
+  "Upload interrupted. Send the message again.": "Загрузка прервалась. Отправьте сообщение ещё раз.",
+  "No matching models": "Моделей по этому запросу нет",
+  "The agent has not provided a list of models": "Агент не передал список моделей",
   "Feed": "Лента",
   "Computers": "Компьютеры",
   "Computer": "Компьютер",

@@ -5,19 +5,28 @@ import { join } from "node:path";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { WebSocket, WebSocketServer } from "ws";
 import { followDesktop } from "./desktop.js";
+import { maxBytes, partBytes } from "./limits.js";
+import { suits } from "../herdr/mods/kit/choice.js";
 
 const assets = new Map();
-for (const name of ["index.html","app.js","style.css","sw.js","app.webmanifest","192.png","512.png","model.js","lang.js","ru.js","locale.js"]) {
+for (const name of ["index.html","app.js","limits.js","style.css","sw.js","app.webmanifest","192.png","512.png","model.js","lang.js","ru.js","locale.js"]) {
   const dir = ["model.js","lang.js","ru.js","locale.js"].includes(name) ? "../herdr/mods/kit/" : "./";
   assets.set("/" + name, readFileSync(new URL(dir + name, import.meta.url)));
 }
 const types = {html:"text/html",js:"text/javascript",css:"text/css",webmanifest:"application/manifest+json",png:"image/png"};
 
 // Accept bytes only, never a path supplied by the phone. Keep the saved copy for chat history.
+function decode(data,limit) {
+  if (typeof data !== "string" || data.length > Math.ceil(limit/3)*4) throw Error();
+  const bytes = Buffer.from(data,"base64");
+  if (!bytes.length || bytes.length > limit || bytes.toString("base64") !== data) throw Error();
+  return bytes;
+}
+
 export function saveUpload(file, state = process.env.HERDR_KIT_STATE || join(homedir(),".local/state/herdr-kit")) {
-  if (typeof file?.name !== "string" || typeof file.data !== "string" || file.data.length > 6990508) throw Error();
-  const bytes = Buffer.from(file.data,"base64");
-  if (!bytes.length || bytes.length > 5*1024*1024 || bytes.toString("base64") !== file.data) throw Error();
+  if (typeof file?.name !== "string") throw Error();
+  const bytes = Buffer.isBuffer(file.data) ? file.data : decode(file.data,5*1024*1024);
+  if (!bytes.length || bytes.length>maxBytes) throw Error();
   const name = file.name.replace(/[^\p{L}\p{N}._ -]/gu,"_").slice(-60).replace(/[. ]+$/,"");
   if (!name) throw Error();
   const folder = join(state,"pasted");
@@ -27,15 +36,60 @@ export function saveUpload(file, state = process.env.HERDR_KIT_STATE || join(hom
   return path;
 }
 
-export function request({id,op,chat,text,ask,choice,answers,limit}, chats) {
-  if (!Number.isSafeInteger(id)) return;
+// One incomplete upload per phone connection. Only a complete message creates a file.
+export function uploadBuffer() {
+  let pending, timer;
+  function clear() { clearTimeout(timer); pending=undefined; }
+  function part({chat,token,offset,size,name,data}) {
+    if (!Number.isSafeInteger(size) || size<1 || size>maxBytes || typeof token!=="string" || token.length>64) throw Error();
+    if (offset===0) {
+      if (typeof name!=="string" || name.length>512) throw Error();
+      clear();
+      pending={chat,token,name,size,offset:0,parts:[]};
+    }
+    const p=pending;
+    if (!p || p.token!==token || p.chat!==chat || p.size!==size || offset!==p.offset) throw Error();
+    const bytes=decode(data,partBytes);
+    if (bytes.length!==Math.min(partBytes,size-offset)) throw Error();
+    p.parts.push(bytes);
+    p.offset+=bytes.length;
+    clearTimeout(timer);
+    timer=setTimeout(clear,90000).unref();
+    return p.offset;
+  }
+  function finish(chat,token) {
+    const p=pending;
+    if (!p || p.token!==token || p.chat!==chat || p.offset!==p.size) throw Error();
+    clear();
+    return {name:p.name,data:Buffer.concat(p.parts,p.size)};
+  }
+  return {part,finish,clear};
+}
+
+export function request({id,op,chat,text,ask,choice,answers,limit,model,agent}, chats, catalog={}) {
+  if (!Number.isSafeInteger(id) || id<=0) return;
   const source = chats.get(chat);
   if (!source?.open) return;
   switch (op) {
+    case "chat.models": {
+      const current=source.to || source;
+      const entry=catalog[current.agent];
+      if (current.agent===agent && entry?.acp && entry.installed) return {id,op:"catalog.look",agent};
+      return;
+    }
+    case "chat.model": {
+      const current=source.to || source;
+      if (!current.agent || current.agent!==agent) return;
+      const entry=catalog[agent];
+      const selected=entry?.models?.find(m=>m.id===model && model!=="default");
+      if (!selected) return;
+      return {id,op:"chat.set",chat,...(source.to ? {agent} : {}),...suits(selected,{effort:current.effort,speed:current.speed ?? entry.now?.speed})};
+    }
+    case "upload.send":
+    case "chat.send": if (typeof text === "string" && text.length <= 120000 && text.trim()) return {id,op:"chat.send",chat,text,later:true}; break;
     case "chat.new": return {id,op,agent:source.agent,cwd:source.cwd,model:source.model};
     case "chat.open": return {id,op,chat,limit:Math.min(2000,Math.max(120,limit|0))};
     case "unsub": return {id,op,topic:"chat:"+chat};
-    case "chat.send": if (typeof text === "string" && text.length <= 120000 && text.trim()) return {id,op,chat,text,later:true}; break;
     case "chat.stop": return {id,op,chat};
     case "chat.answer": return {id,op,chat,ask,choice,answers};
   }
@@ -43,6 +97,9 @@ export function request({id,op,chat,text,ask,choice,answers,limit}, chats) {
 
 function bridge(phone, key, address, follow) {
   let engine, ready = false;
+  let catalog, subscribed=false;
+  const upload=uploadBuffer();
+  phone.once("close",upload.clear);
   const chats = new Map();
   const timeout = setTimeout(() => phone.terminate(), 10000);
   let alive = true;
@@ -69,7 +126,19 @@ function bridge(phone, key, address, follow) {
         });
         engine.on("message", data => {
           const batch = JSON.parse(data);
+          let changed=false;
           for (const m of batch) {
+            if (m.id==="models" || m.ev==="catalog") {
+              changed=true;
+              catalog=m.data || {};
+              m.ev="mobile.models";
+              m.data=Object.fromEntries(Object.entries(catalog).map(([agent,a])=>[agent,{
+                model:a.now?.model,discover:!!(a.acp && a.installed),
+                models:(a.models || []).filter(x=>x.id && x.id!=="default").map(({id,name})=>({id,name:name||id}))
+              }]));
+            }
+            const state=m.data?.snapshot?.state || m.data?.state;
+            if (state?.id && m.ev==="chat:"+state.id) chats.set(state.id,state);
             if (m.data?.chat && m.data.agent) chats.set(m.data.chat,{...m.data,open:1});
             if (m.id === 0 && m.ok && !ready) {
               clearTimeout(timeout);
@@ -82,17 +151,26 @@ function bridge(phone, key, address, follow) {
             if (m.ev === "chats" && m.data.one) chats.set(m.data.one.id,m.data.one);
           }
           if (phone.bufferedAmount > 4000000) return phone.terminate();
-          if (phone.readyState === 1) phone.send(data.toString());
+          if (phone.readyState === 1) phone.send(changed?JSON.stringify(batch):data.toString());
         });
         return;
       }
       if (!ready) return phone.close(1008);
       const input = JSON.parse(raw);
       if (input.ack === 1) return engine.send('{"ack":1}');
-      const call = request(input,chats);
+      if (input.op==="upload.part" && Number.isSafeInteger(input.id) && chats.get(input.chat)?.open) {
+        const reply={id:input.id,ok:true,part:true};
+        try { reply.data=upload.part(input); } catch { reply.ok=false; }
+        return phone.send(JSON.stringify([reply]));
+      }
+      const call = request(input,chats,catalog);
       if (!call) return phone.send(JSON.stringify([{id:input.id,ok:false}]));
-      if (call.op === "chat.send" && input.upload) {
-        try { call.files = [saveUpload(input.upload)]; }
+      if (call.op==="chat.open" && !subscribed) {
+        subscribed=true;
+        engine.send(JSON.stringify({id:"models",op:"sub",topic:"catalog"}));
+      }
+      if (call.op === "chat.send" && (input.upload || input.op==="upload.send")) {
+        try { call.files = [saveUpload(input.op==="upload.send"?upload.finish(input.chat,input.token):input.upload)]; }
         catch { return phone.send(JSON.stringify([{id:input.id,ok:false}])); }
       }
       engine.send(JSON.stringify(call));

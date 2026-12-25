@@ -2,12 +2,43 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { WebSocket, WebSocketServer } from "ws";
-import { request, createBridge, saveUpload } from "./server.js";
+import { request, createBridge, saveUpload, uploadBuffer } from "./server.js";
+import { maxBytes, partBytes } from "./limits.js";
 import { mkdir, mkdtemp, writeFile, rm, readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { desktopTheme, followDesktop } from "./desktop.js";
+
+test("model changes only use the selected agent's catalog and reset incompatible settings",()=>{
+  const source={open:1,agent:"example",effort:"high",speed:"fast"};
+  const chats=new Map([["a",source]]);
+  const catalog={example:{models:[{id:"small",efforts:["low"]}]},other:{models:[{id:"large"}]}};
+  const input={id:1,op:"chat.model",chat:"a",agent:"example",model:"small",mode:"invalid",title:"ignored"};
+  assert.deepEqual(request(input,chats,catalog),{id:1,op:"chat.set",chat:"a",model:"small",effort:null,speed:"default"});
+  assert.equal(request({...input,model:"large"},chats,catalog),undefined);
+  source.to={agent:"other"};
+  assert.equal(request(input,chats,catalog),undefined);
+  assert.deepEqual(request({...input,agent:"other",model:"large"},chats,catalog),{id:1,op:"chat.set",chat:"a",agent:"other",model:"large"});
+});
+
+test("large uploads require consecutive parts on one connection and one thread",()=>{
+  const u=uploadBuffer();
+  const data=Buffer.alloc(partBytes,65).toString("base64");
+  const start={chat:"a",token:"one",size:maxBytes,name:"shop.txt",offset:0,data};
+  assert.throws(()=>u.part({...start,size:maxBytes+1}));
+  assert.equal(u.part(start),partBytes);
+  assert.throws(()=>u.finish("a","one"));
+  assert.throws(()=>u.part({...start,offset:partBytes,chat:"b"}));
+  assert.throws(()=>u.part({...start,offset:partBytes*2}));
+  u.clear();
+  assert.throws(()=>u.part({...start,offset:partBytes}));
+  for (let offset=0;offset<maxBytes;offset+=partBytes) u.part({...start,offset});
+  assert.throws(()=>u.finish("b","one"));
+  assert.throws(()=>u.finish("a","two"));
+  assert.equal(u.finish("a","one").data.length,maxBytes);
+  assert.throws(()=>u.finish("a","one"));
+});
 
 test("phone uploads stay in pasted and cannot select or overwrite a local path",async t=>{
   const dir=await mkdtemp(join(tmpdir(),"kit-mobile-"));

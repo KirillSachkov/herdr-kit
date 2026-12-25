@@ -1,9 +1,9 @@
 name: Mobile
 on:
   push:
-    paths: ['mobile/**', 'herdr/mods/kit/ru.js', '.github/workflows/mobile.yml']
+    paths: ['mobile/**', 'herdr/mods/kit/ru.js', 'herdr/mods/kit/choice.js', '.github/workflows/mobile.yml']
   pull_request:
-    paths: ['mobile/**', 'herdr/mods/kit/ru.js', '.github/workflows/mobile.yml']
+    paths: ['mobile/**', 'herdr/mods/kit/ru.js', 'herdr/mods/kit/choice.js', '.github/workflows/mobile.yml']
 permissions:
   contents: read
 jobs:

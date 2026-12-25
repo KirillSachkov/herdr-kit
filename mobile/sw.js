@@ -1,7 +1,7 @@
-const cache = "kit-shell-v3";
-const shell = ["/","/app.js","/style.css","/192.png","/512.png","/app.webmanifest","/model.js","/lang.js","/locale.js","/ru.js"];
+const cache = "kit-shell-v4";
+const shell = ["/","/app.js","/limits.js","/style.css","/192.png","/512.png","/app.webmanifest","/model.js","/lang.js","/locale.js","/ru.js"];
 self.oninstall = e => e.waitUntil(caches.open(cache).then(c => c.addAll(shell)));
-self.onactivate = e => e.waitUntil(caches.delete("kit-shell-v2"));
+self.onactivate = e => e.waitUntil(caches.delete("kit-shell-v3"));
 self.onfetch = e => {
   const u = new URL(e.request.url);
   if (u.origin !== location.origin || !shell.includes(u.pathname) || e.request.method !== "GET") return;

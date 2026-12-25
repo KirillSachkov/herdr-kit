@@ -1,4 +1,5 @@
 import { ago, badges, base } from "./model.js";
+import { maxMB, maxBytes, partBytes } from "./limits.js";
 import { T, speak } from "./lang.js";
 speak(navigator.language.split("-")[0]);
 document.documentElement.lang = navigator.language;
@@ -103,23 +104,13 @@ $("#upload").onchange=()=>{
   const file=$("#upload").files[0], id=current;
   $("#upload").value="";
   if (!file || !id) return;
-  if (!file.size || file.size>5*1024*1024) {
-    $("#error").textContent=T("Choose a non-empty file up to 5 MB");
+  if (!file.size || file.size>maxBytes) {
+    $("#error").textContent=T`Choose a non-empty file up to ${maxMB} MB`;
     return;
   }
-  const reader=new FileReader();
-  const pendingFile={name:file.name};
-  attachments.set(id,pendingFile);
+  attachments.set(id,file);
+  $("#error").textContent="";
   composer();
-  reader.onload=()=>{
-    pendingFile.data=reader.result.split(",")[1];
-    if (current===id) { $("#error").textContent="";composer(); }
-  };
-  reader.onerror=()=>{
-    if (attachments.get(id)===pendingFile) attachments.delete(id);
-    if (current===id) { $("#error").textContent=T("Could not read the file");composer(); }
-  };
-  reader.readAsDataURL(file);
 };
 let seq = 0, current, ready, limit, loaded, question, tab = "feed", machine, filter = 0;
 const labels = {feed:T("Feed"),projects:T("Projects"),threads:T("Threads"),activity:T("Activity")};
@@ -132,10 +123,10 @@ const title = c => c.title || T("New thread");
 const active = c => c.status==="working" || c.jobs?.length;
 const waiting = c => c.status==="blocked" || c.asks?.length;
 const openChats = () => [...chats.values()].filter(c=>c.open && owner(c.id)?.online);
-function call(op,fields={},done=()=>{},id=current) {
+function call(op,fields={},done=()=>{},id=current,fail) {
   const pc = owner(id);
   if (!pc?.online || pc.ws.readyState !== 1) return;
-  pending.set(++seq,{op,done,pc,id});
+  pending.set(++seq,{op,done,pc,id,fail});
   pc.ws.send(JSON.stringify({id:seq,op,chat:local(id),...fields}));
 }
 function button(text,action,symbol,cls="") {
@@ -145,6 +136,57 @@ function button(text,action,symbol,cls="") {
   return b;
 }
 const sheet = $("#sheet");
+function modelInfo(c) {
+  const target=c.to || c;
+  const entry=owner(c.id)?.catalog?.[target.agent];
+  const models=entry?.models || [];
+  const id=target.model || target.actual_model || entry?.model;
+  return {agent:target.agent,models,id,label:models.find(m=>m.id===id)?.name || id || T("Model")};
+}
+function modelButton(c) {
+  const b=$("#model");
+  if (!c) return;
+  const {label}=modelInfo(c);
+  b.replaceChildren(el("span",label),icon("next",14));
+  b.ariaLabel=T("Model")+" · "+label;
+}
+$("#model").onclick=()=>{
+  const chat=current;
+  const {agent}=modelInfo(chats.get(chat));
+  const pc=owner(chat);
+  let loading=pc.catalog?.[agent]?.discover;
+  const search=el("input","");
+  search.type="search";
+  search.placeholder=T("Find a model");
+  const results=el("div","");
+  results.id="models";
+  function draw() {
+    const c=chats.get(chat);
+    if (!c || chat!==current) return sheet.close();
+    const {agent,models,id}=modelInfo(c);
+    const query=search.value.trim().toLowerCase();
+    results.replaceChildren();
+    for (const m of models.filter(m=>(m.name+" "+m.id).toLowerCase().includes(query))) {
+      const option=button(m.name,()=>{
+        if (!owner(chat)?.online || chat!==current) return;
+        sheet.close();
+        call("chat.model",{agent,model:m.id},()=>{},chat);
+        composer();
+      });
+      option.setAttribute("aria-pressed",m.id===id);
+      if (m.id===id) option.append(icon("done",18));
+      results.append(option);
+    }
+    if (!results.children.length) results.append(el("small",models.length?T("No matching models"):loading?T("Loading…"):T("The agent has not provided a list of models")));
+  }
+  search.oninput=draw;
+  showSheet(T("Model"),search,results);
+  draw();
+  if (loading) {
+    const finish=()=>{loading=false;if (results.isConnected && sheet.open) draw();};
+    call("chat.models",{agent},finish,chat,finish);
+  }
+};
 $("#sheet button").ariaLabel = T("Close");
 $("#sheet button").onclick = ()=>sheet.close();
 function showSheet(name,...nodes) {
@@ -319,7 +361,6 @@ function select(id) {
   $("#settings").replaceChildren(icon("settings"));
   $("#settings").onclick=()=>dialog.showModal();
   syncTheme();
-  $("textarea").readOnly=[...pending.values()].some(p=>p.id===id && p.op==="chat.send");
   limit = 120;
   loaded = false;
   question = null;
@@ -337,15 +378,20 @@ function select(id) {
 function composer() {
   const field = $("textarea");
   const file=attachments.get(current);
+  const transfer=owner(current)?.transfer;
+  field.readOnly=!!current && (transfer?.id===current || [...pending.values()].some(p=>p.id===current && ["chat.send","upload.send"].includes(p.op)));
   $("#file").replaceChildren();
   if (file) {
-    const remove=button(file.name,()=>{attachments.delete(current);composer();},"close");
+    const progress=transfer?.id===current ? " · "+Math.floor(100*transfer.offset/file.size)+"%" : "";
+    const remove=button(file.name+progress,()=>{attachments.delete(current);composer();},"close");
     remove.type="button";
     remove.disabled=field.readOnly;
     $("#file").append(remove);
   }
   $("#attach").disabled=!ready || !loaded || field.readOnly;
-  $("#compose .primary").disabled = !ready || !loaded || !field.value.trim() || field.readOnly || !!(file&&!file.data);
+  const changing=[...pending.values()].some(p=>p.id===current && p.op==="chat.model");
+  $("#model").disabled=!ready || !loaded || changing || field.readOnly;
+  $("#compose .primary").disabled = !ready || !loaded || changing || !field.value.trim() || field.readOnly || !!(file&&transfer);
   if (!CSS.supports("field-sizing","content")) {
     field.rows = 1;
     field.rows = Math.min(7,Math.max(1,Math.round(field.scrollHeight/parseFloat(getComputedStyle(field).lineHeight))));
@@ -363,7 +409,7 @@ function controls() {
   $("#stop").hidden = !c || c.status === "idle";
   $("textarea").disabled = !ready || !loaded;
   for (const button of document.querySelectorAll("footer button")) button.disabled = !ready || !loaded;
-  $("#model").textContent = c ? [base(project(c)),c.actual_model || c.model || c.agent].join("  ·  ") : "";
+  modelButton(c);
   $("textarea").hidden = !!c?.asks?.length;
   $("#attach").hidden = $("#file").hidden = !!c?.asks?.length;
   $("#compose .primary").hidden = !!c?.asks?.length;
@@ -504,7 +550,7 @@ function connect(pc) {
       syncTheme();
       return;
     }
-    ws.send('{"ack":1}');
+    if (!batch[0]?.part) ws.send('{"ack":1}');
     for (const m of batch) {
       if (m.id===0 && m.ok) {
         clearTimeout(timeout);
@@ -524,6 +570,12 @@ function connect(pc) {
         if (!$("#login").hidden) enter();
         else if (owner(current)===pc) select(chats.get(current)?.open?current:null);
         else list();
+      } else if (m.ev==="mobile.models") {
+        pc.catalog=m.data;
+        if (owner(current)===pc) {
+          controls();
+          if (sheet.open && $("#models")) $("#choices input").oninput();
+        }
       } else if (m.ev==="chats" && m.data.one) {
         const c=m.data.one;
         c.id=full(pc,c.id);
@@ -532,11 +584,11 @@ function connect(pc) {
         else if (current===c.id && !c.open) select(null);
       } else if (owner(current)===pc && m.ev==="chat:"+local(current)) update(m.data);
       else if (pending.get(m.id)?.pc===pc) {
-        const {op,done,id}=pending.get(m.id);
+        const {done,fail}=pending.get(m.id);
         pending.delete(m.id);
-        if (op==="chat.send" && current===id) $("textarea").readOnly=false;
         $("#error").textContent=m.ok?"":m.error||T("Request failed");
         if (m.ok) done(m.data);
+        else fail?.();
         composer();
       }
     }
@@ -545,6 +597,9 @@ function connect(pc) {
     clearTimeout(timeout);
     if (ws!==pc.ws || !computers.has(pc.id)) return;
     pc.online=false;
+    if (pc.transfer) $("#error").textContent=T("Upload interrupted. Send the message again.");
+    pc.transfer=null;
+    pc.catalog=null;
     pc.connecting=false;
     for (const [n,entry] of pending) if (entry.pc===pc) pending.delete(n);
     if (!pc.saved) {
@@ -555,6 +610,7 @@ function connect(pc) {
     }
     if (owner(current)===pc) {
       ready=false;
+      if ($("#models")) sheet.close();
       $("textarea").readOnly=false;
       controls();
     } else { syncTheme();list(); }
@@ -597,17 +653,53 @@ window.onpopstate=e=>{
 $("#more").onclick=()=>call("chat.open",{limit:limit+=120});
 $("#stop").onclick=()=>call("chat.stop");
 $("#create").onclick=()=>newThread(current);
+function upload(pc,id,file,text,done) {
+  const token=crypto.randomUUID();
+  const transfer=pc.transfer={id,offset:0};
+  function fail() {
+    if (pc.transfer!==transfer) return;
+    pc.transfer=null;
+    $("#error").textContent=T("Upload interrupted. Send the message again.");
+    composer();
+  }
+  function next() {
+    if (pc.transfer!==transfer) return;
+    composer();
+    const offset=transfer.offset;
+    if (offset===file.size) {
+      pc.transfer=null;
+      call("upload.send",{text,token},done,id);
+      return;
+    }
+    const reader=new FileReader();
+    reader.onerror=fail;
+    reader.onload=()=>{
+      if (pc.transfer!==transfer) return;
+      const data=reader.result.split(",")[1];
+      call("upload.part",{name:file.name,token,size:file.size,offset,data},received=>{
+        if (received!==Math.min(offset+partBytes,file.size)) return fail();
+        transfer.offset=received;
+        next();
+      },id,fail);
+    };
+    reader.readAsDataURL(file.slice(offset,offset+partBytes));
+  }
+  next();
+}
 $("#compose").onsubmit = e => {
   e.preventDefault();
   const input = $("textarea"), text = input.value, id = current;
   if (!ready || !text.trim() || input.readOnly) return;
-  input.readOnly = true;
-  composer();
-  call("chat.send",{text,upload:attachments.get(id)},()=>{
+  const file=attachments.get(id),pc=owner(id);
+  if (!pc?.online || (file && pc.transfer)) return;
+  function done() {
     attachments.delete(id);
     if (current === id && input.value === text) input.value = "";
     drafts.delete(id);
-  });
+  }
+  if (file) upload(pc,id,file,text,done);
+  else call("chat.send",{text},done,id);
+  composer();
 };
 
 const saved=JSON.parse(localStorage.getItem("computers")||"[]");

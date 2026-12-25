@@ -24,7 +24,9 @@ test("two desktops with identical thread ids stay isolated across disconnects", 
     t.after(()=>engine.close());
     engine.on("connection",ws=>ws.on("message",raw=>{
       const m=JSON.parse(raw);
-      if (m.op==="sub") ws.send(JSON.stringify([{id:0,ok:true,data:[{id:"a",title:name,open:1}]}]));
+      if (m.op==="sub" && m.topic==="chats") ws.send(JSON.stringify([{id:0,ok:true,data:[{id:"a",title:name,agent:"example",open:1}]}]));
+      if (m.op==="sub" && m.topic==="catalog") ws.send(JSON.stringify([{id:m.id,ok:true,data:{example:{login:"private",models:[{id:name,name}]}}}]));
+      if (m.op==="chat.set") ws.send(JSON.stringify([{id:m.id,ok:true,data:m.model}]));
       if (m.op==="chat.send") {
         sent.push([name,m.chat,m.text]);
         ws.send(JSON.stringify([{id:m.id,ok:true}]));
@@ -55,6 +57,12 @@ test("two desktops with identical thread ids stay isolated across disconnects", 
   assert.equal(JSON.parse((await once(second,"message"))[0])[0].computer.name,"site");
   a.destroy();
   await once(first,"close");
+  second.send(JSON.stringify({id:2,op:"chat.open",chat:"a"}));
+  const catalog=JSON.parse((await once(second,"message"))[0])[0];
+  assert.equal(catalog.ev,"mobile.models");
+  assert.deepEqual(catalog.data.example,{models:[{id:"site",name:"site"}],discover:false});
+  second.send(JSON.stringify({id:3,op:"chat.model",agent:"example",chat:"a",model:"site"}));
+  assert.equal(JSON.parse((await once(second,"message"))[0])[0].data,"site");
   second.send(JSON.stringify({id:1,op:"chat.send",chat:"a",text:"hello"}));
   await once(second,"message");
   assert.deepEqual(sent,[["site","a","hello"]]);

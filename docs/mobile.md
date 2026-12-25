@@ -103,7 +103,9 @@ The feed shows questions, connected computers and running tasks. Tap a computer 
 
 Use **Projects** to browse folders across computers, **Threads** for all open chats and **Activity** for work in progress, questions and failures. Search matches computer, project, agent, title and latest reply. The plus button next to search starts a thread in an existing folder with its agent and model. Start the first chat on each computer in Herdr.
 
-In a thread, expand work steps, copy a reply, answer questions or stop the agent. To attach a file, tap the plus in the message field, choose one file up to 5 MB and add a message. The receiving computer keeps a copy in its Kit state folder under `pasted`. After a disconnect, check the last message before sending again.
+In a thread, expand work steps, copy a reply, answer questions or stop the agent. Tap the model name below the message field to search the current agent’s models on that computer. Select a model for the next message. This changes the same thread on the desktop. If another agent is due to take over, the list belongs to that agent. Some agents choose their own model and provide no list.
+
+To attach a file, tap the plus in the message field, choose one file up to 25 MB and add a message. The percentage shows how much the computer has received. A complete upload is saved under `pasted` in the Kit state folder. If the connection drops, check the thread before sending again. A retry starts the upload from the beginning. Update the VPS and the connector on each computer to use these features.
 
 ## Appearance
 

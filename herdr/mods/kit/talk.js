@@ -189,8 +189,7 @@ export const EFFORTS = { none: "None", off: "Off", on: "On", auto: "Auto", minim
 
 /** The speeds of a model, the usual one first; none when there is nothing to choose. */
 export const speedsOf = model => model?.speeds?.length ? [{ id: "default", name: "Standard" }, ...model.speeds] : [];
-/** What a choice of `model` changes besides: what the new one can't do goes back to the usual. A faster answer costs more, so it never comes back by itself. */
-export const suits = (model, { effort, speed }) => ({ model: model.id, ...(effort && model.efforts && !model.efforts.includes(effort) ? { effort: null } : {}), ...(speed && speed !== "default" && !model.speeds?.some(s => s.id === speed) ? { speed: "default" } : {}) });
+export { suits } from "./choice.js";
 
 /** The same choice for an agent in a terminal: { model, effort, speed, mode } as its own arguments. */
 export function flags(agent, { model, effort, speed, mode } = {}) {
