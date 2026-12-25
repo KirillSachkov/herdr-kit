@@ -7,7 +7,7 @@ import { day, T, Tn } from "./lang.js";
 import { only } from "./model.js";
 import { prose } from "./prose.js";
 import { nameOf } from "./agents.js";
-import { ago, letter, opening, stuck } from "./talk.js";
+import { ago, behind, letter, opening, stuck } from "./talk.js";
 import { icon, iconButton, mark, programIcon, spinner, tone } from "./ui.js";
 
 const KIDS = 40, TAIL = 14;
@@ -71,7 +71,8 @@ const row = (t, id) => h_flex().id(id).w_full().h(34).pl(13).pr(7).gap(9).items_
 export function tray(t, p, act, motion) {
   const s = p.state ?? {}, working = s.status && s.status !== "idle", key = JSON.stringify((s.plan ?? []).map(x => x.text));
   const plan = (s.plan ?? []).length && p.unplan !== key && (working || s.plan.some(x => x.st !== "done")) ? s.plan : null, jobs = (s.jobs ?? []).filter(j => j.back), queue = s.queue ?? [];
-  const rows = [plan && ["plan", () => tasks(t, p, plan, key, working, act, motion)], ...jobs.map(j => [j.id, () => job(t, p, j, act, motion)]), ...queue.map((q, n) => [q.id, () => waiting(t, q, n, act, s.to && nameOf(s.to.agent))])].filter(Boolean);
+  if (jobs.length < 2) p.open.delete("jobs");
+  const rows = [plan && ["plan", () => tasks(t, p, plan, key, working, act, motion)], jobs.length && ["jobs", () => going(t, p, jobs, act, motion)], ...queue.map((q, n) => [q.id, () => waiting(t, q, n, act, s.to && nameOf(s.to.agent))])].filter(Boolean);
   return motion.slot(`tray-${p.id}`, rows.length && rows, rows => v_flex().id("kit-tray").w_full().max_h(330).overflow_y_scroll().rounded(14).border_1().border_color(t.border)
     .children(motion.rows(`tray-${p.id}`, rows.map(([id, make]) => [id, n => div().w_full().when(n > 0, el => el.border_t(1).border_color(t.border)).child(make())]))), 8);
 }
@@ -85,6 +86,19 @@ function tasks(t, p, plan, key, working, act, motion) {
     .children([motion.turned(`plan-rows-${p.id}`, open, () => v_flex().w_full().px(13).pb(10).gap(1).children(plan.map((x, n) => h_flex().w_full().py(3).gap(9).items_start().text_color(x.st === "now" ? t.foreground : x.st === "done" ? t.dim : t.muted)
       .child(h_flex().size(14).mt(3).flex_none().items_center().justify_center().children([x.st === "done" ? icon("check", 12).text_color(tone(t, "done")) : x.st === "now" && working ? spin(t, 12) : div().size(8).rounded(4).border_1().border_color(x.st === "now" ? tone(t, "working") : t.dim)]))
       .child(div().flex_1().min_w(0).line_height("20px").child(x.text)))))].filter(Boolean));
+}
+/** One command says what it is; several are one row that unfolds, so the field and the answer keep their room. */
+function going(t, p, jobs, act, motion) {
+  const many = jobs.length > 1, open = p.open.has("jobs") || jobs.some(j => j.id === p.peek?.id);
+  // Rows that stand open because an output is read among them stay so when it's closed.
+  const among = { ...act, peek: (cx, j) => { p.open.add("jobs"); act.peek(cx, j); } };
+  const flip = cx => { if (open) { p.open.delete("jobs"); p.peek = null; } else p.open.add("jobs"); cx.notify(); };
+  return motion.fit(`jobs-${p.id}`, many, !many ? job(t, p, jobs[0], act, motion) : v_flex().w_full()
+    .child(row(t, "kit-jobs").cursor_pointer().hover(s => s.bg(t.hover)).rounded(13).on_click((_e, cx) => flip(cx))
+      .child(spin(t, 13)).child(div().flex_none().child(behind(jobs)))
+      .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.dim).child(open ? "" : jobs.map(j => only(j.title)).filter(Boolean).join(" · ")))
+      .child(icon(open ? "chevron-down" : "chevron-right", 12).text_color(t.dim).mr(4)))
+    .children([motion.turned(`jobs-rows-${p.id}`, open, () => v_flex().w_full().pl(22).pb(4).children(motion.rows(`jobs-${p.id}`, jobs.map(j => [j.id, () => job(t, p, j, among, motion)]))))].filter(Boolean)));
 }
 function job(t, p, j, act, motion) {
   const peek = p.peek?.id === j.id ? p.peek : null, shell = j.kind === "shell";

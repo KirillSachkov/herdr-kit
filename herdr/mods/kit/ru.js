@@ -186,6 +186,7 @@ export default {
   "Go on from where you stopped": "Продолжай с того места, где остановился",
   "Thinking": "Размышление",
   "in the background": "в фоне",
+  "{0} in the background": "{0} в фоне",
   "failed": "ошибка",
   "stopped": "остановлено",
   "Still running": "Ещё выполняется",

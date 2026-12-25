@@ -122,6 +122,12 @@ export function summary(items) {
   return s.length ? s.join(", ") : T("Thinking");
 }
 
+/** What goes on in the background, in a few words: "2 commands, 1 subagent in the background" */
+export function behind(jobs) {
+  const agents = jobs.filter(j => j.kind === "agent").length, rest = jobs.length - agents;
+  return T`${[rest && Tn(rest, "{} command", "{} commands"), agents && Tn(agents, "{} subagent", "{} subagents")].filter(Boolean).join(", ")} in the background`;
+}
+
 /** The part of `now` that a long paste put into `was`: [start, end], or null. */
 export function pasted(was, now, min = 20_000) {
   if (now.length - was.length < min) return null;

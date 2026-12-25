@@ -6,6 +6,10 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+### Changed
+
+- **Several commands in the background take one row** over the message field: “3 commands in the background”. A press unfolds them, each with its time, output and stop button.
+
 ## [0.5.0] - 2026-12-25
 
 ### Changed

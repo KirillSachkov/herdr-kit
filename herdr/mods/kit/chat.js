@@ -894,7 +894,7 @@ export class Chat {
     p.state = { status: "blocked", session: "s", ctx: [10, 100], asks: [{ id: "q", kind: "question", questions: [{ id: "0", text: "How?", multi: true, options: [{ label: "So", description: "here" }] }] }] };
     p.items.push({ id: "ag", kind: "tool", ts: 1, tool: { icon: "agent", title: "check", st: "run", steps: 2, now: "x", detail: "Check it", kids: [{ id: "k", icon: "terminal", title: "ls", st: "ok" }, { id: "k2", icon: "say", title: "Looking", st: "ok" }] } }, { id: "er", kind: "error", why: "limit", until: Date.now() + 9e6, text: "The limit is used up", ts: 1 });
     p.open.add("ag").add("plan"); p.peek = { id: "j", at: Date.now(), text: "a\nb" }; p.edit = { id: "u" };
-    Object.assign(p.state, { doing: { k: "retry", n: 1, max: 10, until: Date.now() + 5000, why: "The server is overloaded" }, plan: [{ id: "1", text: "One", st: "done" }, { id: "2", text: "Two", st: "now" }], jobs: [{ id: "j", item: "x", kind: "shell", title: "npm run dev", back: true, since: Date.now() }], queue: [{ id: "w", text: "Later", files: [] }] });
+    Object.assign(p.state, { doing: { k: "retry", n: 1, max: 10, until: Date.now() + 5000, why: "The server is overloaded" }, plan: [{ id: "1", text: "One", st: "done" }, { id: "2", text: "Two", st: "now" }], jobs: [{ id: "j", item: "x", kind: "shell", title: "npm run dev", back: true, since: Date.now() }, { id: "j2", item: "ag", kind: "agent", title: "check", now: "ls", back: true, since: Date.now() }], queue: [{ id: "w", text: "Later", files: [] }] });
     this.menus.now = "model"; this.found = { hits: [{ id: "u" }], n: 0, q: "w" };
     this.settle(p);
     this.big = { name: "x.png", w: 100, h: 50, path: "/a/x.png" };
