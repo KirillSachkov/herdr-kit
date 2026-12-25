@@ -3,7 +3,7 @@ name: Release
 on:
   push:
     tags: ["v*"]
-    branches: [main]
+  # By hand: a build of a branch, for those who chose its channel. Not after every push: free Macs of GitHub are few, and releases wait for the same ones.
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,6 +23,9 @@ jobs:
   test:
     needs: ready
     uses: ./.github/workflows/test.yml
+  windows:
+    needs: ready
+    uses: ./.github/workflows/windows.yml
   build:
     needs: ready
     strategy:
@@ -30,9 +33,9 @@ jobs:
         include:
           - { name: macos-arm64, os: macos-15 }
           - { name: macos-x64, os: macos-15 }
-          # The oldest Ubuntu there is: a program built on a newer one doesn't start on older systems.
           - { name: windows-x64, os: windows-2025, target: x86_64-pc-windows-msvc, arch: x64 }
           - { name: windows-arm64, os: windows-2025, target: aarch64-pc-windows-msvc, arch: arm64 }
+          # The oldest Ubuntu there is: a program built on a newer one doesn't start on older systems.
           - { name: linux-x64, os: ubuntu-22.04 }
           - { name: linux-arm64, os: ubuntu-22.04-arm }
     runs-on: ${{ matrix.os }}
@@ -74,7 +77,7 @@ jobs:
           path: out/
           if-no-files-found: error
   publish:
-    needs: [test, build]
+    needs: [test, windows, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
