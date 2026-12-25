@@ -7,7 +7,7 @@ How to use herdr-kit once it is [installed](../README.md#install). The keys name
 ## The first thread
 
 1. ⌘N, or the pencil above the list.
-2. Under the field choose the project (“Add a folder…” is there too), the branch and the place: **Current checkout** is the project's own folder, **New worktree** a separate folder with its own branch.
+2. Under the field choose the project (“Add a folder…” is there too), the branch and the place: **Current checkout** is the project's own folder, **New worktree** a separate folder with its own branch. A project you don't need leaves the list by the cross on its row, see [Projects](#projects).
 3. On the right in the field are the agent, its model and how hard it thinks.
 4. Under the field on the right, by the shield, is what the agent does without asking:
 
@@ -54,6 +54,15 @@ Say it in plain words:
 - “what is being worked on?”: the agent looks at the other threads.
 
 When a child asks something, the question shows up in your chat. At most four children of a thread work at once. An agent manages threads it didn't make only after you agree.
+
+## Projects
+
+The list has the projects you added and those where you worked in the last two weeks.
+
+- **Add:** “Add a folder…” under the field of a new thread, or the folder with a plus beside “Projects”.
+- **Remove:** the cross on a row under the field, or “Remove from the list” in the menu of a project. It stays away even if an agent works there; in a sidebar by projects one with open threads waits at the end until they are closed. The folder, its threads and sessions stay as they are.
+- **Bring back:** type its name in “Find a project”, or add the folder again.
+- **Ask an agent:** “add the folder ~/work/shop to the projects”, “take blog out of the list”.
 
 ## Files and changes
 

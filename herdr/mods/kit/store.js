@@ -2,13 +2,13 @@
 import { closeOverlay, openOverlay, agents, exec, home, layout, notify, panes, pickFolder, props, run, setShared, settings, shared, spaces, terminals, window } from "herdr";
 import { ready } from "./agents.js";
 import { T } from "./lang.js";
-import { buildProjects, buildThreads, heir, LOOK, UNREAD } from "./model.js";
+import { buildProjects, buildThreads, heir, LOOK, turned, UNREAD } from "./model.js";
 import { format } from "./code.js";
-import { mail } from "./mail.js";
+import { mail, talk } from "./mail.js";
 import { leads } from "./talk.js";
 import { folderOf } from "./where.js";
 
-const PINNED_PROJECTS = "kit.pins.projects", PINNED_THREADS = "kit.pins.threads", ADDED = "kit.projects", CHOSEN = "kit.project", LOOKED = "kit.look", FOCUS = "kit.focus", SHARE = "kit.share", ONE = "kit.one", FOLDS = "kit.folds", AGENT = "kit.agent", VISITS = "kit.visits";
+const PINNED_PROJECTS = "kit.pins.projects", PINNED_THREADS = "kit.pins.threads", ADDED = "kit.projects", HIDDEN = "kit.projects.gone", TOLD = "kit.projects.told", CHOSEN = "kit.project", LOOKED = "kit.look", FOCUS = "kit.focus", SHARE = "kit.share", ONE = "kit.one", FOLDS = "kit.folds", AGENT = "kit.agent", VISITS = "kit.visits";
 export const pinnedProjects = () => shared(PINNED_PROJECTS) ?? [];
 const pinnedThreads = () => shared(PINNED_THREADS) ?? [];
 export const addedProjects = () => shared(ADDED) ?? [];
@@ -40,6 +40,8 @@ export const setAgent = a => setShared(AGENT, a);
 
 export function togglePinnedProject(path) {
   const l = pinnedProjects();
+  // One the person holds on to is in the list, whenever they last worked there.
+  if (!l.includes(path)) keepProject(path);
   setShared(PINNED_PROJECTS, l.includes(path) ? l.filter(p => p !== path) : [...l, path]);
 }
 export function togglePinnedThread(r) {
@@ -110,13 +112,32 @@ function addProject(path) {
   keepProject(path);
   choose(path);
 }
-export const keepProject = path => { if (!addedProjects().includes(path)) setShared(ADDED, [...addedProjects(), path]); };
-export function removeProject(path) {
-  setShared(ADDED, addedProjects().filter(p => p !== path));
-  if (pinnedProjects().includes(path)) togglePinnedProject(path);
+// The list of projects is the engine's (src/projects.rs): agents change it too. Here stands what it has told last, for all copies of the mod.
+/** Those that were taken out of the list. */
+export const hiddenProjects = () => shared(HIDDEN) ?? [];
+/** What the engine hasn't heard yet: [{ path, on }]. The bar tells it, once there is an engine to tell. */
+const untold = () => shared(TOLD) ?? [];
+export const keepProject = path => { if (!addedProjects().includes(path) || hiddenProjects().includes(path)) turnProject(path, true); };
+export const removeProject = path => turnProject(path, false);
+function turnProject(path, on) {
+  const { added, hidden } = turned({ added: addedProjects(), hidden: hiddenProjects() }, path, on);
+  setProjects(added, hidden);
+  setShared(TOLD, [...untold(), { path, on }]);
+  run("kit.do");
 }
+function setProjects(added, hidden) {
+  const gone = hidden.filter(p => !hiddenProjects().includes(p));
+  setShared(ADDED, added); setShared(HIDDEN, hidden);
+  if (pinnedProjects().some(p => hidden.includes(p))) setShared(PINNED_PROJECTS, pinnedProjects().filter(p => !hidden.includes(p)));
+  // Nothing new begins there by itself.
+  if (gone.includes(draft().project)) setDraft({ project: null, tree: null });
+  if (gone.includes(chosen())) choose(null);
+}
+/** The bar has heard the list, and has an engine to tell of what was pressed: `call(op, args)`. */
+const talks = talk({ untold, told: () => setShared(TOLD, untold().slice(1)), had: () => [...new Set([...pinnedProjects(), ...addedProjects()])], set: d => setProjects(d.added, d.hidden) });
+export const hearProjects = talks.hear, tellProjects = talks.tell;
 /** The projects to show, by the person's choice. `strays`: see buildProjects. */
-export const projects = (threads, used, strays) => buildProjects({ threads, used, pins: pinnedProjects(), extra: addedProjects(), now: Date.now(), mine: look().mine, strays });
+export const projects = (threads, used, strays) => buildProjects({ threads, used, pins: pinnedProjects(), extra: addedProjects(), hidden: hiddenProjects(), now: Date.now(), mine: look().mine, strays });
 
 /** Asks for a folder and adds the project it's in. Tells which one; null when the person thought better of it. */
 export async function askProject(folders) {
@@ -220,7 +241,7 @@ export const setHanding = h => { handing = h; };
 export const openCopy = r => openChat({ fork: r.session, before: r.before, of: r.chat, leg: r.leg, agent: r.agent, cwd: r.cwd, project: r.project, title: r.title });
 
 export const dismiss = () => closeOverlay(props().overlay);
-export const say = (title, body) => notify({ title, body, level: "warning" });
+export const say = (title, body, level = "warning") => notify({ title, body, level });
 
 /** One dialog or menu of ours at a time: a second click replaces the first. */
 let overlay = null, left = 0;

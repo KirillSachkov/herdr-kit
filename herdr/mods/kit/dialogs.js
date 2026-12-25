@@ -103,7 +103,11 @@ export class Menu {
       ...fresh(project.path),
       { ...item(project.pinned ? "pin-off" : "pin", project.pinned ? T("Unpin") : T("Pin"), () => store.togglePinnedProject(project.path)), separated: true },
       item("folder", T("Copy the path"), cx => cx.write_to_clipboard(project.path)),
-      ...(store.addedProjects().includes(project.path) ? [item("x", T("Remove from my list"), () => store.removeProject(project.path))] : [item("folder-plus", T("Add to my list"), () => store.keepProject(project.path))]),
+      ...(store.addedProjects().includes(project.path) ? [] : [item("folder-plus", T("Add to my list"), () => store.keepProject(project.path))]),
+      ...(store.hiddenProjects().includes(project.path) ? [] : [item("x", T("Remove from the list"), () => {
+        store.removeProject(project.path);
+        if (project.open) store.say(T`${project.name} is out of the list`, T("In the sidebar it stays at the end until its threads are closed"), "info");
+      })]),
     ];
   }
   render(t) {
@@ -192,7 +196,7 @@ export class Search {
   results() {
     // What the engine has found fits by the name it had before it was renamed, too.
     const have = new Set(this.sessions.map(s => s.session)), found = new Set(this.oldOf === this.query ? this.old.map(s => s.session) : []), threads = store.threads([...this.sessions, ...(this.old ?? []).filter(s => !have.has(s.session))], this.folders, this.chats.list, true).sort((a, b) => b.at - a.at);
-    const projects = buildProjects({ threads, pins: store.pinnedProjects(), extra: store.addedProjects(), now: Date.now() });
+    const projects = buildProjects({ threads, pins: store.pinnedProjects(), extra: store.addedProjects(), hidden: store.hiddenProjects(), now: Date.now() });
     const go = action => () => { store.dismiss(); action(); };
     return [
       ...(this.query ? projects.filter(p => matches({ name: p.name, project: p.path }, this.query)).slice(0, 5).map(p => ({ id: `p-${p.path}`, project: p, action: go(() => store.openNew({ project: p.path, tree: null })) })) : []),

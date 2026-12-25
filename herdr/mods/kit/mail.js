@@ -32,3 +32,17 @@ export function inTurn(write, room = 4) {
   };
   return x => new Promise((done, fail) => { line.push({ x, done, fail }); next(); });
 }
+
+/** The list of projects between the window and the engine. The window shows a press at once and tells the engine after; what the engine says counts once it knows of every press.
+ *  `untold()`: what it hasn't heard; `told()`: it has heard the first of these; `had()`: the list of a window older than the engine's; `set(list)`: shows it. */
+export function talk({ untold, told, had, set }) {
+  let heard = null, busy = null;
+  const run = async call => {
+    if (heard?.fresh) await call("projects.adopt", { paths: had() });
+    for (let x; (x = untold()[0]);) { await call("projects.set", x); told(); }
+    if (heard && !heard.fresh) set(heard);
+  };
+  // One at a time: two would tell the same thing twice. Whoever comes meanwhile goes after.
+  const tell = call => { const mine = (busy ?? Promise.resolve()).catch(() => {}).then(() => run(call)); busy = mine; return mine; };
+  return { hear: (d, call) => { heard = d; return tell(call); }, tell };
+}

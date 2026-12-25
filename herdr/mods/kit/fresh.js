@@ -44,14 +44,19 @@ export class Fresh {
 
   projects(t, d) {
     const { chat } = this, m = chat.menus, label = [icon("folder", 13), div().min_w(0).truncate().child(d.project ? base(d.project) : T("Choose a project")), down(t)];
-    return m.menu(t, "project", label, { about: T("Project"), width: 270, anchor: "top_left", items: () => {
-      const q = this.filter?.value().trim().toLowerCase() ?? "", list = buildProjects({ threads: chat.threads(), used: chat.sessions, pins: store.pinnedProjects(), extra: store.addedProjects(), now: Date.now() }).filter(x => x.path.startsWith("/"));
-      return [
-        ...(list.length > 8 ? [sift(t, this.filter), line(t)] : []),
-        ...list.filter(x => x.name.toLowerCase().includes(q)).slice(0, 40).map(x => m.item(t, `kit-project-${x.path}`, x.path === d.project, x.hint ? `${x.name} · ${x.hint}` : x.name, null, () => this.choose(x.path))),
-        line(t),
+    return m.menu(t, "project", label, { about: T("Project"), width: 270, anchor: "top_left", field: this.filter, opened: () => this.filter?.set_value(""), items: () => {
+      const q = this.filter?.value().trim().toLowerCase() ?? "", hidden = store.hiddenProjects();
+      const list = buildProjects({ threads: chat.threads(), used: chat.sessions, pins: store.pinnedProjects(), extra: store.addedProjects(), hidden, now: Date.now() }).filter(x => x.path.startsWith("/")), fits = name => name.toLowerCase().includes(q);
+      // Those taken out come only when they are looked for; a press puts one back.
+      const found = list.filter(x => fits(x.name)).slice(0, 40), gone = q ? hidden.filter(p => fits(base(p))).slice(0, 5) : [];
+      return { head: list.length > 8 || hidden.length ? [sift(t, this.filter), line(t)] : [], list: [
+        ...found.map(x => m.item(t, `kit-project-${x.path}`, x.path === d.project, x.hint ? `${x.name} · ${x.hint}` : x.name, null, () => this.choose(x.path), null, null, { label: T("Remove from the list"), run: () => store.removeProject(x.path) })),
+        ...gone.map(p => m.item(t, `kit-project-gone-${p}`, false, div().text_color(t.muted).truncate().child(base(p)), null, () => { store.keepProject(p); this.choose(p); }, null, T("removed")).tooltip(p)),
+        ...(q && !found.length && !gone.length ? [div().p(9).text_color(t.dim).child(T("There is no such project"))] : []),
+      ], foot: [
+        ...(list.length || q ? [line(t)] : []),
         m.item(t, "kit-project-add", false, T("Add a folder…"), null, cx => cx.spawn(cx => chat.guard(cx, async () => { const project = await store.askProject(chat.folders); if (project) this.choose(project); })), icon("folder-plus", 13).text_color(t.muted)),
-      ];
+      ] };
     } });
   }
   choose(project) { this.filter?.set_value(""); store.setDraft({ project, tree: null }); store.choose(project); }

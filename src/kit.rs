@@ -24,6 +24,10 @@ kit send <id> <text | ->
 kit stop <id>
 kit close <id>
     --confirmed        the user agreed: for send, stop and close of a thread you didn't make
+kit projects                       the user's list of projects: name, path
+kit project add <folder>           puts one in it
+kit project remove <name | path>   takes one out of it; the folder, its threads and sessions stay
+                       both only when the user asked for it
 kit show <file[:line] | folder>
                        opens it beside this conversation, when the user has it on screen";
 
@@ -36,7 +40,7 @@ fn parse(args: &[String]) -> Result<Value> {
         "read" => (&["all", "answer"], &["turns"]),
         "new" => (&["report", "handoff", "worktree"], &["project", "agent", "model", "effort", "from", "title"]),
         "send" | "stop" | "close" => (&["confirmed"], &[]),
-        "show" => (&[], &[]),
+        "show" | "projects" | "project" => (&[], &[]),
         _ => bail!("There is no command {name}\n\n{HELP}"),
     };
     let (mut v, mut words, mut rest) = (json!({"do": name}), vec![], rest.iter());
@@ -62,6 +66,15 @@ fn parse(args: &[String]) -> Result<Value> {
         if words.iter().any(|w| w.starts_with("http://") || w.starts_with("https://")) { bail!("Herdr shows files, not sites: put the address in your answer, a press on it opens the user's browser") }
         let l = words.drain(..).map(|w| what(&w).with_context(|| format!("There is no file {w}"))).collect::<Result<Vec<_>>>()?;
         v["what"] = l.into();
+    }
+    if name == "project" {
+        let act = if words.is_empty() { String::new() } else { words.remove(0) };
+        if !["add", "remove"].contains(&act.as_str()) || words.is_empty() { bail!("kit project add <folder>, or kit project remove <name | path>") }
+        // A name with spaces needs no quotes.
+        let w = words.drain(..).collect::<Vec<_>>().join(" ");
+        let here = act == "add" || w.contains('/') || w.starts_with(['.', '~']);
+        let full = if let Some(r) = w.strip_prefix('~') { Some(crate::home().join(r.trim_start_matches('/'))) } else { std::path::absolute(&w).ok().filter(|p| here && (p.is_dir() || w.contains('/') || w == ".")) };
+        (v["do"], v["act"], v["what"]) = ("projects".into(), act.into(), full.map_or(w, |p| p.components().collect::<std::path::PathBuf>().to_string_lossy().into_owned()).into());
     }
     if matches!(name.as_str(), "new" | "send" | "find") {
         if words.is_empty() { bail!("kit {name} needs a text") }
@@ -195,7 +208,12 @@ mod tests {
         assert_eq!(p("send abc -- --confirmed это текст").unwrap()["text"], "--confirmed это текст");
         assert_eq!(p("send abc -").unwrap()["text"], "-");
         assert_eq!(p("new --help").unwrap()["do"], "help");
-        for bad in ["fly", "read", "send abc", "new", "new --sudo x", "stop a b", "new --from main x", "read a --turns много", "new x --title"] { assert!(p(bad).is_err(), "{bad}"); }
+        assert_eq!(p("projects").unwrap(), json!({"do": "projects"}));
+        assert_eq!(p("project remove my shop").unwrap(), json!({"do": "projects", "act": "remove", "what": "my shop"}));
+        assert_eq!(p("project add src").unwrap()["what"], std::env::current_dir().unwrap().join("src").to_string_lossy().as_ref());
+        assert_eq!(p("project add nowhere").unwrap()["what"], "nowhere");
+        assert_eq!(p("project add ~/w/").unwrap()["what"], crate::home().join("w").to_string_lossy().as_ref());
+        for bad in ["fly", "read", "send abc", "new", "new --sudo x", "stop a b", "project", "project add", "project drop x", "projects x", "new --from main x", "read a --turns много", "new x --title"] { assert!(p(bad).is_err(), "{bad}"); }
     }
     #[test]
     fn knows_what_is_to_be_shown() {

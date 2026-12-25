@@ -1,5 +1,5 @@
 //! The WebSocket door: a token first, then `{id, op, …}` requests and topic events.
-use crate::{acp::{self, Acp}, agent::Agent, attach, catalog::{About, Catalog}, chat::Chats, claude::{self, Claude}, codex::{self, Codex}, files, git, history, hub::{Client, Hub}, lang::{self, Said}, sessions::Sessions, state_dir, usage::Usage, view, watch::Watches, web::{Look, Web}, windows};
+use crate::{acp::{self, Acp}, agent::Agent, attach, catalog::{About, Catalog}, chat::Chats, claude::{self, Claude}, codex::{self, Codex}, files, git, history, hub::{Client, Hub}, lang::{self, Said}, projects::Projects, sessions::Sessions, state_dir, usage::Usage, view, watch::Watches, web::{Look, Web}, windows};
 use anyhow::{Context, Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -15,6 +15,7 @@ pub struct App {
     watches: Watches,
     usage: Usage,
     sessions: Arc<Sessions>,
+    projects: Projects,
     pub web: Arc<Web>,
     ids: AtomicU64,
 }
@@ -26,7 +27,7 @@ impl App {
         let codex = Codex::new(catalog.clone());
         let mut agents: Vec<(&str, Arc<dyn Agent>)> = vec![("claude", Arc::new(Claude::new(catalog.clone()))), ("codex", codex.clone())];
         for r in acp::known::ROWS { agents.push((r.id, Arc::new(Acp::new(r, catalog.clone())))); }
-        Arc::new(Self { token, chats: Chats::new(hub.clone(), state_dir(), catalog, agents), codex, watches: Watches::new(hub.clone()), usage: Usage::new(), sessions: Arc::new(Sessions::new(hub.clone())), web: Web::new(hub.clone(), state_dir().join("browser")), hub, ids: AtomicU64::new(1) })
+        Arc::new(Self { token, chats: Chats::new(hub.clone(), state_dir(), catalog, agents), codex, watches: Watches::new(hub.clone()), usage: Usage::new(), sessions: Arc::new(Sessions::new(hub.clone())), projects: Projects::new(hub.clone(), state_dir().join("projects.json")), web: Web::new(hub.clone(), state_dir().join("browser")), hub, ids: AtomicU64::new(1) })
     }
 }
 
@@ -158,6 +159,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
             app.watches.start(s("topic")).context(said!("Couldn't watch the folder"))?;
             Ok(match s("topic") {
                 "sessions" => app.sessions.open(),
+                "projects" => app.projects.view(),
                 "chats" => chats.list(),
                 "catalog" => chats.catalog(),
                 t if t.starts_with("web:") => { app.web.tidy().await; app.web.snapshot(&t[4..]) }
@@ -208,6 +210,8 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
             let (p, t, e) = (PathBuf::from(s("path")), s("text").to_owned(), v["expected"].as_str().or(v["version"].as_str()).map(str::to_owned));
             off(move || files::write(&p, &t, e.as_deref())).await
         }
+        "projects.adopt" => app.projects.adopt(list("paths")).map(|_| Value::Null),
+        "projects.set" => app.projects.set(s("path"), v["on"] == true).map(|_| Value::Null),
         "git.trees" => git::checkouts(&root).await.context(said!("Couldn't read the branches")),
         "git.new_tree" => Ok(json!({"path": git::new_tree(&root, &trees_dir(), s("title"), v["from"].as_str()).await?})),
         "text" => attach::text(s("text")).context(said!("Couldn't save the pasted text")),
@@ -286,6 +290,11 @@ async fn kit(app: &Arc<App>, v: &Value) -> Result<Value> {
         }).collect();
         return Ok(if l.is_empty() { "Nothing found".into() } else { l.join("\n") }.into());
     }
+    if s("do") == "projects" {
+        let all = [app.sessions.open(), app.chats.list()];
+        let used = all.iter().flat_map(|l| l.as_array().into_iter().flatten()).filter_map(|x| Some((x["project"].as_str()?.to_owned(), if x["open"].as_u64() > Some(0) { u64::MAX } else { x["updated"].as_u64().unwrap_or(0) }))).collect();
+        return app.projects.kit(v, used).map(Value::from);
+    }
     if s("do") == "show" {
         let (Some(c), Some(x)) = (by, v["what"].get(0)) else { bail!("This agent has no thread in Herdr") };
         let name = x["path"].as_str().unwrap_or("");
@@ -304,7 +313,8 @@ async fn kit(app: &Arc<App>, v: &Value) -> Result<Value> {
     if let Some(id) = s("thread").strip_prefix("codex:") && !app.chats.sessions().contains(id) && let Some(x) = app.codex.named(&[id.to_owned()]).await.first() {
         app.chats.create(&json!({"agent": "codex", "session": id, "cwd": x["cwd"], "title": x["title"], "updated": x["updated"], "open": false}))?;
     }
-    app.chats.kit(by, v, app.sessions.projects(), &trees_dir()).await.map(Value::from)
+    let known = app.projects.view()["added"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(str::to_owned)).chain(app.sessions.projects()).collect();
+    app.chats.kit(by, v, known, &trees_dir()).await.map(Value::from)
 }
 
 #[cfg(test)]

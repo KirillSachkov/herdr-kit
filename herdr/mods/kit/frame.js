@@ -19,7 +19,12 @@ import { icon, iconButton, programIcon, spinner } from "./ui.js";
 export class Bar {
   constructor(cx) {
     this.sessions = []; this.chats = new Chats();
-    this.engine = new Engine(cx, ["sessions", "chats"], (topic, d) => { if (topic === "chats") return this.told(d); this.sessions = d; this.folders.learn(d); });
+    const call = (op, args) => this.engine.call(op, args);
+    this.engine = new Engine(cx, ["sessions", "chats", "projects"], (topic, d) => {
+      if (topic === "chats") return this.told(d);
+      if (topic === "projects") { this.listed = store.hearProjects(d, call).catch(() => {}); return false; }
+      this.sessions = d; this.folders.learn(d);
+    });
     this.folders = new Folders(this.engine);
     this.wishes = store.wishes.reader(); this.pastes = store.pastes.reader();
     // For keys.json and `herdr-app do`. The bar listens: it's on screen whatever else is hidden.
@@ -55,6 +60,8 @@ export class Bar {
         do: async () => {
           const w = this.wishes();
           if (w) await this.acts[w.what](w.row);
+          // With no engine now it hears of them when it's back.
+          if (this.engine.ws) await store.tellProjects(call);
         },
         paste: async () => {
           const { pane } = this.pastes() ?? {};

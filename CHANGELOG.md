@@ -6,6 +6,18 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
+### Added
+
+- **Projects are yours to manage.** A cross on a row takes a project out of the list for good, whoever works there; its folder and threads stay. Typing its name or adding the folder brings it back.
+- **Agents manage projects too:** ask one to add a folder to the projects or to take one out of the list.
+
+### Fixed
+
+- In the list of projects under a new thread the search and “Add a folder…” stay in place while the list scrolls.
+- The search in that list takes what you type as soon as it opens.
+
 ## [0.2.0] - 2026-12-25
 
 ### Added
@@ -54,7 +66,8 @@ The first release. Tested with Herdr 0.1.21 on macOS (Apple Silicon) and Linux.
 
 The texts of the window are in Russian.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/KirillSachkov/herdr-kit/releases/tag/v0.1.0

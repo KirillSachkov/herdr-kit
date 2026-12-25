@@ -97,7 +97,7 @@ fn command(cwd: &str) -> Command {
     cmd.env("CLAUDE_CODE_ENTRYPOINT", ENTRY);
     cmd.env("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1").env("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1");
     // To look at other threads needs no leave; to begin or to end one does.
-    cmd.args(["--allowedTools", "Bash(kit threads),Bash(kit find:*),Bash(kit read:*),Bash(kit help),Bash(kit show:*)"]);
+    cmd.args(["--allowedTools", "Bash(kit threads),Bash(kit find:*),Bash(kit read:*),Bash(kit help),Bash(kit show:*),Bash(kit projects)"]);
     crate::give_kit(&mut cmd);
     cmd.current_dir(cwd);
     cmd

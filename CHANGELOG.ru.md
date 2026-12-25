@@ -6,6 +6,18 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
+### Добавлено
+
+- **Проектами можно управлять.** Крестик в строке убирает проект из списка насовсем, кто бы там ни работал; папка и треды остаются. Вернуть можно, набрав его название или добавив папку.
+- **Проектами управляет и агент:** попроси его добавить папку в проекты или убрать проект из списка.
+
+### Исправлено
+
+- В списке проектов под новым тредом поиск и «Добавить папку…» стоят на месте, пока список прокручивается.
+- Поиск в этом списке принимает ввод сразу, как только список открылся.
+
 ## [0.2.0] - 2026-12-25
 
 ### Добавлено
@@ -54,7 +66,8 @@
 
 Тексты окна – на русском.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/KirillSachkov/herdr-kit/releases/tag/v0.1.0

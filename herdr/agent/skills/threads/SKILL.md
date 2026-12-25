@@ -1,6 +1,6 @@
 ---
 name: threads
-description: Work with other threads of the Herdr app through the `kit` command. Use when the user asks to start another thread or agent, to give a task to Codex, Claude or another agent and get the answer back («пусть Codex проверит», «дай задачу другому агенту»), to hand this work off («передай», «handoff», «продолжи в новом треде»), or to see, read, message, stop or close threads («что в других тредах»), and when a message arrives in a `<thread …>` tag.
+description: Work with other threads of the Herdr app through the `kit` command. Use when the user asks to start another thread or agent, to give a task to Codex, Claude or another agent and get the answer back («пусть Codex проверит», «дай задачу другому агенту»), to hand this work off («передай», «handoff», «продолжи в новом треде»), or to see, read, message, stop or close threads («что в других тредах»), to see, add or remove a project in the app's list («добавь проект», «убери проект из списка»), and when a message arrives in a `<thread …>` tag.
 ---
 
 # Threads
@@ -48,3 +48,7 @@ When it comes, judge it against the task. Not enough: `kit send <id>` with what 
 ## Threads you did not make
 
 Read any of them. For `send`, `stop` and `close` name the thread to the user first, and pass `--confirmed` after their yes, or when they asked for exactly that.
+
+## Projects
+
+The user picks a project for a new thread from a list: the folders they added and those where they worked in the last two weeks. `kit projects` prints it, `kit project add <folder>` puts one in, `kit project remove <name | path>` takes one out for good. Change it when the user asks. For a new project make the folder first. Removing touches only the list: say so if the user may mean the folder itself.

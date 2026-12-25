@@ -115,7 +115,7 @@ export class Sidebar {
     return this.hover(h_flex().id(`project-${p.path}`).w_full().h(y(32)).mt(picks ? 0 : 2).px(8).gap(z(9)).rounded(8).flex_none().items_center().cursor_pointer(), p.path)
       .when(on, el => el.bg(t.selected)).when(!on, el => el.hover(s => s.bg(t.hover))).tooltip(p.path)
       .on_click(() => { store.choose(p.path); if (picks) store.setOnly(on ? null : p.path); else this.unfold(p.path, open); })
-      .on_mouse_down("right", () => menu({ project: { path: p.path, pinned: p.pinned } }))
+      .on_mouse_down("right", () => menu({ project: { path: p.path, name: p.name, pinned: p.pinned, open: p.open || p.marks.length > 0 } }))
       .children(L.mark === "none" ? [] : [folder(t, p.path, z(14), L.mark === "letters", this.badges.get(p.path))])
       .child(h_flex().flex_1().min_w(0).gap(6).items_center()
         .child(div().min_w(0).truncate().when(!picks, el => el.font_medium()).text_color(p.open || p.marks.length || open || on ? t.foreground : t.muted).child(p.name))

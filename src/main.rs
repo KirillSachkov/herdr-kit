@@ -19,6 +19,7 @@ mod kin;
 mod kit;
 mod office;
 mod proc;
+mod projects;
 mod server;
 mod sessions;
 mod setup;

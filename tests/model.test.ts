@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ago, heir, step, badges, busy, buildProjects, checkouts, buildThreads, limitsOf, matches, folderRows, near, sessionOf, unfolded, neat, only, whereOf, base, sections, hueOf, lively, LOOK, LOOKS, lookId, loudest, nextUp, saying, tally, UNREAD } from "../herdr/mods/kit/model.js";
+import { ago, heir, step, badges, busy, buildProjects, checkouts, buildThreads, limitsOf, matches, folderRows, near, sessionOf, unfolded, neat, only, whereOf, base, sections, turned, hueOf, lively, LOOK, LOOKS, lookId, loudest, nextUp, saying, tally, UNREAD } from "../herdr/mods/kit/model.js";
 const id = (n: number) => `0000000${n}-0000-4000-8000-000000000000`;
 const now = new Date(2026, 11, 23, 15, 0).getTime(), min = 60_000;
 const claude = { key: "claude", name: "Claude Code", agent: true }, zsh = { key: "shell", name: "zsh", shell: true };
@@ -66,6 +66,10 @@ test("the person's own list of projects keeps its order and leaves the rest out"
   const threads = build({ sessions: [session(1, { project: "/w/stray", live: { pid: 1, app: "cli", busy: true } }), session(2, { project: "/w/quiet" }), session(3, { project: "/w/b" })], every: true }).filter((r: any) => r.project !== "/w/quiet");
   const names = (o: any) => buildProjects({ threads, used: [session(2, { project: "/w/quiet" })], pins: ["/w/home"], extra: ["/w/home", "/w/z", "/w/b"], now, mine: true, ...o }).map((p: any) => p.name);
   expect([names({}), names({ strays: true })]).toEqual([["home", "z", "b"], ["home", "z", "b", "stray"]]);
+  // Taken out: gone wherever somebody works, but where its threads have no other place it shows while they go on.
+  expect([names({ hidden: ["/w/z"] }), names({ mine: false, hidden: ["/w/stray", "/w/quiet"] }), names({ hidden: ["/w/stray"], strays: true }), names({ mine: false, hidden: ["/w/stray", "/w/quiet"], strays: true })]).toEqual([["home", "b"], ["home", "b", "z"], ["home", "z", "b", "stray"], ["home", "b", "z", "stray"]]);
+  const one = turned({ added: ["/a"], hidden: ["/b"] }, "/b", true);
+  expect([one, turned(one, "/a", false), turned(one, "/a", true)]).toEqual([{ added: ["/a", "/b"], hidden: [] }, { added: ["/b"], hidden: ["/a"] }, one]);
   // Nothing in it yet: the recent ones.
   expect(names({ pins: [], extra: [] }).sort()).toEqual(["b", "quiet", "stray"]);
 });

@@ -164,8 +164,9 @@ export function nextUp(threads) {
  * Pinned projects in their order, then the ones used in the last two weeks, by day and name.
  * `used`: sessions of any program, closed ones too: they tell where the person works.
  * `mine`: only the pinned and the added ones (`extra`), as the person put them; `strays`: with those where something goes on now, at the end.
+ * `hidden`: taken out of the list by the person or by an agent at their word, wherever somebody works; as a stray one shows even then, at the very end, or its threads would have no place.
  */
-export function buildProjects({ threads, used = [], pins, extra = [], now, mine = false, strays = false }) {
+export function buildProjects({ threads, used = [], pins, extra = [], now, mine = false, strays = false, hidden = [] }) {
   const all = new Map();
   for (const s of used) if ((all.get(s.project)?.at ?? -1) < s.updated) all.set(s.project, { path: s.project, name: base(s.project), at: s.updated, open: false, marks: [] });
   for (const r of threads) {
@@ -182,13 +183,20 @@ export function buildProjects({ threads, used = [], pins, extra = [], now, mine 
   }
   const day = p => Math.floor(p.at / DAY), added = p => extra.includes(p.path), own = mine && pins.length + extra.length > 0;
   const recent = (a, b) => b.open - a.open || day(b) - day(a) || a.name.localeCompare(b.name);
-  const list = [...all.values()]
+  const gone = p => hidden.includes(p.path), list = [...all.values()]
+    .filter(p => !gone(p) || strays && (p.open || p.marks.length))
     .filter(p => p.pinned || added(p) || (own ? strays && (p.open || p.marks.length) : p.open || now - p.at < 14 * DAY))
-    .sort((a, b) => b.pinned - a.pinned || (a.pinned ? pins.indexOf(a.path) - pins.indexOf(b.path) : own && (added(b) - added(a) || added(a) && extra.indexOf(a.path) - extra.indexOf(b.path)) || recent(a, b)));
+    .sort((a, b) => gone(a) - gone(b) || b.pinned - a.pinned || (a.pinned ? pins.indexOf(a.path) - pins.indexOf(b.path) : own && (added(b) - added(a) || added(a) && extra.indexOf(a.path) - extra.indexOf(b.path)) || recent(a, b)));
   // Two folders called "home": say where each one is.
   for (const p of list) p.hint = list.some(o => o !== p && o.name === p.name) ? base(p.path.split("/").slice(0, -1).join("/")) : null;
   return list;
 }
+
+/** The list of projects after one was put in it or taken out: { added, hidden }. The same as `set` in src/projects.rs. */
+export const turned = ({ added, hidden }, path, on) => {
+  const without = l => l.filter(p => p !== path), and = l => l.includes(path) ? l : [...l, path];
+  return on ? { added: and(added), hidden: without(hidden) } : { added: without(added), hidden: and(hidden) };
+};
 
 /** A number for a project's colour, the same every time. */
 export function hueOf(path) {

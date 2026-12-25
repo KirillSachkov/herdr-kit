@@ -61,7 +61,12 @@ try {
   await tell(boss, `$ kit read ${mine} --turns 1`); check((await out(boss)).includes("hello"), "but may be read");
   await tell(boss, "$ kit threads"); const list = await out(boss);
   check(list.trim().split("\n").length === 3 && /this thread/.test(list) && /child of/.test(list), "the list has all that is open", list);
-  await tell(boss, "$ kit new --project nowhere x"); check((await out(boss)).includes("No project is called nowhere"), "an unknown project is told", await out(boss));
+  await tell(boss, `$ kit project add ${other}`); await tell(boss, "$ kit projects");
+  const listed = await out(boss), told = () => call("sub", { topic: "projects" });
+  check(listed.includes(`blog  ${other}`) && listed.includes(`shop  ${cwd}`), "an agent sees the projects and adds one", listed);
+  await tell(boss, "$ kit project remove shop"); await tell(boss, "$ kit projects");
+  check(!(await out(boss)).includes("shop") && `${(await told()).added} ${(await told()).hidden}` === `${other} ${cwd}`, "and takes one out, though it works there", JSON.stringify(await told()));
+  await call("projects.set", { path: cwd, on: true }); await tell(boss, "$ kit new --project nowhere x"); check((await out(boss)).includes("No project is called nowhere"), "an unknown project is told", await out(boss));
   await tell(boss, "$ kit new --worktree --title 'New login' 'Do it'");
   const apart = chats.find(c => c.title === "New login"); check(apart && !apart.parent && apart.cwd.startsWith(join(root, "trees")), "an independent thread in a worktree of its own", apart?.cwd);
   await tell(boss, `$ kit new --project ${other} 'Write a post'`); check(chats.some(c => c.from === boss && c.title === "Write a post" && c.cwd === other), "one in another project");

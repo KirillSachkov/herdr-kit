@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { build, keyOf, names, noteHeight } from "../herdr/mods/kit/diff.js";
 import { Folders } from "../herdr/mods/kit/folders.js";
-import { inTurn, mail } from "../herdr/mods/kit/mail.js";
+import { inTurn, mail, talk } from "../herdr/mods/kit/mail.js";
 import { target } from "../herdr/mods/kit/markdown.js";
 import { blockOf, left, next, pick, room, runs, sides, SLOTS } from "../herdr/mods/kit/slots.js";
 import { folderOf, startOf, there, where } from "../herdr/mods/kit/where.js";
@@ -16,6 +16,24 @@ test("a burst of questions goes in order, a few at a time, and one refused doesn
   const send = inTurn(async (x: string) => { if (busy >= 2) throw new Error("queue is full"); most = Math.max(most, ++busy); sent.push(x); await Bun.sleep(1); busy--; if (x === "bad") throw new Error("bad"); }, 2);
   const l = await Promise.allSettled(["a", "bad", "b", "c", "d"].map(send));
   expect([sent, most, l.map(x => x.status)]).toEqual([["a", "bad", "b", "c", "d"], 2, ["fulfilled", "rejected", "fulfilled", "fulfilled", "fulfilled"]]);
+});
+
+test("the list of projects follows the engine, and no press is lost on the way", async () => {
+  let queue: any[] = [], shown: any = null, engine = { added: [] as string[], hidden: [] as string[], fresh: true }, down = false; const said: string[] = [];
+  const t = talk({ untold: () => queue, told: () => { queue = queue.slice(1); }, had: () => ["/a"], set: (d: any) => { shown = d.added.join(); } });
+  const call = async (op: string, { path, paths }: any) => { await Bun.sleep(1); if (down) throw new Error("gone"); said.push(path ?? op); engine = { added: [...engine.added, ...(paths ?? [path])], hidden: [], fresh: false }; t.hear(engine, call); };
+  await t.hear(engine, call); await Bun.sleep(5);
+  expect(shown).toBe("/a");
+  // An agent changes it several times in a row.
+  for (const added of [["/a", "/b"], ["/a", "/b", "/c"]]) { engine = { ...engine, added }; t.hear(engine, call); await Bun.sleep(1); }
+  expect(shown).toBe("/a,/b,/c");
+  // Two presses at once, and one while there is no engine.
+  queue = [{ path: "/d", on: true }, { path: "/e", on: true }]; t.tell(call); await t.tell(call); await Bun.sleep(5);
+  expect([shown, said]).toEqual(["/a,/b,/c,/d,/e", ["projects.adopt", "/d", "/e"]]);
+  down = true; queue = [{ path: "/f", on: true }]; await t.tell(call).catch(() => {});
+  expect(queue.length).toBe(1);
+  down = false; await t.hear(engine, call); await Bun.sleep(5);
+  expect([shown, queue.length]).toEqual(["/a,/b,/c,/d,/e,/f", 0]);
 });
 
 // Folders
