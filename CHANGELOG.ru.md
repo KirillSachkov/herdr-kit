@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-25
+
 ### Добавлено
 
 - **Клавиши для тредов.** ⌘1 … ⌘9 открывают тред по месту в списке, ⌘⌥↓ и ⌘⌥↑ или ⌃Tab – соседний, ⌘K находит нужный, F2 переименовывает, ⌘L ведёт в поле сообщения, ⌘B прячет список. Подержи ⌘ – рядом с тредами появятся цифры.
@@ -52,6 +54,7 @@
 
 Тексты окна – на русском.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/KirillSachkov/herdr-kit/releases/tag/v0.1.0

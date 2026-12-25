@@ -6,6 +6,8 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-25
+
 ### Added
 
 - **Keys for threads.** ⌘1 … ⌘9 opens a thread by its place in the list, ⌘⌥↓ and ⌘⌥↑ or ⌃Tab the neighbour, ⌘K finds one, F2 renames it, ⌘L goes to the message field, ⌘B hides the list. Hold ⌘, and the digits show beside the threads.
@@ -52,6 +54,7 @@ The first release. Tested with Herdr 0.1.21 on macOS (Apple Silicon) and Linux.
 
 The texts of the window are in Russian.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/KirillSachkov/herdr-kit/releases/tag/v0.1.0
