@@ -6,6 +6,10 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+### Fixed
+
+- **“Full access” no longer stops for leave in a chat with Claude.** Claude Code asks about some removals even in its mode without questions, for example `rm -rf $DIR/build`; the chat now allows them by itself. Questions with options, a plan to accept and what your own rules and hooks ask about are still shown.
+
 ## [0.7.0] - 2026-12-25
 
 ### Added
