@@ -1,7 +1,8 @@
 //! The agents that speak ACP: how each is started and what it calls the things we choose. To add one is to add a row.
 //! The facts are from the agents themselves and from Orca (MIT), which has met all of them.
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+#[cfg(unix)] use std::path::Path;
 
 /// One of our access modes in the words of an agent.
 pub struct Way {
@@ -118,8 +119,27 @@ impl Row {
 pub fn program(bin: &str, dirs: &[&str]) -> Option<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let (own, apps): (Vec<&str>, Vec<&str>) = dirs.iter().partition(|d| d.starts_with("~/"));
+    #[cfg(windows)]
+    {
+        let paths=own.iter().map(|d|crate::home().join(&d[2..])).chain(std::env::split_paths(&path)).chain(apps.iter().map(PathBuf::from));
+        for dir in paths.filter(|d|d.is_absolute()) {
+            let exe=dir.join(format!("{bin}.exe"));
+            if exe.is_file(){return Some(exe)}
+            if bin=="codex" {
+                let arch=std::env::consts::ARCH;
+                let npm=if arch=="aarch64" {"arm64"}else{"x64"};
+                let vendor=dir.join(format!("node_modules/@openai/codex/node_modules/@openai/codex-win32-{npm}/vendor/{arch}-pc-windows-msvc/codex/codex.exe"));
+                if vendor.is_file(){return Some(vendor)}
+            }
+            let shim=dir.join(format!("{bin}.cmd"));
+            if shim.is_file(){return Some(shim)}
+        }
+        None
+    }
+    #[cfg(unix)]
     own.iter().map(|d| crate::home().join(&d[2..])).chain(std::env::split_paths(&path)).chain(apps.iter().map(PathBuf::from)).map(|d| d.join(bin)).find(|p| runs(p))
 }
+#[cfg(unix)]
 fn runs(p: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)

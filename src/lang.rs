@@ -46,7 +46,7 @@ fn system() -> Option<String> {
         let run = |name: &str, args: &[&str]| Some(String::from_utf8_lossy(&std::process::Command::new(name).args(args).stdin(std::process::Stdio::null()).output().ok()?.stdout).into_owned());
         // A Mac tells programs of the desktop nothing in LANG. On Windows Linux has its own, usually untouched.
         if cfg!(target_os = "macos") { return run("defaults", &["read", "-g", "AppleLanguages"])?.lines().map(|l| l.trim().trim_matches(['"', ','])).find(|l| l.starts_with(char::is_alphabetic)).map(str::to_owned) }
-        if crate::windows::is() && let Some(l) = run("powershell.exe", &["-NoProfile", "-NonInteractive", "-Command", "(Get-UICulture).Name"]).map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) { return Some(l) }
+        if (cfg!(windows) || crate::windows::is()) && let Some(l) = run("powershell.exe", &["-NoProfile", "-NonInteractive", "-Command", "(Get-UICulture).Name"]).map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) { return Some(l) }
         ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
     });
     ONCE.clone()
@@ -69,6 +69,7 @@ pub fn choose(to: &str) -> Result<()> {
 pub fn dressed(name: &str, text: &[u8]) -> Option<Vec<u8>> {
     let text = std::str::from_utf8(text).ok()?;
     match name {
+        "platform.js" if cfg!(windows) => Some(text.replace("nativeWindows = false", "nativeWindows = true").into_bytes()),
         "locale.js" => Some(text.replace("\"en\"", &format!("\"{}\"", now())).into_bytes()),
         "mod.json" => {
             let mut v: serde_json::Value = serde_json::from_str(text).ok()?;

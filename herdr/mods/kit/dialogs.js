@@ -1,3 +1,4 @@
+import { absolute } from "./platform.js";
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState, ScrollHandle } from "gpui-base";
 import { checking, exec, home, props, run } from "herdr";
@@ -61,7 +62,7 @@ export class Menu {
     const hand = r => here().map(({ id: agent, name }, i) => ({ ...item(null, T`Hand over to ${name}`, () => store.please("handoff", { ...r, to: agent })), agent, separated: i === 0 && !handoff }));
     if (handoff) return hand(handoff);
     if (places) {
-      const at = store.here(), others = this.projects.filter(p => p.path.startsWith("/") && ![at.project ?? at.folder, home()].includes(p.path)).slice(0, 7);
+      const at = store.here(), others = this.projects.filter(p => absolute(p.path) && ![at.project ?? at.folder, home()].includes(p.path)).slice(0, 7);
       return [
         { ...item("terminal", at.tree ? `${base(at.folder)}, New worktree` : base(at.folder), () => store.startHere()), about: hint("terminal") },
         ...others.map((p, i) => ({ ...item("folder", p.name, () => store.start(p.path, null)), about: p.hint, separated: i === 0 })),
@@ -76,7 +77,7 @@ export class Menu {
       ...(r.kind === "past" && r.session && !r.elsewhere && !busy(r) && resumeOf(r.agent, r.session) ? [item("terminal", T("Continue in a terminal"), () => store.please("terminal", r))] : []),
       ...(r.session ? [item("git-branch", T("Continue in a copy"), () => store.openCopy(r))] : []),
       ...(["idle", "waiting"].includes(r.status) && r.session && !r.under ? [item("unread", T("Mark as unread"), () => store.markUnread(r))] : []),
-      ...(r.project?.startsWith("/") ? [item("terminal", T("Terminal in this folder"), () => store.start(null, null, r.cwd ?? r.project))] : []),
+      ...(absolute(r.project) ? [item("terminal", T("Terminal in this folder"), () => store.start(null, null, r.cwd ?? r.project))] : []),
       item("folder", T("Copy the path"), cx => cx.write_to_clipboard(r.cwd ?? r.project)),
       ...(r.kind === "past" && r.chat && !r.blank && !r.elsewhere && !busy(r) ? hand(r) : []),
       ...(closable(r) ? [{ ...item("x", T("Close"), () => store.please("away", r)), separated: true }] : []),

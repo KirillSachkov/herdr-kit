@@ -3,6 +3,8 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # By hand: a build of a branch, for those who chose its channel. Not after every push: free Macs of GitHub are few, and releases wait for the same ones.
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -13,6 +15,7 @@ jobs:
         with:
           persist-credentials: false
       - name: The tag, Cargo.toml and CHANGELOG.md name one version
+        if: github.ref_type == 'tag'
         run: |
           version=${GITHUB_REF_NAME#v}
           grep -qx "version = \"$version\"" Cargo.toml
@@ -29,6 +32,9 @@ jobs:
       matrix:
         include:
           - { name: macos-arm64, os: macos-15 }
+          - { name: macos-x64, os: macos-15 }
+          - { name: windows-x64, os: windows-2025, target: x86_64-pc-windows-msvc, arch: x64 }
+          - { name: windows-arm64, os: windows-2025, target: aarch64-pc-windows-msvc, arch: arm64 }
           # The oldest Ubuntu there is: a program built on a newer one doesn't start on older systems.
           - { name: linux-x64, os: ubuntu-22.04 }
           - { name: linux-arm64, os: ubuntu-22.04-arm }
@@ -40,8 +46,31 @@ jobs:
           persist-credentials: false
       # No cache: a release is built from the tag alone.
       - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - run: cargo build --release --locked
-      - run: sh .github/pack.sh ${{ matrix.name }} target/release/herdr-kitd out
+      - name: Identify branch builds
+        shell: bash
+        if: github.ref_type == 'branch'
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^[a-zA-Z0-9._-]+$ ]]
+          echo "KIT_BUILD_TAG=build-$GITHUB_REF_NAME-$GITHUB_SHA" >> "$GITHUB_ENV"
+      - name: Package native Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          rustup target add ${{ matrix.target }}
+          cargo build --release --locked --target ${{ matrix.target }}
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./.github/pack-windows.ps1 -Arch ${{ matrix.arch }} -Engine target/${{ matrix.target }}/release/herdr-kitd.exe
+      - name: Build and pack
+        if: runner.os != 'Windows'
+        run: |
+          if [ "${{ matrix.name }}" = macos-x64 ]; then
+            rustup target add x86_64-apple-darwin
+            cargo build --release --locked --target x86_64-apple-darwin
+            sh .github/pack.sh macos-x64 target/x86_64-apple-darwin/release/herdr-kitd out
+          else
+            cargo build --release --locked
+            sh .github/pack.sh ${{ matrix.name }} target/release/herdr-kitd out
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ matrix.name }}
@@ -64,12 +93,22 @@ jobs:
           pattern: "*-*64"
           path: built
       - run: |
-          mkdir out && mv built/*/*.tar.gz out/ && cat built/*/SHA256SUMS > out/SHA256SUMS
-          cd out && sha256sum -c SHA256SUMS && [ "$(wc -l < SHA256SUMS)" = 3 ]
+          mkdir out && mv built/*/*.tar.gz built/*/*.zip out/ && cat built/*/SHA256SUMS > out/SHA256SUMS
+          cd out && sha256sum -c SHA256SUMS && [ "$(wc -l < SHA256SUMS)" = 6 ]
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
-          subject-path: out/*.tar.gz
+          subject-path: |
+            out/*.tar.gz
+            out/*.zip
+      - name: Publish branch build
+        if: github.ref_type == 'branch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="build-$GITHUB_REF_NAME-$GITHUB_SHA"
+          gh release create "$tag" out/* --target "$GITHUB_SHA" --prerelease --latest=false --title "$GITHUB_REF_NAME · ${GITHUB_SHA:0:8}" --generate-notes
       - name: Publish
+        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

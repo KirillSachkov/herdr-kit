@@ -1,6 +1,7 @@
 //! Files the engine makes: whole or not at all, and gone when nobody needs them.
+#[cfg(unix)] use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use anyhow::{Context, Result};
-use std::{io::Write, os::unix::fs::{MetadataExt, OpenOptionsExt}, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
+use std::{io::Write, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
 
 /// Writes through a private temp file, so readers never see half a file.
 pub fn write(path: &Path, bytes: impl AsRef<[u8]>) -> Result<()> { put(path, bytes, false) }
@@ -11,7 +12,12 @@ fn put(path: &Path, bytes: impl AsRef<[u8]>, down: bool) -> Result<()> {
     // Its own name for each: agents that finish together save at the same moment.
     static N: AtomicU64 = AtomicU64::new(0);
     let tmp = path.with_extension(format!("tmp{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
-    let done = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp).and_then(|mut f| { f.write_all(bytes.as_ref())?; if down { f.sync_data() } else { Ok(()) } }).and_then(|_| std::fs::rename(&tmp, path));
+    let mut options = std::fs::OpenOptions::new();
+    #[cfg(unix)] options.mode(0o600);
+    let done = options.write(true).create(true).truncate(true).open(&tmp).and_then(|mut f| {
+        f.write_all(bytes.as_ref())?;
+        if down { f.sync_data() } else { Ok(()) }
+    }).and_then(|_| std::fs::rename(&tmp, path));
     if done.is_err() { let _ = std::fs::remove_file(&tmp); }
     Ok(done?)
 }
@@ -26,7 +32,10 @@ pub fn expire(dir: &Path, days: i64) {
     let now = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs() as i64);
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         // The change of the entry, not of the content: a link to an old file is new.
+        #[cfg(unix)]
         if e.metadata().is_ok_and(|m| m.is_file() && now - m.ctime() > days * 86_400) { let _ = std::fs::remove_file(e.path()); }
+        #[cfg(windows)]
+        if e.metadata().is_ok_and(|m| m.is_file() && now - m.modified().ok().and_then(|t|t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(now,|d|d.as_secs() as i64) > days * 86_400) { let _ = std::fs::remove_file(e.path()); }
     }
 }
 

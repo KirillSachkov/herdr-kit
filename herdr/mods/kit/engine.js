@@ -1,3 +1,4 @@
+import { nativeWindows, slash } from "./platform.js";
 // The link to herdr-kitd. Each view copy has its own socket: when the copy goes, so does the link.
 import { WebSocket } from "websocket";
 import { exec, home, checking } from "herdr";
@@ -6,7 +7,8 @@ import { T } from "./lang.js";
 import { inTurn } from "./mail.js";
 import { EARLY, GONE, unlinked } from "./talk.js";
 
-export const BIN = `${home()}/.local/bin/herdr-kitd`;
+export const BIN = (nativeWindows ? slash(home()) : home()) + "/.local/bin/herdr-kitd" + (nativeWindows ? ".exe" : "");
+const paths = (key, value) => typeof value === "string" && ["cwd","dir","root","project","path","folder"].includes(key) && value[1] === ":" ? slash(value) : value;
 const LINKS = Symbol.for("herdr-kit.links");
 /** The newest build of this mod that has a link. A hot reload leaves copies of the older ones behind: most until they are collected, some for good and on screen. */
 const NEWEST = Symbol.for("herdr-kit.newest");
@@ -107,7 +109,7 @@ export class Engine {
         // Before the work: the next message is already on its way.
         this.send(ACK).catch(() => {});
         let news = this.error !== null;
-        const take = () => { for (const v of JSON.parse(m)) {
+        const take = () => { for (const v of JSON.parse(m, nativeWindows ? paths : undefined)) {
           if (v.ev) { if (this.heard(v.ev, v.data) !== false) news = true; } else {
             const c = this.calls.get(v.id);
             if (!c?.quiet) news = true;
@@ -133,7 +135,7 @@ export class Engine {
     const id = ++this.n;
     return new Promise((done, fail) => {
       this.calls.set(id, { done, fail, quiet });
-      this.send(JSON.stringify({ id, op, ...args })).catch(fail);
+      this.send(JSON.stringify({ id, op, ...args }, nativeWindows ? paths : undefined)).catch(fail);
     });
   }
 

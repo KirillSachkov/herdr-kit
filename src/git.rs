@@ -13,6 +13,7 @@ const WAIT: Duration = Duration::from_secs(30);
 
 async fn raw(root: &Path, args: &[&str], ok: &[i32], wait: Duration) -> Result<String> {
     let mut c = Command::new("git");
+    #[cfg(windows)] c.creation_flags(0x08000000);
     // `diff` writes the index anew when it finds a file touched but not changed, whatever `--no-optional-locks` says: an agent committing at that moment would fail on the lock.
     c.args(["-c", "core.quotepath=off", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false", "-c", "color.ui=false", "-c", "color.diff=false", "-c", "diff.submodule=short"]).args(args).current_dir(root);
     c.env("GIT_TERMINAL_PROMPT", "0").env("LC_ALL", "C").kill_on_drop(true);
@@ -148,7 +149,7 @@ pub async fn new_tree(root: &Path, dir: &Path, name: &str, from: Option<&str>) -
     for n in 1..100 {
         let s = if n == 1 { base.clone() } else { format!("{base}-{n}") };
         let (branch, path) = (format!("{group}{s}"), home.join(&s));
-        let path = path.to_string_lossy().into_owned();
+        let path = crate::display_path(&path);
         if Path::new(&path).exists() || trees.contains(&&*path) || taken(&branch) { continue }
         // A big repository and its hooks take their time.
         match raw(root, &["worktree", "add", "-b", &branch, &path, &from], &[0], Duration::from_secs(600)).await {
@@ -403,7 +404,7 @@ mod tests {
     use super::*;
     async fn repo() -> tempfile::TempDir {
         let d = tempfile::tempdir().unwrap();
-        for a in [&["init", "-q", "-b", "main"][..], &["config", "user.email", "t@t"], &["config", "user.name", "t"], &["config", "commit.gpgsign", "false"], &["config", "core.hooksPath", "/dev/null"]] {
+        for a in [&["init", "-q", "-b", "main"][..], &["config", "user.email", "t@t"], &["config", "user.name", "t"], &["config", "commit.gpgsign", "false"], &["config","core.autocrlf","false"], &["config", "core.hooksPath", "/dev/null"]] {
             git(d.path(), a).await.unwrap();
         }
         d
@@ -477,7 +478,7 @@ mod tests {
         let d = repo().await;
         let r = &d.path().join("main");
         std::fs::create_dir(r).unwrap();
-        for a in [&["init", "-q", "-b", "main"][..], &["config", "user.email", "t@t"], &["config", "user.name", "t"], &["config", "commit.gpgsign", "false"], &["config", "core.hooksPath", "/dev/null"]] {
+        for a in [&["init", "-q", "-b", "main"][..], &["config", "user.email", "t@t"], &["config", "user.name", "t"], &["config", "commit.gpgsign", "false"], &["config","core.autocrlf","false"], &["config", "core.hooksPath", "/dev/null"]] {
             git(r, a).await.unwrap();
         }
         std::fs::write(r.join("a"), "1\n").unwrap();
@@ -517,10 +518,12 @@ mod tests {
         assert_eq!(changes(r).await.unwrap()["work"], json!([]));
         assert_eq!(index(), was);
         // Only the right to run it: nothing in the text, and still a change.
+        #[cfg(unix)] {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(r.join("b"), std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(changes(r).await.unwrap()["work"][0]["path"], "b");
         assert_eq!(diffs(r, "work", &[("b".into(), false)]).await.unwrap()["b"]["runs"], true);
+        }
     }
     #[tokio::test]
     async fn a_branch_remembers_what_it_began_from_and_a_new_commit_is_a_new_version() {

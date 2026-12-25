@@ -8,6 +8,23 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 - Click **Left** to see reset times and daily token counts for the past week. At 0%, Herdr can refresh the balance after the limit resets.
 
+## [0.8.0] - 2026-12-25
+
+### Added
+
+- **Windows without WSL.** The engine, the agents and PowerShell terminals run in Windows itself, x64 and ARM64: [how to install](docs/windows.md). The way through WSL stays for those who keep their agents in Linux.
+- **Kit updates itself**: ↑ beside the settings under the list. It tells about a new version, checks its checksum and where it was built, installs it at once or when the agents are idle, and brings the previous one back. It needs the [GitHub CLI](https://cli.github.com), signed in: [Kit updates](INSTALL.md#kit-updates).
+- **A phone app through your own VPS**: the threads of all your computers, answers to the questions of agents, new threads, files up to 25 MB, the model, its effort and speed. It is set up apart from the kit, and nothing of it runs until you do: [Herdr Kit on a phone](docs/mobile.md).
+- A ready build for Macs with Intel.
+
+## [0.7.1] - 2026-12-25
+
+### Fixed
+
+- The window no longer stops for a moment while an agent writes or works in the background. Before each new word Herdr went through everything the conversation could reach.
+- Changes in many files and long Markdown pages open and scroll with about half the work: only what is near the screen is drawn.
+- With many sessions the list of threads is drawn about twice as fast.
+
 ## [0.7.0] - 2026-12-25
 
 ### Added
@@ -120,7 +137,9 @@ The first release. Tested with Herdr 0.1.21 on macOS (Apple Silicon) and Linux.
 
 The texts of the window are in Russian.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/KirillSachkov/herdr-kit/compare/78d6205...v0.8.0
+[0.7.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.7.0...78d6205
 [0.7.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.5.0...v0.6.0

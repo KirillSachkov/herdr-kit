@@ -2,6 +2,39 @@
 
 English · [Русский](windows.ru.md)
 
+## Native Windows
+
+Windows runs Herdr Kit and its agents directly. Open the Herdr desktop app at least once, choose the local Windows machine and install your agent in Windows. The native engine uses PowerShell, Git for Windows and the programs on your Windows PATH. The optional web panel uses Node.js and an installed Chrome, Edge or Brave browser. Keep WSL only if you want to run Linux agents.
+
+From a checkout with a Windows Rust toolchain, open PowerShell in the repository and run
+
+```powershell
+.\install.ps1 -FromSource
+herdr-app.exe do layout.switch --name kit
+```
+
+With a published Windows release you can run `.\install.ps1` without Rust. It selects the x64 or ARM64 ZIP and verifies the digest and GitHub build attestation. Install GitHub CLI and sign in with `gh auth login` first. Until a release includes the ZIP, use the source build. A local package you built yourself contains `herdr-kit/herdr-kitd.exe` and `herdr-kit/mod`. After extracting it, run `.\herdr-kit\herdr-kitd.exe setup .\herdr-kit\mod` from the extraction folder.
+
+The installed engine is `%USERPROFILE%\.local\bin\herdr-kitd.exe`. Its state stays in `%USERPROFILE%\.local\state\herdr-kit`. To inspect or roll back an update, use `update status` or `update rollback` on this executable. The [native installation test](../tests/native-windows.cjs) uses a separate profile.
+
+If you used WSL before, finish the active tasks first. Both installers write the same Kit layout and mod in Windows. Keep a copy of customizations and use only one engine for that layout. WSL chats, credentials and Linux paths stay in the distribution. Choose Windows project folders again.
+
+## Updating an existing installation
+
+Wait for tasks in all threads to finish. If you are in a Herdr thread, open a separate PowerShell window. From the updated checkout, repeat the installation and check the result.
+
+```powershell
+.\install.ps1 -FromSource
+& "$HOME\.local\bin\herdr-kitd.exe" --version
+herdr-app.exe status
+```
+
+Compare the version with `Cargo.toml`. Herdr should return an empty `errors` list. You can keep your current layout.
+
+The installer updates `mods/kit`. Back up your edits first. If your layout uses a clone of the mod, merge the new files into the clone, including `platform.js`. Check the result with `herdr-app.exe check <path-to-clone>`.
+
+## Optional WSL installation
+
 On Windows Herdr keeps its window in Windows and your agents in Linux, inside [WSL 2](https://learn.microsoft.com/windows/wsl/install). herdr-kit is installed in that Linux too, next to the agents, and finds Herdr by itself. You need Windows 11 or 10 (22H2) on x86-64 or ARM64.
 
 ## Install
@@ -53,6 +86,6 @@ The same line updates. To remove it: `~/.local/bin/herdr-kitd remove`, in the Li
 
 Everything else is in the [common table](../INSTALL.md#when-something-is-wrong).
 
-## What has been checked
+## WSL test coverage
 
 A clean Windows Server 2025 with Ubuntu 24.04 goes through these steps in our [automatic check](../tests/windows.ps1): installation, the window, a conversation with a stand-in agent, pictures and the clipboard, keys, both languages, closing Herdr, removal. Nobody has used it for daily work on Windows yet, so write what you meet in an [issue](https://github.com/KirillSachkov/herdr-kit/issues/new/choose).

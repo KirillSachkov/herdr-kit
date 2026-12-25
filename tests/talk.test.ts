@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { agentsOf, behind, going, handover, offered, upNext, leads, letter, opening, ago, changed, flags, speedsOf, suits, stuck, unlinked, wrong, modelName, parts, pasted, pick, place, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
+import { resolve, fullOf, agentsOf, behind, going, handover, offered, upNext, leads, letter, opening, ago, changed, flags, speedsOf, suits, stuck, unlinked, wrong, modelName, parts, pasted, pick, place, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
 const user = (id: string, ts = 1000) => ({ id, kind: "user", text: id, ts }), text = (id: string, more = {}) => ({ id, kind: "text", text: id, ts: 5000, ...more });
 const tool = (id: string, icon = "terminal", more = {}) => ({ id, kind: "tool", tool: { icon, title: id, st: "ok", ...more }, ts: 3000 });
 
@@ -143,4 +143,12 @@ test("the one chosen to go on is told with what it will know", () => {
   const on = { agent: "codex", status: "idle", jobs: [], legs: [{ agent: "claude" }], to: null };
   expect(handover(on, said)).toEqual({ name: "Codex", back: "claude", waits: false, how: "will get a short summary of the conversation" });
   expect([handover(on, [...said, { ...user("b"), leg: 1 }]), handover(on, [text("хвост")])]).toEqual([null, null]);
+});
+
+test("Windows folders keep their drive or network share", () => {
+  expect(resolve("D:\\shop\\src", "..\\pages\\a.ts")).toBe("D:/shop/pages/a.ts");
+  expect(resolve("D:/shop", "C:/site/readme.md")).toBe("C:/site/readme.md");
+  expect(resolve("C:/", "../../shop")).toBe("C:/shop");
+  expect(resolve("\\\\server\\share\\dir", "../../shop")).toBe("//server/share/shop");
+  expect(fullOf("D:/shop", "C:/site")).toBe("C:/site");
 });

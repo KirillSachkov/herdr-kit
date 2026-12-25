@@ -72,8 +72,8 @@ fn parse(args: &[String]) -> Result<Value> {
         if !["add", "remove"].contains(&act.as_str()) || words.is_empty() { bail!("kit project add <folder>, or kit project remove <name | path>") }
         // A name with spaces needs no quotes.
         let w = words.drain(..).collect::<Vec<_>>().join(" ");
-        let here = act == "add" || w.contains('/') || w.starts_with(['.', '~']);
-        let full = if let Some(r) = w.strip_prefix('~') { Some(crate::home().join(r.trim_start_matches('/'))) } else { std::path::absolute(&w).ok().filter(|p| here && (p.is_dir() || w.contains('/') || w == ".")) };
+        let here = act == "add" || w.contains(std::path::is_separator) || w.starts_with(['.', '~']);
+        let full = if let Some(r) = w.strip_prefix('~') { Some(crate::home().join(r.trim_start_matches('/'))) } else { std::path::absolute(&w).ok().filter(|p| here && (p.is_dir() || w.contains(std::path::is_separator) || w == ".")) };
         (v["do"], v["act"], v["what"]) = ("projects".into(), act.into(), full.map_or(w, |p| p.components().collect::<std::path::PathBuf>().to_string_lossy().into_owned()).into());
     }
     if matches!(name.as_str(), "new" | "send" | "find") {
@@ -138,7 +138,10 @@ pub fn instead(name: &str, args: Vec<String>) -> ! {
     let me = crate::state_dir().join("agent/bin");
     let real = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).filter(|d| *d != me).map(|d| d.join(name)).find(|p| p.is_file());
     let Some(real) = real else { eprintln!("{name}: command not found"); std::process::exit(127) };
+    #[cfg(unix)]
     let e = std::os::unix::process::CommandExt::exec(std::process::Command::new(&real).args(&args));
+    #[cfg(windows)]
+    let e = match std::process::Command::new(&real).args(&args).status(){Ok(s)=>std::process::exit(s.code().unwrap_or(1)),Err(e)=>e};
     eprintln!("{}: {e}", real.display());
     std::process::exit(126)
 }
@@ -219,11 +222,11 @@ mod tests {
     fn knows_what_is_to_be_shown() {
         let d = tempfile::tempdir().unwrap();
         let f = |n: &str| d.path().join(n).to_string_lossy().into_owned();
-        for n in ["a b.md", "x:1", "Tool.app"] { std::fs::write(f(n), "").unwrap(); }
+        for n in ["a b.md", "Tool.app"].into_iter().chain(cfg!(unix).then_some("x:1")) { std::fs::write(f(n), "").unwrap(); }
         let s = |name: &str, a: &[&str]| shows(name, &a.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>()).map(Value::from);
         let (md, link) = (f("a b.md"), format!("file://{}", f("a%20b.md")));
         assert_eq!(what(&format!("{md}:12:3")), Some(json!({"path": md, "line": 12})));
-        assert_eq!(what(&f("x:1")), Some(json!({"path": f("x:1")})));
+        #[cfg(unix)] assert_eq!(what(&f("x:1")), Some(json!({"path": f("x:1")})));
         assert_eq!(what(&link), Some(json!({"path": md})));
         assert_eq!(what(&f("none.md")), None);
         assert_eq!(s("open", &["-a", "Google Chrome", &md]), Some(json!([{"path": md}])));

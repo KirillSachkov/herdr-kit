@@ -1,3 +1,4 @@
+import { absolute, slash } from "./platform.js";
 // A conversation as turns, and what a chat says about agents: no drawing here, tests/talk.test.ts runs it.
 import { nameOf } from "./agents.js";
 import { T, Tn } from "./lang.js";
@@ -162,14 +163,6 @@ export function pick(list, q, max = 40) {
   return list.map((x, i) => ({ x, i, s: score(x.name.toLowerCase()) })).filter(x => x.s < 9).sort((a, b) => a.s - b.s || a.i - b.i).slice(0, max).map(x => x.x);
 }
 
-/** "claude-opus-5-6[1m]" and "opus" are both "Opus 5.6". */
-export function modelName(id, models = []) {
-  if (!id) return null;
-  const known = models.find(m => m.id === id && m.id !== "default");
-  if (known) return known.name.replace(/^GPT-/, "");
-  const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?![\d])/.exec(id);
-  return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}` : id.replace(/^gpt-/, "");
-}
 /** Who had each part of a chat; the last one has it now. */
 export const agentsOf = s => [...(s?.legs ?? []).map(l => l.agent), s?.agent];
 /** Who answers the next message: the one chosen to go on, or the one of now. */
@@ -185,12 +178,7 @@ export function handover(s, items) {
   const agent = upNext(s), back = taken ? legs.at(-1).agent : s.agent, knows = legs.some(l => l.agent === agent && !l.theirs), jobs = s.jobs?.length > 0;
   return { name: nameOf(agent), back, waits: !taken && (s.status !== "idle" || jobs), how: !taken && s.status === "blocked" ? T`when ${nameOf(back)} gets an answer and finishes` : !taken && s.status !== "idle" ? T`when ${nameOf(back)} finishes` : !taken && jobs ? T`when the background work of ${nameOf(back)} ends` : knows ? T("will learn what happened without it") : T("will get a short summary of the conversation") };
 }
-export const EFFORTS = { none: "None", off: "Off", on: "On", auto: "Auto", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "XHigh", max: "Max", ultra: "Ultra", persistent: "Persistent", default: "Default" };
-
-/** The speeds of a model, the usual one first; none when there is nothing to choose. */
-export const speedsOf = model => model?.speeds?.length ? [{ id: "default", name: "Standard" }, ...model.speeds] : [];
-/** What a choice of `model` changes besides: what the new one can't do goes back to the usual. A faster answer costs more, so it never comes back by itself. */
-export const suits = (model, { effort, speed }) => ({ model: model.id, ...(effort && model.efforts && !model.efforts.includes(effort) ? { effort: null } : {}), ...(speed && speed !== "default" && !model.speeds?.some(s => s.id === speed) ? { speed: "default" } : {}) });
+export { suits, modelName, EFFORTS, speedsOf } from "./choice.js";
 
 /** The same choice for an agent in a terminal: { model, effort, speed, mode } as its own arguments. */
 export function flags(agent, { model, effort, speed, mode } = {}) {
@@ -211,12 +199,19 @@ export const unlinked = text => text === GONE || text === EARLY;
 
 /** A path from a folder, without "." and ".."; one that starts with "/" needs no folder. */
 export function resolve(dir, path) {
-  const to = [];
-  for (const p of `${path.startsWith("/") ? "" : dir}/${path}`.split("/")) if (p === "..") to.pop(); else if (p && p !== ".") to.push(p);
-  return `/${to.join("/")}`;
+  const win = /^[A-Za-z]:[\\/]|^\\\\/.test(dir) || /^[A-Za-z]:[\\/]|^\\\\/.test(path);
+  if (win) { dir = slash(dir); path = slash(path); }
+  const whole = absolute(path) ? path : dir + "/" + path;
+  const drive = /^[A-Za-z]:\//.test(whole), unc = win && whole.startsWith("//");
+  const parts = [], floor = drive ? 1 : unc ? 2 : 0;
+  for (const p of whole.split("/")) {
+    if (p === "..") { if (parts.length > floor) parts.pop(); }
+    else if (p && p !== ".") parts.push(p);
+  }
+  return (drive ? "" : unc ? "//" : "/") + parts.join("/") + (drive && parts.length === 1 ? "/" : "");
 }
 /** Files are known by their folder's root and the path in it; one from elsewhere, by its whole path. */
-export const fullOf = (root, path) => path.startsWith("/") ? path : `${root}/${path}`;
+export const fullOf = (root, path) => absolute(path) ? path : `${root}/${path}`;
 export const within = (root, full) => full.startsWith(`${root}/`) ? full.slice(root.length + 1) : full;
 const EDITORS = /^(?:vscode|vscode-insiders|vscodium|cursor|windsurf|zed|antigravity|trae|kiro):\/\/file\/?(\/.*)$/i;
 /** Where a link leads, whoever wrote it: { page } to a site, { path, line } to a file of this disk, { out } to another program, a letter for example; null: nowhere. */
@@ -227,7 +222,7 @@ export function leads(url) {
   if (/^www\.[^/\s]+\.[a-z]/i.test(s)) return { page: `https://${s}` };
   // A link made for an editor is a link to the file.
   const file = EDITORS.exec(s)?.[1] ?? /^(?:idea|webstorm|pycharm|txmt|subl|mvim):\/\/open\/?\?(.*)$/i.exec(s)?.[1];
-  if (file?.startsWith("/")) return place(file);
+  if (absolute(file)) return place(file);
   if (file) { const q = k => decodeURIComponent(new RegExp(`(?:^|&)(?:${k})=([^&]*)`).exec(file)?.[1] ?? ""), p = q("file|url"); return p ? { ...place(p), ...(q("line") ? { line: Number(q("line")) || null } : {}) } : null; }
   if (/^(?!file:)[a-z][a-z+.-]*:(?!\d+(?:[:-]\d+)?$)/i.test(s)) return /^(?:javascript|data|about|blob|chrome|view-source):/i.test(s) ? null : { out: s };
   const to = place(s);

@@ -709,7 +709,7 @@ dependencies = [
 
 [[package]]
 name = "herdr-kit"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "calamine",
@@ -734,6 +734,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "uuid",
+ "windows-sys 0.61.2",
  "zip",
 ]
 

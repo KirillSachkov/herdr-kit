@@ -81,7 +81,7 @@ A tool of another program can stand in the right panel beside Files, Changes and
 
 - **The tab** is a block among the children of `panel-body` in `layouts/kit.json`: `{"id": "notes", "type": "block", "content": {"mod": "notes", "props": {"tab": {"title": {"en": "Notes", "ru": "Заметки"}, "icon": "mods/notes/notes.svg", "width": 420}}}}`. The other mod writes it there itself; `herdr-kitd setup` keeps it when it makes the layout anew. `guestsOf` in `model.js` reads it.
 - **A key** in the `layout:kit` section of `keys.json`: `kit.tab-<id>`. It opens and closes the tab, and the list of shortcuts shows it.
-- **The thread on screen** is in `shared("kit.here")`: `{ cwd, agent, chat, pane }`, or `{ away: true }` when it is on another computer. `chat` tells a chat from a terminal; `pane` is there only when an agent runs in that terminal.
+- **The thread on screen** is in `shared("kit.here")` while there is a tab of another mod: `{ cwd, agent, chat, pane }`, or `{ away: true }` when it is on another computer. `chat` tells a chat from a terminal; `pane` is there only when an agent runs in that terminal.
 - **To ask the kit for something**, the mod puts `{ what, row, at }` into `kit.do` with `setShared` and calls `run("kit.do")`; `at` is a time that grows. `file` with `{ path }` opens a file in Files. `words` with `{ text, first }` puts a text into the message field without sending it; `first` puts it before what is already written, as a command needs. In a terminal the text is pasted for the agent.
 - **The look** comes from `theme()`, the fonts from `shared("kit.font")`: `ui` and `code`.
 
@@ -107,7 +107,9 @@ The source language is English, right in the code. Russian lies in dictionaries 
 
 ## Windows
 
-Herdr for Windows keeps the window in Windows and the agents in Linux (WSL), and the mod runs programs there too. So the engine on Windows is an ordinary Linux build, and `windows.rs` brings the two sides together: it translates `C:\…` and `\\wsl.localhost\…` into Linux paths, finds the Herdr folder and `herdr-app.exe`, takes the Windows clipboard. The window connects to `127.0.0.1`, WSL 2 forwards the port itself. Files and links are opened outside by `explorer.exe` and `rundll32.exe`.
+On a local Windows machine the window, engine and agents all run on Windows. The installer sets `nativeWindows` in `platform.js` so the mod uses `herdr-kitd.exe` and PowerShell.
+
+When you select a WSL machine, the engine and agents run in Linux. The mod starts programs there too. The module `windows.rs` brings the two sides together: it translates `C:\…` and `\\wsl.localhost\…` into Linux paths, finds the Herdr folder and `herdr-app.exe`, takes the Windows clipboard. The window connects to `127.0.0.1`, WSL 2 forwards the port itself. Files and links are opened outside by `explorer.exe` and `rundll32.exe`.
 
 ## Pages
 
@@ -189,6 +191,7 @@ On every frame Herdr lays out everything there is in the window, and it runs the
 
 - every turn of the conversation is a separate view (`turn.js`): a new word redraws one turn, not the chat; the engine's `on` returns `false` when there is nothing to draw;
 - a view inside a view that reaches much has no `update`: for one that has it Herdr walks every object the view can reach before each `set_props`, to be able to take it back, and gives up at 10,000. A turn and the picture of a live page keep an object that changes in place; a drawing in an answer, which needs `update`, gets the engine through a getter, where the walk stops;
+- a page of Markdown opens in portions (`FRAME` in `files.js`), then only the blocks near the screen are drawn (`around`), all of them while a text is selected; what a row shows under the pointer waits until the wheel stands (`Turning` in `panel.js`);
 - what a long list is asked at every drawing is kept with the list (`usedOf` in `model.js`), the coloured pieces of a line of a diff with the line (`inked` in `changes.js`);
 - the screen and one and a half around it are drawn, beyond that stand empty places of the same height (`plan`, `laid` in `feed.js`); a long turn shows the last 40 parts (`PARTS`);
 - a page nobody sees yet is made in portions, from its end, a frame each (`portion`, `laid`, `FEW`): the page on screen goes on moving. What the engine tells once more and what hasn't changed stays the same object (`alike` in `conversation.js`), so a thread come back to isn't drawn anew;

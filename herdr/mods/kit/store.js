@@ -1,3 +1,4 @@
+import { nativeWindows, slash } from "./platform.js";
 // Pins, the chosen project and the way from a click to an open thread.
 import { closeOverlay, openOverlay, agents, exec, home, layout, notify, panes, pickFolder, props, run, setShared, settings, shared, spaces, terminals, window } from "herdr";
 import { ready } from "./agents.js";
@@ -141,7 +142,8 @@ export const projects = (threads, used, strays) => buildProjects({ threads, used
 
 /** Asks for a folder and adds the project it's in. Tells which one; null when the person thought better of it. */
 export async function askProject(folders) {
-  const dir = await pickFolder({ prompt: T("Add") });
+  const picked = await pickFolder({ prompt: T("Add") });
+  const dir = nativeWindows ? slash(picked) : picked;
   if (!dir) return null;
   const { project } = await folders.find(dir);
   addProject(project);
@@ -257,6 +259,7 @@ function open(spec) {
   try { if (overlay) closeOverlay(overlay); } catch {}
   overlay = openOverlay({ mod: "kit", ...spec });
 }
+export const openUpdates = () => open({ kind: "dialog", width: 540, height: 442, props: { view: "updates" } });
 export const openSearch = () => open({ kind: "dialog", width: 560, height: 440, props: { view: "search" } });
 export const openKeys = () => open({ kind: "dialog", width: 720, height: 560, props: { view: "keys" } });
 export const openRename = row => open({ kind: "dialog", width: 420, height: 60, props: { view: "rename", row } });
@@ -326,13 +329,13 @@ export function openFile(root, path, more = {}) {
   showPanel("files", true);
 }
 /** To the program the system has for it: a site to the person's own browser. */
-export const outside = what => { if (what) (on().wsl ? sh('case "$1" in *://*|mailto:*) rundll32.exe url.dll,FileProtocolHandler "$1" ;; *) explorer.exe "$(wslpath -w "$1")" ;; esac', what) : exec(on().mac ? "open" : "xdg-open", [what])).catch(() => {}); };
+export const outside = what => { if (what) (nativeWindows ? exec("explorer.exe", [what]) : on().wsl ? sh('case "$1" in *://*|mailto:*) rundll32.exe url.dll,FileProtocolHandler "$1" ;; *) explorer.exe "$(wslpath -w "$1")" ;; esac', what) : exec(on().mac ? "open" : "xdg-open", [what])).catch(() => {}); };
 /** Herdr on Windows runs what we start inside its Linux, `wsl`; the programs of Windows can be called from there. */
 export const on = () => ({ mac: window()?.platform === "macos", wsl: Boolean(settings()?.wsl) });
 const sh = (script, ...args) => exec("sh", ["-c", script, "sh", ...args]);
 /** A file in the program that shows folders, and what that is called. */
-export const reveal = path => { (on().mac ? exec("open", ["-R", path]) : on().wsl ? sh('explorer.exe "/select,$(wslpath -w "$1")"', path) : sh('xdg-open "$(dirname "$1")"', path)).catch(() => {}); };
-export const revealed = () => on().mac ? T("Show in Finder") : on().wsl ? T("Show in Explorer") : T("Show in the file manager");
+export const reveal = path => { (nativeWindows ? exec("explorer.exe", ["/select,", path.replaceAll("/", "\\")]) : on().mac ? exec("open", ["-R", path]) : on().wsl ? sh('explorer.exe "/select,$(wslpath -w "$1")"', path) : sh('xdg-open "$(dirname "$1")"', path)).catch(() => {}); };
+export const revealed = () => on().mac ? T("Show in Finder") : nativeWindows || on().wsl ? T("Show in Explorer") : T("Show in the file manager");
 /** Files an agent refers to open here, sites and what belongs to other programs, such as a letter, outside. */
 export function openLink(url) {
   const to = leads(url), out = to?.page ?? to?.out;

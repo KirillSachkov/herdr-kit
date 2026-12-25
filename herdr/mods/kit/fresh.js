@@ -1,3 +1,4 @@
+import { absolute } from "./platform.js";
 // A new chat before its first message: the field in the middle, and under it where the chat will work.
 import { div } from "gpui-kit";
 import { h_flex, v_flex, InputState } from "gpui-base";
@@ -46,7 +47,7 @@ export class Fresh {
     const { chat } = this, m = chat.menus, label = [icon("folder", 13), div().min_w(0).truncate().child(d.project ? base(d.project) : T("Choose a project")), down(t)];
     return m.menu(t, "project", label, { about: T("Project"), width: 270, anchor: "top_left", field: this.filter, opened: () => this.filter?.set_value(""), items: () => {
       const q = this.filter?.value().trim().toLowerCase() ?? "", hidden = store.hiddenProjects();
-      const list = buildProjects({ threads: chat.threads(), used: chat.sessions, pins: store.pinnedProjects(), extra: store.addedProjects(), hidden, now: Date.now() }).filter(x => x.path.startsWith("/")), fits = name => name.toLowerCase().includes(q);
+      const list = buildProjects({ threads: chat.threads(), used: chat.sessions, pins: store.pinnedProjects(), extra: store.addedProjects(), hidden, now: Date.now() }).filter(x => absolute(x.path)), fits = name => name.toLowerCase().includes(q);
       // Those taken out come only when they are looked for; a press puts one back.
       const found = list.filter(x => fits(x.name)).slice(0, 40), gone = q ? hidden.filter(p => fits(base(p))).slice(0, 5) : [];
       return { head: list.length > 8 || hidden.length ? [sift(t, this.filter), line(t)] : [], list: [

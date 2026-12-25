@@ -3,7 +3,7 @@
 use crate::{cache, office, state_dir, web};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
-use std::{hash::{DefaultHasher, Hash, Hasher}, io::Read, os::unix::fs::MetadataExt, path::{Path, PathBuf}, time::Duration};
+use std::{hash::{DefaultHasher, Hash, Hasher}, io::Read, path::{Path, PathBuf}, time::Duration};
 use tokio::process::Command;
 
 /// Rows of a table that go to the window, and letters in a cell.
@@ -35,7 +35,7 @@ pub fn kind(p: &Path) -> Option<&'static str> {
 fn stamp(p: &Path, more: impl Hash) -> Result<String> {
     let m = std::fs::metadata(p).with_context(|| said!("There is no file {0}", p.display()))?;
     let mut h = DefaultHasher::new();
-    (p, m.mtime(), m.mtime_nsec(), m.len(), more, env!("CARGO_PKG_VERSION")).hash(&mut h);
+    (p, m.modified().ok(), m.len(), more, env!("CARGO_PKG_VERSION")).hash(&mut h);
     Ok(format!("{:016x}", h.finish()))
 }
 /// Where pictures out of documents lie: the window takes them from there like any other.

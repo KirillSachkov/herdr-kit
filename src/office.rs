@@ -37,7 +37,7 @@ impl Pack {
         if !["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "svg"].contains(&end.as_str()) { return tr!("*(picture {0})*", end) }
         let to = self.to.join(name.replace('/', "-"));
         if !to.exists() { let Some(b) = self.bytes(name) else { return String::new() }; if cache::write(&to, b).is_err() { return String::new() } }
-        format!("![{}](<{}>)", plain(about).replace('\n', " "), to.display())
+        format!("![{}](<{}>)", plain(about).replace('\n', " "), crate::display_path(&to))
     }
 }
 fn within(dir: &str, to: &str) -> String {
@@ -369,7 +369,7 @@ pub fn notebook(p: &Path) -> Result<Value> {
                 n += 1;
                 let f = to.join(format!("{n}.{end}"));
                 if !f.exists() { cache::write(&f, bytes).ok()?; }
-                Some(format!("![](<{}>)", f.display()))
+                Some(format!("![](<{}>)", crate::display_path(&f)))
             });
             let said = if let Some(t) = o["traceback"].as_array() { t.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n") } else { text(if o["text"].is_null() { &data["text/plain"] } else { &o["text"] }) };
             let md = text(&data["text/markdown"]);
