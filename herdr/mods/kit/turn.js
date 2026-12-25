@@ -184,7 +184,8 @@ export class Turn extends View {
       .children(pics.length ? [this.pics(t, p, u.id, pics.map(f => f.path), pics.length > 1 ? 140 : 220)].filter(Boolean).map(el => el.justify_end()) : [])
       .when(rest.length > 0, el => el.child(h_flex().flex_wrap().justify_end().gap(8).children(rest.map((f, i) => chip(t, `kit-sent-${u.id}-${i}`, f, { engine: this.chat.engine, open: () => this.chat.open(p, f.path) })))))
       .when(Boolean(u.text), el => el.child(h_flex().w_full().justify_end().items_end().gap(6).child(tools).child(v_flex().min_w(0).max_w(Math.round(this.chat.wide * 0.82)).when(p.mark?.hit === u.id && Boolean(this.chat.found), el => el.border_1().border_color(t.accent)).px(14).py(9).gap(4).rounded(16).bg(t.raised).child(prose(t, `kit-mine-${u.id}`, text, url => this.chat.go(p, url), Math.round(this.chat.wide * 0.82) - 28))
-        .when(long, el => el.child(div().id(`kit-more-${u.id}`).text_size(12.5).text_color(t.dim).cursor_pointer().hover(s => s.text_color(t.foreground)).on_click((_e, cx) => { this.unfold(p, key); cx.notify(); }).child(open ? T("Collapse") : T("Show in full")))))));
+        .when(long, el => el.child(div().id(`kit-more-${u.id}`).text_size(12.5).text_color(t.dim).cursor_pointer().hover(s => s.text_color(t.foreground)).on_click((_e, cx) => { this.unfold(p, key); cx.notify(); }).child(open ? T("Collapse") : T("Show in full")))))))
+      .children([this.motion.slot(`unread-${u.id}`, u.unread, () => h_flex().w_full().justify_end().child(h_flex().id(`kit-unread-${u.id}`).h(18).pr(4).gap(6).items_center().text_size(12).text_color(t.dim).tooltip(T("It's sent. The agent looks at new messages between its steps, a long command holds it up")).child(icon("clock", 12)).child(T("The agent hasn't read it yet"))))].filter(Boolean));
   }
   /** `live`: the last piece of a turn that goes on; `last`: the words being written. */
   part(t, p, y, live, last = live && y.item?.kind === "text") {

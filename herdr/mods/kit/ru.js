@@ -541,5 +541,7 @@ export default {
   "Language": "Язык",
   "Keys": "Клавиши",
   "Same as the system": "Как в системе",
+  "The agent hasn't read it yet": "Агент ещё не прочитал",
+  "It's sent. The agent looks at new messages between its steps, a long command holds it up": "Отправлено. Агент смотрит новые сообщения между шагами, долгая команда его задерживает",
   "What agents have already done stays in the language it was written in": "То, что агенты уже сделали, останется на прежнем языке"
 };
