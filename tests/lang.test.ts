@@ -40,7 +40,8 @@ function same(keys: Set<string>, book: Record<string, string>) {
 }
 
 test("every text of the window is in the Russian book, and nothing else is", () => {
-  same(new Set(files(mod, ".js").filter(f => !/\/(ru|lang)\.js$/.test(f)).flatMap(f => used(readFileSync(f, "utf8"))).concat(used(readFileSync(`${mod}lang.js`, "utf8").split("\n").filter(l => !l.trim().startsWith("/**")).join("\n")))), ru);
+  const sources = [...files(mod, ".js"), mod + "../../../mobile/app.js"];
+  same(new Set(sources.filter(f => !/\/(ru|lang)\.js$/.test(f)).flatMap(f => used(readFileSync(f, "utf8"))).concat(used(readFileSync(`${mod}lang.js`, "utf8").split("\n").filter(l => !l.trim().startsWith("/**")).join("\n")))), ru);
 });
 test("Russian stands in the books only", () => {
   const odd = files(mod, ".js").filter(f => !f.endsWith("/ru.js") && !f.endsWith("/sheet.js") && !f.endsWith("/look.js")).filter(f => /[А-Яа-яЁё]/.test(readFileSync(f, "utf8")));

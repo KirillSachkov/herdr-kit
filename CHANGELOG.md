@@ -6,9 +6,12 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
-Native Windows runs the engine, PowerShell terminals and updates without WSL. Windows x64 and ARM64 packages use ZIP.
+### Added
 
-Kit can check releases and branch builds, notify you, verify and install a package, and roll back.
+- **Windows without WSL.** The engine, the agents and PowerShell terminals run in Windows itself, x64 and ARM64: [how to install](docs/windows.md). The way through WSL stays for those who keep their agents in Linux.
+- **Kit updates itself**: ↑ beside the settings under the list. It tells about a new version, checks its checksum and where it was built, installs it at once or when the agents are idle, and brings the previous one back. It needs the [GitHub CLI](https://cli.github.com), signed in: [Kit updates](INSTALL.md#kit-updates).
+- **A phone app through your own VPS**: the threads of all your computers, answers to the questions of agents, new threads, files up to 25 MB, the model, its effort and speed. It is set up apart from the kit, and nothing of it runs until you do: [Herdr Kit on a phone](docs/mobile.md).
+- A ready build for Macs with Intel.
 
 ## [0.7.0] - 2026-12-25
 

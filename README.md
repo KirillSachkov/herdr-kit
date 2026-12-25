@@ -8,7 +8,7 @@ English · [Русский](README.ru.md)
 
 ![A thread with a child under it, the chat and the changes](docs/images/changes-light.png)
 
-The window speaks English and Russian. Runs on macOS, Linux and [Windows](docs/windows.md).
+The window speaks English and Russian. Runs on macOS, Linux and [Windows](docs/windows.md). You can also [use Herdr Kit on your phone](docs/mobile.md).
 
 ## What it does
 
@@ -25,6 +25,18 @@ The window speaks English and Russian. Runs on macOS, Linux and [Windows](docs/w
 - **Drawings in answers:** charts, sliders with formulas, diagrams, tables.
 
 ![An answer with sliders and a chart, dark theme](docs/images/chat-dark.png)
+
+## On your phone
+
+When an agent needs an answer, open the feed and reply in the same thread. One web app (PWA) brings together your computers, shows which ones are online and groups threads by project. You can start a thread, attach a file or stop a task from your phone.
+
+<p align="center">
+  <img src="docs/images/mobile-feed.png" width="31%" alt="Feed with an agent question and two computers">
+  <img src="docs/images/mobile-projects.png" width="31%" alt="Open threads grouped by project on the laptop">
+  <img src="docs/images/mobile-chat.png" width="31%" alt="Continuing the email sign-in thread from a phone">
+</p>
+
+**[Set up your own VPS and pair a computer](docs/mobile.md)**. The phone connects over HTTPS. Each computer connects to the VPS over SSH and runs its own agents. The mobile app is available from source, separately from the desktop installer.
 
 ## Install
 
@@ -87,7 +99,7 @@ They all get the same chat: models and effort, access rights, permission cards w
 
 - Puts the engine at `~/.local/bin/herdr-kitd`, the mod `kit`, the layout `kit` and its keys in `~/.config/herdr-app`. Keys you have set yourself stay.
 - Keeps its state in `~/.local/state/herdr-kit`. Reads the session files of Claude Code and Codex and never changes them. For the other agents it keeps its own copy of what was said in its chats.
-- Has no account, server or telemetry. The agents run through their own programs, with your login and settings. The engine listens on `127.0.0.1` only and asks for a token.
+- The desktop app needs no Kit account or remote server and sends no telemetry. Agents use your own programs and settings. The engine listens on `127.0.0.1` only and asks for a token. If you enable mobile access, your VPS can see messages, files and access keys.
 - A new chat takes its rights from the settings of the agent. Look at the rights under the field before you send: with full access an agent runs commands without asking.
 
 To remove it: `~/.local/bin/herdr-kitd remove`. The list of threads stays for another time, `remove --all` forgets it too. Your sessions stay with the agents.
