@@ -6,6 +6,12 @@
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-25
+
+### Изменено
+
+- Вопрос и восклицательный знак в списке стоят без кольца вокруг, как и галочка.
+
 ## [0.6.0] - 2026-12-25
 
 ### Добавлено
@@ -100,7 +106,8 @@
 
 Тексты окна – на русском.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.3.0...v0.4.0

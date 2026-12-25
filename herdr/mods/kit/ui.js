@@ -44,7 +44,7 @@ export const folder = (t, path, size = 14, letters = false, badge = { text: init
 /** One colour for each status, wherever it's shown. */
 export const tone = (t, status) => ({ working: t.done, waiting: t.done, blocked: t.working, failed: t.blocked, done: t.ansi2 })[status];
 /** What a thread is, without a word: a ring that runs, or stands with a dot while only the background is at work, a question, a tick, an exclamation mark. A quiet one has none.
- *  All are lines as thin as the ring, with nothing filled: a mark is seen, not looked at. */
+ *  All are lines as thin as the ring, with nothing filled, and only what goes on has a ring: a mark is seen, not looked at. */
 export function mark(t, status, size = 14) {
   const cell = h_flex().size(size).flex_none().items_center().justify_center().accessibility_label({ working: T("Working"), waiting: T("At work in the background"), blocked: T("Needs you"), failed: T("Error"), done: T("Done") }[status] ?? "");
   if (status === "working") return cell.child(spinner(size).text_color(tone(t, status)));
