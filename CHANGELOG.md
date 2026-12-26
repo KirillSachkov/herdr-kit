@@ -6,6 +6,8 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+- Work in the background is orange, in the list of threads and in the pill over the field. Blue is left to an agent that is answering.
+
 ## [0.10.1] - 2026-12-26
 
 ### Fixed

@@ -11,7 +11,7 @@ import { ago, behind, letter, opening, stuck } from "./talk.js";
 import { icon, iconButton, line, mark, programIcon, spinner, tone } from "./ui.js";
 
 const KIDS = 40, TAIL = 14;
-const spin = (t, size = 13) => spinner(size).text_color(tone(t, "working"));
+const spin = (t, size = 13, status = "working") => spinner(size).text_color(tone(t, status));
 const dim = (t, s) => div().flex_none().text_size(12).text_color(t.dim).child(s);
 
 /** A sub-agent: what it does now, and unfolded its task, steps and report. `job`: it can be stopped. */
@@ -92,7 +92,7 @@ export function going(t, p, act, motion, menus, width) {
   return motion.slot(`jobs-${p.id}`, all.length && all, all => {
     const agents = all.filter(j => j.kind === "agent"), rest = all.filter(j => j.kind !== "agent"), both = agents.length > 0 && rest.length > 0, on = menus.now === "jobs";
     const part = (name, l) => l.length ? [...(both ? [div().flex_none().px(10).pt(6).pb(3).text_size(12).text_color(t.dim).child(name)] : []), ...l.map(j => job(t, p, j, act, motion))] : [];
-    return h_flex().w_full().justify_center().child(menus.menu(t, "jobs", [spin(t, 12), behind(all), icon(on ? "chevron-down" : "chevron-up", 11).text_color(t.dim)], {
+    return h_flex().w_full().justify_center().child(menus.menu(t, "jobs", [spin(t, 12, "waiting"), behind(all), icon(on ? "chevron-down" : "chevron-up", 11).text_color(t.dim)], {
       look: el => el.h(26).px(11).gap(8).rounded(13).border_1().border_color(t.border).when(!on, el => el.bg(t.raised)), about: T("What goes on in the background"), width: Math.min(width, 560), anchor: "bottom_center", opened: () => { p.peek = null; },
       items: () => [...part(T("Subagents"), agents), ...(both ? [line(t)] : []), ...part(T("Commands"), rest)],
     }));
@@ -101,7 +101,7 @@ export function going(t, p, act, motion, menus, width) {
 function job(t, p, j, act, motion) {
   const peek = p.peek?.id === j.id ? p.peek : null, shell = j.kind === "shell";
   return v_flex().w_full().flex_none().child(row(t, `kit-job-${j.id}`).pl(10).pr(5).rounded(8).cursor_pointer().hover(s => s.bg(t.hover)).when(!shell, el => el.tooltip(T("Show its steps in the chat"))).on_click((_e, cx) => { if (shell) act.peek(cx, j); else act.show(cx, j); cx.notify(); })
-    .child(spin(t, 13)).child(div().min_w(0).truncate().child(only(j.title) || (shell ? T("Command") : T("Subagent")))).child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.dim).child(shell ? "" : only(j.now)))
+    .child(spin(t, 13, "waiting")).child(div().min_w(0).truncate().child(only(j.title) || (shell ? T("Command") : T("Subagent")))).child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.dim).child(shell ? "" : only(j.now)))
     .child(dim(t, ago(Date.now() - j.since))).child(iconButton(t, `kit-job-stop-${j.id}`, "stop", shell ? T("Stop the command") : T("Stop the subagent"), (_e, cx) => act.stop(cx, j), 12))
     .child(icon(!shell ? "arrow-up" : peek ? "chevron-down" : "chevron-right", 12).text_color(t.dim).mr(4)))
     .children([motion.slot(`peek-${j.id}`, peek, peek => div().mx(10).mb(9).font_family(codeFont().family).text_size(12).line_height("18px").text_color(t.muted).child(peek.text ? peek.text.trimEnd().split("\n").slice(-TAIL).join("\n") : p.agent === "codex" ? T("Codex gives the output when the command ends") : peek.text === "" ? T("No output yet") : T("Reading…")))].filter(Boolean));

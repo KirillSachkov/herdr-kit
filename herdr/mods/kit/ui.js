@@ -41,8 +41,8 @@ export const folder = (t, path, size = 14, letters = false, badge = { text: init
   return letters ? h_flex().size(size + 4).ml(-2).mr(-2).flex_none().items_center().justify_center().rounded(5).bg(`${c.slice(0, 7)}24`).text_color(c).text_size(Math.round(size * 0.66)).font_semibold().child(badge.text) : icon("folder", size).text_color(c);
 };
 
-/** One colour for each status, wherever it's shown. */
-export const tone = (t, status) => ({ working: t.done, waiting: t.done, blocked: t.working, failed: t.blocked, done: t.ansi2 })[status];
+/** One colour for each status, wherever it's shown. Orange is no colour of Herdr's themes: this one stands apart from the yellow and the red of both, dark and light. */
+export const tone = (t, status) => ({ working: t.done, waiting: "#e8833a", blocked: t.working, failed: t.blocked, done: t.ansi2 })[status];
 /** What a thread is, without a word: a ring that runs, or stands with a dot while only the background is at work, a question, a tick, an exclamation mark. A quiet one has none.
  *  All are lines as thin as the ring, with nothing filled, and only what goes on has a ring: a mark is seen, not looked at. */
 export function mark(t, status, size = 14) {

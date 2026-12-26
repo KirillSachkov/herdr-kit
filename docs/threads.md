@@ -18,7 +18,7 @@ How threads behave for the person and what the program does to make that happen.
   | red "!" | the answer broke off with an error, and the thread has not been opened since | open |
   | green tick | the agent finished, and the thread has not been opened since | open |
   | blue ring that turns | the agent is busy | it finishes by itself |
-  | still blue ring with a dot | the agent is quiet and its answer read, but something it began goes on in the background | it ends or is stopped |
+  | still orange ring with a dot | the agent is quiet and its answer read, but something it began goes on in the background | it ends or is stopped |
 
   For a terminal, Herdr itself tells the status. "Mark as unread" brings the tick back. An answer stopped by hand asks for nothing. A listener restart keeps the turn alive. Losing the session host itself marks an unfinished turn as an error.
 - The words "thinking" and "working" appear neither in the list nor in the chat, only the mark. `mark` in `ui.js` draws all of them, the colours are in `tone` there. Under the title are the agent's own words: the question, the error or the beginning of the answer (`line` in `talk.rs`); while it works, the branch; while only the background is at work, what goes on there (`going` in `talk.js`).
