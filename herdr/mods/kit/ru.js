@@ -1,5 +1,8 @@
 // Russian, by the English text in the code. Forms for 1, 2 and 5 are divided by "|"; "##" tells apart meanings that Russian says differently.
 export default {
+  "Copy selection": "Скопировать выделенное",
+  "Copy code": "Скопировать код",
+  "Copy message": "Скопировать сообщение",
   "Copy session ID": "Скопировать ID сессии",
   "Copy thread ID": "Скопировать ID треда",
   "Hand off or assign a task…": "Передать задачу…",

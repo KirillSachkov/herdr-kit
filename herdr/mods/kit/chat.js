@@ -16,7 +16,7 @@ import { Fresh } from "./fresh.js";
 import { tip } from "./keys.js";
 import { point, T } from "./lang.js";
 import { down, Menus, sift } from "./menus.js";
-import { appName, base, only } from "./model.js";
+import { appName, base, feedMenu, only } from "./model.js";
 import { prose } from "./prose.js";
 import { keep, known } from "./known.js";
 import { measured, zoom } from "./size.js";
@@ -678,6 +678,14 @@ export class Chat {
       .child(iconButton(t, "kit-find-up", "arrow-up", T("Earlier ↵"), (_e, cx) => { this.step_find(cx, -1); cx.notify(); }, 14)).child(iconButton(t, "kit-find-down", "arrow-down", T("Later ⇧↵"), (_e, cx) => { this.step_find(cx, 1); cx.notify(); }, 14))
       .child(iconButton(t, "kit-find-close", "x", T("Close Esc"), (_e, cx) => { this.unfind(this.now); cx.notify(); }, 13));
   }
+  // Resolve the visible page at the click. Its session and available actions can change without a redraw.
+  threadMenu(cx, p, target) {
+    if (p !== this.now || this.big) return;
+    const menu = feedMenu(this.threads(), p.id, target);
+    if (!menu) return;
+    cx.stop_propagation();
+    store.openMenu(menu, 260);
+  }
   threads() { return store.threads(this.sessions, this.folders, this.chats.list); }
   get wide() { return Math.min(WIDTH, (this.width ?? 800) - 40); }
   column(el) { return h_flex().w_full().flex_none().justify_center().child(this.motion.shifted(el.w(this.wide))); }
@@ -796,6 +804,7 @@ export class Chat {
     if (p.stick) p.held = Math.max(p.held ?? 0, Math.min(tall.older + tall.body + (p.lid ?? 0) + 1, p.scroll.viewport_size().height));
     const view = v_flex().size_full().relative().overflow_hidden().justify_end()
       .child(v_flex().id(`kit-feed-${p.id}`).w_full().flex_1().min_h(p.held ?? 0).overflow_y_scroll().track_scroll(p.scroll)
+        .on_mouse_down("right", (_e, cx) => this.threadMenu(cx, p))
         .on_scroll_wheel((e, cx) => { p.wheel = Date.now(); if (e.delta.y > 0 && p.stick && p.scroll.content_size().height > p.scroll.viewport_size().height + 1) { p.stick = false; cx.notify(); } if (this.watched(p) && this.settle(p)) cx.notify(); })
         .child(div().w_full().flex_none().h(p.lid ?? 0).transition("height", MOVE)).child(row("older", older)).child(div().h(0).flex_none().relative().top(p.mark?.y ?? 0)).child(row("body", body)).child(div().h(1).flex_none()))
       .child(Scrollbar.vertical(`kit-feed-${p.id}`).absolute().inset_0())

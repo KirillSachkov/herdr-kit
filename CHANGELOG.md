@@ -6,6 +6,8 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+- Right-click anywhere in a conversation to hand off work, copy an ID or use other thread actions. On a message you can also copy selected text, a code block or the whole message.
+
 ## [0.11.0] - 2026-12-26
 
 - A tab of another program can open a thread by its id.

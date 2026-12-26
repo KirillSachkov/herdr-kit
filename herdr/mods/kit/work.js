@@ -45,7 +45,7 @@ export function agentRow(t, p, i, { open, width, flip, stop, go, glyphs, motion 
 }
 
 /** What another thread said: who it was, and unfolded its words. `visit`: goes to that thread, null when it's gone. */
-export function letterRow(t, p, u, l, { open, width, flip, visit, go, motion }) {
+export function letterRow(t, p, u, l, { open, menu, width, flip, visit, go, motion }) {
   return v_flex().w_full().rounded(11).border_1().border_color(t.border).children([
     h_flex().id(`kit-letter-${u.id}`).w_full().h(36).pl(11).pr(7).gap(9).items_center().rounded(10).cursor_pointer().hover(s => s.bg(t.hover)).on_click((_e, cx) => { flip(); cx.notify(); })
       .child(programIcon(t, l, 14)).child(div().flex_none().text_color(l.says === T("Broke off") ? t.blocked : t.dim).child(l.says))
@@ -53,7 +53,7 @@ export function letterRow(t, p, u, l, { open, width, flip, visit, go, motion }) 
         .when(Boolean(visit), el => el.hover(s => s.text_color(t.accent)).tooltip(T("Open this thread")).on_click((_e, cx) => { cx.stop_propagation(); visit(); })))
       .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.dim).child(open ? "" : opening(l.text)))
       .child(icon(open ? "chevron-down" : "chevron-right", 12).text_color(t.dim)),
-    motion.fold(`l-${u.id}`, open, () => div().w_full().px(12).pt(9).pb(12).border_t(1).border_color(t.border).child(prose(t, `kit-letter-text-${u.id}`, l.text, go, width - 26))),
+    motion.fold(`l-${u.id}`, open, () => div().w_full().px(12).pt(9).pb(12).border_t(1).border_color(t.border).child(prose(t, `kit-letter-text-${u.id}`, l.text, go, width - 26, null, { menu }))),
   ].filter(Boolean));
 }
 

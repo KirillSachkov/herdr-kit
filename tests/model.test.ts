@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { transfers, captionMode, ago, heir, step, badges, busy, buildProjects, checkouts, buildThreads, limitsOf, nextReset, weekOf, matches, folderRows, guestsOf, near, sessionOf, unfolded, neat, only, whereOf, base, sections, turned, usedOf, hueOf, lively, LOOK, LOOKS, lookId, loudest, nextUp, saying, tally, UNREAD } from "../herdr/mods/kit/model.js";
+import { feedMenu, transfers, captionMode, ago, heir, step, badges, busy, buildProjects, checkouts, buildThreads, limitsOf, nextReset, weekOf, matches, folderRows, guestsOf, near, sessionOf, unfolded, neat, only, whereOf, base, sections, turned, usedOf, hueOf, lively, LOOK, LOOKS, lookId, loudest, nextUp, saying, tally, UNREAD } from "../herdr/mods/kit/model.js";
 const id = (n: number) => `0000000${n}-0000-4000-8000-000000000000`;
 const now = new Date(2026, 11, 23, 15, 0).getTime(), min = 60_000;
 const claude = { key: "claude", name: "Claude Code", agent: true }, zsh = { key: "shell", name: "zsh", shell: true };
@@ -8,6 +8,19 @@ const space = (tabs: any[], more = {}) => ({ id: "s1", name: "app", folder: "/w/
 const tab = (n: number, more = {}) => ({ id: `tab${n}`, name: String(n), named: false, active: n === 1, settled: false, ...more });
 const pane = (n: number, program: any, more = {}) => ({ pane: `p${n}`, terminal: `t${n}`, tab: `tab${n}`, title: "", cwd: "/w/app", program, ...more });
 const build = (o: any) => buildThreads({ sessions: [], agents: [], terminals: [], panes: [], spaces: [], pins: [], projectOf: (f: string) => f, ...o });
+
+test("the feed menu uses the active chat and offers the text under the pointer first", () => {
+  const thread = { kind: "past", active: true, chat: "shop", session: id(1), status: "idle" };
+  const rows = [{ ...thread, kind: "agent" }, { ...thread, chat: "site", active: false }, thread];
+  expect(feedMenu(rows, "site")).toBeNull();
+  expect(feedMenu(rows, "new")).toBeNull();
+  expect(feedMenu(rows, "shop")).toEqual({ thread, copies: [] });
+  const menu = feedMenu(rows, "shop", { selection: "one", message: "one two", code: "x()" });
+  expect(menu?.copies).toEqual([["Copy selection", "one"], ["Copy code", "x()"], ["Copy message", "one two"]]);
+  expect(menu?.thread).toBe(thread);
+  thread.status = "working";
+  expect(transfers(feedMenu(rows, "shop")?.thread)).toEqual(["report", "start"]);
+});
 
 test("an open session is one row, not a terminal and a past thread", () => {
   const rows = build({

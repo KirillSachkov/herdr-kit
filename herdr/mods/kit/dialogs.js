@@ -50,7 +50,7 @@ export class Menu {
     this.moved = new Map((await asOfNow(this.engine, list)).map(({ id, a, b, lost }) => [id, { a, b, lost }]));
   }
   items() {
-    const { project, thread: r, send, trees, file, places, scope: view } = props();
+    const { project, thread: r, copies, send, trees, file, places, scope: view } = props();
     // `cx` is of the press: the one of the drawing is over by then.
     const item = (glyph, label, action) => ({ glyph, label, action: cx => { store.dismiss(); action(cx); } });
     const fresh = path => [
@@ -68,7 +68,10 @@ export class Menu {
         { ...item("search", T("Choose a folder…"), () => store.please("pick")), separated: at.folder === home() },
       ];
     }
+    const handoff = r && transfers(r).length ? item("handoff", T("Hand off or assign a task…"), () => store.openHandoff(r)) : null;
     if (r) return [
+      ...(copies ?? []).map(([label, text]) => item("copy", label, cx => cx.write_to_clipboard(text))),
+      ...(copies && handoff ? [{ ...handoff, separated: copies.length > 0 }] : []),
       ...(r.session ? [item(r.pinned ? "pin-off" : "pin", r.pinned ? T("Unpin") : T("Pin"), () => store.togglePinnedThread(r))] : []),
       ...(r.session ? [item("square-pen", T("Rename"), () => store.please("rename", r))] : r.kind !== "past" ? [item("square-pen", T("Rename"), () => run("tab.rename", { id: r.tab }))] : []),
       ...(r.kind === "agent" && r.session && !busy(r) ? [item("comment", T("Open in the chat"), () => store.please("chat", r))] : []),
@@ -79,7 +82,7 @@ export class Menu {
       item("folder", T("Copy the path"), cx => cx.write_to_clipboard(r.cwd ?? r.project)),
       ...(r.session ? [copy(T("Copy session ID"), r.session)] : []),
       ...(r.chat ? [copy(T("Copy thread ID"), r.chat)] : []),
-      ...(transfers(r).length ? [{ ...item("handoff", T("Hand off or assign a task…"), () => store.openHandoff(r)), separated: true }] : []),
+      ...(!copies && handoff ? [{ ...handoff, separated: true }] : []),
       ...(closable(r) ? [{ ...item("x", T("Close"), () => store.please("away", r)), separated: true }] : []),
     ];
     if (send) {

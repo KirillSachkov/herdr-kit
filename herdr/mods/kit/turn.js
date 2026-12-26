@@ -168,7 +168,7 @@ export class Turn extends View {
     if (l) {
       // A task is what the thread is about; an answer the agent tells in its own words.
       const key = `l-${u.id}`, open = p.open.has(key) !== ["task", "start", "handoff"].includes(l.kind), to = this.chat.chats.list.find(c => c.id === l.id);
-      return letterRow(t, p, u, l, { open, width: this.chat.wide, motion: this.motion, go: url => this.chat.go(p, url), flip: () => this.unfold(p, key), visit: to ? () => store.goTo(to, this.chat.threads()) : null });
+      return letterRow(t, p, u, l, { open, menu: this.messageMenu(p, u, l.text), width: this.chat.wide, motion: this.motion, go: url => this.chat.go(p, url), flip: () => this.unfold(p, key), visit: to ? () => store.goTo(to, this.chat.threads()) : null });
     }
     const key = `m-${u.id}`, long = u.text.length > 900 || u.text.split("\n").length > 14, open = p.open.has(key);
     const shown = long && !open ? `${u.text.split("\n").slice(0, 12).join("\n").slice(0, 800).trimEnd()}…` : u.text;
@@ -183,16 +183,27 @@ export class Turn extends View {
     return v_flex().id(`kit-user-${u.id}`).w_full().items_end().gap(7).on_hover((on, cx) => { if (on) this.over = u.id; else if (this.over === u.id) this.over = null; else return; cx.notify(); })
       .children(pics.length ? [this.pics(t, p, u.id, pics.map(f => f.path), pics.length > 1 ? 140 : 220)].filter(Boolean).map(el => el.justify_end()) : [])
       .when(rest.length > 0, el => el.child(h_flex().flex_wrap().justify_end().gap(8).children(rest.map((f, i) => chip(t, `kit-sent-${u.id}-${i}`, f, { engine: this.chat.engine, open: () => this.chat.open(p, f.path) })))))
-      .when(Boolean(u.text), el => el.child(h_flex().w_full().justify_end().items_end().gap(6).child(tools).child(v_flex().min_w(0).max_w(Math.round(this.chat.wide * 0.82)).when(p.mark?.hit === u.id && Boolean(this.chat.found), el => el.border_1().border_color(t.accent)).px(14).py(9).gap(4).rounded(16).bg(t.raised).child(prose(t, `kit-mine-${u.id}`, text, url => this.chat.go(p, url), Math.round(this.chat.wide * 0.82) - 28))
+      .when(Boolean(u.text), el => el.child(h_flex().w_full().justify_end().items_end().gap(6).child(tools).child(v_flex().min_w(0).max_w(Math.round(this.chat.wide * 0.82)).when(p.mark?.hit === u.id && Boolean(this.chat.found), el => el.border_1().border_color(t.accent)).px(14).py(9).gap(4).rounded(16).bg(t.raised).child(prose(t, `kit-mine-${u.id}`, text, url => this.chat.go(p, url), Math.round(this.chat.wide * 0.82) - 28, null, { menu: this.messageMenu(p, u) }))
         .when(long, el => el.child(div().id(`kit-more-${u.id}`).text_size(12.5).text_color(t.dim).cursor_pointer().hover(s => s.text_color(t.foreground)).on_click((_e, cx) => { this.unfold(p, key); cx.notify(); }).child(open ? T("Collapse") : T("Show in full")))))))
       .children([this.motion.slot(`unread-${u.id}`, u.unread, () => h_flex().w_full().justify_end().child(h_flex().id(`kit-unread-${u.id}`).h(18).pr(4).gap(6).items_center().text_size(12).text_color(t.dim).tooltip(T("It's sent. The agent looks at new messages between its steps, a long command holds it up")).child(icon("clock", 12)).child(T("The agent hasn't read it yet"))))].filter(Boolean));
+  }
+  messageMenu(p, item, message = item.text) {
+    return {
+      select: (id, text) => {
+        if (text) this.selection = { id, item, text };
+        else if (this.selection?.id === id) this.selection = null;
+      },
+      open: (cx, code) => this.chat.threadMenu(cx, p, {
+        message, code, selection: this.selection?.item === item ? this.selection.text : null,
+      }),
+    };
   }
   /** `live`: the last piece of a turn that goes on; `last`: the words being written. */
   part(t, p, y, live, last = live && y.item?.kind === "text") {
     if (y.group) return this.group(t, p, y, live);
     const i = y.item;
     if (isAgent(i)) return agentRow(t, p, i, { open: p.open.has(i.id), width: this.chat.wide, motion: this.motion, glyphs: GLYPH, go: url => this.chat.go(p, url), flip: id => this.unfold(p, id), stop: (cx, j) => this.chat.acts(p).stop(cx, j) });
-    if (i.kind === "text") return prose(t, `kit-say-${i.id}`, i.text, url => this.chat.go(p, url), this.chat.wide, Object.assign(this.media ??= { ...this.chat.media(p), visual: (...a) => this.visual(p, ...a), say: text => this.chat.say(p, text) }, { at: i.end ?? i.ts }), this.motion, last);
+    if (i.kind === "text") return prose(t, `kit-say-${i.id}`, i.text, url => this.chat.go(p, url), this.chat.wide, Object.assign(this.media ??= { ...this.chat.media(p), visual: (...a) => this.visual(p, ...a), say: text => this.chat.say(p, text) }, { at: i.end ?? i.ts }), { motion: this.motion, live: last, menu: this.messageMenu(p, i) });
     if (i.kind === "error") return this.fault(t, p, i);
     if (i.kind === "tool") return v_flex().w_full().children(this.step(t, p, i));
     return h_flex().w_full().gap(10).items_center().text_size(12).text_color(t.dim).child(div().flex_1().h(1).bg(t.border)).child(div().min_w(0).max_w(Math.max(120, this.chat.wide - 60)).line_height("17px").text_center().child(i.text)).child(div().flex_1().h(1).bg(t.border));

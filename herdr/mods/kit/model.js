@@ -305,6 +305,16 @@ export function sections(threads, now, { group = "none", held } = {}) {
 }
 /** What goes on now: open in a terminal, at work, waiting, just finished, pinned or on screen, itself or a child. `held`: as in `sections`. */
 export const lively = (threads, held) => threads.filter(r => [r, ...r.kids ?? []].some(r => r.kind !== "past" || r.status !== "idle" || r.pinned || r.active || r.id === held?.id));
+/** A right click belongs to the displayed chat, even while the next page is being prepared. */
+export function feedMenu(rows, chat, { message, code, selection } = {}) {
+  const thread = rows.find(r => r.kind === "past" && r.active && r.chat === chat);
+  if (!thread) return null;
+  const copies = [];
+  if (selection) copies.push([T("Copy selection"), selection]);
+  if (code) copies.push([T("Copy code"), code]);
+  if (message) copies.push([T("Copy message"), message]);
+  return { thread, copies };
+}
 /** Whether our agent is in the middle of something: to go on elsewhere it has to be stopped first. */
 export const busy = r => ["working", "blocked"].includes(r.status) && !r.elsewhere;
 /** A terminal has its own live agent. Read its saved session only for a fresh start. */
