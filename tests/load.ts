@@ -51,7 +51,10 @@ try {
   await main.call("sub", { topic: "chats" }); await main.call("sub", { topic: "sessions" });
 
   // Twelve agents say all they can to twelve views; one of the views is slow.
-  const links = await Promise.all(Array.from({ length: 12 }, () => Link.open())), cpu = () => { const [m, s] = x("ps", ["-o", "time=", "-p", String(a.pid)]).toString().trim().split(":").map(Number); return m * 60 + s; };
+  const links = await Promise.all(Array.from({ length: 12 }, () => Link.open())), cpu = () => [a.pid, a.host].reduce((total, pid) => {
+    const [m, s] = x("ps", ["-o", "time=", "-p", String(pid)]).toString().trim().split(":").map(Number);
+    return total + m * 60 + s;
+  }, 0);
   const chats = await Promise.all(links.map((l, i) => start(l, `storm 8 n${i}`))), from = cpu(), t0 = Date.now(), pings: number[] = [];
   links[0].ack = false;
   await sleep(1500); const again = links[0].send("chat.open", { chat: chats[0], limit: 200 });
@@ -66,7 +69,7 @@ try {
   const told = (l: Link) => JSON.stringify([...l.items.values()]);
   check(told(links[0]) === told(fresh), "a view that fell behind ends with the same conversation", `${links[0].items.size} and ${fresh.items.size} items`);
   check(JSON.parse(readFileSync(join(root, "state/chats.json"), "utf8")).length === 12, "every chat is saved");
-  const mb = Number(x("ps", ["-o", "rss=", "-p", String(a.pid)])) / 1024; check(mb < 200, "memory", `${mb.toFixed(0)} MB`);
+  const mb = [a.pid, a.host].reduce((sum, pid) => sum + Number(x("ps", ["-o", "rss=", "-p", String(pid)])), 0) / 1024; check(mb < 200, "memory", `${mb.toFixed(0)} MB`);
 
   // A codex that never answers: Claude's side goes on, nothing piles up.
   const list = main.send("chat.new", { agent: "codex", cwd }).then(r => r.ok && main.send("chat.send", { chat: r.data.chat, text: "x", files: [] }));
@@ -123,9 +126,26 @@ try {
   const spares = () => x("ps", ["-axo", "command="]).toString().split("\n").filter(l => l.includes(root) && /--effort (low|medium|high)/.test(l) && l.includes("--permission-mode default")).length;
   await until(3000, () => spares() === 1); check(spares() === 1, "one agent waits ahead of time", spares());
 
-  // The daemon crashes in the middle of it all.
-  await g.call("chat.send", { chat: gc, text: `slow shell ${second}`, files: [] }); await until(5000, () => count(sh) === 2); await sleep(1500);
-  process.kill(a.pid, "SIGKILL"); await until(3000, () => gone); rmSync(join(root, "state/daemon.json"), { force: true });
+  // The public listener disappears mid-turn. No new turn or permission request.
+  const ask = await Link.open(), ac = await start(ask, "ask");
+  await until(5000, () => ask.st.asks?.length);
+  const question = ask.st.asks[0].id, host = a.host;
+  await ask.call("chat.send", { chat: ac, text: "once only", later: true });
+  process.kill(a.pid, "SIGKILL"); await until(3000, () => gone);
+  rmSync(join(root, "state/daemon.json"), { force: true });
+  serve(); a = await info();
+  const back = await Link.open(); await back.call("chat.open", { chat: ac });
+  await until(3000, () => back.st.asks?.length);
+  check(a.host === host && back.st.asks[0].id === question && back.st.queue.length === 1,
+    "after a crash the same agent still waits for the same answer");
+  await back.call("chat.answer", { chat: ac, ask: question, choice: "deny" });
+  await until(8000, () => back.st.status === "idle" && [...back.items.values()].at(-1)?.text?.includes("once only"));
+  check([...back.items.values()].filter(i => i.kind === "user" && i.text === "once only").length === 1 && !back.st.queue.length,
+    "one answer releases the queued message exactly once");
+
+  // If the session host itself dies, no blind replay of a possibly completed command.
+  await back.call("chat.send", { chat: gc, text: `slow shell ${second}`, files: [] }); await until(5000, () => count(sh) === 2); await sleep(1500);
+  process.kill(a.host, "SIGKILL"); await until(3000, () => gone); rmSync(join(root, "state/daemon.json"), { force: true });
   check(count(sh) === 2, "a crash leaves agents at work", count(sh)); serve(); a = await info();
   const agents = () => x("ps", ["-axo", "command="]).toString().split("\n").filter(l => l.includes(join(path, "claude"))).length;
   await sleep(300); check(count(sh) === 0 && agents() === 0, "and the next daemon ends them with their commands", `${count(sh)} and ${agents()}`);
@@ -139,7 +159,7 @@ try {
   await sleep(2500); for (const w of many) w.close(); await sleep(1500);
   check(!gone && (await Promise.race([Link.open().then(l => l.send("nothing")).then(() => true, () => false), sleep(4000).then(() => false)])), "300 connections at once don't end the engine");
 } finally {
-  daemon!.kill("SIGTERM"); await until(12_000, () => gone);
+  Bun.spawnSync([bin, "stop"], { env }); await until(12_000, () => gone);
   const left = x("ps", ["-axo", "pid=,command="]).toString().split("\n").filter(s => s.includes(root)); check(gone && !left.length, "nothing is left after it", left.length);
   for (const s of left) try { process.kill(Number(s.trim().split(" ")[0]), "SIGKILL"); } catch {}
   daemon!.kill("SIGKILL"); for (const d of [root, cwd]) rmSync(d, { recursive: true, force: true });

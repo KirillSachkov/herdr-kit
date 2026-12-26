@@ -135,7 +135,7 @@ The window speaks the language of your system, English or Russian. To choose: th
 
 ## Update, turn off, remove
 
-- To update, run the line from the installation again. When an agent is at work it says so and leaves the decision to you.
+- Run the installation command again to update. With compatible versions from 0.10 onward, you can update or reopen Herdr during a task. The same agent keeps working, including while it waits for your permission. If the installer asks you to wait, use **When idle**.
 - Herdr's own window: `herdr-app do layout.switch --name main`; back with `--name kit`.
 - To remove: `~/.local/bin/herdr-kitd remove`.
 

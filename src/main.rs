@@ -22,6 +22,7 @@ mod kin;
 mod kit;
 mod office;
 mod proc;
+mod relay;
 mod projects;
 mod server;
 mod sessions;
@@ -37,7 +38,7 @@ mod web;
 mod windows;
 
 use anyhow::{Context, Result};
-use serde_json::{Value, json};
+use serde_json::Value;
 #[cfg(unix)] use std::os::unix::process::CommandExt;
 #[cfg(windows)] use std::os::windows::process::CommandExt;
 use std::{path::PathBuf,time::Duration};
@@ -126,7 +127,7 @@ fn address() -> Option<Value> {
 
 /// Whether a daemon runs: it holds the lock for as long as it lives. The address alone may be of one that crashed, and the port and the pid in it somebody else's by now.
 fn held() -> bool {
-    std::fs::File::open(state_dir().join("daemon.lock")).is_ok_and(|f| matches!(f.try_lock_shared(),Err(std::fs::TryLockError::WouldBlock)))
+    relay::held("daemon")
 }
 fn alive(a: &Value) -> bool {
     held() && a["port"].as_u64().is_some_and(|p| {
@@ -134,13 +135,7 @@ fn alive(a: &Value) -> bool {
     })
 }
 
-/// Prints the running daemon's address, starting it if needed. The daemon outlives the window.
-fn ensure() -> Result<()> {
-    if let Some(a) = address().filter(alive) {
-        println!("{a}");
-        return Ok(());
-    }
-    std::fs::create_dir_all(state_dir())?;
+fn detached(role: &str) -> Result<std::process::Child> {
     // Appended: a second `ensure` that loses the race must not wipe the winner's log.
     let path = state_dir().join("daemon.log");
     if path.metadata().is_ok_and(|m| m.len() > 1 << 20) {
@@ -148,7 +143,7 @@ fn ensure() -> Result<()> {
     }
     let log = std::fs::OpenOptions::new().append(true).create(true).open(path)?;
     let mut cmd = std::process::Command::new(std::env::current_exe()?);
-    cmd.arg("serve").current_dir(home()).stdin(std::process::Stdio::null()).stdout(log.try_clone()?).stderr(log);
+    cmd.arg(role).current_dir(home()).stdin(std::process::Stdio::null()).stdout(log.try_clone()?).stderr(log);
     // Its own session: closing Herdr must not end agents that are still working.
     #[cfg(windows)] cmd.creation_flags(0x08000000);
     #[cfg(unix)]
@@ -158,7 +153,17 @@ fn ensure() -> Result<()> {
             Ok(())
         });
     }
-    cmd.spawn()?;
+    Ok(cmd.spawn()?)
+}
+
+/// Prints the running daemon's address, starting it if needed. The daemon outlives the window.
+fn ensure() -> Result<()> {
+    if let Some(a) = address().filter(alive) {
+        println!("{a}");
+        return Ok(());
+    }
+    std::fs::create_dir_all(state_dir())?;
+    detached("serve")?;
     for _ in 0..100 {
         std::thread::sleep(Duration::from_millis(30));
         // Another `ensure` may have won the race: any live daemon will do.
@@ -172,6 +177,10 @@ fn ensure() -> Result<()> {
 }
 
 fn stop() {
+    let _ = relay::request("host.stop");
+    disconnect();
+}
+fn disconnect() {
     if let Some(pid) = address().filter(alive).and_then(|a| a["pid"].as_i64()) {
         #[cfg(unix)]
         unsafe { libc::kill(pid as i32, libc::SIGTERM) };
@@ -220,7 +229,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         Some("kit") => kit::main(std::env::args().skip(2).collect()),
-        Some("serve") => tokio::runtime::Builder::new_multi_thread().worker_threads(3).enable_all().build()?.block_on(serve()),
+        Some(role @ ("serve" | "sessions")) => tokio::runtime::Builder::new_multi_thread().worker_threads(3).enable_all().build()?.block_on(serve(role == "sessions")),
         _ => {
             println!("herdr-kitd {}\n\nupdate  status, check, set, download, install, local, rollback\nensure  print the daemon's address, starting it if needed\nserve   run in the foreground\nstop    end the daemon and its agents\nkit     what agents do with threads\nsetup   <folder of the mod> [--now]  put the kit into Herdr\nremove  [--all] [--now]  take it out; --all also forgets the threads\nlang    [en|ru|auto]  the language of the window; auto is that of the system", env!("CARGO_PKG_VERSION"));
             Ok(())
@@ -240,11 +249,11 @@ fn room() {
     }
 }
 
-async fn serve() -> Result<()> {
+async fn serve(sessions: bool) -> Result<()> {
     #[cfg(unix)] room();
     // One daemon per state folder: the lock goes with the process, even after a crash.
     std::fs::create_dir_all(state_dir())?;
-    let lock = std::fs::File::create(state_dir().join("daemon.lock"))?;
+    let lock = std::fs::File::create(state_dir().join(if sessions { "host.lock" } else { "daemon.lock" }))?;
     // Somebody may be looking whether it's held right now: that takes a moment.
     let take = || lock.try_lock().is_ok();
     let mut tries = 1;
@@ -254,29 +263,5 @@ async fn serve() -> Result<()> {
         tries += 1;
         std::thread::sleep(Duration::from_millis(10));
     }
-    // What a crashed one left: its address, and its agents at work.
-    let _ = std::fs::remove_file(state_dir().join("daemon.json"));
-    #[cfg(windows)] let _=std::fs::remove_file(state_dir().join("stop"));
-    #[cfg(unix)] kin::orphans();
-    #[cfg(unix)] tokio::spawn(kin::watch());
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    let token = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
-    let app = server::App::new(token.clone());
-    cache::write(
-        &state_dir().join("daemon.json"),
-        json!({"pid": std::process::id(), "port": listener.local_addr()?.port(), "token": token}).to_string(),
-    )?;
-    #[cfg(unix)]
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    #[cfg(windows)]
-    let term = async {loop {tokio::time::sleep(Duration::from_millis(250)).await; if std::fs::read_to_string(state_dir().join("stop")).ok()==Some(std::process::id().to_string()){break}}};
-    tokio::select! {
-        r = server::run(app.clone(), listener) => r?,
-        _ = async { #[cfg(unix)] term.recv().await; #[cfg(windows)] term.await; } => {}
-        _ = tokio::signal::ctrl_c() => {}
-    }
-    tokio::join!(app.chats.shutdown(), app.web.shutdown());
-    let _ = std::fs::remove_file(state_dir().join("daemon.json"));
-    drop(lock);
-    Ok(())
+    if sessions { relay::sessions().await } else { relay::gateway().await }
 }

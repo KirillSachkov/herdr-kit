@@ -19,7 +19,7 @@ let daemon: any, ws: WebSocket, chats: any[] = [], catalog: any = {}, n = 0; con
 const call = async (op: string, o = {}) => { const id = ++n, v = await new Promise<any>(r => { wait.set(id, r); ws.send(JSON.stringify({ id, op, ...o })); }); if (!v.ok) throw new Error(v.error); return v.data; };
 const up = async () => {
   daemon = spawn(bin, ["serve"], { env, stdio: ["ignore", "ignore", process.env.LOUD ? "inherit" : "ignore"] });
-  let a: any; await until(() => { try { return a = JSON.parse(readFileSync(join(state, "daemon.json"), "utf8")); } catch {} });
+  let a: any; await until(() => { try { a = JSON.parse(readFileSync(join(state, "daemon.json"), "utf8")); return a.pid === daemon.pid; } catch {} });
   ws = new WebSocket(`ws://127.0.0.1:${a.port}`); await new Promise(r => { ws.onopen = r; }); ws.send(JSON.stringify({ token: a.token }));
   ws.onmessage = m => { ws.send('{"ack":1}'); for (const v of JSON.parse(m.data as string)) {
     if (!v.ev) { wait.get(v.id)?.(v); continue; }
@@ -29,7 +29,7 @@ const up = async () => {
   } };
   chats = await call("sub", { topic: "chats" }); catalog = await call("sub", { topic: "catalog" });
 };
-const down = async () => { daemon.kill("SIGTERM"); await until(() => daemon.exitCode !== null, 15000); daemon.kill("SIGKILL"); };
+const down = async () => { Bun.spawnSync([bin, "stop"], { env }); await until(() => daemon.exitCode !== null, 15000); daemon.kill("SIGKILL"); };
 const of = (id: string) => chats.find(c => c.id === id), rest = (id: string) => until(() => of(id)?.status === "idle", 15000);
 const items = async (id: string) => { said.delete(id); await call("chat.open", { chat: id, limit: 200 }); await until(() => said.has(id)); return said.get(id)!; };
 const words = async (id: string) => (await items(id)).filter(i => ["user", "text"].includes(i.kind)).map(i => i.text);
@@ -50,6 +50,10 @@ try {
 
   await send(a, "ask"); await until(() => of(a).asks.length); const q = of(a).asks[0];
   check(q.title === "Write note.txt" && q.choices.map((c: any) => c.label).join() === "Allow,Always,Deny" && q.diff.length > 0, "it asks before it writes", JSON.stringify(q));
+  const before = starts("opencode").length;
+  daemon.kill("SIGKILL"); await until(() => daemon.signalCode !== null);
+  await up();
+  check(of(a).asks[0]?.id === q.id && starts("opencode").length === before, "the permission survives a listener crash without starting another agent");
   await call("chat.answer", { chat: a, ask: q.id, choice: "deny" }); await rest(a);
   check((await last(a)).includes("reject") && !existsSync(join(cwd, "note.txt")), "a no is a no", await last(a));
   await call("chat.set", { chat: a, mode: "edits" }); await tell(a, "ask");

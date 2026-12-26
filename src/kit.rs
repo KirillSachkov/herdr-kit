@@ -149,6 +149,11 @@ pub fn instead(name: &str, args: Vec<String>) -> ! {
 /// The open threads, one in a line: id, agent, state, project, title.
 pub fn threads() -> Result<String> { send(json!({"do": "threads"})) }
 
+pub fn idle() -> Result<bool> {
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    Ok(rt.block_on(ask(json!({"id":1, "op":"session.idle"})))? == "idle")
+}
+
 /// The question of this agent, from the folder it's in.
 fn send(mut v: Value) -> Result<String> {
     let env = |k: &str| std::env::var(k).unwrap_or_default();
@@ -158,7 +163,7 @@ fn send(mut v: Value) -> Result<String> {
 }
 
 async fn ask(v: Value) -> Result<String> {
-    let a = address().context("The engine of Herdr isn't running")?;
+    let a = crate::relay::host().or_else(address).context("The engine of Herdr isn't running")?;
     let at = format!("127.0.0.1:{}", a["port"]);
     let s = tokio::net::TcpStream::connect(&at).await.with_context(|| format!("Can't reach Herdr at {at}. A sandbox may forbid it: run the command outside of it"))?;
     let (mut ws, _) = tokio_tungstenite::client_async(format!("ws://{at}/"), s).await?;

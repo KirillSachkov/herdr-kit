@@ -145,26 +145,31 @@ pub(crate) fn replace_engine(tmp:&Path,bin:&Path)->Result<()> {
 }
 
 /// Threads whose agents would be cut off by a restart of the engine.
-fn at_work() -> Vec<String> {
-    if !crate::address().is_some_and(|a| crate::alive(&a)) { return vec![] }
-    busy(&kit::threads().unwrap_or_default())
+fn at_work() -> Result<Vec<String>> {
+    if crate::relay::held("host") {
+        if kit::idle()? { return Ok(vec![]) }
+        let rows = busy(&kit::threads()?);
+        return Ok(if rows.is_empty() { vec!["Session host busy".into()] } else { rows })
+    }
+    if crate::held() { return Ok(busy(&kit::threads()?)) }
+    Ok(vec![])
 }
 fn busy(rows: &str) -> Vec<String> {
     rows.lines().filter(|l| l.split("  ").nth(2).is_some_and(|s| s == "working" || s == "asks the user")).map(str::to_owned).collect()
 }
 pub(crate) fn idle() -> Result<()> {
-    if crate::held() && !busy(&kit::threads()?).is_empty() { bail!("agents busy") }
+    if !at_work()?.is_empty() { bail!("agents busy") }
     Ok(())
 }
 fn quiet(now: bool, what: &str) -> Result<()> {
-    let l = if now { vec![] } else { at_work() };
+    let l = if now { vec![] } else { at_work()? };
     if !l.is_empty() { bail!("{what} would cut off agents at work:\n{}\nWait for them, or repeat with --now", l.join("\n")) }
     Ok(())
 }
 /// Ends the engine and waits until it's gone.
 pub(crate) fn stop() -> Result<()> {
     crate::stop();
-    for _ in 0..100 { if !crate::held() { return Ok(()) } std::thread::sleep(std::time::Duration::from_millis(50)); }
+    for _ in 0..100 { if !crate::held() && !crate::relay::held("host") { return Ok(()) } std::thread::sleep(std::time::Duration::from_millis(50)); }
     bail!("the running engine doesn't stop, its log is {}", state_dir().join("daemon.log").display())
 }
 
@@ -193,14 +198,26 @@ pub fn setup(from: &Path, now: bool) -> Result<()> {
     let keys = keys(if file.exists() { read(&file)? } else { json!({}) }, cfg!(target_os = "macos"))?;
     let new = std::fs::read(&me)?;
     if !std::fs::read(&bin).is_ok_and(|old| old == new) {
-        quiet(now, "The new engine")?;
+        let keep = crate::relay::compatible();
+        if !keep { quiet(now, "The new engine")?; }
         std::fs::create_dir_all(bin.parent().context("no folder")?)?;
         // A new file, not new bytes in the old one: macOS kills a program whose signed file changed.
         let tmp = bin.with_extension("new");
         std::fs::copy(&me, &tmp)?;
         replace_engine(&tmp,&bin)?;
         // After the new one is in place: the window starts it again at once.
-        stop()?;
+        if keep {
+            let previous = crate::address();
+            if !crate::held() { crate::relay::request("host.retire")?; }
+            crate::disconnect();
+            for _ in 0..100 {
+                if !crate::held() || crate::address() != previous { break }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            if previous.is_some() && crate::held() && crate::address() == previous {
+                bail!("the old listener did not disconnect")
+            }
+        } else { stop()?; }
     }
     mirror(from, &app.join("mods/kit"))?;
     put(&kit, &layout)?;

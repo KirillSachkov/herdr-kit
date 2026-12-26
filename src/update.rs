@@ -315,7 +315,7 @@ impl Drop for Stage {
 }
 
 fn apply(root: &Path, s: &mut Value, rollback: bool, local: Option<&str>) -> Result<()> {
-    setup::idle()?;
+    if rollback || !crate::relay::compatible() { setup::idle()?; }
     let staging = Stage(root.join(format!("stage-{}", uuid::Uuid::new_v4())));
     let stage = &staging.0;
     let target = if rollback {
@@ -360,7 +360,7 @@ fn apply(root: &Path, s: &mut Value, rollback: bool, local: Option<&str>) -> Res
         );
         target
     };
-    setup::idle()?;
+    if rollback || !crate::relay::compatible() { setup::idle()?; }
     let previous = snapshot(root, s)?;
     let id = if rollback {
         read(&target.join("info.json"))?

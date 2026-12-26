@@ -20,7 +20,7 @@ How threads behave for the person and what the program does to make that happen.
   | blue ring that turns | the agent is busy | it finishes by itself |
   | still blue ring with a dot | the agent is quiet and its answer read, but something it began goes on in the background | it ends or is stopped |
 
-  For a terminal, Herdr itself tells the status. "Mark as unread" brings the tick back. An answer stopped by hand asks for nothing. An answer cut off by a restart of the engine is an error.
+  For a terminal, Herdr itself tells the status. "Mark as unread" brings the tick back. An answer stopped by hand asks for nothing. A listener restart keeps the turn alive. Losing the session host itself marks an unfinished turn as an error.
 - The words "thinking" and "working" appear neither in the list nor in the chat, only the mark. `mark` in `ui.js` draws all of them, the colours are in `tone` there. Under the title are the agent's own words: the question, the error or the beginning of the answer (`line` in `talk.rs`); while it works, the branch; while only the background is at work, what goes on there (`going` in `talk.js`).
 - The button with sliders opens "Look of the list": seven ready-made variants (T3 Code, Orca, Herdr, Attention, Desk, Projects, Dense) and separate settings. When the choice matches none of the variants, the label "Your own" shows it. A new person starts with T3 Code, “Reset” comes back to it. Groups by status and by time are turned on there too, by default there are none. “Idle” is about threads where nothing goes on and nothing waits for the person: they can take one line. A variant does not touch the list of projects, the height or the size. The sets and the default values are `LOOKS` and `LOOK` in `model.js`. ⌘⇧U opens the next thread that needs the person.
 - "Projects: My list" keeps only the pinned and the added projects, in the order in which they were added; a pinned one counts as added. They are added and removed from the project menu. In the "Projects" view another project appears at the end while something is going on in it: there is nowhere else to show its threads.
@@ -48,7 +48,7 @@ How threads behave for the person and what the program does to make that happen.
   | The child thread's turn | What the parent gets |
   | --- | --- |
   | finished | the answer: the words after the last step, up to 12,000 characters. `kit read <id> --answer` prints all of it |
-  | broke off with an error or a restart of the engine | a message about the break-off, once. The child thread still owes the answer and gives it when the person or the parent continues it or hands it over to another agent |
+  | broke off with an error or a session host crash | a message about the break-off, once. The child thread still owes the answer and gives it when the person or the parent continues it or hands it over to another agent |
   | finished, but a command is running in the background | the answer with a note on what is still running. If the end of the command wakes the agent, its words follow |
   | finished, sub-agents are working | nothing until they finish |
   | stopped by the person | nothing. The answer comes when the thread is continued |

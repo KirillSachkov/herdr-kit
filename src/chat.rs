@@ -398,6 +398,17 @@ impl Chats {
             }
         });
     }
+    /// Called with the request gate closed. Include internal deliveries between
+    /// turns, but a message parked after Stop must not hold an upgrade forever.
+    pub fn can_retire(&self) -> bool {
+        self.each().iter().all(|c| {
+            let Ok(_one) = c.op.try_lock() else { return false };
+            if c.due() { return false }
+            let i = c.lock();
+            i.talk.at_rest() && (i.talk.queue.is_empty() || matches!(i.meta.end.as_str(), "error" | "stopped"))
+        })
+    }
+
     pub fn save(&self) {
         // The last to write has the newest. What ends because the daemon does was cut off: that's already written.
         let over = self.saving.lock().unwrap();

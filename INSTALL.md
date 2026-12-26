@@ -35,7 +35,7 @@ For the agent that installs, updates or removes herdr-kit on the user's computer
 
 1. Compare `~/.local/bin/herdr-kitd --version` with the [newest release](https://github.com/KirillSachkov/herdr-kit/releases/latest). The same: say so and stop. Otherwise tell the user what is new.
 2. Run the line from “Install” again. Threads, sizes and keys stay.
-3. The new engine restarts and would cut off agents at work, so the script names them and stops. Wait for them. `| sh -s -- --now` goes ahead anyway: only after the user agreed to lose those turns. When you yourself run in a chat of Herdr, the busy one is you: give the user the line for their own terminal.
+3. From 0.10 onward, compatible updates keep the session host running until its work ends. For the first upgrade from an older version or an incompatible update, wait if the installer reports busy agents. In a Herdr chat, choose **When idle** in Kit updates or give the user the install command. Only use `--now` with explicit consent to interrupt the turns.
 4. Check as in step 6 of “Install”.
 
 An exact version, an older one too: `| sh -s -- --version 0.1.0`.

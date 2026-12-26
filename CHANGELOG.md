@@ -6,6 +6,8 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+- Active threads survive compatible updates and listener restarts. Reopening Herdr restores the same turn, pending questions and queued messages. The first upgrade from 0.9 or earlier still needs idle agents.
+
 ## [0.9.0] - 2026-12-26
 
 - Click **Left** to see reset times and daily token counts for the past week. At 0%, Herdr can refresh the balance after the limit resets.

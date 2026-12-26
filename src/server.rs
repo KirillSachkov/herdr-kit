@@ -18,16 +18,24 @@ pub struct App {
     projects: Projects,
     pub web: Arc<Web>,
     ids: AtomicU64,
+    retiring: tokio::sync::RwLock<bool>,
 }
 
 impl App {
+    /// Do not admit a send between the idle check and the last snapshot.
+    pub fn retire(&self) -> bool {
+        let Ok(mut retiring) = self.retiring.try_write() else { return false };
+        *retiring = self.chats.can_retire();
+        *retiring
+    }
+
     pub fn new(token: String) -> Arc<Self> {
         let hub = Arc::new(Hub::default());
         let catalog = Catalog::new(hub.clone(), state_dir().join("catalog.json"), about());
         let codex = Codex::new(catalog.clone());
         let mut agents: Vec<(&str, Arc<dyn Agent>)> = vec![("claude", Arc::new(Claude::new(catalog.clone()))), ("codex", codex.clone())];
         for r in acp::known::ROWS { agents.push((r.id, Arc::new(Acp::new(r, catalog.clone())))); }
-        Arc::new(Self { token, chats: Chats::new(hub.clone(), state_dir(), catalog, agents), codex, watches: Watches::new(hub.clone()), usage: Usage::new(), sessions: Arc::new(Sessions::new(hub.clone())), projects: Projects::new(hub.clone(), state_dir().join("projects.json")), web: Web::new(hub.clone(), state_dir().join("browser")), hub, ids: AtomicU64::new(1) })
+        Arc::new(Self { token, chats: Chats::new(hub.clone(), state_dir(), catalog, agents), codex, watches: Watches::new(hub.clone()), usage: Usage::new(), sessions: Arc::new(Sessions::new(hub.clone())), projects: Projects::new(hub.clone(), state_dir().join("projects.json")), web: Web::new(hub.clone(), state_dir().join("browser")), hub, retiring: Default::default(), ids: AtomicU64::new(1) })
     }
 }
 
@@ -143,6 +151,8 @@ fn landed(v: &mut Value) {
 }
 
 async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Value> {
+    let retiring = app.retiring.read().await;
+    if *retiring { bail!(said!("The engine is restarting. Send again in a few seconds")) }
     if windows::is() { landed(&mut v); }
     let s = |k: &str| v[k].as_str().unwrap_or("");
     let list = |k: &str| -> Vec<String> { v[k].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(str::to_owned)).collect() };
@@ -154,6 +164,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
     let look = || { let n = |k: &str| v[k].as_u64().unwrap_or(600).clamp(100, 4000) as u32; Look { w: n("width"), h: n("height"), dark: v["dark"] == true, scale: v["scale"].as_f64().unwrap_or(2.0).clamp(1.0, 4.0) } };
     let chats = &app.chats;
     match s("op") {
+        "session.idle" => Ok(json!(if chats.can_retire() { "idle" } else { "busy" })),
         "sub" => {
             client.subscribe(s("topic"), true);
             app.watches.start(s("topic")).context(said!("Couldn't watch the folder"))?;

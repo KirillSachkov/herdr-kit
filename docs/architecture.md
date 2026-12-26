@@ -14,6 +14,9 @@ Two parts: the engine `herdr-kitd` in Rust and the mod `kit` inside the Herdr wi
 
 ## Engine
 
+- `relay.rs` separates the public listener (`serve`, `daemon.lock`) from the session host (`sessions`, `host.lock`). The listener forwards local WebSockets. The host owns authentication, chat state and agent processes. Agent commands connect directly to it. Only a new host cleans up orphan processes.
+- A compatible update replaces the listener. The new listener checks the host protocol and run identity. The window subscribes again and reads a snapshot. The host retires after requests, turns, questions, background jobs and automatic deliveries finish. A stopped queue stays on disk. Explicit `herdr-kitd stop` ends both processes. If the host itself crashes, the next one reports the interrupted turn without replaying commands.
+
 - `talk.rs` is a conversation: messages, status, questions, background work, the queue. It is pure and knows nothing of agents or the window. It is changed only through `Chat::with`: from there the changes also go out to the windows, the list and the disk.
 - `agent.rs` is what the chat asks of an agent. Three answer: `claude.rs` keeps a process per chat, `codex.rs` one server for all, `acp.rs` all those who speak [ACP](https://agentclientprotocol.com), see [below](#other-agents). Agent names are not checked anywhere else. A new agent with ACP is a row in `acp/known.rs`, one with another protocol is one more file and a row in `server.rs`.
 - `catalog.rs` is what is known about agents: the name, whether it is installed, models, effort, speeds, modes, commands for the terminal. The window takes all of this from here (`agents.js`) and keeps no lists of its own.

@@ -1,6 +1,6 @@
 // install.sh the way a person runs it, `curl … | sh`, against a release in a folder: a home of its own, a stand-in for herdr-app.
 // Needs target/release/herdr-kitd. bun tests/install.ts
-import { mkdtemp, mkdir, rm, exists, chmod } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, exists, chmod, rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 
 const repo = `${import.meta.dir}/..`, dir = await mkdtemp(`${tmpdir()}/kit-install-`), home = `${dir}/home`, app = `${home}/.config/herdr-app`;
@@ -18,6 +18,8 @@ const json = (p: string) => Bun.file(p).json();
 try {
   for (const at of ["latest/download", "download/v9.9.9"]) await Bun.$`sh ${repo}/.github/pack.sh ${name} ${repo}/target/release/herdr-kitd ${dir}/releases/${at}`.quiet();
   await mkdir(`${dir}/bin`);
+  await Bun.write(`${dir}/bin/codex`, `#!/bin/sh\nexec "${process.execPath}" "${repo}/tests/fake-codex.ts" "$@"\n`);
+  await chmod(`${dir}/bin/codex`, 0o755);
 
   let r = await sh();
   ok(r.code && r.all.includes("herdr.dev") || process.platform === "darwin", "without Herdr it says where to get it", r.all);
@@ -85,7 +87,60 @@ cat '${dir}/response'
   ok(update("install", "stale").exitCode, "stale confirmation refused");
   ok(!update("queue", first.available.id).exitCode && JSON.parse(update("status").stdout.toString()).pending.id === first.available.id, "pending build pinned by id");
   ok(!update("cancel").exitCode && !JSON.parse(update("status").stdout.toString()).pending, "queued update cancelled");
+  // Keep the installed executable live under another name so its replacement
+  // has different bytes even when we have only one build on this machine.
+  const engine = `${home}/.local/bin/herdr-kitd`;
+  await rename(engine, engine + ".previous");
+  await Bun.write(engine, '#!/bin/sh\nexec "$0.previous" "$@"\n');
+  await chmod(engine, 0o755);
+  const connect = async () => {
+    const address = JSON.parse(kitd("ensure").stdout.toString());
+    const ws = new WebSocket(`ws://127.0.0.1:${address.port}`);
+    await new Promise<void>((resolve, reject) => { ws.onopen = () => resolve(); ws.onerror = reject; });
+    ws.send(JSON.stringify({token:address.token}));
+    const items = new Map(), pending = new Map();
+    let n = 0;
+    ws.onmessage = m => {
+      ws.send('{"ack":1}');
+      for (const v of JSON.parse(m.data as string)) {
+        if (v.id) pending.get(v.id)?.(v);
+        const d = v.data;
+        if (d?.snapshot) { items.clear(); for (const i of d.snapshot.items) items.set(i.id, i); }
+        if (d?.item) items.set(d.item.id, d.item);
+      }
+    };
+    const call = async (op: string, args = {}) => {
+      const id = ++n;
+      const r = await new Promise<any>((resolve,reject) => {
+        const timer = setTimeout(() => reject(Error(op)), 10000);
+        pending.set(id, (v: any) => { clearTimeout(timer); pending.delete(id); resolve(v); });
+        ws.send(JSON.stringify({id,op,...args}));
+      });
+      if (!r.ok) throw Error(r.error);
+      return r.data;
+    };
+    return { address, ws, call, items };
+  };
+  const old = await connect();
+  const {chat} = await old.call("chat.new", {agent:"codex",cwd:home});
+  await old.call("chat.open", {chat});
+  await old.call("chat.send", {chat,text:"slow shop"});
+  for (let n=0; n<100 && ![...old.items.values()].some(i=>i.tool); n++) await Bun.sleep(30);
+  const tool = [...old.items.values()].find(i=>i.tool);
+  ok(tool, "Codex is running a command during the update");
   const applied = update("install", first.available.id);
+  if (applied.exitCode) throw Error(applied.stderr.toString());
+  const fresh = await connect();
+  await fresh.call("chat.open", {chat});
+  for (let n=0; n<100 && !fresh.items.has(tool.id); n++) await Bun.sleep(20);
+  ok(fresh.address.pid !== old.address.pid && fresh.address.host === old.address.host && fresh.items.has(tool.id),
+    "a new listener attaches to the same turn and command");
+  for (let n=0; n<250 && ![...fresh.items.values()].some(i=>i.kind==="text" && i.text?.includes("slow shop")); n++) await Bun.sleep(50);
+  ok([...fresh.items.values()].filter(i=>i.kind==="user").length===1 && [...fresh.items.values()].some(i=>i.text?.includes("slow shop") && i.kind==="text"),
+    "Codex finishes the original request once", JSON.stringify([...fresh.items.values()].map(i=>[i.kind,i.text])));
+  for (let n=0; n<120 && await exists(`${dir}/state/daemon.json`); n++) await Bun.sleep(50);
+  ok(JSON.parse(kitd("ensure").stdout.toString()).host !== old.address.host, "the session host switches when idle");
+  fresh.ws.close(); old.ws.close();
   await rm(curl);
   ok(!applied.exitCode && !await exists(`${app}/mods/kit/before.js`), "update installed", applied.stderr.toString());
   const restored = update("rollback");
