@@ -32,6 +32,7 @@ export class Bar {
     // For keys.json and `herdr-app do`. The bar listens: it's on screen whatever else is hidden.
     store.setRest(() => this.threads(), () => this.chats.list);
     this.cx = cx;
+    if (!checking()) cx.spawn(() => store.tellTakes());
     if (!checking()) cx.spawn(async cx => {
       const commands = {
         search: store.openSearch, new: () => store.openNew(), file: store.findFile,
@@ -110,7 +111,8 @@ export class Bar {
   }
   /** What other parts ask for with `store.please`, by name. */
   acts = {
-    // The next three are for other mods, too.
+    // The next four are for other mods, too: TAKES in store.js.
+    agent: r => store.openGive(r),
     /** A chat by its id, as `kit new` prints it; closed meanwhile, it opens again. */
     thread: r => { const c = this.chats.list.find(c => c.id === r.id); if (c) store.goTo(c, this.threads()); else store.say(T("The thread is gone"), r.id); },
     file: r => store.openFile(null, r.path),

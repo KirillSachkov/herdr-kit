@@ -15,9 +15,10 @@ import { measuring, Meter } from "./perf.js";
 import { Transfer } from "./transfer.js";
 import { Keys, Menu, Rename, Search } from "./dialogs.js";
 import { heldKeys, watchHold } from "./keys.js";
+import { Give } from "./give.js";
 
 import { Updates } from "./updates.js";
-const PARTS = { updates: Updates, top: Top, list: Sidebar, foot: Foot, limits: Limits, bar: Bar, chat: Chat, files: Files, changes: Changes, side: Side, "side-none": Bare, menu: Menu, transfer: Transfer, look: Look, rename: Rename, search: Search, keys: Keys };
+const PARTS = { updates: Updates, top: Top, list: Sidebar, foot: Foot, limits: Limits, bar: Bar, chat: Chat, files: Files, changes: Changes, side: Side, "side-none": Bare, menu: Menu, transfer: Transfer, give: Give, look: Look, rename: Rename, search: Search, keys: Keys };
 /** Whose side of the window a part is in, and where from it comes in with it. */
 const SIDES = { top: ["sidebar", -18], list: ["sidebar", -18], foot: ["sidebar", -18], files: ["panel", 18], changes: ["panel", 18] };
 

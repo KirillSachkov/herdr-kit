@@ -266,6 +266,12 @@ export const openRename = row => open({ kind: "dialog", width: 420, height: 60, 
 /** `tall`: the room below the button; there is more to choose from than a low window can show. */
 export const openLook = tall => open({ kind: "popup", width: 336, props: { view: "look", tall } });
 export const openHandoff = row => open({ kind: "dialog", width: 510, height: 414, props: { view: "transfer", row } });
+/** Who does the work another mod gives: { ask, tree }, `ask` comes back with the answer in `gave`. */
+export const openGive = ({ ask, tree }) => open({ kind: "popup", width: 290, props: { view: "give", ask, tree } });
+export const gave = box("kit.given");
+/** What other mods may ask the bar for. */
+export const TAKES = ["thread", "file", "words", "agent"];
+export const tellTakes = () => { if (JSON.stringify(shared("kit.takes")) !== JSON.stringify(TAKES)) setShared("kit.takes", TAKES); };
 /** Where a terminal could be opened. */
 export const openPlaces = () => openMenu({ places: true }, 250);
 export const openMenu = (data, width = 230) => open({ kind: "popup", width, props: { view: "menu", ...data } });

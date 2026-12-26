@@ -6,6 +6,8 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+- A tab of another program can open the chat's own menu of agents, models and effort to start a thread. The Tasks tab uses it to give a task to an agent.
+
 ## [0.12.1] - 2026-12-26
 
 - Long messages expand again when you widen the window or close a side panel, including messages with images and files.
