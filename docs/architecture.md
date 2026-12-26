@@ -139,6 +139,7 @@ Claude Code works through `claude -p` with stream-json, Codex through `codex app
 - A permission card says what exactly is granted: what "Always" means and for how long, which rights beyond the usual ones, with what an MCP tool is called (`about`). In "Full access" there is none: Claude Code asks about some removals even in its mode without questions, and the engine answers for the person (`Mapper::free` in `claude.rs`). A question, a plan and what the person's own rules, hooks and `isolatePeerMachines` ask about still come as cards.
 - While the agent waits for an answer to a question, sending from the queue and editing a message do not count as an answer.
 - `/clear` starts the conversation anew in the same chat, search finds the previous one. When leaving a chat the agent ends everything it started; only what was started with `nohup … &` remains.
+- Sent messages follow the chat column and the length of the text. Attachments have their own rows above it. When the window widens or a panel closes, long paragraphs can use up to 82% of the column again. Short replies stay compact.
 - Pictures from a message and from an answer stand side by side, a click opens them large, ← and → page through them.
 - Codex gives the output of a background command only after it ends, steps of Claude's sub-agents in old chats are not restored: the report remains.
 

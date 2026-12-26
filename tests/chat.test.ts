@@ -1,11 +1,31 @@
 import { expect, test } from "bun:test";
 import { Chats } from "../herdr/mods/kit/chats.js";
 import { alike, asOfNow, Conversation, outgoing } from "../herdr/mods/kit/conversation.js";
-import { aim, around, laid, markAt, nearby, PAD, plan, portion, since, span } from "../herdr/mods/kit/feed.js";
+import { aim, around, bubbleWidth, laid, markAt, nearby, PAD, plan, portion, since, span } from "../herdr/mods/kit/feed.js";
 const user = (id: string, ts = 1000) => ({ id, kind: "user", text: id, ts }), text = (id: string, more = {}) => ({ id, kind: "text", text: id, ts: 5000, ...more });
 const tool = (id: string, more = {}) => ({ id, kind: "tool", tool: { icon: "terminal", title: id, st: "ok", ...more }, ts: 3000 });
 
 // What is drawn, and where it stands
+
+test("a wrapped message fills its allowance again when the conversation widens", () => {
+  const words = "Check the product page and the delivery options. ".repeat(10);
+  const narrow = bubbleWidth(313, words), wide = bubbleWidth(736, words);
+  expect(narrow.min).toBe(narrow.max);
+  expect(wide.min).toBe(wide.max);
+  expect(wide.min).toBeGreaterThan(narrow.max * 2);
+  expect(wide.inside + 2 * wide.pad).toBe(wide.max);
+  expect(bubbleWidth(736, "Title\n" + words)).toEqual(wide);
+  expect(bubbleWidth(313, words)).toEqual(narrow);
+});
+
+test("short messages stay compact and the controls still fit in a narrow chat", () => {
+  const short = bubbleWidth(736, "OK");
+  expect(short.min).toBeLessThan(50);
+  expect(bubbleWidth(736, "OK\n".repeat(12))).toEqual(short);
+  const small = bubbleWidth(220, "word ".repeat(50));
+  expect(small.max + 55).toBeLessThanOrEqual(220);
+  expect(bubbleWidth(0, "OK").inside).toBe(0);
+});
 
 test("a long turn is drawn from near its end, and stands still while it's read", () => {
   expect(since(10, undefined, { follow: true })).toBe(0);

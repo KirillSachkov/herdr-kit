@@ -76,3 +76,5 @@ Claude's place is taken by `tests/fake-claude.ts`, which speaks the protocol of 
 ## What to check with a mouse
 
 Any edit in `herdr/mods/kit/` that can be seen: the case itself, the neighbouring thread, the light and the dark theme. Look right after `bench/bench push` too: parts of the previous build are still on screen then. The tests don't see overlaps, jumps or a click that didn't arrive. On a Mac `herdr-app status` is enough after the installation: the `errors` field is empty.
+
+In a narrow window with Files open, open a thread with a long paragraph and two portrait images. Widen the window without leaving the thread. The paragraph should be as wide as when opening the thread directly in a wide window. Repeat without attachments and with a short reply.

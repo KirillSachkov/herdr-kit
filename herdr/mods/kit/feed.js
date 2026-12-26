@@ -6,6 +6,21 @@ export const PAD = { top: 26, more: 28, gap: 30, cut: 12, piece: 12 };
 /** What "Show earlier" takes over the first turn. */
 export const HEAD = PAD.top + PAD.more + PAD.gap;
 
+/** Markdown can report its last wrapped width even after the column grows. Give the
+ *  bubble a floor from the longest line, independent of the previews above it. Six
+ *  pixels per character is a conservative estimate at 14px. Short replies size to fit. */
+export function bubbleWidth(room, text) {
+  const pad = 14, tools = 24 * 2 + 1 + 6;
+  const max = Math.max(0, Math.min(Math.round(room * 0.82), room - tools));
+  const inside = Math.max(0, max - 2 * pad);
+  let longest = 0;
+  for (const line of text.split("\n")) {
+    longest = Math.max(longest, line.trim().length);
+    if (longest * 6 >= inside) break;
+  }
+  return { pad, inside, max, min: Math.min(max, 2 * pad + longest * 6) };
+}
+
 /** Parts of one turn drawn at once: an agent makes a thousand steps in one. */
 export const PARTS = 40;
 /** Of those never drawn before, how many are made in one frame while nobody sees the page. */

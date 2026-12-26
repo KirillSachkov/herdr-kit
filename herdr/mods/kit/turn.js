@@ -5,7 +5,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { theme } from "herdr";
 import { action } from "./comments.js";
 import { chip } from "./composer.js";
-import { FEW, laid, PAD, PARTS, since } from "./feed.js";
+import { bubbleWidth, FEW, laid, PAD, PARTS, since } from "./feed.js";
 import { T } from "./lang.js";
 import { base, only } from "./model.js";
 import { FADE, Motion } from "./motion.js";
@@ -154,11 +154,12 @@ export class Turn extends View {
   /** Pictures of one step or message: one is shown whole, several stand side by side and open as a row. `at`: when they were made, the same file may hold another one later. */
   pics(t, p, id, list, max, at = "") {
     const h = list.length > 1 ? Math.min(max, 190) : max, seat = this.seat;
+    const width = Math.max(1, list.length > 1 ? this.chat.wide * 0.6 : this.chat.wide - 21);
     const all = list.flatMap((path, n) => {
       const pic = shown(this.chat.engine, path, at), key = `pic-${p.id}-${id}-${n}`;
       if (!pic && coming(path, at)) seat.waits = true;
-      if (!pic) return coming(path, at) ? [blank(t, `${key}-wait`, Math.min(h * 1.5, 300), Math.min(h, 200))] : [];
-      return [this.motion.enter(key, shot(t, `kit-${key}`, pic, list.length > 1 ? this.chat.wide * 0.6 : this.chat.wide - 21, h, () => this.chat.show({ ...pic, path, list, n, at })), { rise: 0, place: x => x.flex_none() })];
+      if (!pic) return coming(path, at) ? [blank(t, `${key}-wait`, Math.min(width, h * 1.5, 300), Math.min(h, 200))] : [];
+      return [this.motion.enter(key, shot(t, `kit-${key}`, pic, width, h, () => this.chat.show({ ...pic, path, list, n, at })), { rise: 0, place: x => x.flex_none() })];
     });
     return all.length ? h_flex().w_full().flex_wrap().gap(8).children(all) : null;
   }
@@ -174,6 +175,7 @@ export class Turn extends View {
     const shown = long && !open ? `${u.text.split("\n").slice(0, 12).join("\n").slice(0, 800).trimEnd()}…` : u.text;
     // One new line is a new line here, not a space.
     const text = shown.split(/(```[\s\S]*?(?:```|$))/).map((s, i) => i % 2 ? s : s.replace(/(\S)\n(?=\S)/g, "$1  \n")).join("");
+    const bubble = bubbleWidth(this.chat.wide, shown);
     const pics = (u.files ?? []).filter(f => f.image && f.path), rest = (u.files ?? []).filter(f => !f.image || !f.path);
     const over = this.over === u.id, idle = p.state && p.id !== "new" && u.id !== "draft", can = idle && !u.mid && ((agentsOf(p.state)[u.leg ?? 0] ?? p.agent) !== "codex" || u.turn);
     const tools = h_flex().flex_none().id(`kit-tools-${u.id}`).gap(1).pb(5).opacity(over ? 1 : 0).transition("opacity", FADE).children([
@@ -182,8 +184,8 @@ export class Turn extends View {
     ].filter(Boolean));
     return v_flex().id(`kit-user-${u.id}`).w_full().items_end().gap(7).on_hover((on, cx) => { if (on) this.over = u.id; else if (this.over === u.id) this.over = null; else return; cx.notify(); })
       .children(pics.length ? [this.pics(t, p, u.id, pics.map(f => f.path), pics.length > 1 ? 140 : 220)].filter(Boolean).map(el => el.justify_end()) : [])
-      .when(rest.length > 0, el => el.child(h_flex().flex_wrap().justify_end().gap(8).children(rest.map((f, i) => chip(t, `kit-sent-${u.id}-${i}`, f, { engine: this.chat.engine, open: () => this.chat.open(p, f.path) })))))
-      .when(Boolean(u.text), el => el.child(h_flex().w_full().justify_end().items_end().gap(6).child(tools).child(v_flex().min_w(0).max_w(Math.round(this.chat.wide * 0.82)).when(p.mark?.hit === u.id && Boolean(this.chat.found), el => el.border_1().border_color(t.accent)).px(14).py(9).gap(4).rounded(16).bg(t.raised).child(prose(t, `kit-mine-${u.id}`, text, url => this.chat.go(p, url), Math.round(this.chat.wide * 0.82) - 28, null, { menu: this.messageMenu(p, u) }))
+      .when(rest.length > 0, el => el.child(h_flex().w_full().flex_wrap().justify_end().gap(8).children(rest.map((f, i) => chip(t, `kit-sent-${u.id}-${i}`, f, { engine: this.chat.engine, open: () => this.chat.open(p, f.path) })))))
+      .when(Boolean(u.text), el => el.child(h_flex().w_full().justify_end().items_end().gap(6).child(tools).child(v_flex().min_w(bubble.min).max_w(bubble.max).when(p.mark?.hit === u.id && Boolean(this.chat.found), el => el.border_1().border_color(t.accent)).px(bubble.pad).py(9).gap(4).rounded(16).bg(t.raised).child(prose(t, `kit-mine-${u.id}`, text, url => this.chat.go(p, url), bubble.inside, null, { menu: this.messageMenu(p, u) }))
         .when(long, el => el.child(div().id(`kit-more-${u.id}`).text_size(12.5).text_color(t.dim).cursor_pointer().hover(s => s.text_color(t.foreground)).on_click((_e, cx) => { this.unfold(p, key); cx.notify(); }).child(open ? T("Collapse") : T("Show in full")))))))
       .children([this.motion.slot(`unread-${u.id}`, u.unread, () => h_flex().w_full().justify_end().child(h_flex().id(`kit-unread-${u.id}`).h(18).pr(4).gap(6).items_center().text_size(12).text_color(t.dim).tooltip(T("It's sent. The agent looks at new messages between its steps, a long command holds it up")).child(icon("clock", 12)).child(T("The agent hasn't read it yet"))))].filter(Boolean));
   }

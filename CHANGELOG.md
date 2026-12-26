@@ -6,6 +6,8 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+- Long messages expand again when you widen the window or close a side panel, including messages with images and files.
+
 ## [0.12.0] - 2026-12-26
 
 - Right-click anywhere in a conversation to hand off work, copy an ID or use other thread actions. On a message you can also copy selected text, a code block or the whole message.
