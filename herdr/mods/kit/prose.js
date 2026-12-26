@@ -5,6 +5,7 @@ import { action } from "./comments.js";
 import { langOf, layers } from "./code.js";
 import { T } from "./lang.js";
 import { blocks, cited, definitions, linkPaths, pictures, spaceUnder, table } from "./markdown.js";
+import { extendWord, wordRows } from "./selection.js";
 import { codeFont, face } from "./font.js";
 import { kindColor } from "./panel.js";
 import { VISUAL, read } from "./spec.js";
@@ -32,10 +33,56 @@ function pieces(id, text) {
 
 /** Markdown with the paths in it as links. The words stay the same, so views and their places are counted by the source. */
 const said = (look, menu) => (id, source, go) => {
-  const view = md(id, look?.link ? look.link(source) : linkPaths(source, () => null), go);
-  return menu ? view.on_selection_change(s => menu.select(id, s?.text)) : view;
+  const text = look?.link ? look.link(source) : linkPaths(source, () => null);
+  const view = md(id, text, go);
+  return menu ? selectable(view, menu, id, text) : view;
 };
 const md = (id, source, go) => TextView.markdown(id, source).raw_html(false).selectable(true).on_link_click(go).w_full();
+
+// Herdr 0.1.21 holds a double-click on the first word until release. Let GPUI
+// lay out word targets in the same font only while that button is held.
+function selectable(view, menu, id, source) {
+  const { selections, item, color } = menu, s = selections.parts.get(id);
+  let outside;
+  const wrap = div().id(`${id}-words`).relative().w_full().key_context("KitMessage")
+    .on_mouse_down("left", (e, cx) => {
+      selections.begin(id, e);
+      if (s?.extended) cx.notify();
+    })
+    .on_window_mouse_up("left", (e, cx) => {
+      outside?.(e, cx);
+      if (selections.release(id)) cx.notify();
+    });
+  view.on_selection_change((selection, cx) => {
+    if (selections.report(id, item, selection, source) || s?.extended) cx.notify();
+  });
+  if (s?.extended) {
+    if (s.start < s.anchor.start) view.highlight_range(s.start, s.anchor.start, color);
+    if (s.end > s.anchor.end) view.highlight_range(s.anchor.end, s.end, color);
+  }
+  wrap.child(view);
+  if (!s?.rows?.length) return wrap;
+  const { rows, press } = s;
+  const move = (word, e, cx) => {
+    if (s.last === word || selections.parts.get(id) !== s) return;
+    if (!s.extended && Math.hypot(e.position.x - press.x, e.position.y - press.y) < 5) return;
+    s.last = word;
+    Object.assign(s, extendWord(s.anchor, word, rows), { extended: true });
+    cx.notify();
+  };
+  outside = (e, cx) => {
+    if (e.local_position?.y < 0) move(rows[0].words[0], e, cx);
+    if (e.local_position?.y >= e.bounds?.height) move(rows.at(-1).words.at(-1), e, cx);
+  };
+  wrap.on_window_mouse_move((e, cx) => { if (e.pressed_button === "left") outside(e, cx); });
+  const target = (word, last) => div().flex_none().when(last, el => el.flex_grow_1()).whitespace_nowrap().h(22)
+    .child((word.space ? " " : "") + word.text)
+    .on_mouse_move((e, cx) => { if (e.pressed_button === "left") move(word, e, cx); })
+    .on_mouse_up("left", (e, cx) => move(word, e, cx));
+  return wrap.child(v_flex().absolute().top(0).left(0).w_full().opacity(0).children(rows.map(row =>
+    h_flex().w_full().flex_wrap().mt(row.gap).pl(row.kind === "quote" ? 14 : row.kind === "item" ? 22 : 0)
+      .children(row.words.map((word, j) => target(word, j === row.words.length - 1))))));
+}
 
 /** Text that is written before the person's eyes, by its place: `done` letters of it stand in one view, `front`, what comes after them in a view for each paragraph. */
 const flows = new Map();

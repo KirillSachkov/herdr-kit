@@ -17,6 +17,7 @@ export function bindKeys(cx) {
   bindTaken(cx);
   const list = ["up", "down", "enter", "tab", "escape"].map(k => ({ keystroke: k, action: `kit_list_${k}`, context: "KitList > Input" }));
   cx.bind_keys([...list, ...["KitWrite", "KitRecall"].map(c => ({ keystroke: "escape", action: "kit_escape", context: `${c} > Input` })), ...["up", "down"].map(k => ({ keystroke: k, action: `kit_recall_${k}`, context: "KitRecall > Input" })),
+    { keystroke: bindings.local.copy, action: "kit_copy_selection", context: "KitMessage > TextView" },
     { keystroke: bindings.local.find, action: "kit_find", context: "KitChat" }, { keystroke: "escape", action: "kit_find_close", context: "KitFind > Input" }, { keystroke: "enter", action: "kit_find_next", context: "KitFind > Input" }, { keystroke: "shift-enter", action: "kit_find_back", context: "KitFind > Input" }]);
 }
 

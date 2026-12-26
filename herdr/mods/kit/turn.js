@@ -11,6 +11,7 @@ import { base, only } from "./model.js";
 import { FADE, Motion } from "./motion.js";
 import { codeFont, fontKey } from "./font.js";
 import { prose } from "./prose.js";
+import { Selections } from "./selection.js";
 import { measured, zoom } from "./size.js";
 import * as store from "./store.js";
 import { loginOf, nameOf, other } from "./agents.js";
@@ -190,13 +191,11 @@ export class Turn extends View {
       .children([this.motion.slot(`unread-${u.id}`, u.unread, () => h_flex().w_full().justify_end().child(h_flex().id(`kit-unread-${u.id}`).h(18).pr(4).gap(6).items_center().text_size(12).text_color(t.dim).tooltip(T("It's sent. The agent looks at new messages between its steps, a long command holds it up")).child(icon("clock", 12)).child(T("The agent hasn't read it yet"))))].filter(Boolean));
   }
   messageMenu(p, item, message = item.text) {
+    const selections = p.selections ??= new Selections();
     return {
-      select: (id, text) => {
-        if (text) this.selection = { id, item, text };
-        else if (this.selection?.id === id) this.selection = null;
-      },
+      selections, item: item.id, color: `${theme().accent}40`,
       open: (cx, code) => this.chat.threadMenu(cx, p, {
-        message, code, selection: this.selection?.item === item ? this.selection.text : null,
+        message, code, selection: selections.message(item.id),
       }),
     };
   }

@@ -13,7 +13,7 @@ import { fontKey } from "./font.js";
 import { ahead } from "./changes.js";
 import { aheadTree } from "./files.js";
 import { Fresh } from "./fresh.js";
-import { tip } from "./keys.js";
+import { pressed, tip } from "./keys.js";
 import { point, T } from "./lang.js";
 import { down, Menus } from "./menus.js";
 import { appName, base, feedMenu, only } from "./model.js";
@@ -209,6 +209,7 @@ export class Chat {
   /** A chat off screen isn't followed: the list tells when it finishes or asks. */
   leave() {
     if (this.at && this.at !== "new") this.unfollow(this.at);
+    this.now?.selections?.clear();
     this.menus.now = this.big = this.found = null;
   }
 
@@ -623,11 +624,21 @@ export class Chat {
     if (say && p) cx.spawn(async cx => { await cx.sleep(1); p.quiet(null); this.send(cx, p, false, say.root ?? null); });
     const w = this.words(() => Boolean(p));
     if (w) cx.spawn(async cx => { await cx.sleep(1); if (w.first) { p.composer.set(w.text + p.composer.held.text); p.composer.focus(); this.again(); } else this.say(p, w.text); cx.notify(); });
+    const copySelection = cx => {
+      const text = p?.selections?.copy(p.index);
+      if (!text) return cx.propagate();
+      cx.write_to_clipboard(text);
+      cx.stop_propagation();
+    };
     const root = measured(v_flex().id("kit-chat").size_full().min_h(0).relative().bg(t.background).text_color(t.foreground).text_size(13).track_focus(this.focus)
       // A press on the text leaves the keyboard here: what is typed next still belongs in the field.
       .key_context("KitChat").on_action("kit_find", (_e, cx) => { this.look(cx); cx.notify(); })
+      .on_action("kit_copy_selection", (_e, cx) => copySelection(cx))
       .on_key_down((e, cx) => {
-        if (!p || !this.focus.is_focused() || e.modifiers.platform || e.modifiers.control) return;
+        if (!p || !this.focus.is_focused()) return;
+        // A drag starting beside an answer leaves focus here, outside TextView.
+        if (pressed(e, "copy")) return copySelection(cx);
+        if (e.modifiers.platform || e.modifiers.control) return;
         if (e.key === "escape") this.escape(cx, p);
         else if (this.big && ["left", "right"].includes(e.key)) this.leaf(e.key === "left" ? -1 : 1);
         else if (e.key_char) { p.composer.focus(); p.composer.ta.replace(e.key_char); }

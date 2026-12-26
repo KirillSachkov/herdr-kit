@@ -6,6 +6,8 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+- Copying selected chat text works when a drag starts beside the message. Double-click and drag to extend a selection by whole words, including across paragraphs.
+
 ## [0.13.0] - 2026-12-26
 
 - A tab of another program can open the chat's own menu of agents, models and effort to start a thread. The Tasks tab uses it to give a task to an agent.
