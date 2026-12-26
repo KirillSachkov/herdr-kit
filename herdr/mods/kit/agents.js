@@ -1,3 +1,4 @@
+import { accessModes } from "./access.js";
 import { nativeWindows, shell } from "./platform.js";
 // The agents as the engine knows them: their names, whether they're here, what each can be told. No drawing here.
 import { known } from "./known.js";
@@ -17,14 +18,8 @@ export const ready = id => agentOf(id).installed ? id : here()[0]?.id ?? id;
 /** Another one to go on with instead of `id`; null when it's the only one. */
 export const other = id => here().find(a => a.id !== id)?.id ?? null;
 
-const MODES = [
-  { id: "ask", name: T("Ask first"), about: T("Asks before every edit and command") },
-  { id: "edits", name: T("Edit freely"), about: T("Edits files by itself, asks about the rest") },
-  { id: "plan", name: T("Plan only"), about: T("Reads and proposes, changes nothing") },
-  { id: "full", name: T("Full access"), about: T("Works without asking") },
-];
 /** What an agent may do without asking: each has its own part of these, and some mean another thing by them. */
-export const modesOf = id => { const own = agentOf(id).modes; return own ? own.map(m => ({ ...MODES.find(x => x.id === m.id), ...m })) : MODES; };
+export const modesOf = id => accessModes(agentOf(id).modes, T);
 
 /** How it's started in a terminal, and how it goes on there with a session; null: it can't. */
 const NEW = { claude: ["claude"], codex: ["codex", "--no-daemon"] }, AGAIN = { claude: ["claude", "--resume", "{}"], codex: ["codex", "--no-daemon", "resume", "{}"] };

@@ -147,3 +147,13 @@ test("thread options belong to the current model of the next agent",()=>{
   assert.deepEqual(change({op:"chat.models"}),{id:1,op:"catalog.look",agent:"example",model:"one"});
   assert.equal(change({op:"chat.models",model:"two"}),undefined);
 });
+
+test("permission changes respect the next agent's supported modes",()=>{
+  const chats=new Map([["a",{open:1,agent:"shop",to:{agent:"site"}}]]);
+  const catalog={shop:{},site:{modes:[{id:"ask"}]}};
+  const change=(agent,value)=>request({id:2,op:"chat.access",chat:"a",agent,value,model:"other"},chats,catalog);
+  assert.equal(change("shop","full"),undefined);
+  assert.equal(change("site","full"),undefined);
+  assert.equal(change("site",null),undefined);
+  assert.deepEqual(change("site","ask"),{id:2,op:"chat.set",chat:"a",mode:"ask"});
+});

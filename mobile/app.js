@@ -1,7 +1,12 @@
+import { workGroups } from "./steps.js";
+import { accessModes } from "./access.js";
+import "./markdown-it.js";
+import { createRenderer } from "./markdown.js";
 import { activeModel, speedsOf, EFFORTS } from "./choice.js";
-import { ago, badges, base } from "./model.js";
+import { ago, badges, base, limitsOf } from "./model.js";
 import { maxMB, maxBytes, partBytes } from "./limits.js";
 import { T, speak } from "./lang.js";
+const markdown = createRenderer(globalThis.markdownit);
 speak(navigator.language.split("-")[0]);
 document.documentElement.lang = navigator.language;
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js");
@@ -24,6 +29,11 @@ const paths = {
   copy:"M8 8h12v13H8zM4 16V4h11",
   computer:"M3 4h18v13H3zM12 17v3m-4 0h8",
   dots:"M5 12h.2M12 12h.2M19 12h.2",
+  shield:"M12 2l9 4v5q0 7-9 11Q3 18 3 11V6Z",
+  plug:"M8 3v6m8-6v6M5 9h14v3a7 7 0 0 1-14 0ZM12 19v3",
+  terminal:"M3 4h18v16H3ZM7 9l3 3-3 3m6 0h4",
+  alert:"M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 7v6m0 4v.1",
+  file:"M5 3h10l4 4v14H5zM9 12h6m-6 4h5",
   logo:"M4 5v14M20 5v14M4 14l16-4M9 4v5m6 6v5",
   settings:"M3 7h3m4 0h11M3 17h11m4 0h3M10 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0m8 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
   back:"M15 5l-7 7 7 7", close:"M6 6l12 12M6 18 18 6", send:"M12 19V5m-6 6 6-6 6 6",
@@ -138,6 +148,59 @@ function button(text,action,symbol,cls="") {
   return b;
 }
 const sheet = $("#sheet");
+function metrics(c) {
+  const pc=owner(current), agent=c?.to?.agent || c?.agent;
+  const entry=pc?.catalog?.[agent], access=$("#access"), usage=$("#usage");
+  const modes=entry ? accessModes(entry.modes,T) : [];
+  const selected=modes.find(m=>m.id===(c?.mode ?? entry?.mode));
+  access.hidden=!modes.length;
+  access.replaceChildren(icon("shield",15),el("span",selected?.name || T("As configured")));
+  access.onclick=()=>{
+    const chat=current;
+    showSheet(T("Permissions"),...modes.map(m=>{
+      const b=button("",()=>{
+        if (chat!==current || access.disabled) return;
+        sheet.close();
+        if (m!==selected) {
+          call("chat.access",{agent,value:m.id},()=>{},chat);
+          composer();
+        }
+      });
+      const label=el("div",m.name || m.id);
+      if (m.about) label.append(el("small",m.about));
+      b.append(label);
+      if (m===selected) b.append(icon("done"));
+      return b;
+    }));
+  };
+  const [used,room]=c?.ctx || [];
+  const pct=room>0 ? Math.min(100,Math.round(used*100/room)) : null;
+  const data=pc?.usage?.[agent], {left,error}=limitsOf(data);
+  usage.replaceChildren();
+  if (pct!==null) usage.append(el("span",T`Context ${pct}%`,pct>=85?"blocked":""));
+  usage.append(el("span",T("Left")+" "+(left===null?"—":left+"%")+(error?" !":""),left!==null && left<=10?"error":""));
+  usage.onclick=()=>{
+    const rows=[];
+    if (pct!==null) rows.push(el("p",T`Context: ${used.toLocaleString()} of ${room.toLocaleString()}, ${pct}%`));
+    for (const [id,record] of Object.entries(pc.usage || {})) {
+      const {all,error}=limitsOf(record);
+      if (!all.length && !error) continue;
+      rows.push(el("b",id));
+      for (const w of all) {
+        const reset=w.resets && new Date(w.resets);
+        const line=el("p",w.name+" · "+T("Left")+" "+Math.max(0,Math.round(100-w.percent))+"%");
+        if (reset>Date.now()) line.append(el("small",T`Resets ${reset.toLocaleString()}`));
+        rows.push(line);
+      }
+      if (error) rows.push(el("p",T`Not updated: ${error}`,"error"));
+    }
+    if (!rows.some(r=>r.tagName==="B")) rows.push(el("p",T("No usage data yet")));
+    const details=el("div","");
+    details.id="usageDetails";
+    details.append(...rows);
+    showSheet(T("Context and limits"),details);
+  };
+}
 function modelInfo(c) {
   const target=c.to || c;
   const entry=owner(c.id)?.catalog?.[target.agent];
@@ -431,8 +494,8 @@ function composer() {
     $("#file").append(remove);
   }
   $("#attach").disabled=!ready || !loaded || field.readOnly;
-  const changing=[...pending.values()].some(p=>p.id===current && (p.op==="chat.model" || p.op==="chat.option"));
-  $("#model").disabled=!ready || !loaded || changing || field.readOnly;
+  const changing=[...pending.values()].some(p=>p.id===current && (p.op==="chat.access" || p.op==="chat.model" || p.op==="chat.option"));
+  $("#access").disabled=$("#model").disabled=!ready || !loaded || changing || field.readOnly;
   if (sheet.open && $("#models")) $("#options").inert=$("#models").inert=$("#model").disabled;
   $("#compose .primary").disabled = !ready || !loaded || changing || !field.value.trim() || field.readOnly || !!(file&&transfer);
   if (!CSS.supports("field-sizing","content")) {
@@ -453,6 +516,7 @@ function controls() {
   $("textarea").disabled = !ready || !loaded;
   for (const button of document.querySelectorAll("footer button")) button.disabled = !ready || !loaded;
   modelButton(c);
+  metrics(c);
   $("textarea").hidden = !!c?.asks?.length;
   $("#attach").hidden = $("#file").hidden = !!c?.asks?.length;
   $("#compose .primary").hidden = !!c?.asks?.length;
@@ -520,45 +584,63 @@ function update(d) {
   controls();
   if ((d.state || d.snapshot) && sheet.open && $("#models")) $("#choices input").oninput();
   const nodes = [];
-  const expanded=new Set([...document.querySelectorAll("article details[open]")].map(x=>x.dataset.step));
-  for (const i of items.values()) {
-    const body = [i.text || i.tool?.title,i.files?.map(f=>f.name).join(", ")].filter(Boolean).join("\n");
-    if (!body) continue;
-    const node = el("p",body,i.kind);
-    if (i.kind === "tool") node.prepend(icon("tool",16));
-    if (i.kind === "text") {
-      node.replaceChildren();
-      for (const part of body.split(/(\x60{3}[\s\S]*?\x60{3}|\x60[^\x60\n]+\x60|\*\*[^*\n]+\*\*)/g)) {
-        if (part.startsWith("\x60\x60\x60") && part.endsWith("\x60\x60\x60")) node.append(el("pre",part.slice(3,-3).replace(/^[\w+-]*\n/,"")));
-        else if (part.length>2 && part.startsWith("\x60") && part.endsWith("\x60")) node.append(el("code",part.slice(1,-1)));
-        else if (part.length>4 && part.startsWith("**") && part.endsWith("**")) node.append(el("b",part.slice(2,-2)));
-        else node.append(part);
+  const states=new Map([...document.querySelectorAll("article details")].map(x=>[x.dataset.step,x.open]));
+  function render(i,parent,step=false) {
+    const x=i.tool;
+    const body=[x?.title || i.text,i.files?.map(f=>f.name).join(", ")].filter(Boolean).join("\n");
+    if (!body) return;
+    if (x || i.kind==="think") {
+      const row=el("details","","activity"), head=el("summary","");
+      const bad=x?.st==="error", running=x?.st==="run";
+      const symbol=({terminal:"terminal",file:"file",edit:"file",search:"search"})[x?.icon] || (x?"plug":"eye");
+      row.dataset.step="item-"+i.id;
+      row.open=states.get(row.dataset.step) ?? false;
+      head.append(icon(bad?"alert":running?"working":symbol,15),el("span",body));
+      if (bad) {
+        head.className="bad";
+        head.append(el("span",T("Error"),"error"));
       }
+      if (running) head.className="running";
+      row.append(head);
+      const expand=()=>{
+        if (!row.open || row.childElementCount>1) return;
+        for (const line of new Set([body,x?.detail,x?.out])) if (line) row.append(el("p",line));
+      };
+      row.ontoggle=expand;
+      expand();
+      parent.push(row);
+      return;
     }
-    if (i.kind==="tool" || i.kind==="think") {
-      let group=nodes.at(-1);
-      if (group?.tagName!=="DETAILS") {
-        group=el("details","");
-        group.dataset.step=i.id;
-        group.open=expanded.has(String(i.id));
-        group.append(el("summary",T("Work steps")));
-        nodes.push(group);
-      }
-      group.append(node);
-    } else {
-      nodes.push(node);
-      if (i.kind==="text") {
-        const copy=button("",async()=>{
-          try {
-            await navigator.clipboard.writeText(body);
-            copy.replaceChildren(icon("done",16));
-            copy.ariaLabel=T("Copied");
-          } catch { $("#error").textContent=T("Copy failed"); }
-        }, "copy","copy");
-        copy.ariaLabel=T("Copy");
-        nodes.push(copy);
-      }
+    const node=i.kind==="text"?el("div","","text"):el("p",body,i.kind);
+    if (i.kind==="text") node.innerHTML=markdown.render(body);
+    parent.push(node);
+    if (i.kind==="text" && !step) {
+      const copy=button("",async()=>{
+        try {
+          await navigator.clipboard.writeText(body);
+          copy.replaceChildren(icon("done",16));
+          copy.ariaLabel=T("Copied");
+        } catch { $("#error").textContent=T("Copy failed"); }
+      }, "copy","copy");
+      copy.ariaLabel=T("Copy");
+      parent.push(copy);
     }
+  }
+  for (const g of workGroups(items.values())) {
+    if (g.user) { render(g.user,nodes); continue; }
+    if (g.steps.length) {
+      const group=el("details","","work"), rows=[];
+      group.dataset.step="work-"+g.steps[0].id;
+      group.open=states.get(group.dataset.step) ?? true;
+      const seconds=Math.round(g.elapsed/1000);
+      const duration=[seconds>=60 && T`${Math.floor(seconds/60)}m`,T`${seconds%60}s`].filter(Boolean).join(" ");
+      const head=el("summary",seconds>0 && g.answer.length?T`Worked for ${duration}`:T("Work steps"));
+      if (g.errors) head.append(el("span"," · "+T`Errors: ${g.errors}`,"error"));
+      for (const i of g.steps) render(i,rows,true);
+      group.append(head,...rows);
+      nodes.push(group);
+    }
+    for (const i of g.answer) render(i,nodes);
   }
   for (const q of c.queue || []) nodes.push(el("p",T("Queued")+ " · "+q.text,"queue"));
   $("article").replaceChildren(...nodes);
@@ -614,6 +696,12 @@ function connect(pc) {
         if (!$("#login").hidden) enter();
         else if (owner(current)===pc) select(chats.get(current)?.open?current:null);
         else list();
+      } else if (m.id==="usage" || m.ev==="usage") {
+        pc.usage=m.data;
+        if (owner(current)===pc) {
+          metrics(chats.get(current));
+          if (sheet.open && $("#usageDetails")) $("#usage").onclick();
+        }
       } else if (m.ev==="mobile.models") {
         pc.catalog=m.data;
         if (owner(current)===pc) {
@@ -623,6 +711,7 @@ function connect(pc) {
       } else if (m.ev==="chats" && m.data.one) {
         const c=m.data.one;
         c.id=full(pc,c.id);
+        if (current===c.id && loaded) c.ctx ??= chats.get(current)?.ctx;
         chats.set(c.id,c);
         if (!current) list();
         else if (current===c.id && !c.open) select(null);
@@ -644,6 +733,7 @@ function connect(pc) {
     if (pc.transfer) $("#error").textContent=T("Upload interrupted. Send the message again.");
     pc.transfer=null;
     pc.catalog=null;
+    pc.usage=null;
     pc.connecting=false;
     for (const [n,entry] of pending) if (entry.pc===pc) pending.delete(n);
     if (!pc.saved) {
@@ -654,7 +744,7 @@ function connect(pc) {
     }
     if (owner(current)===pc) {
       ready=false;
-      if ($("#models")) sheet.close();
+      if (sheet.open) sheet.close();
       $("textarea").readOnly=false;
       controls();
     } else { syncTheme();list(); }

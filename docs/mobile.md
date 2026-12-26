@@ -109,6 +109,14 @@ The same menu shows **Effort** and **Speed** when the model offers them. Tap a l
 
 To attach a file, tap the plus in the message field, choose one file up to 25 MB and add a message. The percentage shows how much the computer has received. A complete upload is saved under `pasted` in the Kit state folder. If the connection drops, check the thread before sending again. A retry starts the upload from the beginning. Update the VPS and the connector on each computer to use these features.
 
+Agent replies show Markdown headings, lists, quotes, links, tables and code. Swipe sideways inside a wide table or code block to see the rest. Copy keeps the original Markdown.
+
+Tap the shield below the message field to change permissions for this thread. The choices depend on the next agent. Full access lets the agent run commands without confirmation.
+
+Context shows how much of the context window is in use. Left shows the smallest percentage remaining across plan limits. Tap the percentages for token counts, individual limits and reset times. Missing context is hidden and a dash indicates an unknown balance.
+
+Tap an action to read its command and output. The work heading shows elapsed time and errors. Tap it to collapse the steps and keep the reply visible. Update the VPS service and the connector on each computer.
+
 ## Appearance
 
 **Match desktop** follows the selected computer's palette. The feed uses the first online computer with a palette. Before the first sync the phone uses its own appearance. Custom JSON themes supply their colors. Built-in themes without palette files use Graphite or Paper as a base.

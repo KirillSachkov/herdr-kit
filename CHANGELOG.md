@@ -7,6 +7,8 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 ## [Unreleased]
 
 - Click **Left** to see reset times and daily token counts for the past week. At 0%, Herdr can refresh the balance after the limit resets.
+- On the phone, change thread permissions, check context usage and see remaining plan limits. Agent actions appear as they run. Tap a row to read the result.
+- Agent replies on the phone now render Markdown. Wide tables and code blocks scroll sideways within the reply.
 
 ## [0.8.0] - 2026-12-25
 
