@@ -6,6 +6,8 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-26
+
 - Work in the background is orange, in the list of threads and in the pill over the field. Blue is left to an agent that is answering.
 
 ## [0.10.1] - 2026-12-26
@@ -155,6 +157,7 @@ The first release. Tested with Herdr 0.1.21 on macOS (Apple Silicon) and Linux.
 The texts of the window are in Russian.
 
 [Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.10.1...HEAD
+[0.10.2]: https://github.com/KirillSachkov/herdr-kit/compare/v0.10.0...v0.10.2
 [0.10.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.8.0...v0.9.0
