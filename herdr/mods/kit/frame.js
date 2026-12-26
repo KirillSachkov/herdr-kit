@@ -1,12 +1,12 @@
 import { nativeWindows } from "./platform.js";
 import { div, svg } from "gpui-kit";
-import { h_flex } from "gpui-base";
+import { h_flex, v_flex } from "gpui-base";
 import { checking, exec, nextCommand, panes, pickFolder, playSound, run, spaces, window } from "herdr";
 import { Chats } from "./chats.js";
 import { BIN, Engine } from "./engine.js";
 import { Folders } from "./folders.js";
-import { T, Tn } from "./lang.js";
-import { captionMode, ago, base, busy, closable, lastClosed, limitsOf, lookId, LOOKS, nextUp, step, only } from "./model.js";
+import { T, Tn, day, grouped } from "./lang.js";
+import { captionMode, ago, base, busy, closable, lastClosed, limitsOf, nextReset, resetTime, weekOf, lookId, LOOKS, nextUp, step, only } from "./model.js";
 import { toggle as measure } from "./perf.js";
 import { measured, zoom } from "./size.js";
 import { all as sides, end as endSide, seen, typing } from "./side.js";
@@ -281,19 +281,30 @@ export class Bar {
 
 const SAMPLE = { claude: { windows: [{ name: "5h", plan: true, percent: 42, resets: 1 }, { name: "Week", plan: true, percent: 91, resets: null }] }, codex: { windows: [], error: "no" } };
 function until(resets, now) {
-  const at = typeof resets === "string" ? Date.parse(resets) : resets;
+  const at = resetTime(resets);
   if (!at || at <= now) return "";
   const min = Math.ceil((at - now) / 60_000), h = Math.floor(min / 60), d = Math.floor(h / 24);
   return d > 0 ? Tn(d, "in {} day", "in {} days") : h > 0 ? T`in ${h}h ${min % 60}m` : T`in ${min}m`;
 }
 
-/** One line: what's left of each plan, and Herdr's settings. A click asks again. */
 import { watchUpdates, updateButton } from "./updates.js";
+
+/** One line: what's left of each plan, and Herdr's settings. Click for the full breakdown. */
 export class Foot {
   constructor(cx) {
     if (!checking()) watchUpdates(cx);
     this.data = checking() ? SAMPLE : null;
     this.engine = new Engine(cx, ["usage"], (_topic, d) => { this.data = d; });
+  }
+  schedule(cx) {
+    const at = store.autoLimits() && nextReset(this.data);
+    if (!at) { this.alarm = null; return; }
+    if (at === this.alarm) return;
+    this.alarm = at;
+    cx.spawn(async cx => {
+      await cx.sleep(Math.max(1, at - Date.now()));
+      if (store.autoLimits() && nextReset(this.data) === at) this.refresh(cx);
+    });
   }
   refresh(cx) {
     if (this.busy) return;
@@ -305,7 +316,8 @@ export class Foot {
       cx.notify();
     });
   }
-  render(t) {
+  render(t, cx) {
+    this.schedule(cx);
     const now = Date.now();
     const item = id => {
       const l = limitsOf(this.data?.[id]);
@@ -318,11 +330,58 @@ export class Foot {
     };
     return h_flex().size_full().px(8).items_center().border_t(1).border_color(t.border).text_size(12).text_color(t.dim)
       .child(h_flex().id("kit-limits").h(26).px(8).gap(11).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
-        .on_click((_e, cx) => this.refresh(cx))
+        .on_click((_e, cx) => { store.openLimits(); this.refresh(cx); })
         .child(T("Left")).child(item("claude")).child(item("codex"))
         .when(Boolean(this.busy), el => el.child(spinner(12))))
       .child(div().flex_1())
       .child(updateButton(t))
       .child(iconButton(t, "kit-settings", "settings", T("Settings"), () => run("app.settings"), 15));
+  }
+}
+
+export class Limits {
+  constructor(cx) {
+    this.days = weekOf(Date.now());
+    this.engine = new Engine(cx, ["usage"], (_, data) => { this.data = data; });
+  }
+  render(t, cx) {
+    if (this.engine.ws && !this.asked) {
+      this.asked = true;
+      cx.spawn(async cx => {
+        const days = this.days.map(d => d.toISOString().slice(0, 19));
+        try { this.week = await this.engine.call("usage.week", { days, since: +this.days[0] }); }
+        catch { this.failed = true; }
+        cx.notify();
+      });
+    }
+    const peak = Math.max(1, ...Object.values(this.week ?? {}).flat());
+    const row = () => h_flex().items_center().gap(7).h(24).flex_none();
+    const stretch = () => div().flex_1().min_w(0).truncate();
+    const plan = id => {
+      const { all, error } = limitsOf(this.data?.[id]), counts = this.week?.[id];
+      return v_flex().gap(2).flex_none()
+        .child(row().child(programIcon(t, { agent: id }, 15)).child(stretch().text_color(t.foreground).child(nameOf(id)))
+          .child(all.length ? T("Resets") : "–"))
+        .children(all.map(w => {
+          const at = resetTime(w.resets), d = new Date(at), two = n => String(n).padStart(2, "0");
+          const when = at ? `${day(d)}  ${two(d.getHours())}:${two(d.getMinutes())}` : "–";
+          return row().child(stretch().child(w.name)).child(div().w(50).text_color(t.foreground).child(`${Math.max(0, Math.round(100 - w.percent))}%`)).child(div().w(112).text_right().child(when));
+        }))
+        .when(Boolean(error), el => el.child(row().id("problem-" + id).tooltip(error).text_color(t.blocked).child(T("Limits unavailable"))))
+        .child(row().mt(3).child(stretch().child(T("Tokens · 7 days"))).child(counts ? grouped(counts.reduce((a, b) => a + b, 0)) : this.failed ? T("Unavailable##tokens") : "…"))
+        .when(Boolean(counts), el => el.child(h_flex().w_full().justify_center().children(counts.map((n, i) => {
+          const d = this.days[i], label = T`${day(d)} · Tokens: ${grouped(n)}`;
+          return v_flex().id(`tokens-${id}-${i}`).w(17).gap(3).items_center().tooltip(label).accessibility_label(label)
+            .child(div().size(14).rounded(2).bg(n ? t.ansi2 : t.border).opacity(n ? 0.25 + 0.75 * Math.sqrt(n / peak) : 1))
+            .child(div().text_size(10).child(String(d.getDate())));
+        }))));
+    };
+    const auto = store.autoLimits();
+    return v_flex().w_full().p(12).gap(10).rounded(8).bg(t.popover).text_color(t.muted).text_size(12)
+      .child(plan("claude")).child(div().h(1).bg(t.border)).child(plan("codex"))
+      .child(row().id("kit-auto-limits").mt(3).rounded(5).cursor_pointer().hover(s => s.bg(t.hover))
+        .on_click((_e, cx) => { store.toggleLimits(); cx.notify(); })
+        .child(div().size(16).rounded(4).border_1().border_color(t.border).when(auto, el => el.child(icon("check", 14).text_color(t.foreground))))
+        .child(T("At 0%, refresh when the limit resets")));
   }
 }

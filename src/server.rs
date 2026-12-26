@@ -172,6 +172,11 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
             })
         }
         "unsub" => { client.subscribe(s("topic"), false); app.watches.tidy(); app.web.tidy().await; Ok(Value::Null) }
+        "usage.week" => {
+            let days = list("days");
+            let since = v["since"].as_u64().unwrap_or_default();
+            off(move || crate::tokens::week(days, since)).await
+        }
         "usage" => Ok(app.usage.read(&app.codex, &app.hub, 15_000).await),
         "root" => { let d = s("dir").to_owned(); Ok(json!({"top": git::top(Path::new(&d)).await, "project": history::project_of(&d)})) }
         "tree" => { let d = list("dirs"); off(move || files::tree(&root, &d)).await.context(said!("Couldn't read the folder")) }

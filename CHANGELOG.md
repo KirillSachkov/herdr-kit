@@ -6,6 +6,8 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+- Click **Left** to see reset times and daily token counts for the past week. At 0%, Herdr can refresh the balance after the limit resets.
+
 ## [0.8.0] - 2026-12-25
 
 ### Added
