@@ -68,11 +68,10 @@ export class Chat {
     this.fresh = new Fresh(this);
     this.focus = store.keyboard.feed = cx.focus_handle();
     this.said = store.said.reader(false); this.words = store.words.reader(false);
-    if (checking()) { this.sample(cx); return; }
-    bindKeys(cx);
-    this.fresh.fields();
+    if (!checking()) { bindKeys(cx); this.fresh.fields(); }
     this.models = InputState.new({ placeholder: T("Find a model") }); this.models.on("change", (_e, cx) => cx.notify());
     this.query = InputState.new({ placeholder: T("Find in the chat") });
+    if (checking()) { this.sample(cx); return; }
     this.query.on("change", (_e, cx) => this.search(cx));
     for (const [e, on] of [["focus", true], ["blur", false]]) this.query.on(e, () => { store.keyboard.find = on; });
     cx.timer.every(90, cx => this.watch(cx));
@@ -848,7 +847,7 @@ export class Chat {
       .child(div().flex_none().child(T("A child thread asks:"))).child(div().min_w(0).truncate().text_color(t.muted).child(only(of.title) || T("New thread"))).child(icon("chevron-right", 12));
   }
   /** What to do when no button fits. */
-  words(t, p, of, text) {
+  instead(t, p, of, text) {
     return of ? h_flex().flex_1().min_w(0).child(div().id("kit-ask-words").min_w(0).truncate().text_size(12).text_color(t.dim).cursor_pointer().hover(s => s.text_color(t.foreground)).on_click(() => store.goTo(of)).child(T("Answer in words in its thread")))
       : div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(p.state.to ? "" : only(text));
   }
@@ -862,7 +861,7 @@ export class Chat {
       ].filter(Boolean)),
       ask.about && div().w_full().text_size(12).line_height("17px").text_color(t.dim).child(ask.about),
       h_flex().gap(7).items_center().children(ask.choices.map((c, i) => action(t, `kit-choice-${c.id}`, c.label, i === 0, cx => { if (!p.early) this.answer(cx, p, x, { choice: c.id }); }).h(30).px(13).rounded(8).text_size(13)))
-        .child(this.words(t, p, of, T("Or write what to do instead"))),
+        .child(this.instead(t, p, of, T("Or write what to do instead"))),
     ];
   }
   question(t, p, { ask, of, more, asked: { n, question: q, on } }) {
@@ -880,7 +879,7 @@ export class Chat {
         .child(v_flex().flex_1().min_w(0).child(div().line_height("20px").child(o.label)).children(o.description ? [div().text_size(12.5).line_height("18px").text_color(t.dim).child(o.description)] : [])))),
       h_flex().gap(7).items_center().children([
         q.multi && action(t, "kit-reply", n + 1 < ask.questions.length ? T("Next##question") : T("Reply"), on.size > 0, cx => { if (on.size) this.reply(cx, p, [...on]); }).h(30).px(13).rounded(8).text_size(13),
-        this.words(t, p, of, T("Or write your own answer below")),
+        this.instead(t, p, of, T("Or write your own answer below")),
       ].filter(Boolean)),
     ];
   }
@@ -902,5 +901,10 @@ export class Chat {
     this.menus.now = "model"; this.found = { hits: [{ id: "u" }], n: 0, q: "w" };
     this.settle(p);
     this.big = { name: "x.png", w: 100, h: 50, path: "/a/x.png" };
+    // The page made ready behind it asks for leave: the other kind of card.
+    const b = this.page(cx, "b", "claude", "/b");
+    b.ready = true;
+    b.state = { status: "blocked", session: "b", asks: [{ id: "l", kind: "tool", title: "ls", detail: "ls -la", choices: [{ id: "allow", label: "Allow" }, { id: "deny", label: "Deny" }] }] };
+    this.next = "b"; this.settle(b);
   }
 }

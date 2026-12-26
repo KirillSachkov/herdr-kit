@@ -10,7 +10,7 @@ English · [Русский](testing.ru.md)
 | Agents over ACP: conversation, access, stopping, history, terminal | `bun tests/acp.ts` | 30 s |
 | Load, broken agents, a crash of the engine | `bun tests/load.ts` | a minute |
 | Installing, updating, removing: `install.sh`, `herdr-kitd setup` and `remove` | `bun tests/install.ts` | 3 s |
-| Herdr loads the mod | `herdr-app check herdr/mods/kit` | 1 s |
+| Herdr loads the mod and draws a sample chat (`sample` in `chat.js`) | `herdr-app check herdr/mods/kit` | 1 s |
 | The real Claude and Codex | `bun tests/live-chat.ts`, `bun tests/live-agents.ts`, `bun tests/live-visual.ts` | a minute when run together |
 | Speed on your own folders | `bun tests/live.ts <folder>…` | a minute |
 | Installation and the window on Windows | `gh workflow run windows.yml` | 6 min on GitHub |

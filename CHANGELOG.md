@@ -6,6 +6,11 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+### Fixed
+
+- A thread opens again when its agent asks for permission. Since 0.7.0 the window showed "This view could not be re-rendered" with the previous thread in its place, and there was nothing to press.
+- The hint that you can answer in your own words is back under the questions of agents.
+
 ## [0.10.0] - 2026-12-26
 
 - Active threads survive compatible updates and listener restarts. Reopening Herdr restores the same turn, pending questions and queued messages. The first upgrade from 0.9 or earlier still needs idle agents.

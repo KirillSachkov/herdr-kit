@@ -1,6 +1,6 @@
 // Projects or threads, the plan limits, the bar above the thread, the chat, files and changes. One mod, one part per copy.
 import { View } from "gpui-kit";
-import { props, run, theme } from "herdr";
+import { checking, props, run, theme } from "herdr";
 import { Sidebar, Top } from "./lists.js";
 import { Arrival, askStill } from "./motion.js";
 import { Bar, Foot, Limits } from "./frame.js";
@@ -24,7 +24,8 @@ export default class Kit extends View {
   init(_props, cx) {
     // `mod.open kit`, from the command palette, comes without a part.
     askStill();
-    this.name = props()?.view ?? "search";
+    // A check opens it so, too: the chat has the most to draw, and a sample for that.
+    this.name = props()?.view ?? (checking() ? "chat" : "search");
     if (this.overlay = props()?.overlay) store.came(this.overlay);
     this.part = new (PARTS[this.name] ?? Search)(cx);
     this.part.engine?.recall();

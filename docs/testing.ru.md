@@ -10,7 +10,7 @@
 | Агенты с ACP: разговор, доступ, остановка, история, терминал | `bun tests/acp.ts` | 30 с |
 | Нагрузка, сломанные агенты, падение движка | `bun tests/load.ts` | минута |
 | Установка, обновление и удаление: `install.sh`, `herdr-kitd setup` и `remove` | `bun tests/install.ts` | 3 с |
-| Мод загружается в Herdr | `herdr-app check herdr/mods/kit` | 1 с |
+| Мод загружается в Herdr и рисует образец чата (`sample` в `chat.js`) | `herdr-app check herdr/mods/kit` | 1 с |
 | Настоящие Claude и Codex | `bun tests/live-chat.ts`, `bun tests/live-agents.ts`, `bun tests/live-visual.ts` | минута, если запустить вместе |
 | Скорость на своих папках | `bun tests/live.ts <папка>…` | минута |
 | Установка и окно на Windows | `gh workflow run windows.yml` | 6 мин на GitHub |
