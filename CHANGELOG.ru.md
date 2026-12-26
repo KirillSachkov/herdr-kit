@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-26
+
 - Вкладка другой программы может открыть тред по его id.
 - В шапке чата и меню треда можно передать работу в новую сессию, поручить задачу с возвратом ответа или запустить её отдельно. Бриф можно скопировать. Прямая передача работает и после исчерпания лимита.
 - В меню треда копируются ID сессии агента и ID треда Kit. Оба подходят для поиска чата и команд `kit`.
@@ -160,7 +162,8 @@
 
 Тексты окна – на русском.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.10.2...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.10.2...v0.11.0
 [0.10.2]: https://github.com/KirillSachkov/herdr-kit/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.9.0...v0.10.0

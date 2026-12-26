@@ -6,6 +6,8 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-26
+
 - A tab of another program can open a thread by its id.
 - Hand off to a fresh session, request a reply or start an independent task from the chat header or thread menu. Copy the brief or send it directly, even after reaching a usage limit.
 - Copy the agent session ID and Kit thread ID from the thread menu. Use either to find a chat or address it with `kit`.
@@ -160,7 +162,8 @@ The first release. Tested with Herdr 0.1.21 on macOS (Apple Silicon) and Linux.
 
 The texts of the window are in Russian.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.10.2...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.10.2...v0.11.0
 [0.10.2]: https://github.com/KirillSachkov/herdr-kit/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.9.0...v0.10.0
