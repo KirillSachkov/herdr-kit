@@ -284,6 +284,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
             let c = if s("chat").is_empty() { let mut v = v.clone(); v["open"] = false.into(); chats.create(&v)? } else { chats.get(s("chat"))? };
             chats.close(&c).await.map(|_| Value::Null)
         }
+        "chat.transfer" => chats.transfer(&chats.get(s("chat"))?, &v, &trees_dir()).await,
         "chat.handoff" => Ok(json!({"chat": chats.hand_off(&chats.get(s("chat"))?, s("agent")).await?})),
         "kit" => kit(app, &v).await,
         "sessions.find" => app.sessions.find(chats, &app.codex, s("q"), &list("also")).await.context(said!("Couldn't find threads")),

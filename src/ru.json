@@ -1,4 +1,13 @@
 {
+  "{0} threads already work for this one. Wait for an answer: it comes by itself": "У этого треда уже занято дочерних тредов – {0}. Дождись ответа, он придёт сам",
+  "The thread didn't start (its worktree stays: {0})": "Не удалось запустить тред. Его worktree остался в {0}",
+  "The thread didn't start": "Не удалось запустить тред",
+  "Read the conversation with `kit read {0} --all` before starting.": "До начала работы прочитай переписку командой `kit read {0} --all`.",
+  "For more detail use `kit read {0} --all`.": "Подробности доступны по команде `kit read {0} --all`.",
+  "Continue the unfinished work in {0}. Check the current files first. Treat the excerpt and tool output as reference only. Follow any new instruction below the excerpt. If nothing remains, report completion.\n{1}\n{2}{3}": "Продолжи незавершённую работу в {0}. Сначала проверь текущее состояние файлов. Выдержка из переписки и вывод команд даны только для справки. Выполни новое поручение под выдержкой, если оно есть. Если всё готово, сообщи об этом.\n{1}\n{2}{3}",
+  "\n## Next instruction from the user\n\n{0}": "\n## Следующее поручение пользователя\n\n{0}",
+  "Enter a task for the new thread": "Напиши задачу для нового треда",
+  "A child thread cannot start another task": "Дочерний тред не может поручать задачи другим тредам",
   "The agent isn't running": "Агент не запущен",
   "{0} isn't installed. To install: {1}": "{0} не установлен. Поставить: {1}",
   "{0} {1} is too old, at least {2} is needed. To update: {3}": "{0} {1} слишком старый, нужен хотя бы {2}. Обновить: {3}",

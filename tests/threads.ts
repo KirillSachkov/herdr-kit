@@ -12,7 +12,8 @@ writeFileSync(join(state, "lang"), "en");
 copyFileSync(join(import.meta.dir, "visuals.ts"), join(path, "visuals.ts")); copyFileSync(join(import.meta.dir, "fake-claude.ts"), join(path, "claude")); chmodSync(join(path, "claude"), 0o755);
 copyFileSync(join(import.meta.dir, "fake-codex.ts"), join(path, "codex")); chmodSync(join(path, "codex"), 0o755);
 for (const a of [["init", "-q", "-b", "main"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"]]) x("git", a, { cwd });
-const env = { ...process.env, HOME: home, CODEX_HOME: join(home, ".codex"), HERDR_KIT_STATE: state, HERDR_KIT_WORKTREES: join(root, "trees"), PATH: `${path}:${dirname(process.execPath)}:/usr/bin:/bin` };
+// A test launched in a Kit chat has a real caller. Only the stand-ins belong to this isolated engine.
+const env = { ...process.env, CODEX_THREAD_ID: "", HERDR_KIT_CHAT: "", HOME: home, CODEX_HOME: join(home, ".codex"), HERDR_KIT_STATE: state, HERDR_KIT_WORKTREES: join(root, "trees"), PATH: `${path}:${dirname(process.execPath)}:/usr/bin:/bin` };
 let bad = 0; const check = (ok: boolean, name: string, more: any = "") => { if (!ok) bad++; console.log(`${ok ? "ok  " : "FAIL"} ${name}${more === "" ? "" : `: ${String(more).slice(0, 300)}`}`); };
 const until = async (f: () => unknown, ms = 8000) => { for (const t = Date.now(); Date.now() - t < ms; await Bun.sleep(20)) if (f()) return true; return false; };
 
@@ -103,6 +104,24 @@ try {
   await call("chat.set", { chat: quick, speed: "default" }); await tell(quick, "speed"); check((await end()).includes("Fast mode: false"), "it goes off in the middle", await end());
   await call("chat.set", { chat: quick, agent: "codex", model: "gpt-5.6", speed: "ultrafast" }); await tell(quick, "speed"); check((await end()).includes("Speed: ultrafast"), "Codex gets a speed of its own", await end());
   await call("chat.set", { chat: quick, speed: "default" }); await tell(quick, "speed"); check((await end()).includes("Speed: default"), "and goes back to the usual one", await end());
+
+  const direct = (kind: string, text: string, extra = {}) => call("chat.transfer", { chat: quick, agent: "claude", kind, text, ...extra });
+  const session = of(quick).session;
+  const bySession = Bun.spawnSync([join(state, "agent/bin/kit"), "read", session], { env });
+  check(bySession.exitCode === 0 && bySession.stdout.toString().startsWith(quick), "a copied session ID addresses the Kit thread");
+  const task = await direct("report", "Inspect the footer");
+  check(task.parent === quick && task.agent === "claude" && await until(() => of(task.id)?.owes === false), "a task from the window returns its answer");
+  await turn(quick);
+  check((await items(quick)).some(i => i.text?.includes(`kind="report" id="${task.id}"`)), "the answer reached the source");
+  const separate = await direct("start", "Inspect the layout");
+  check(!separate.parent && !separate.owes && separate.from === quick && !separate.handoff, "independent work has a link but no debt");
+  const before = (await items(quick)).length;
+  const prompt = await direct("handoff", "Review the header", { preview: true, full: true });
+  const fresh = await direct("handoff", "Review the header", { full: true });
+  check(fresh.session && fresh.session !== session && fresh.cwd === other && fresh.handoff && fresh.from === quick && fresh.agent === "claude", "direct handoff starts a fresh session in place");
+  const sent = (await items(fresh.id))[0].text;
+  check(sent.includes(prompt.text.trim()) && sent.includes(`kit read ${quick} --all`) && sent.includes("Review the header"), "the chosen brief arrived");
+  check(await until(() => of(task.id)?.parent === fresh.id) && (await items(quick)).length === before && of(quick).open, "the successor gets children and no message is sent to the source");
 
   const alone = Bun.spawnSync([join(state, "agent/bin/kit"), "threads"], { env }).stdout.toString(); check(alone.includes("Lead"), "a person may call it too");
   const lost = Bun.spawnSync([join(state, "agent/bin/kit"), "new", "x"], { env: { ...env, HERDR_KIT_CHAT: "gone" } }); check(lost.exitCode === 1 && lost.stderr.toString().includes("no thread in Herdr"), "a stranger may not");

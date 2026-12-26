@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { captionMode, ago, heir, step, badges, busy, buildProjects, checkouts, buildThreads, limitsOf, nextReset, weekOf, matches, folderRows, guestsOf, near, sessionOf, unfolded, neat, only, whereOf, base, sections, turned, usedOf, hueOf, lively, LOOK, LOOKS, lookId, loudest, nextUp, saying, tally, UNREAD } from "../herdr/mods/kit/model.js";
+import { transfers, captionMode, ago, heir, step, badges, busy, buildProjects, checkouts, buildThreads, limitsOf, nextReset, weekOf, matches, folderRows, guestsOf, near, sessionOf, unfolded, neat, only, whereOf, base, sections, turned, usedOf, hueOf, lively, LOOK, LOOKS, lookId, loudest, nextUp, saying, tally, UNREAD } from "../herdr/mods/kit/model.js";
 const id = (n: number) => `0000000${n}-0000-4000-8000-000000000000`;
 const now = new Date(2026, 11, 23, 15, 0).getTime(), min = 60_000;
 const claude = { key: "claude", name: "Claude Code", agent: true }, zsh = { key: "shell", name: "zsh", shell: true };
@@ -277,4 +277,15 @@ test("refresh only exhausted plan windows and respect the engine cooldown", () =
   claude.windows.push(w(100, new Date(at + 60000).toISOString()));
   expect(nextReset({ at, claude })).toBe(at + 61000);
   expect(nextReset({ at, claude, codex: { windows: [w(100, at + 500)] } })).toBe(at + 15000);
+});
+
+test("a handoff needs a quiet source, tasks can start during a turn but never below a child", () => {
+  const r = { kind: "past", chat: "kit-1", session: "s1", status: "idle", project: "/shop", had: ["s0"] };
+  expect(transfers(r)).toEqual(["handoff", "report", "start"]);
+  expect(transfers({ ...r, status: "working" })).toEqual(["report", "start"]);
+  expect(transfers({ ...r, parent: "p", pinned: true })).toEqual(["handoff"]);
+  expect(transfers({ ...r, kind: "agent" })).toEqual(["handoff"]);
+  for (const change of [{ blank: true }, { parent: "p", status: "blocked" }, { elsewhere: "cli" }, { kind: "shell" }, { kind: "agent", session: null }]) expect(transfers({ ...r, ...change })).toEqual([]);
+  for (const key of ["kit-1", "s1", "s0"]) expect(matches(r, key)).toBe(true);
+  expect(matches(r, "s2")).toBe(false);
 });

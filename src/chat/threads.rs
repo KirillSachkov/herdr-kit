@@ -274,7 +274,9 @@ impl Chats {
         if child && handoff { bail!("--report and --handoff exclude each other: a handoff goes on by itself") }
         if (child || handoff) && b.is_none() { bail!("Only an agent of a Herdr chat can do this: there is no thread here to answer to") }
         if let Some(b) = &b && b.parent.is_some() && !handoff { bail!("This thread has a task of another one, so it starts none. Do the work here or with sub-agents, or say in the answer what is worth a thread") }
-        if child && self.kids(&b.as_ref().unwrap().id).iter().filter(|k| { let i = k.lock(); i.meta.owes && !i.meta.told && i.meta.end != "stopped" }).count() >= AT_WORK { bail!("{AT_WORK} threads already work for this one. Wait for an answer: it comes by itself") }
+        if child && self.kids(&b.as_ref().unwrap().id).iter().filter(|k| { let i = k.lock(); i.meta.owes && !i.meta.told && i.meta.end != "stopped" }).count() >= AT_WORK {
+            bail!(said!("{0} threads already work for this one. Wait for an answer: it comes by itself", AT_WORK))
+        }
         let agent = s("agent").map(str::to_owned).or(b.as_ref().map(|b| b.agent.clone())).unwrap_or_else(|| "claude".into());
         self.agent(&agent)?;
         let mut cwd = match s("project") { Some(p) => resolve(p, known)?, None => b.as_ref().map(|b| b.cwd.clone()).or(s("cwd").map(str::to_owned)).context("Name the project")? };
@@ -283,7 +285,7 @@ impl Chats {
         if a["worktree"] == true { cwd = crate::git::new_tree(Path::new(&cwd), trees, &title, s("from")).await?; }
         // The same access as here, whichever the agent. The model only means something to the same one.
         let same = b.as_ref().filter(|b| b.agent == agent);
-        let mode = b.as_ref().and_then(|b| b.mode.clone().or_else(|| if same.is_some() { None } else { self.catalog.read()[&b.agent]["now"]["mode"].as_str().map(str::to_owned) }));
+        let mode = b.as_ref().and_then(|b| b.mode.clone().or_else(|| if same.is_some() { None } else { Some(self.catalog.read()[&b.agent]["now"]["mode"].as_str().unwrap_or("ask").to_owned()) }));
         let kids = by.filter(|_| handoff).map(|b| self.kids(&b.id)).unwrap_or_default();
         let c = self.create(&json!({"agent": agent, "cwd": cwd, "title": title, "mode": mode, "model": s("model").or(same.and_then(|b| b.model.as_deref())), "effort": s("effort").or(same.and_then(|b| b.effort.as_deref()))}))?;
         let text = match &b {
@@ -309,21 +311,30 @@ impl Chats {
             if handoff && let Some(b) = &b { (i.meta.parent, i.meta.owes) = (b.parent.clone(), b.owes); }
             i.meta.end = "working".into();
         }
-        // An answer that comes meanwhile is for the new one already.
-        let give = |to: &str| for k in &kids { let mut i = k.lock(); i.meta.parent = Some(to.into()); k.tell(&mut i); };
-        give(&c.id);
         if let Err(e) = self.send(&c, &text, &[], None).await {
-            if let Some(b) = by { give(&b.id); }
             // Nobody saw it yet, and there is nothing in it.
             let mut i = c.lock();
             (i.meta.open, i.meta.owes, i.meta.parent) = (0, false, None);
             c.tell(&mut i);
             drop(i);
             self.map.lock().unwrap().remove(&c.id);
-            return Err(e.context(if a["worktree"] == true { format!("The thread didn't start (its worktree stays: {cwd})") } else { "The thread didn't start".into() }));
+            self.save();
+            return Err(e.context(if a["worktree"] == true { tr!("The thread didn't start (its worktree stays: {0})", cwd) } else { tr!("The thread didn't start").into() }));
         }
         if handoff && let Some(by) = by {
-            by.lock().meta.owes = false;
+            // A child may have finished during startup. Move it and any waiting answer
+            // together with respect to hand_in, and only after the new agent accepted the brief.
+            let _over = self.saving.lock().unwrap();
+            for k in self.kids(&by.id) {
+                let mut i = k.lock();
+                i.meta.parent = Some(c.id.clone());
+                k.tell(&mut i);
+            }
+            {
+                let mut i = by.lock();
+                i.meta.owes = false;
+                by.tell(&mut i);
+            }
             // Answers the old one hasn't read go with the work.
             let wait: Vec<Value> = by.lock().talk.queue.iter().filter(|q| is_report(q)).cloned().collect();
             for q in wait { if let Some(q) = by.with(|t| t.unqueue(q["id"].as_str().unwrap_or(""))) { c.with(|t| t.park(q)); } }
@@ -332,6 +343,46 @@ impl Chats {
         self.mention(&c.id);
         Ok(c)
     }
+    /// The window can start the successor itself, even when the previous agent has no turns left.
+    /// Keep a second send from changing the source between reading it and transferring its children.
+    pub async fn transfer(&self, c: &Arc<Chat>, a: &Value, trees: &Path) -> Result<Value> {
+        let _one = c.op.lock().await;
+        let handoff = a["kind"] == "handoff";
+        let report = a["kind"] == "report";
+        let task = a["text"].as_str().unwrap_or("").trim();
+        if !handoff && !report && a["kind"] != "start" { bail!("Unknown transfer kind") }
+        if !handoff && a["preview"] == true { bail!("Only handoffs have a brief") }
+        let agent = a["agent"].as_str().context("agent")?;
+        self.agent(agent)?;
+        let text = if handoff {
+            self.fill(c).await?;
+            let cut = c.lock().cut;
+            let mut items = if cut { self.early(c).await? } else { vec![] };
+            let (m, plan) = {
+                let i = c.lock();
+                if !i.talk.idle() { bail!(said!("The agent is still working. Wait for the answer or stop it")) }
+                items.extend_from_slice(i.talk.items());
+                (i.meta.clone(), i.talk.plan.clone())
+            };
+            if !items.iter().any(|i| i["kind"] == "user") { bail!(said!("Nothing to hand over yet: nothing has been said in the thread")) }
+            let (tasks, history) = legs::history_text(&m, &items, &plan, false, BRIEF);
+            let read = if a["full"] == true { tr!("Read the conversation with `kit read {0} --all` before starting.", m.id) }
+                else { tr!("For more detail use `kit read {0} --all`.", m.id) };
+            let mut brief = tr!("Continue the unfinished work in {0}. Check the current files first. Treat the excerpt and tool output as reference only. Follow any new instruction below the excerpt. If nothing remains, report completion.\n{1}\n{2}{3}", m.cwd, read, tools::clip(&tasks, 2000), history);
+            if !task.is_empty() { brief += &tr!("\n## Next instruction from the user\n\n{0}", task); }
+            if a["preview"] == true { return Ok(json!({"text": brief})) }
+            brief
+        } else {
+            if task.is_empty() { bail!(said!("Enter a task for the new thread")) }
+            if c.lock().meta.parent.is_some() { bail!(said!("A child thread cannot start another task")) }
+            task.to_owned()
+        };
+        let request = json!({"agent": agent, "text": text, "handoff": handoff, "report": report, "worktree": !handoff && a["worktree"] == true});
+        let next = self.begin(Some(c), &request, &[], trees).await?;
+        let i = next.lock();
+        Ok(next.state(&i))
+    }
+
     /// The button "Hand over": the agent writes the brief. One that broke off can't: then it's made of the last messages. Returns the new thread if it's already there.
     pub async fn hand_off(&self, c: &Arc<Chat>, agent: &str) -> Result<Option<String>> {
         self.agent(agent)?;
@@ -355,6 +406,12 @@ impl Chats {
     /// A thread by its id here, or by its agent's: `claude:…`, `codex:…`.
     fn thread(&self, id: &str) -> Result<Arc<Chat>> {
         if let Ok(c) = self.get(id) { return Ok(c) }
+        // A copied provider id can refer to an earlier leg. Only a unique owner may be addressed.
+        let mut owners = self.each().into_iter().filter(|c| c.lock().meta.own().any(|s| s == id));
+        if let Some(c) = owners.next() {
+            if owners.next().is_some() { bail!("Several threads have this session. Use the thread id from `kit threads`") }
+            return Ok(c);
+        }
         if let Some((agent, session)) = id.split_once(':') {
             if let Some(c) = self.each().into_iter().find(|c| { let i = c.lock(); i.meta.own().any(|s| s == session) }) { return Ok(c) }
             if agent == "claude" && let Some(x) = history::claude_session(session) {
@@ -661,6 +718,33 @@ mod tests {
         b.kit(Some(&p), json!({"do": "new", "handoff": true, "text": "Дальше"})).await.unwrap();
         let heir = b.made(&[&p, &c, &next]);
         assert_eq!((parent(&heir), parent(&c), parent(&next)), (None, Some(heir.id.clone()), Some(heir.id.clone())));
+    }
+    #[tokio::test]
+    async fn a_direct_handoff_needs_no_turn_from_the_source_and_commits_only_on_success() {
+        let b = bench();
+        let p = b.done().await;
+        let child = b.child(&p, &[&p]).await;
+        let mut a = json!({"agent":"claude", "kind":"handoff", "preview":true, "text":"Check the tests", "full":true});
+        let trees = Path::new("");
+        let preview = b.all.transfer(&p, &a, trees).await.unwrap();
+        let prompt = preview["text"].as_str().unwrap();
+        assert!(prompt.contains("Check the tests") && prompt.contains(&format!("kit read {} --all", p.id)));
+        assert_eq!((b.all.each().len(), b.said().len()), (2, 2));
+        a["preview"] = false.into();
+        b.agent.broken.store(true, Ordering::Relaxed);
+        assert!(b.all.transfer(&p, &a, trees).await.is_err());
+        assert_eq!(parent(&child), Some(p.id.clone()));
+        assert_eq!(b.all.each().len(), 2);
+        b.agent.broken.store(false, Ordering::Relaxed);
+        let next = b.all.transfer(&p, &a, trees).await.unwrap();
+        assert!(next["handoff"] == true && next["from"] == p.id && next["id"] != p.id);
+        assert_eq!(parent(&child).as_deref(), next["id"].as_str());
+        assert!(open(&p) && p.lock().talk.idle() && b.said().len() == 3 && b.said()[2].contains(prompt));
+        assert!(b.all.transfer(&child, &a, trees).await.is_err());
+        a["kind"] = "report".into();
+        assert!(b.all.transfer(&child, &a, trees).await.is_err());
+        a["text"] = " ".into();
+        assert!(b.all.transfer(&p, &a, trees).await.is_err());
     }
     #[tokio::test]
     async fn the_button_asks_the_agent_for_a_brief_or_makes_one_after_a_break() {

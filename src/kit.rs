@@ -8,6 +8,8 @@ use tokio_tungstenite::tungstenite::Message;
 
 const HELP: &str = "kit – threads of the Herdr app
 
+Use a thread id or its session id for read, send, stop and close.
+
 kit threads                        open threads: id, agent, state, project, title
 kit find <words>                   any thread by its title or project, closed ones too
 kit read <id> [--turns N | --all]  what was said, the last 5 turns

@@ -5,7 +5,7 @@ import { checking, exec, home, props, run } from "herdr";
 import { Engine } from "./engine.js";
 import { hint, sheet } from "./keys.js";
 import { T } from "./lang.js";
-import { ago, appName, base, buildProjects, busy, closable, matches } from "./model.js";
+import { ago, appName, base, buildProjects, busy, transfers, closable, matches } from "./model.js";
 import { asOfNow } from "./conversation.js";
 import { Chats } from "./chats.js";
 import { Folders } from "./folders.js";
@@ -50,7 +50,7 @@ export class Menu {
     this.moved = new Map((await asOfNow(this.engine, list)).map(({ id, a, b, lost }) => [id, { a, b, lost }]));
   }
   items() {
-    const { project, thread: r, handoff, send, trees, file, places, scope: view } = props();
+    const { project, thread: r, send, trees, file, places, scope: view } = props();
     // `cx` is of the press: the one of the drawing is over by then.
     const item = (glyph, label, action) => ({ glyph, label, action: cx => { store.dismiss(); action(cx); } });
     const fresh = path => [
@@ -58,9 +58,7 @@ export class Menu {
       item("terminal", T("Terminal"), () => store.start(path, null)),
       ...here().map((a, i) => ({ ...item(null, T`${a.name} in a terminal`, () => store.start(path, startOf(a.id))), agent: a.id, separated: i === 0 })),
     ];
-    // What the new thread is told the old agent writes itself.
-    const hand = r => here().map(({ id: agent, name }, i) => ({ ...item(null, T`Hand over to ${name}`, () => store.please("handoff", { ...r, to: agent })), agent, separated: i === 0 && !handoff }));
-    if (handoff) return hand(handoff);
+    const copy = (label, value) => item("copy", label, cx => { cx.write_to_clipboard(value); store.say(T("Copied"), value, "info"); });
     if (places) {
       const at = store.here(), others = this.projects.filter(p => absolute(p.path) && ![at.project ?? at.folder, home()].includes(p.path)).slice(0, 7);
       return [
@@ -79,7 +77,9 @@ export class Menu {
       ...(["idle", "waiting"].includes(r.status) && r.session && !r.under ? [item("unread", T("Mark as unread"), () => store.markUnread(r))] : []),
       ...(absolute(r.project) ? [item("terminal", T("Terminal in this folder"), () => store.start(null, null, r.cwd ?? r.project))] : []),
       item("folder", T("Copy the path"), cx => cx.write_to_clipboard(r.cwd ?? r.project)),
-      ...(r.kind === "past" && r.chat && !r.blank && !r.elsewhere && !busy(r) ? hand(r) : []),
+      ...(r.session ? [copy(T("Copy session ID"), r.session)] : []),
+      ...(r.chat ? [copy(T("Copy thread ID"), r.chat)] : []),
+      ...(transfers(r).length ? [{ ...item("handoff", T("Hand off or assign a task…"), () => store.openHandoff(r)), separated: true }] : []),
       ...(closable(r) ? [{ ...item("x", T("Close"), () => store.please("away", r)), separated: true }] : []),
     ];
     if (send) {
@@ -176,7 +176,7 @@ export class Search {
     this.chats = new Chats();
     this.engine = new Engine(cx, ["sessions", "chats"], (topic, d) => { if (topic === "chats") return this.chats.hear(d).shown; this.sessions = d; this.folders.learn(d); });
     this.folders = new Folders(this.engine);
-    this.input = InputState.new({ placeholder: T("Name of a thread or project") });
+    this.input = InputState.new({ placeholder: T("Thread, project or ID") });
     this.input.on("change", (_e, cx) => { this.query = this.input.value().trim(); this.at = 0; this.dig(cx); cx.notify(); });
     this.input.on("submit", () => this.found?.[this.at]?.action());
     if (!checking()) this.input.focus();

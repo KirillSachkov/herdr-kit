@@ -42,7 +42,9 @@ A thread keeps its place until you close it. Only the mark changes:
 - **While the agent works**, Enter puts a message into the queue over the field, and it goes when the agent has finished; ⌘Enter sends it at once, Esc stops the agent. The arrow at a waiting message, or ⌘Enter in an empty field, sends it into the conversation right away; the pencil takes it back to edit. An agent that can't hear you in the middle of an answer gets the message after it.
 - **The pencil** at your message starts the conversation anew from there, **the branch** at an answer goes on in a copy. The files of the project are not rolled back.
 - **Change the agent or the model** whenever you like: pick another in the field, and it answers, knowing what was said. Out of limits? The error has a button “Continue with …”.
-- **Hand off to a new thread** (the arrow in the header): the agent writes a short brief, and a fresh one begins with it.
+- **Hand off** – click the arrow in the header, choose an agent and click “Start thread”. By default it receives the first request, recent steps and task list. You can add a next step, ask it to read the full conversation or copy the brief. The original thread stays in the list.
+- **Assign a task** – under the same arrow choose “Get a reply” or “Independent”. The first brings the answer back to the original thread. Choose a new worktree to edit files in parallel.
+- **Copy an ID** – right-click the thread in the list or its title. The session ID belongs to the current agent. The thread ID stays the same when you switch agents. Paste either into search to return to the chat.
 - **Continue in the terminal** (the terminal icon in the header) gives the same session to the agent's own program.
 - ⌘F searches the chat, ↑ in an empty field goes through your earlier messages, `/clear` starts over.
 

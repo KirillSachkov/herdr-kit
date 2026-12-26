@@ -307,6 +307,13 @@ export function sections(threads, now, { group = "none", held } = {}) {
 export const lively = (threads, held) => threads.filter(r => [r, ...r.kids ?? []].some(r => r.kind !== "past" || r.status !== "idle" || r.pinned || r.active || r.id === held?.id));
 /** Whether our agent is in the middle of something: to go on elsewhere it has to be stopped first. */
 export const busy = r => ["working", "blocked"].includes(r.status) && !r.elsewhere;
+/** A terminal has its own live agent. Read its saved session only for a fresh start. */
+export function transfers(r) {
+  if (r.blank || r.elsewhere) return [];
+  if (r.kind === "agent") return r.session && !busy(r) ? ["handoff"] : [];
+  if (r.kind !== "past" || !r.chat) return [];
+  return [...(busy(r) ? [] : ["handoff"]), ...(r.parent ? [] : ["report", "start"])];
+}
 /** Whether it can be closed now. An agent of ours at work would be cut off, so it's stopped first; what another program runs is only taken out of the list. */
 export const closable = r => Boolean(r.elsewhere) || (r.kind === "past" ? !busy(r) : r.status !== "working");
 /** The chat that was closed last. A thread closes with its children, all at one moment: then it's the thread, and it brings them back. */
@@ -336,6 +343,7 @@ export const saying = r => r.blank ? T("A copy, no messages yet") : r.status ===
 
 /** Words in any order, anywhere in the title or the project's name. */
 export function matches(r, query) {
+  if (query && [r.chat, r.session, ...r.had ?? []].includes(query)) return true;
   const text = `${r.title ?? ""} ${r.name ?? base(r.project)}`.toLowerCase();
   return query.toLowerCase().split(/\s+/).every(w => text.includes(w));
 }

@@ -265,7 +265,7 @@ export const openKeys = () => open({ kind: "dialog", width: 720, height: 560, pr
 export const openRename = row => open({ kind: "dialog", width: 420, height: 60, props: { view: "rename", row } });
 /** `tall`: the room below the button; there is more to choose from than a low window can show. */
 export const openLook = tall => open({ kind: "popup", width: 336, props: { view: "look", tall } });
-export const openHandoff = row => openMenu({ handoff: row }, 200);
+export const openHandoff = row => open({ kind: "dialog", width: 510, height: 414, props: { view: "transfer", row } });
 /** Where a terminal could be opened. */
 export const openPlaces = () => openMenu({ places: true }, 250);
 export const openMenu = (data, width = 230) => open({ kind: "popup", width, props: { view: "menu", ...data } });

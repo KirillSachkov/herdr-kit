@@ -210,6 +210,18 @@ const PRINTED: usize = 8_000;
 const PRINT: usize = 1_500;
 /// The conversation in short: the first request, then as much of the end as fits. The views never show it: `attach` takes it off.
 fn excerpt(m: &Meta, items: &[Value], plan: &[Value], back: bool) -> String {
+    let (tasks, out) = history_text(m, items, plan, back, ALL);
+    let others: Vec<&str> = { let mut l: Vec<&str> = m.legs.iter().map(|l| l.agent.as_str()).filter(|a| *a != m.agent).collect(); l.dedup(); l };
+    // The same one, in a new session: the person went back, or the last session is lost.
+    let anew = others.is_empty() && !back;
+    let head = if anew { "This conversation goes on in a new session of yours. This is what was said in it before.".to_owned() } else if back { format!("You are back in this conversation. Since your last answer the user went on in the same chat with another agent ({}). This is what was said without you.", others.last().unwrap_or(&"another")) }
+        else { format!("Until now the user had this conversation with another agent ({}). From here on you go on with it, in the same chat and the same folder. This is what was said before you.", others.join(", ")) };
+    let body = format!("{head} It is background, not a request: what the user wants now comes after it. The files are as they were left; where the text and the files disagree, the files are right. What is left out here, `kit read {} --all` prints.\n{tasks}{out}", m.id);
+    attach::earlier(&body)
+}
+
+/// The task list and a bounded conversation, also used to start a separate thread.
+pub(super) fn history_text(m: &Meta, items: &[Value], plan: &[Value], back: bool, budget: usize) -> (String, String) {
     struct Piece { who: String, text: String, user: bool }
     let who = |leg: usize| m.legs.get(leg).map_or(&m.agent, |l| &l.agent);
     let turn = items.iter().rposition(|i| i["kind"] == "user").unwrap_or(0);
@@ -227,33 +239,43 @@ fn excerpt(m: &Meta, items: &[Value], plan: &[Value], back: bool) -> String {
     for (n, i) in items.iter().enumerate() {
         if i["kind"] == "user" { leg = leg_of(i); }
         let Some((user, s)) = threads::line(i) else { continue };
-        let mut text = tools::clip(&s, ONE);
+        let mut text = tools::clip(&s, ONE.min(budget / 4));
         if let Some(d) = i["tool"]["detail"].as_str().map(str::trim).filter(|d| !d.is_empty() && !d.contains('\n') && !text.contains(d)) { text += &format!(" ({})", tools::clip(d, 200)); }
         if let Some(p) = prints.get(&n) { text += &format!("\n```\n{p}\n```"); }
         l.push(Piece { who: if user { "User".into() } else { format!("Agent ({})", who(leg)) }, text, user });
     }
     let size = |p: &Piece| p.text.chars().count() + 24;
     let first = if back { None } else { l.iter().position(|p| p.user) };
-    let mut room = ALL.saturating_sub(first.map_or(0, |n| size(&l[n])));
+    // A long run of commands can otherwise crowd out the request they were for.
+    let latest = l.iter().rposition(|p| p.user);
+    let keep = |n| Some(n) == first || Some(n) == latest;
+    let mut room = budget;
+    for n in 0..l.len() { if keep(n) { room = room.saturating_sub(size(&l[n])); } }
     let mut from = l.len();
-    while from > 0 && size(&l[from - 1]) <= room { from -= 1; room -= size(&l[from]); }
+    while from > 0 {
+        if !keep(from - 1) {
+            let Some(left) = room.checked_sub(size(&l[from - 1])) else { break };
+            room = left;
+        }
+        from -= 1;
+    }
     let (mut out, mut last) = (String::new(), String::new());
     let mut add = |p: &Piece| {
         if p.user || p.who != last { out += &format!("\n## {}\n\n", p.who); last = p.who.clone(); }
         out += &p.text;
         out.push('\n');
     };
-    if let Some(n) = first.filter(|n| *n < from) { add(&l[n]); if from > n + 1 { add(&Piece { who: "…".into(), text: format!("({} steps are left out here)", from - n - 1), user: false }); } }
-    else if from > 0 { add(&Piece { who: "…".into(), text: format!("({from} steps are left out here)"), user: false }); }
-    for p in &l[from..] { add(p); }
-    let others: Vec<&str> = { let mut l: Vec<&str> = m.legs.iter().map(|l| l.agent.as_str()).filter(|a| *a != m.agent).collect(); l.dedup(); l };
-    // The same one, in a new session: the person went back, or the last session is lost.
-    let anew = others.is_empty() && !back;
-    let head = if anew { "This conversation goes on in a new session of yours. This is what was said in it before.".to_owned() } else if back { format!("You are back in this conversation. Since your last answer the user went on in the same chat with another agent ({}). This is what was said without you.", others.last().unwrap_or(&"another")) }
-        else { format!("Until now the user had this conversation with another agent ({}). From here on you go on with it, in the same chat and the same folder. This is what was said before you.", others.join(", ")) };
+    let mut skipped = 0;
+    for (n, piece) in l.iter().enumerate() {
+        if n < from && !keep(n) { skipped += 1; continue }
+        if skipped > 0 {
+            add(&Piece { who: "…".into(), text: format!("({skipped} steps are left out here)"), user: false });
+            skipped = 0;
+        }
+        add(piece);
+    }
     let tasks = if plan.is_empty() { String::new() } else { format!("\n## Task list\n\n{}\n", plan.iter().map(|p| format!("[{}] {}", match p["st"].as_str() { Some("done") => "x", Some("now") => ">", _ => " " }, p["text"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("\n")) };
-    let body = format!("{head} It is background, not a request: what the user wants now comes after it. The files are as they were left; where the text and the files disagree, the files are right. What is left out here, `kit read {} --all` prints.\n{tasks}{out}", m.id);
-    attach::earlier(&body)
+    (tasks, out)
 }
 
 #[cfg(test)]
@@ -436,6 +458,14 @@ mod tests {
         // The chat of a session it had before is that chat.
         let old = meta(&c).legs[1].session.clone();
         assert_eq!(b.all.create(&json!({"agent": "codex", "cwd": "/", "session": old})).unwrap().id, c.id);
+    }
+    #[test]
+    fn a_short_brief_keeps_the_latest_request_even_after_many_steps() {
+        let mut items = vec![json!({"kind":"user", "text":"Build the shop"}), json!({"kind":"user", "text":"Check the cart"})];
+        for n in 0..500 { items.push(json!({"kind":"tool", "tool":{"title":format!("Step {n}"), "out":"x".repeat(2000)}})); }
+        let (_, text) = history_text(&Meta::default(), &items, &[], false, 16_000);
+        assert!(text.contains("Build the shop") && text.contains("Check the cart") && text.contains("Step 499"));
+        assert!(text.chars().count() < 16_100 && text.contains("left out here"));
     }
     #[test]
     fn a_long_conversation_is_told_by_its_beginning_and_its_end() {

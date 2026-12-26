@@ -6,7 +6,7 @@ import { Chats } from "./chats.js";
 import { BIN, Engine } from "./engine.js";
 import { Folders } from "./folders.js";
 import { T, Tn, day, grouped } from "./lang.js";
-import { captionMode, ago, base, busy, closable, lastClosed, limitsOf, nextReset, resetTime, weekOf, lookId, LOOKS, nextUp, step, only } from "./model.js";
+import { captionMode, ago, base, busy, transfers, closable, lastClosed, limitsOf, nextReset, resetTime, weekOf, lookId, LOOKS, nextUp, step, only } from "./model.js";
 import { toggle as measure } from "./perf.js";
 import { measured, zoom } from "./size.js";
 import { all as sides, end as endSide, seen, typing } from "./side.js";
@@ -262,11 +262,11 @@ export class Bar {
         .when(Boolean(r), el => el
           .children(r.project ? [div().flex_none().max_w(200).truncate().text_color(t.muted).child(base(r.project)), div().flex_none().text_color(t.dim).child("/")] : [])
           .children(up ? [h_flex().id("kit-parent").flex_none().max_w(220).cursor_pointer().text_color(t.muted).hover(s => s.text_color(t.foreground)).tooltip(T("Open the parent thread")).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => store.goTo(up, rows)).child(div().min_w(0).truncate().child(only(up.title) || T("New thread"))), div().flex_none().text_color(t.dim).child("/")] : [])
-          .child(div().min_w(0).truncate().text_color(t.foreground).child(r.title))
+          .child(div().min_w(0).truncate().text_color(t.foreground).when(Boolean(r.session || r.chat), el => el.id("kit-title-menu").on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); store.openMenu({ thread: r }); })).child(r.title))
           .children([
             o?.new && r.project && iconButton(t, "kit-in-terminal", "terminal", T`${nameOf(store.lastAgent())} in a terminal`, () => this.inTerminal()),
             r.kind === "past" && r.session && !r.elsewhere && !busy(r) && iconButton(t, "kit-to-terminal", "terminal", T("Continue in a terminal"), () => store.please("terminal", r)),
-            r.kind === "past" && r.chat && !r.blank && !r.elsewhere && !busy(r) && iconButton(t, "kit-handoff", "handoff", T("Hand over to a new thread"), () => store.openHandoff(r)),
+            transfers(r).length && iconButton(t, "kit-handoff", "handoff", T("Hand off or assign a task…"), () => store.openHandoff(r)),
             r.kind === "agent" && r.session && !busy(r) && iconButton(t, "kit-to-chat", "comment", T("Open in the chat"), () => store.please("chat", r)),
           ].filter(Boolean))))
       .child(toggle("files", "files", T("Files")))

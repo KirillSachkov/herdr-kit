@@ -194,6 +194,16 @@ all["codex refusal and shorter"] = async () => {
   await l.until("goes after it", () => l.st.status === "idle" && /banana/i.test(l.said), 90);
   check("a message sent meanwhile isn't lost", !l.items.some(i => i.kind === "error"), l.items.slice(-5));
 };
+// Direct handoff uses only the destination model after the original request.
+all["direct transfer"] = async () => {
+  const source = await Chat.open("claude");
+  await source.turn("The test code is plum. Acknowledge with just OK.");
+  const count = source.users.length;
+  const next = await source.call("chat.transfer", { chat: source.id, agent: "codex", kind: "handoff", text: "What is the test code? Reply with that one word only." });
+  const receiver = await Chat.open("codex", next.id);
+  await receiver.until("direct handoff reply", () => receiver.st.status === "idle" && receiver.items.length > 1, 120);
+  check("Codex received the brief without another turn from Claude", next.from === source.id && source.users.length === count && /plum/i.test(receiver.said), receiver.said);
+};
 // In plain words, as the person says it: the skill has to do the rest.
 for (const [agent, other] of [["claude", "codex"], ["codex", "claude"]]) all[`${agent} threads`] = async () => {
   const l = await Chat.open(agent, undefined, agent === "claude" ? { model: "sonnet" } : {}), threads = () => l.call("sub", { topic: "chats" }) as Promise<any[]>;
