@@ -6,6 +6,8 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-26
+
 ### Added
 
 - **Mobile access** in the sidebar. Scan a one-time QR code and approve the matching number on the computer. Phones reconnect automatically through your VPS. Pause access for everyone or revoke a single phone.
@@ -187,7 +189,8 @@ The first release. Tested with Herdr 0.1.21 on macOS (Apple Silicon) and Linux.
 
 The texts of the window are in Russian.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.13.1...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.13.1...v0.14.0
 [0.13.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.12.0...v0.12.1
