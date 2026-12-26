@@ -64,15 +64,22 @@ pub fn begun(pid: i32) {
     l.push(Agent { who, kin: vec![] });
     keep(&l);
 }
+impl Agent {
+    fn observe(&mut self, scan: impl FnOnce(i32) -> Vec<Who>) -> bool {
+        if !self.who.alive() { return false }
+        let next = scan(self.who.pid);
+        // The parent can die during the scan. Its children have a new parent
+        // by then, so a partial tree must not replace the last complete one.
+        if self.kin == next || !self.who.alive() { return false }
+        self.kin = next;
+        true
+    }
+}
 /// Looks at the trees anew: one that ends by itself takes the way to its children with it.
 pub fn see() {
     let mut l = AGENTS.lock().unwrap();
     let mut new = false;
-    // One that is gone tells nothing: what was seen last stays.
-    for a in l.iter_mut().filter(|a| a.who.alive()) {
-        let kin = under(&[a.who.pid]);
-        if a.kin != kin { a.kin = kin; new = true; }
-    }
+    for a in l.iter_mut() { new |= a.observe(|pid| under(&[pid])); }
     if new { keep(&l) }
 }
 /// Every second while an agent runs; about a millisecond each time.
@@ -119,6 +126,22 @@ fn bury(file: &Path) {
     }).filter(|w| w.pid != me).collect();
     end(all.into_iter().collect(), Duration::from_millis(1500));
     let _ = std::fs::remove_file(file);
+}
+
+#[test]
+fn a_parent_dying_during_a_scan_keeps_the_last_known_children() {
+    let mut parent = std::process::Command::new("sleep").arg("10").spawn().unwrap();
+    let who = look(parent.id() as i32).unwrap().0;
+    let known = Who { pid: 1234, start: 1 };
+    let mut agent = Agent { who, kin: vec![] };
+    assert!(agent.observe(|_| vec![known]));
+    let changed = agent.observe(|_| {
+        parent.kill().unwrap();
+        parent.wait().unwrap();
+        vec![]
+    });
+    assert!(!changed);
+    assert_eq!(agent.kin, [known]);
 }
 
 #[cfg(all(test, target_os = "macos"))]
