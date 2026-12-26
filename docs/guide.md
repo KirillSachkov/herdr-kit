@@ -91,6 +91,10 @@ Sites open in your browser.
 
 With the [skill library](https://github.com/KirillSachkov/skill-library) installed, `skl herdr --apply` puts a “Skills” tab beside Files and Changes, ⌘⇧S: the skills of the thread's project, the global ones and the whole library. The tab belongs to the library and leaves with it.
 
+## Knowledge
+
+With [wiki-kit](https://github.com/KirillSachkov/wiki-kit) installed, `wiki-kit herdr` puts a “Knowledge” tab there too, ⌘⇧K: the pages of your knowledge base, search and the graph of their links. It belongs to wiki-kit and leaves with it.
+
 ## Terminals
 
 ⌘T opens one where you are; it stands in the list beside the threads. ⌘J opens one to the right of the conversation, in the folder of the thread. The terminal button above the list opens one in any project or folder.
