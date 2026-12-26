@@ -1,3 +1,4 @@
+import { PhoneSocket, forget, pairingCode } from "./pair.js";
 import { workGroups } from "./steps.js";
 import { accessModes } from "./access.js";
 import "./markdown-it.js";
@@ -6,6 +7,12 @@ import { activeModel, speedsOf, EFFORTS } from "./choice.js";
 import { ago, badges, base, limitsOf } from "./model.js";
 import { maxMB, maxBytes, partBytes } from "./limits.js";
 import { T, speak } from "./lang.js";
+function readInvite() {
+  const invite = new URLSearchParams(location.hash.slice(1)).get("pair");
+  if (invite !== null) history.replaceState(history.state,"",location.pathname);
+  return invite;
+}
+const initialInvite = readInvite();
 const markdown = createRenderer(globalThis.markdownit);
 speak(navigator.language.split("-")[0]);
 document.documentElement.lang = navigator.language;
@@ -18,7 +25,8 @@ const el = (name,text,cls="") => {
   x.className = cls;
   return x;
 };
-$("label").textContent = T("Access key from your computer");
+$("label").textContent = T("Scan the QR code in Herdr Kit on your computer or enter the code below.");
+$("#key").placeholder = T("Pairing code or access key");
 const paths = {
   bolt:"M14 2 4 14h7l-1 8 10-12h-7z",
   feed:"M3 13l4-9h10l4 9v6H3zM3 13h5l2 3h4l2-3h5",
@@ -303,7 +311,8 @@ function pair() {
   const form = el("form",""), input = el("input","");
   input.type="password";
   input.required=true;
-  input.placeholder=T("Access key from your computer");
+  input.placeholder=T("Pairing code or access key");
+  input.autocomplete="off";
   form.append(input,el("button",T("Connect"),"primary"));
   form.onsubmit=e=>{e.preventDefault();sheet.close();add(input.value.trim());};
   showSheet(T("Pair computer"),form);
@@ -316,12 +325,13 @@ function manage(pc) {
   showSheet(pc.name||T("Computer"),field,button(T("Rename"),()=>{
     if (!field.value.trim()) return;
     pc.name=field.value.trim();save();sheet.close();list();
-  }),button(T("Forget computer"),()=>{
+  }),button(T("Forget computer"),async ()=>{
     if (!confirm(T("Remove this computer from this phone?"))) return;
     computers.delete(pc.id);
     clearTimeout(pc.retry);
     pc.ws?.close();
-    dropChats(pc);
+    clearPrivateData(pc);
+    if (pc.host) await forget(pc.id).catch(()=>{});
     save();
     sheet.close();
     if (![...computers.values()].some(p=>p.saved)) return location.reload();
@@ -647,7 +657,7 @@ function update(d) {
   pane.scrollTop = follow ? pane.scrollHeight : d.snapshot ? top+pane.scrollHeight-before : top;
 }
 function save() {
-  const saved=[...computers.values()].filter(p=>p.saved).map(({id,name,key,platform})=>({id,name,key,platform}));
+  const saved=[...computers.values()].filter(p=>p.saved).map(({id,name,key,host,platform})=>({id,name,key,host,platform}));
   localStorage.setItem("computers",JSON.stringify(saved));
   localStorage.removeItem("key");
 }
@@ -661,13 +671,46 @@ function syncTheme() {
 function dropChats(pc) {
   for (const id of chats.keys()) if (id.startsWith(pc.id+":")) chats.delete(id);
 }
+function clearPrivateData(pc) {
+  dropChats(pc);
+  for (const map of [drafts,attachments]) {
+    for (const id of map.keys()) if (id.startsWith(pc.id+":")) map.delete(id);
+  }
+  for (const [id,entry] of pending) if (entry.pc===pc) pending.delete(id);
+}
 function connect(pc) {
   clearTimeout(pc.retry);
   pc.ws?.close();
-  const ws = pc.ws = new WebSocket(location.origin.replace(/^http/,"ws")+"/socket");
+  const url=location.origin.replace(/^http/,"ws")+"/socket";
+  const managed=!!(pc.offer || pc.host);
+  const verify=$("#verify");
+  const wait=(pin,host)=>{
+    if (ws!==pc.ws) return;
+    if ([...computers.values()].some(p=>p.host===host && p.online)) return ws.close(4007);
+    clearTimeout(timeout);
+    verify.dataset.device=pc.id;
+    $("#verify h2").textContent=T("Compare the numbers");
+    $("#verify output").textContent=pin.slice(0,3)+" "+pin.slice(3);
+    $("#verify p").textContent=T("Only approve on your computer if both numbers match. This phone can read chats, send messages and change agent permissions.");
+    $("#verify button").textContent=T("Cancel");
+    $("#verify button").onclick=()=>ws.close(4000);
+    verify.oncancel=()=>ws.close(4000);
+    verify.showModal();
+  };
+  function hide() {
+    if (verify.dataset.device===pc.id) verify.close();
+  }
+  const ws = pc.ws = managed ? new PhoneSocket(url,pc,wait) : new WebSocket(url);
   pc.connecting=true;
-  const timeout=setTimeout(()=>ws.close(),12000);
-  ws.onopen = () => ws.send(pc.key);
+  let timeout=setTimeout(()=>ws.close(),15000);
+  ws.onopen = () => {
+    if (!managed) return ws.send(pc.key);
+    hide();
+    clearTimeout(timeout);
+    timeout=setTimeout(()=>ws.close(),12000);
+    pc.saved=true;
+    save();
+  };
   ws.onmessage = event => {
     if (ws!==pc.ws || !computers.has(pc.id)) return;
     const batch=JSON.parse(event.data);
@@ -681,6 +724,7 @@ function connect(pc) {
       if (m.id===0 && m.ok) {
         clearTimeout(timeout);
         pc.online=true;
+        pc.failures=0;
         pc.connecting=false;
         pc.saved=true;
         pc.name ||= m.computer?.name || T("Computer");
@@ -736,19 +780,49 @@ function connect(pc) {
     pc.usage=null;
     pc.connecting=false;
     for (const [n,entry] of pending) if (entry.pc===pc) pending.delete(n);
-    if (!pc.saved) {
+    hide();
+    if (!pc.saved || (managed && e.code===4003)) {
+      const wasCurrent=owner(current)===pc;
       computers.delete(pc.id);
-      $("#error").textContent=e.code===4001?T("Check the access key"):T("No connection");
+      if (wasCurrent) {
+        items.clear();
+        select(null);
+      }
+      clearPrivateData(pc);
+      if (managed) forget(pc.id).catch(()=>{});
+      if (pc.saved) {
+        save();
+        if (machine===pc.id) machine=null;
+        if (!computers.size) {
+          if (sheet.open) sheet.close();
+          if (dialog.open) dialog.close();
+          select(null);
+          for (const n of ["#dock","#home","#logout","#back"]) $(n).hidden=true;
+          $("#brand").hidden=$("#login").hidden=false;
+          $("#title").textContent="Herdr Kit";
+          $("body").classList.remove("overview");
+        } else list();
+      }
+      $("#error").textContent=e.code===4000?"":e.code===4003?T("Access revoked. Pair this phone again to reconnect."):
+        e.code===4007?T("This browser is already paired with that computer."):
+        e.code===4008?T("Allow storage in your browser and try again."):
+        e.code===4009?T("Another phone is pairing. Try again in a moment."):
+        managed?T("Check mobile access on your computer and scan a fresh QR code."):
+        e.code===4001?T("Check the access key"):T("No connection");
       $("#status").textContent="";
       return;
     }
     if (owner(current)===pc) {
-      ready=false;
+      ready=loaded=false;
       if (sheet.open) sheet.close();
+      items.clear();
+      ask(null);
+      $("article").replaceChildren(el("p",T("Open Herdr Kit on the computer and check the connection."),"empty"));
       $("textarea").readOnly=false;
       controls();
     } else { syncTheme();list(); }
-    pc.retry=setTimeout(()=>connect(pc),5000);
+    pc.failures=(pc.failures || 0)+1;
+    pc.retry=setTimeout(()=>connect(pc),Math.min(document.hidden ? 30000 : 10000,1000*2**Math.min(pc.failures,5)));
   };
 }
 function enter() {
@@ -757,19 +831,32 @@ function enter() {
   select(null);
 }
 function add(key) {
-  const old=[...computers.values()].find(p=>p.key===key);
+  const offer=pairingCode(key);
+  if (!key) return;
+  const old=[...computers.values()].find(p=>offer?p.offer===offer:p.key===key);
   if (old) {
     if (old.online) navigate("projects",old.id);
-    else connect(old);
+    else if (!old.connecting) connect(old);
     return;
   }
-  const pc={id:crypto.randomUUID(),key};
+  for (const p of computers.values()) if (!p.saved) {
+    computers.delete(p.id);
+    p.ws?.close();
+    if (p.offer) forget(p.id).catch(()=>{});
+  }
+  if ($("#verify").open) $("#verify").close();
+  $("#error").textContent="";
+  const pc={id:crypto.randomUUID(),...(offer?{offer}:{key})};
   computers.set(pc.id,pc);
   if (!$("#login").hidden) $("#status").textContent=T("Connecting…");
   connect(pc);
 }
 $("#login").onsubmit=e=>{e.preventDefault();add($("#key").value.trim());};
-$("#logout").onclick=()=>{
+$("#logout").onclick=async ()=>{
+  const records = [...computers.values()];
+  computers.clear();
+  for (const pc of records) { clearTimeout(pc.retry); pc.ws?.close(); }
+  await Promise.allSettled(records.filter(pc=>pc.host || pc.offer).map(pc=>forget(pc.id)));
   for (const k of ["key","computers","desktopPalette"]) localStorage.removeItem(k);
   location.reload();
 };
@@ -843,3 +930,15 @@ if (computers.size) {
   for (const pc of computers.values()) connect(pc);
   enter();
 }
+function scan(invite) {
+  if (invite === null) return;
+  if (pairingCode(invite)) add(invite);
+  else $("#error").textContent=T("Check mobile access on your computer and scan a fresh QR code.");
+}
+scan(initialInvite);
+window.addEventListener("hashchange",()=>scan(readInvite()));
+function reconnect() {
+  for (const pc of computers.values()) if (pc.saved && !pc.online && !pc.connecting) connect(pc);
+}
+window.addEventListener("online",reconnect);
+document.addEventListener("visibilitychange",()=>{ if (!document.hidden) reconnect(); });

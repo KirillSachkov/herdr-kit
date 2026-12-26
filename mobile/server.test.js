@@ -157,3 +157,11 @@ test("permission changes respect the next agent's supported modes",()=>{
   assert.equal(change("site",null),undefined);
   assert.deepEqual(change("site","ask"),{id:2,op:"chat.set",chat:"a",mode:"ask"});
 });
+
+test("a question accepts only lists of textual answers",()=>{
+  const chats=new Map([["a",{open:1}]]);
+  const input={id:1,op:"chat.answer",chat:"a",ask:"one",choice:"allow",answers:{color:["red","green"]}};
+  assert.deepEqual(request(input,chats),input);
+  assert.equal(request({...input,answers:{color:[{id:1}]}},chats),undefined);
+  assert.equal(request({...input,choice:[]},chats),undefined);
+});

@@ -14,6 +14,7 @@ English · [Русский](testing.ru.md)
 | The real Claude and Codex | `bun tests/live-chat.ts`, `bun tests/live-agents.ts`, `bun tests/live-visual.ts` | a minute when run together |
 | Speed on your own folders | `bun tests/live.ts <folder>…` | a minute |
 | Installation and the window on Windows | `gh workflow run windows.yml` | 6 min on GitHub |
+| Mobile relay, pairing, revocation and chat operations | `npm ci --ignore-scripts --prefix mobile && node --test mobile/*.test.js` | 3 s |
 | The window and the mouse | `bench/bench` | by steps |
 
 All but the first two and `check` take the engine from `target/release/herdr-kitd`. `cargo test` doesn't rebuild it: run `cargo build --release` first.

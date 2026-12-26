@@ -14,6 +14,7 @@
 | Настоящие Claude и Codex | `bun tests/live-chat.ts`, `bun tests/live-agents.ts`, `bun tests/live-visual.ts` | минута, если запустить вместе |
 | Скорость на своих папках | `bun tests/live.ts <папка>…` | минута |
 | Установка и окно на Windows | `gh workflow run windows.yml` | 6 мин на GitHub |
+| Сервер телефона, привязка, отзыв доступа и работа с чатом | `npm ci --ignore-scripts --prefix mobile && node --test mobile/*.test.js` | 3 с |
 | Окно и мышь | `bench/bench` | по шагам |
 
 Всё, кроме первых двух и `check`, берёт движок из `target/release/herdr-kitd`. `cargo test` его не пересобирает: сначала `cargo build --release`.

@@ -6,6 +6,11 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+### Added
+
+- **Mobile access** in the sidebar. Scan a one-time QR code and approve the matching number on the computer. Phones reconnect automatically through your VPS. Pause access for everyone or revoke a single phone.
+- The desktop installer includes the connector. Pairing uses a separate device key for each browser and encrypts chat data between that browser and the computer. Update the [VPS relay](docs/mobile.md) before pairing.
+
 ## [0.13.1] - 2026-12-26
 
 - Copying selected chat text works when a drag starts beside the message. Double-click and drag to extend a selection by whole words, including across paragraphs.

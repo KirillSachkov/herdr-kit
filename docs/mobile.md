@@ -2,100 +2,89 @@
 
 English · [Русский](mobile.ru.md)
 
-One VPS serves the web app. Each computer opens an SSH connection to it. Your phone needs only a browser and the computer's access key. An agent keeps working on its computer when you close the app.
+Open the same threads on your computer and phone. The agents keep running on the computer when you close the browser. The phone needs a modern browser. Your computer needs to be awake, with Herdr Kit running and connected to your own VPS.
 
-## Quick start on your own VPS
+## Pair a phone
 
-This example uses a Linux VPS with systemd, nginx and a DNS name pointing to the server. Replace `kit.example.org` throughout and `user` with your SSH login. Have a valid TLS certificate for the name ready. The [nginx template](../mobile/nginx.conf) expects `fullchain.pem` and `privkey.pem` under `/etc/letsencrypt/live/kit.example.org/`. Adjust both paths before installing the template if needed.
+1. Click the phone at the bottom of the Herdr Kit sidebar. Turn on **Mobile access**. If it asks for a server, set up your VPS below first.
+2. Scan the QR code with the phone's camera. For a second phone, click **Pair a phone**. The code works once for ten minutes. **New code** invalidates the previous one.
+3. Check that the same six digits appear on both screens. Click **Approve** on the computer only if they match and you made the request. A paired phone can read chats, send messages, set permissions and answer agent questions.
+4. In **Feed**, tap your computer and open a project, or tap **Threads** for all open chats. Start the very first thread on the computer.
 
-Use a VPS you trust. It terminates HTTPS and can see messages, files and keys. Anyone with a computer's key can instruct its agents. Keep ports 8741 and 18740 on loopback. Only SSH and the public HTTPS port need to be reachable for this setup.
+Bookmark the address or choose **Add to Home Screen** in the browser menu or Share sheet. Some browsers keep separate data for the installed app. If the icon opens the sign-in screen, choose **Pair a phone** on the computer and enter the new 16-character code there on the phone. For another computer on the same relay, use **Feed → Pair computer**. Spaces in the code are optional.
 
-### 1. Get the mobile app
+The phone reconnects automatically. Turning off **Mobile access** disconnects every phone and cancels the invitation. Turning it back on keeps existing pairings. To remove a lost phone, click **Revoke → Confirm** next to it, even while access is off. Other phones stay paired. **Sign out** on the phone only clears that browser's keys.
 
-Install Git, Node.js 24.2+ and npm on the VPS and each computer. Run these commands once on each machine in a directory you can write to. The desktop installer does not include the PWA. If the engine runs in WSL, run the computer commands in the same Linux distribution.
+## Set up your own VPS once
 
-```sh
-git clone --depth 1 --branch main https://github.com/KirillSachkov/herdr-kit.git kit-phone
-cd kit-phone
-npm ci --ignore-scripts --prefix mobile
-```
+Use a Linux VPS you trust with systemd, nginx, Git, npm and Node.js 22.18 or newer. Point a DNS name at the server and get a valid, automatically renewed TLS certificate. Replace `kit.example.org` in the examples. The [nginx template](../mobile/nginx.conf) expects `fullchain.pem` and `privkey.pem` under `/etc/letsencrypt/live/kit.example.org/`. Only SSH and the public HTTPS port need to be reachable. Keep 8741 and 18740 on loopback.
 
-### 2. Start the gateway on the VPS
+The relay delivers the web app. With QR pairing it forwards encrypted chat data. It still sees connection metadata and a compromised server could change the code served to phones. Use a dedicated origin, secure the VPS and keep it up to date. See [security](../SECURITY.md).
 
-Run the following on the VPS as your regular SSH user from the new `kit-phone` directory. Keep this shell open for the nginx step. These commands create a user service called `kit-phone` and allow it to run after logout. If you have an older reverse tunnel on port 8741, stop it first.
+### 1. Install the relay
+
+Run on the VPS. The [service](../mobile/herdr-kit-phone.service) uses `/usr/bin/node` and a dedicated account. Adjust the executable if needed. Stop any previous `kit-phone` user service or reverse tunnel using these ports first.
 
 ```sh
 DOMAIN=kit.example.org
-mkdir -p ~/.config/systemd/user
-cat > ~/.config/systemd/user/kit-phone.service <<EOF
-[Unit]
-Description=Herdr Kit mobile gateway
-
-[Service]
-WorkingDirectory=$PWD/mobile
-ExecStart=$(command -v node) hub.js https://$DOMAIN:8743
-Restart=on-failure
-RestartSec=3
-NoNewPrivileges=true
-UMask=0077
-
-[Install]
-WantedBy=default.target
-EOF
-sudo loginctl enable-linger "$(id -un)"
-systemctl --user daemon-reload
-systemctl --user enable --now kit-phone
-systemctl --user is-active kit-phone
+git clone --depth 1 https://github.com/KirillSachkov/herdr-kit.git kit-phone
+cd kit-phone
+npm ci --ignore-scripts --omit=dev --prefix mobile
+sudo useradd --system --no-create-home --user-group --home-dir /nonexistent --shell /usr/sbin/nologin kit-phone
+BASE=/opt/herdr-kit-phone
+RELEASE="$BASE/releases/$(git rev-parse --short HEAD)"
+sudo install -d -m 755 "$RELEASE"
+git archive HEAD mobile herdr/mods/kit | sudo tar -x -C "$RELEASE"
+sudo cp -R mobile/node_modules "$RELEASE/mobile/"
+sudo ln -sfn "$RELEASE" "$BASE/current"
+sed "s/shop\.example/$DOMAIN/g" mobile/herdr-kit-phone.service | sudo tee /etc/systemd/system/herdr-kit-phone.service >/dev/null
+sudo systemctl daemon-reload
+sudo systemctl enable --now herdr-kit-phone
+sudo systemctl is-active herdr-kit-phone
 curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:8741/ -H "Host: $DOMAIN:8743" -o /dev/null
 ```
 
-Look for `active`. The last command checks the web app locally. If it fails, run `journalctl --user -u kit-phone -n 40 --no-pager`. The service records the absolute path to Node. If that path changes, repeat this step and run `systemctl --user restart kit-phone`.
+Look for `active`. If the local check fails, run `sudo journalctl -u herdr-kit-phone -n 40 --no-pager`.
 
-### 3. Publish the app over HTTPS
+### 2. Serve the app over HTTPS
 
-The following creates `/etc/nginx/conf.d/kit-phone.conf`. Check for an existing file or another listener on 8743 first. Allow TCP 8743 in the host and provider firewalls. If you use UFW, run `sudo ufw allow 8743/tcp`.
+In the same shell check that the port and configuration file are free. Allow TCP 8743 through the host and provider firewalls. With UFW, run `sudo ufw allow 8743/tcp`.
 
 ```sh
-sed "s/shop\.example/$DOMAIN/g" mobile/nginx.conf | sudo tee /etc/nginx/conf.d/kit-phone.conf >/dev/null
+sed "s/shop\.example/$DOMAIN/g" mobile/nginx.conf | sudo tee /etc/nginx/conf.d/herdr-kit-phone.conf >/dev/null
 sudo nginx -t && sudo systemctl reload nginx
 curl -fsS "https://$DOMAIN:8743/" -o /dev/null && echo OK
 ```
 
-When you see `OK`, open the same URL on your phone. The sign-in screen should appear even with all computers offline. If the page loads but pairing fails, check the WebSocket upgrade from the same shell.
+The sign-in page should now load on a phone even with the computer offline. If pairing fails, check that nginx forwards the original host including the port and supports the WebSocket upgrade on `/socket`.
 
-```sh
-curl -isS --no-buffer --http1.1 --max-time 3 "https://$DOMAIN:8743/socket" \
-  -H "Origin: https://$DOMAIN:8743" -H 'Connection: Upgrade' \
-  -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
-  -H "Sec-WebSocket-Key: $(openssl rand -base64 16)"
+### 3. Connect the computer
+
+Install Herdr Kit, Node.js 22.18 or newer and OpenSSH on the computer. In WSL use the same distribution as the engine. Verify the server host key first. For an existing SSH alias with passwordless key authentication and forwarding to `127.0.0.1:18740`, click the phone in the sidebar, enter the alias, the exact HTTPS address and a computer name, then **Save and connect**. The desktop installer includes the connector.
+
+For a separate SSH key restricted to just the relay, create a key on the computer. Set up a dedicated unprivileged `kit-link` login on the VPS with key-only access and `socat` at `/usr/bin/socat`. Install only the public key in its `authorized_keys` with this prefix on the same line. The [OpenSSH restrictions](https://man.openbsd.org/sshd.8#AUTHORIZED_KEYS_FILE_FORMAT) disable shell commands and arbitrary forwarding for the key.
+
+```text
+restrict,command="/usr/bin/socat STDIO TCP4:127.0.0.1:18740" ssh-ed25519 PUBLIC_KEY
 ```
 
-Expect `101 Switching Protocols`. A timeout after that line is normal for this three-second check. If you see `502`, check the gateway. For `403` or a closed connection, check that nginx forwards the original host including the port and preserves the upgrade headers.
-
-### 4. Connect a computer
-
-Start Herdr Kit and open your first thread. From that computer check `ssh user@kit.example.org` and verify the host key. Exit the SSH session. The connector needs key authentication without a password prompt and permission to forward to `127.0.0.1:18740` on the VPS.
-
-From the computer's `kit-phone` directory run the following in a terminal. You can substitute your SSH alias for `user@kit.example.org` and choose a different name for `Laptop`. The HTTPS address must match the service exactly, without a trailing slash.
+Use this command on the computer for the restricted key. The SSH host must already be in `known_hosts`. Use the absolute path of your key. After that use the switch in Herdr Kit.
 
 ```sh
-node mobile/computer.js user@kit.example.org https://kit.example.org:8743 Laptop
+~/.local/bin/herdr-kitd mobile configure --stdio kit-link@kit.example.org https://kit.example.org:8743 Laptop "$HOME/.ssh/kit-link"
+~/.local/bin/herdr-kitd mobile on
+~/.local/bin/herdr-kitd mobile status
 ```
 
-Leave this process running. It prints the path to `~/.local/share/herdr-mobile/access.txt`. The first line is the address and the second is this computer's key. On Linux, WSL and macOS, run `cat ~/.local/share/herdr-mobile/access.txt` in another terminal.
+**Online** means the gateway has registered with the relay. The connector starts with the engine and retries after a network interruption. No terminal window needs to stay open.
 
-### 5. Pair the phone
+## Troubleshooting and updates
 
-Open the address in the phone browser. Add it to the home screen from the browser menu or the Share menu, then open the new icon and enter the key. Check that the computer appears online in **Feed**. Send a message in a test thread and check it on the computer.
-
-For each additional computer repeat steps 1 and 4 there, then choose **Feed → Pair computer** on the phone. Each computer generates its own key. Do not copy the first computer's access file.
-
-## When something changes
-
-- **Offline.** Keep the computer awake with Herdr Kit and the connector running. The connector retries after a network interruption. After a reboot, run the command in step 4 again. If pairing fails, check that `ssh -o BatchMode=yes user@kit.example.org true` succeeds and that the key belongs to that computer.
-- **Lost phone.** Stop the connector on each affected computer, move its access file to a private backup, then restart it. Pair trusted phones with the new key. Signing out only forgets keys on the current phone.
-- **Update.** Run `git pull --ff-only` and `npm ci --ignore-scripts --prefix mobile` in each checkout. On the VPS run `systemctl --user restart kit-phone`. Restart each connector and reload the app.
-- **Local preview.** Run `node mobile/server.js` on a computer and open `http://localhost:8741` there. This uses a separate temporary key. Run `npm test --prefix mobile` for the bridge tests.
+- **Offline** – check the computer, SSH key, relay and certificate. `herdr-kitd mobile status` omits the pairing code. If Node moved, turn access off and on with the new Node on your PATH.
+- **New phone or browser** – generate a fresh invitation. The code in the URL fragment is cleared when the page loads. Avoid sharing the QR code, screenshots or the output of `mobile pair` or `mobile show`.
+- **Update** – update the desktop normally. On the VPS run `git pull --ff-only`, repeat the install commands from `npm ci` through `ln -sfn` for the new revision, skipping `useradd`. Update the unit and nginx configuration if changed, then `sudo systemctl restart herdr-kit-phone`. Reload the web app.
+- **Previous connector** – `node mobile/computer.js` and its persistent access key still work with the updated relay. Stop that process before switching to QR pairing. The desktop switch controls only the built-in connector. An old key grants full mobile access while its old connector runs. The relay can see that traffic.
+- **Local preview** – `node mobile/server.js` serves `http://localhost:8741` with a temporary access key. Run `npm test --prefix mobile` to test both connection methods.
 
 ## Feed and computers
 

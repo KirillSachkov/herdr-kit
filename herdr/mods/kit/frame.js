@@ -332,12 +332,16 @@ export class Foot {
       return h_flex().id(`limit-${id}`).gap(5).items_center().tooltip(about.join("\n"))
         .child(programIcon(t, { agent: id }, 13)).child(div().text_color(color).child(l.left === null ? "–" : `${l.left}%`));
     };
-    return h_flex().size_full().px(8).items_center().border_t(1).border_color(t.border).text_size(12).text_color(t.dim)
-      .child(h_flex().id("kit-limits").h(26).px(8).gap(11).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
+    const narrow = this.narrow;
+    return measured(h_flex().id("kit-foot").size_full().px(narrow ? 4 : 8).items_center(),
+      ({ w }, cx) => { if (this.narrow !== (w < 268)) { this.narrow = w < 268; cx.notify(); } })
+      .border_t(1).border_color(t.border).text_size(12).text_color(t.dim)
+      .child(h_flex().id("kit-limits").h(26).px(narrow ? 2 : 8).gap(narrow ? 6 : 11).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => { store.openLimits(); this.refresh(cx); })
-        .child(T("Left")).child(item("claude")).child(item("codex"))
+        .when(!narrow, el => el.child(T("Left"))).child(item("claude")).child(item("codex"))
         .when(Boolean(this.busy), el => el.child(spinner(12))))
       .child(div().flex_1())
+      .child(iconButton(t, "kit-mobile", "phone", T("Mobile access"), store.openMobile, 16))
       .child(updateButton(t))
       .child(iconButton(t, "kit-settings", "settings", T("Settings"), () => run("app.settings"), 15));
   }

@@ -1,73 +1,77 @@
-// An SSH stdio forward carries multiple independent phone sessions for one computer.
+// A loopback SSH forward carries independent phone sessions for one computer.
+// A managed computer has a permanent route and, during pairing, one temporary route.
 import { createServer } from "node:net";
-import { createHash, randomUUID } from "node:crypto";
-import { createInterface } from "node:readline";
+import { randomUUID } from "node:crypto";
 import { createSite } from "./server.js";
+import { channel, route } from "./channel.js";
+export { channel, route };
 
-export const route = key => createHash("sha256").update(key).digest("hex");
-export function channel(input, output, receive, stop) {
-  const lines = createInterface({input,crlfDelay:Infinity});
-  lines.on("line",line=>{
-    try { receive(JSON.parse(line)); } catch { stop(); }
-  });
-  input.on("error",stop);
-  output.on("error",stop);
-  lines.on("close",stop);
-  return frame=>{
-    if (output.destroyed || output.writableLength > 16*1024*1024) return stop();
-    output.write(JSON.stringify(frame)+"\n");
-  };
-}
+const valid = id => typeof id === "string" && /^[0-9a-f]{64}$/.test(id);
 
 export function hub(origin) {
   const computers = new Map();
-  const uplink = createServer(socket=>{
-    socket.setTimeout(65000,()=>socket.destroy());
+  const uplink = createServer(socket => {
+    socket.setTimeout(65000, () => socket.destroy());
     const phones = new Map();
-    let id;
-    const send = channel(socket,socket,frame=>{
-      if (!id) {
-        if (typeof frame.route !== "string" || !/^[0-9a-f]{64}$/.test(frame.route)) return socket.destroy();
-        if (computers.has(frame.route)) return socket.destroy();
-        id = frame.route;
-        computers.set(id,{send,phones,socket});
+    let id, offer, managed;
+    const send = channel(socket, socket, frame => {
+      if (!id || (managed && "offer" in frame)) {
+        if (!id) {
+          if (!valid(frame.route)) return socket.destroy();
+          managed = frame.v === 2;
+          id = managed ? "v2:" + frame.route : routeId(frame.route);
+          if (computers.has(id)) return socket.destroy();
+          computers.set(id, {send, phones, socket});
+        }
+        if (!managed) return;
+        const next = frame.offer === null ? null : "v2:" + frame.offer;
+        if (next && (!valid(frame.offer) || next === id || (next !== offer && computers.has(next)))) return socket.destroy();
+        if (offer) computers.delete(offer);
+        offer = next;
+        if (offer) computers.set(offer, computers.get(id));
+        send({registered:true, offer:frame.offer});
         return;
       }
       if (frame.ping) return send({pong:true});
       const phone = phones.get(frame.session);
       if (!phone || phone.readyState !== 1) return;
-      if (frame.close) return phone.close(4010);
+      if (frame.close) return phone.close([4001,4003,4009].includes(frame.close) ? frame.close : 4010);
       if (phone.bufferedAmount > 4000000) return phone.terminate();
       if (typeof frame.data === "string") phone.send(frame.data);
-    },()=>socket.destroy());
-    socket.on("close",()=>{
-      if (computers.get(id)?.socket === socket) computers.delete(id);
+    }, () => socket.destroy());
+    socket.on("close", () => {
+      for (const key of [id,offer]) if (computers.get(key)?.socket === socket) computers.delete(key);
       for (const phone of phones.values()) phone.close(4010);
     });
   });
-  const site = createSite(origin,phone=>{
+  const site = createSite(origin, phone => {
     const session = randomUUID();
-    let computer,alive = true;
-    const timeout = setTimeout(()=>phone.terminate(),10000);
-    const ping = setInterval(()=>{
+    let computer, alive = true;
+    const timeout = setTimeout(() => phone.terminate(), 10000);
+    const ping = setInterval(() => {
       if (!alive) return phone.terminate();
       alive = false;
       phone.ping();
     },25000);
-    phone.on("pong",()=>{alive=true;});
-    phone.on("error",()=>phone.terminate());
-    phone.on("message",raw=>{
+    phone.on("pong", () => { alive = true; });
+    phone.on("error", () => phone.terminate());
+    phone.on("message", raw => {
       if (phone.readyState !== 1) return;
       if (!computer) {
         clearTimeout(timeout);
-        if (raw.length>128) return phone.close(4001);
-        computer = computers.get(route(raw));
-        if (!computer) return phone.close(4001);
+        if (raw.length > 128) return phone.close(4001);
+        const first = raw.toString();
+        const managed = first.startsWith("v2:");
+        const key = managed ? first : routeId(route(raw));
+        const found = computers.get(key);
+        if (!found) return phone.close(managed ? 4010 : 4001);
+        if (found.phones.size >= 24) return phone.close(4009);
+        computer = found;
         computer.phones.set(session,phone);
-        computer.send({session,open:true});
+        computer.send({session,open:true,...(managed ? {route:key.slice(3)} : {})});
       } else computer.send({session,data:raw.toString()});
     });
-    phone.on("close",()=>{
+    phone.on("close", () => {
       clearTimeout(timeout);
       clearInterval(ping);
       computer?.phones.delete(session);
@@ -76,6 +80,8 @@ export function hub(origin) {
   });
   return {site,uplink};
 }
+
+const routeId = hash => "v1:" + hash;
 
 if (import.meta.main) {
   const origin = process.argv[2];

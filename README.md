@@ -36,7 +36,7 @@ When an agent needs an answer, open the feed and reply in the same thread. One w
   <img src="docs/images/mobile-chat.png" width="31%" alt="Continuing the email sign-in thread from a phone">
 </p>
 
-**[Set up your own VPS and pair a computer](docs/mobile.md)**. The phone connects over HTTPS. Each computer connects to the VPS over SSH and runs its own agents. The mobile app is available from source, separately from the desktop installer.
+[Set up your own VPS once](docs/mobile.md). Click the phone at the bottom of the sidebar, turn on **Mobile access** and scan the QR code. Check the six digits on both screens and approve on your computer. Each phone reconnects on its own. Use the same switch to disconnect everyone or revoke one phone in the list.
 
 ## Install
 
@@ -99,7 +99,7 @@ They all get the same chat: models and effort, access rights, permission cards w
 
 - Puts the engine at `~/.local/bin/herdr-kitd`, the mod `kit`, the layout `kit` and its keys in `~/.config/herdr-app`. Keys you have set yourself stay.
 - Keeps its state in `~/.local/state/herdr-kit`. Reads the session files of Claude Code and Codex and never changes them. For the other agents it keeps its own copy of what was said in its chats.
-- The desktop app needs no Kit account or remote server and sends no telemetry. Agents use your own programs and settings. The engine listens on `127.0.0.1` only and asks for a token. If you enable mobile access, your VPS can see messages, files and access keys.
+- The desktop app needs no Kit account or remote server and sends no telemetry. Agents use your own programs and settings. The engine listens on `127.0.0.1` only and asks for a token. With QR pairing the desktop and phone encrypt chat data. Use a VPS you trust because it supplies the web app.
 - A new chat takes its rights from the settings of the agent. Look at the rights under the field before you send: with full access an agent runs commands without asking.
 
 To remove it: `~/.local/bin/herdr-kitd remove`. The list of threads stays for another time, `remove --all` forgets it too. Your sessions stay with the agents.

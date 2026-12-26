@@ -24,7 +24,7 @@
     </svg>
   </div>
   <h1>Herdr Kit</h1><label for="key"></label>
-  <div class="field"><span data-icon="key"></span><input id="key" type="password" autocomplete="current-password" placeholder="•••• •••• ••••" required><button type="button" id="reveal" data-icon="eye"></button></div>
+  <div class="field"><span data-icon="key"></span><input id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="•••• •••• ••••" required><button type="button" id="reveal" data-icon="eye"></button></div>
   <button class="primary" type="submit"></button>
 </form>
 <section id="home" hidden><div id="filters"></div><nav></nav></section>
@@ -42,4 +42,5 @@
 </footer>
 <dialog><div class="heading"><h2></h2><button id="close" data-icon="close"></button></div><div id="themes"></div><button id="logout" hidden></button></dialog>
 <dialog id="sheet"><div class="heading"><h2></h2><button data-icon="close"></button></div><div id="choices"></div></dialog>
+<dialog id="verify" aria-labelledby="compare"><h2 id="compare"></h2><output></output><p></p><button></button></dialog>
 </body></html>

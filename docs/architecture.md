@@ -33,6 +33,14 @@ Two parts: the engine `herdr-kitd` in Rust and the mod `kit` inside the Herdr wi
 - `git.rs` writes nothing into a repository except a new worktree and the line `branch.<name>.kit-base`, which says from which branch it was started. Viewing changes runs with `diff.autoRefreshIndex=false`: otherwise `git diff` rewrites the index, and an agent's commit in that second fails on the lock.
 - The chat lock is taken first, the agent lock after it, never the other way round.
 
+## Phone access
+
+The interaction follows [Orca’s mobile pairing](https://github.com/stablyai/orca/blob/1c6d7185d31f2cc28ed2ac71ecf2a2966832572d/docs/site/content/docs/mobile.mdx). A short-lived QR invitation leads to separate, revocable devices. [Setup](mobile.md) uses the owner’s relay. The gateway supervises the optional Node worker embedded by `src/mobile.rs`. It exits when the gateway goes away. The window polls only while the dialog is visible. The SSH worker opens no local port. An approved session uses the same restricted operations in `mobile/bridge.js` as the older connector.
+
+The local CLI serializes changes to `mobile.json`. One invitation lasts ten minutes. Only its route hash goes over the wire. The link fragment is removed on load. The phone keeps a non-exportable P-256 private key in IndexedDB. The computer keeps `mobile-key.pem` and its list of approved public keys locally. The six digits on both screens bind approval to a particular request. A replacement invitation or a different request id invalidates a stale approval. Live state in `mobile-live.json` is scoped to the current gateway and configuration generation.
+
+`mobile/secure.js` uses Web Crypto ECDH, HKDF-SHA-256 and AES-GCM. Both ends contribute a fresh nonce. The key derivation binds the origin, the two public keys, the invitation when present and the direction. Each direction has its own sequence of frame numbers. The static device keys do not provide forward secrecy for recordings of the inner channel. The relay serves the browser code, so it remains part of the trust boundary.
+
 ## Window
 
 Pure modules draw nothing and are checked in `tests/*.test.ts`. Put new logic in them, not in the drawing.

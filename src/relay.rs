@@ -122,6 +122,7 @@ pub async fn gateway() -> Result<()> {
     )?;
     tokio::select! {
         r = listen(listener, &h) => r?,
+        _ = crate::mobile::supervise() => unreachable!(),
         r = terminate() => {
             r?;
             // A plain restart keeps the host until its work ends. Explicit stop
