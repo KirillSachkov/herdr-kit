@@ -1,3 +1,4 @@
+import { accessModes } from "../herdr/mods/kit/access.js";
 import { createServer } from "node:http";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -9,10 +10,11 @@ import { maxBytes, partBytes } from "./limits.js";
 import { suits, activeModel, speedsOf } from "../herdr/mods/kit/choice.js";
 
 const assets = new Map();
-for (const name of ["index.html","app.js","limits.js","style.css","sw.js","app.webmanifest","192.png","512.png","choice.js","model.js","lang.js","ru.js","locale.js"]) {
-  const dir = ["choice.js","model.js","lang.js","ru.js","locale.js"].includes(name) ? "../herdr/mods/kit/" : "./";
+for (const name of ["index.html","app.js","steps.js","markdown.js","limits.js","style.css","sw.js","app.webmanifest","192.png","512.png","access.js","choice.js","model.js","lang.js","ru.js","locale.js"]) {
+  const dir = ["access.js","choice.js","model.js","lang.js","ru.js","locale.js"].includes(name) ? "../herdr/mods/kit/" : "./";
   assets.set("/" + name, readFileSync(new URL(dir + name, import.meta.url)));
 }
+assets.set("/markdown-it.js", readFileSync(new URL("./dist/markdown-it.min.js", import.meta.resolve("markdown-it"))));
 const types = {html:"text/html",js:"text/javascript",css:"text/css",webmanifest:"application/manifest+json",png:"image/png"};
 
 // Accept bytes only, never a path supplied by the phone. Keep the saved copy for chat history.
@@ -71,6 +73,12 @@ export function request({id,op,chat,text,ask,choice,answers,limit,model,agent,fi
   const source = chats.get(chat);
   if (!source?.open) return;
   switch (op) {
+    case "chat.access": {
+      const entry=catalog?.[agent];
+      if (!agent || agent!==(source.to || source).agent || !entry || typeof value!=="string") return;
+      if (!accessModes(entry.modes,x=>x).some(m=>m.id===value)) return;
+      return {id,op:"chat.set",chat,mode:value};
+    }
     case "chat.models": {
       const current=source.to || source;
       const entry=catalog[current.agent];
@@ -147,6 +155,7 @@ function bridge(phone, key, address, follow) {
               catalog=m.data || {};
               m.ev="mobile.models";
               m.data=Object.fromEntries(Object.entries(catalog).map(([agent,a])=>[agent,{
+                mode:a.now?.mode,modes:a.modes?.map(({id,name,about})=>({id,name,about})),
                 model:a.now?.model,effort:a.now?.effort,speed:a.now?.speed,discover:!!(a.acp && a.installed),
                 models:(a.models || []).filter(x=>x.id && x.id!=="default").map(({id,name,efforts,speeds})=>({
                   id,name:name||id,efforts:efforts?.filter(e=>typeof e==="string"),
@@ -185,6 +194,7 @@ function bridge(phone, key, address, follow) {
       if (call.op==="chat.open" && !subscribed) {
         subscribed=true;
         engine.send(JSON.stringify({id:"models",op:"sub",topic:"catalog"}));
+        engine.send(JSON.stringify({id:"usage",op:"sub",topic:"usage"}));
       }
       if (call.op === "chat.send" && (input.upload || input.op==="upload.send")) {
         try { call.files = [saveUpload(input.op==="upload.send"?upload.finish(input.chat,input.token):input.upload)]; }

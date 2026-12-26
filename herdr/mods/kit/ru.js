@@ -1,5 +1,11 @@
 // Russian, by the English text in the code. Forms for 1, 2 and 5 are divided by "|"; "##" tells apart meanings that Russian says differently.
 export default {
+  "Permissions": "Разрешения",
+  "Context and limits": "Контекст и лимиты",
+  "Context {0}%": "Контекст {0}%",
+  "Errors: {0}": "С ошибками: {0}",
+  "No usage data yet": "Пока нет данных о лимитах",
+  "Resets {0}": "Обновится {0}",
   "Last checked": "Проверено",
   "No build has been published for this channel yet.": "В этом канале пока нет опубликованных сборок.",
   "Agents are working. Choose When idle or try again later.": "Агенты ещё работают. Выбери «После задач» или повтори позже.",

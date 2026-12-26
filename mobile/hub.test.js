@@ -26,7 +26,8 @@ test("two desktops with identical thread ids stay isolated across disconnects", 
       const m=JSON.parse(raw);
       if (m.op==="sub" && m.topic==="chats") ws.send(JSON.stringify([{id:0,ok:true,data:[{id:"a",title:name,agent:"example",open:1}]}]));
       if (m.op==="sub" && m.topic==="catalog") ws.send(JSON.stringify([{id:m.id,ok:true,data:{example:{login:"private",now:{model:name,effort:"low"},models:[{id:name,name,efforts:["low","high"],speeds:[{id:"fast",name:"Fast",private:true}]}]}}}]));
-      if (m.op==="chat.set") ws.send(JSON.stringify([{id:m.id,ok:true,data:m.model ?? m.effort}]));
+      if (m.topic==="usage") ws.send(JSON.stringify([{id:m.id,ok:true,data:{example:{windows:[{name,plan:true,percent:42}]}}}]));
+      if (m.op==="chat.set") ws.send(JSON.stringify([{id:m.id,ok:true,data:m.model ?? m.effort ?? m.mode}]));
       if (m.op==="chat.send") {
         sent.push([name,m.chat,m.text]);
         ws.send(JSON.stringify([{id:m.id,ok:true}]));
@@ -57,10 +58,17 @@ test("two desktops with identical thread ids stay isolated across disconnects", 
   assert.equal(JSON.parse((await once(second,"message"))[0])[0].computer.name,"site");
   a.destroy();
   await once(first,"close");
+  const received=[];
+  second.on("message",raw=>received.push(...JSON.parse(raw)));
   second.send(JSON.stringify({id:2,op:"chat.open",chat:"a"}));
   const catalog=JSON.parse((await once(second,"message"))[0])[0];
   assert.equal(catalog.ev,"mobile.models");
   assert.deepEqual(catalog.data.example,{model:"site",effort:"low",models:[{id:"site",name:"site",efforts:["low","high"],speeds:[{id:"fast",name:"Fast"}]}],discover:false});
+  if (received.length<2) await once(second,"message");
+  assert.equal(received[1].id,"usage");
+  assert.equal(received[1].data.example.windows[0].name,"site");
+  second.send(JSON.stringify({id:5,op:"chat.access",agent:"example",chat:"a",value:"plan"}));
+  assert.equal(JSON.parse((await once(second,"message"))[0])[0].data,"plan");
   second.send(JSON.stringify({id:3,op:"chat.model",agent:"example",chat:"a",model:"site"}));
   assert.equal(JSON.parse((await once(second,"message"))[0])[0].data,"site");
   second.send(JSON.stringify({id:4,op:"chat.option",agent:"example",chat:"a",model:"site",field:"effort",value:"high"}));
