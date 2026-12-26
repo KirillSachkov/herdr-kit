@@ -6,6 +6,8 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-26
+
 - Right-click anywhere in a conversation to hand off work, copy an ID or use other thread actions. On a message you can also copy selected text, a code block or the whole message.
 
 ## [0.11.0] - 2026-12-26
@@ -164,7 +166,8 @@ The first release. Tested with Herdr 0.1.21 on macOS (Apple Silicon) and Linux.
 
 The texts of the window are in Russian.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.10.2...v0.11.0
 [0.10.2]: https://github.com/KirillSachkov/herdr-kit/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.10.0...v0.10.1
