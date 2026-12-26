@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-26
+
 ### Исправлено
 
 - Тред снова открывается, когда его агент просит разрешение. С версии 0.7.0 окно показывало «This view could not be re-rendered» и прошлый тред на его месте, а нажать было нечего.
@@ -150,7 +152,8 @@
 
 Тексты окна – на русском.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.10.1...HEAD
+[0.10.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/KirillSachkov/herdr-kit/compare/78d6205...v0.8.0
