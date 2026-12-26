@@ -6,6 +6,8 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-26
+
 - Copying selected chat text works when a drag starts beside the message. Double-click and drag to extend a selection by whole words, including across paragraphs.
 
 ## [0.13.0] - 2026-12-26
@@ -176,7 +178,8 @@ The first release. Tested with Herdr 0.1.21 on macOS (Apple Silicon) and Linux.
 
 The texts of the window are in Russian.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.13.1...HEAD
+[0.13.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.11.0...v0.12.0
