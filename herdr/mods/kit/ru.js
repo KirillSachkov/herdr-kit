@@ -553,6 +553,7 @@ export default {
   "{0} – {1}{2}, {3} in total": "{0} – {1}{2}, всего {3}",
   "Into the message field": "В поле сообщения",
   "The agent is still working": "Агент ещё работает",
+  "The thread is gone": "Этого треда больше нет",
   "Press again to stop it and close the thread": "Нажми ещё раз, чтобы остановить его и закрыть тред",
   "The engine is restarting, try again": "Движок перезапускается, попробуй ещё раз",
   "Stop it, then the thread can go on in a terminal": "Останови его, и тред можно будет продолжить в терминале",

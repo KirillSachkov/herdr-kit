@@ -110,7 +110,9 @@ export class Bar {
   }
   /** What other parts ask for with `store.please`, by name. */
   acts = {
-    // The next two are for other mods, too.
+    // The next three are for other mods, too.
+    /** A chat by its id, as `kit new` prints it; closed meanwhile, it opens again. */
+    thread: r => { const c = this.chats.list.find(c => c.id === r.id); if (c) store.goTo(c, this.threads()); else store.say(T("The thread is gone"), r.id); },
     file: r => store.openFile(null, r.path),
     /** Words for the message field, not sent. `first`: they are a command, which stands before what is written there. */
     words: r => {
