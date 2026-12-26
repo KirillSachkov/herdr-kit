@@ -6,6 +6,8 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-26
+
 - Click **Left** to see reset times and daily token counts for the past week. At 0%, Herdr can refresh the balance after the limit resets.
 - On the phone, change thread permissions, check context usage and see remaining plan limits. Agent actions appear as they run. Tap a row to read the result.
 - Agent replies on the phone now render Markdown. Wide tables and code blocks scroll sideways within the reply.
@@ -139,7 +141,8 @@ The first release. Tested with Herdr 0.1.21 on macOS (Apple Silicon) and Linux.
 
 The texts of the window are in Russian.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/KirillSachkov/herdr-kit/compare/78d6205...v0.8.0
 [0.7.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.7.0...78d6205
 [0.7.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.6.1...v0.7.0
