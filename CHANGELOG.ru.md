@@ -156,8 +156,8 @@
 
 Тексты окна – на русском.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.10.1...HEAD
-[0.10.2]: https://github.com/KirillSachkov/herdr-kit/compare/v0.10.0...v0.10.2
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.10.2...HEAD
+[0.10.2]: https://github.com/KirillSachkov/herdr-kit/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.8.0...v0.9.0
