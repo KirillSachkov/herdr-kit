@@ -16,7 +16,7 @@ import { Motion } from "./motion.js";
 import { empty, MARK, markColor, Place, Repo, Rows, treeName, Turning } from "./panel.js";
 import { codeFont, face, fontKey } from "./font.js";
 import { diagram, mixed, shares } from "./prose.js";
-import { inside, measured, zoom } from "./size.js";
+import { byRight, hearRight, inside, measured, zoom } from "./size.js";
 import * as store from "./store.js";
 import { fullOf, unlinked, within, wrong } from "./talk.js";
 import { icon, iconButton, plus, segments, stood } from "./ui.js";
@@ -375,7 +375,7 @@ export class Files {
     if (r?.find) cx.spawn(async cx => { await cx.sleep(1); if (this.doc) { this.draft?.leave(); this.leave(); store.setFileOpen(false); } this.search.set_value(""); this.found = null; this.search.focus(); cx.notify(); });
     else if (r) cx.spawn(async cx => { await cx.sleep(1); await this.come({ ...r, path: within(place.root, r.path) }); cx.notify(); });
     const d = this.doc, wide = d && this.width >= WIDE;
-    return measured(v_flex().id("kit-files").size_full().min_h(0).text_size(13).text_color(t.foreground)
+    return measured(hearRight(v_flex().id("kit-files")).size_full().min_h(0).text_size(13).text_color(t.foreground)
       // An open file takes the keyboard for its shortcuts; browsing the tree leaves it in the thread.
       .when(Boolean(d), el => el.track_focus(this.focus))
       .on_key_down((e, cx) => {
@@ -456,7 +456,7 @@ export class Files {
     return [
       h_flex().h(42).flex_none().pl(!wide || d.from || d.via ? 8 : 14).pr(10).gap(6).items_center()
         .when(!wide || Boolean(d.from || d.via), el => el.child(iconButton(t, "kit-back", "chevron-left", d.via ? T`Back, ${base(d.via.path)}` : d.from ? T("Back to the changes") : T("Back to the files"), (_e, cx) => this.back(cx), 15)))
-        .child(h_flex().id("kit-path").flex_1().min_w(0).gap(8).items_center().tooltip(d.full).child(div().min_w(0).truncate().font_medium().child(base(d.path))).child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(dir)))
+        .child(h_flex().id("kit-path").flex_1().min_w(0).gap(8).items_center().tooltip(d.full).on_mouse_down("right", () => store.openMenu({ file: { path: d.full, gone: Boolean(d.gone) || d.kind === "gone" } })).child(div().min_w(0).truncate().font_medium().child(base(d.path))).child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(dir)))
         .children([
           cards && h_flex().id("kit-cards").h(24).px(6).gap(4).flex_none().items_center().rounded(6).cursor_pointer().text_size(12).text_color(t.accent).when(Boolean(this.cards), el => el.bg(t.selected)).hover(s => s.bg(t.hover))
             .tooltip(T("Comments on the file")).on_click((_e, cx) => { this.cards = !this.cards; cx.notify(); }).child(icon("comment", 13)).child(String(placed.length)),
@@ -631,7 +631,8 @@ export class Files {
   }
   go(d, url, cx) {
     const to = target(d.root, parent(d.path), url);
-    if (to?.open) store.openLink(to.open);
+    if (to && byRight()) store.linkMenu(this.engine, to.open ? { url: to.open } : { paths: [to.path, ...to.or ?? []].map(p => fullOf(d.root, p)) });
+    else if (to?.open) store.openLink(to.open);
     else if (to) this.visit(cx, to.path, { or: to.or, ...(to.line ? { a: to.line } : {}) });
   }
 }

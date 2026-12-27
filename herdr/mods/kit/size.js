@@ -7,3 +7,8 @@ export const measured = (el, run) => el.on_size_change((s, cx) => run({ w: s.wid
 /** Where the pointer is, in the window and in the element that heard of it. */
 export const pointer = e => ({ x: e.position.x / zoom(), y: e.position.y / zoom() });
 export const inside = e => e.local_position && { x: e.local_position.x / zoom(), y: e.local_position.y / zoom() };
+
+/** A text tells of a press on its link by any button, but not by which. The window hears a release before the text does: `hearRight` goes on the root of a view, `byRight` is asked where a link leads. */
+let right = 0;
+export const hearRight = el => el.on_window_mouse_up("right", () => { right = Date.now(); });
+export const byRight = () => Date.now() - right < 50;

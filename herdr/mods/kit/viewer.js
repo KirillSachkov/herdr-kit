@@ -13,7 +13,7 @@ import { dark } from "./plot.js";
 import { prose } from "./prose.js";
 import { columns, order, turn } from "./sheet.js";
 import { outside, revealed } from "./store.js";
-import { resolve, unlinked, wrong } from "./talk.js";
+import { isPage, resolve, unlinked, wrong } from "./talk.js";
 import { blank, copyButton, icon, iconButton, leaf, linked, lost, shown } from "./ui.js";
 
 const PAD = 14, HEAD = 30, ROW = 28, PORTION = 200;
@@ -26,7 +26,7 @@ const VIEWS = {
 export const formOf = d => d.kind === "text" ? isMarkdown(d.path) ? "md" : /\.(mmd|mermaid)$/i.test(d.path) ? "diagram" : d.look ?? null : VIEWS[d.kind] ? d.kind : null;
 export const viewOf = form => ({ glyph: VIEWS[form][0], label: VIEWS[form][1] });
 /** What the button to another program says. */
-export const opener = d => d.kind === "dir" ? revealed() : /\.x?html?$/i.test(d.path) ? T("Open in the browser") : T("Open in its app");
+export const opener = d => d.kind === "dir" ? revealed() : isPage(d.path) ? T("Open in the browser") : T("Open in its app");
 export const openOut = d => outside(d.full);
 
 export class Viewer {

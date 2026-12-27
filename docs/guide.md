@@ -83,6 +83,7 @@ The list has the projects you added and those where you worked in the last two w
 
 - ⌘⇧E files, ⌘⇧G changes, ⌘P finds a file or a text.
 - A path in an answer or in a terminal (there with ⌘) is a link: the file opens on the right as what it is, a page, a table, a PDF or a video. The code is one switch away.
+- Right-click a file or a link to open an HTML page in your browser, copy the path or show the file in its folder.
 - A file can be edited in place, ⌘S saves.
 - **A comment for the agent:** select lines in a file or in the changes and press the comment icon or ⌘⇧M. Comments gather and go with your next message.
 - “All changes” chooses what to compare: not committed, in the commits of the branch, or a single commit.

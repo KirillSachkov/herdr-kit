@@ -30,6 +30,7 @@ export default {
   "Pair a phone": "Подключить телефон",
   "Mobile access": "Доступ с телефона",
   "Paired phones": "Подключённые телефоны",
+  "Copy the link": "Скопировать ссылку",
   "Copy selection": "Скопировать выделенное",
   "Copy code": "Скопировать код",
   "Copy message": "Скопировать сообщение",

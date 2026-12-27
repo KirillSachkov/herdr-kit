@@ -19,7 +19,7 @@ import { down, Menus } from "./menus.js";
 import { appName, base, feedMenu, only } from "./model.js";
 import { prose } from "./prose.js";
 import { keep, known } from "./known.js";
-import { measured, zoom } from "./size.js";
+import { byRight, hearRight, measured, zoom } from "./size.js";
 import * as store from "./store.js";
 import { agentOf, here, modesOf, nameOf } from "./agents.js";
 import { EFFORTS, handover, letter, leads, parts, resolve, unlinked, upNext, within, wrong } from "./talk.js";
@@ -593,15 +593,21 @@ export class Chat {
     cx.spawn(async cx => { await cx.sleep(400); if (this.warmed.key === key) this.engine.call("chat.prepare", a).catch(() => {}); });
   }
 
+  places(p, path) { return path.startsWith("~/") ? [home() + path.slice(1)] : [...new Set([resolve(p.cwd, path), resolve(this.beside(p), path)])]; }
   /** `path` as the agent wrote it: from the folder it works in, or from the root of its checkout. Wherever the file lies, it opens on the right. */
   open(p, path, line) {
-    const top = this.beside(p), all = path.startsWith("~/") ? [home() + path.slice(1)] : [...new Set([resolve(p.cwd, path), resolve(top, path)])], [first, ...or] = all.map(f => within(top, f));
+    const top = this.beside(p), [first, ...or] = this.places(p, path).map(f => within(top, f));
     store.openFile(top, first, { or, ...(line ? { a: line } : {}) });
   }
   go(p, url) {
     const to = leads(url);
-    if (to?.path) this.open(p, to.path, to.line); else if (to) store.openLink(url);
+    if (to && byRight()) this.linkMenu(p, to.path ? { paths: this.places(p, to.path) } : { url: to.page ?? to.out });
+    else if (to?.path) this.open(p, to.path, to.line); else if (to) store.openLink(url);
   }
+
+  linkMenu(p, what) { if (p === this.now && !this.big) store.linkMenu(this.engine, what); }
+  /** A right click on a file outside of the text. */
+  fileMenu(p, path) { return (_e, cx) => { cx.stop_propagation(); this.linkMenu(p, { paths: this.places(p, path) }); }; }
 
   // Drawing
 
@@ -630,7 +636,7 @@ export class Chat {
       cx.write_to_clipboard(text);
       cx.stop_propagation();
     };
-    const root = measured(v_flex().id("kit-chat").size_full().min_h(0).relative().bg(t.background).text_color(t.foreground).text_size(13).track_focus(this.focus)
+    const root = measured(hearRight(v_flex().id("kit-chat")).size_full().min_h(0).relative().bg(t.background).text_color(t.foreground).text_size(13).track_focus(this.focus)
       // A press on the text leaves the keyboard here: what is typed next still belongs in the field.
       .key_context("KitChat").on_action("kit_find", (_e, cx) => { this.look(cx); cx.notify(); })
       .on_action("kit_copy_selection", (_e, cx) => copySelection(cx))
@@ -773,7 +779,7 @@ export class Chat {
     if (p.stick) p.held = Math.max(p.held ?? 0, Math.min(tall.older + tall.body + (p.lid ?? 0) + 1, p.scroll.viewport_size().height));
     const view = v_flex().size_full().relative().overflow_hidden().justify_end()
       .child(v_flex().id(`kit-feed-${p.id}`).w_full().flex_1().min_h(p.held ?? 0).overflow_y_scroll().track_scroll(p.scroll)
-        .on_mouse_down("right", (_e, cx) => this.threadMenu(cx, p))
+        .on_mouse_up("right", (_e, cx) => this.threadMenu(cx, p))
         .on_scroll_wheel((e, cx) => { p.wheel = Date.now(); if (e.delta.y > 0 && p.stick && p.scroll.content_size().height > p.scroll.viewport_size().height + 1) { p.stick = false; cx.notify(); } if (this.watched(p) && this.settle(p)) cx.notify(); })
         .child(div().w_full().flex_none().h(p.lid ?? 0).transition("height", MOVE)).child(row("older", older)).child(div().h(0).flex_none().relative().top(p.mark?.y ?? 0)).child(row("body", body)).child(div().h(1).flex_none()))
       .child(Scrollbar.vertical(`kit-feed-${p.id}`).absolute().inset_0())
