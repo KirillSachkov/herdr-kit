@@ -348,6 +348,12 @@ export function openLink(url) {
   const to = leads(url), out = to?.page ?? to?.out;
   if (out) outside(out); else if (to) openFile(null, to.path, to.line ? { a: to.line } : {});
 }
+/** The menu of a link or of a file in the chat. `paths`: where the file may be, the first that is there counts; `url`: what isn't a file. */
+export async function linkMenu(engine, { paths, url }) {
+  if (!paths) return openMenu({ link: url });
+  const there = await engine.call("exists", { paths }).catch(() => []), n = paths.findIndex((_, i) => there[i]);
+  openMenu({ file: { path: paths[Math.max(0, n)], gone: n < 0 } });
+}
 // The terminals of the panel, see side.js: which one each folder shows, and a request to open one there, { fresh } for one more.
 const SIDE = "kit.side";
 /** What is on screen, for the mods beside us: { cwd, agent, chat, pane } or { away: true }, see `guests`. */

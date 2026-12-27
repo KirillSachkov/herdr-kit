@@ -185,7 +185,7 @@ export class Turn extends View {
     ].filter(Boolean));
     return v_flex().id(`kit-user-${u.id}`).w_full().items_end().gap(7).on_hover((on, cx) => { if (on) this.over = u.id; else if (this.over === u.id) this.over = null; else return; cx.notify(); })
       .children(pics.length ? [this.pics(t, p, u.id, pics.map(f => f.path), pics.length > 1 ? 140 : 220)].filter(Boolean).map(el => el.justify_end()) : [])
-      .when(rest.length > 0, el => el.child(h_flex().w_full().flex_wrap().justify_end().gap(8).children(rest.map((f, i) => chip(t, `kit-sent-${u.id}-${i}`, f, { engine: this.chat.engine, open: () => this.chat.open(p, f.path) })))))
+      .when(rest.length > 0, el => el.child(h_flex().w_full().flex_wrap().justify_end().gap(8).children(rest.map((f, i) => chip(t, `kit-sent-${u.id}-${i}`, f, { engine: this.chat.engine, open: () => this.chat.open(p, f.path), menu: f.path && this.chat.fileMenu(p, f.path) })))))
       .when(Boolean(u.text), el => el.child(h_flex().w_full().justify_end().items_end().gap(6).child(tools).child(v_flex().min_w(bubble.min).max_w(bubble.max).when(p.mark?.hit === u.id && Boolean(this.chat.found), el => el.border_1().border_color(t.accent)).px(bubble.pad).py(9).gap(4).rounded(16).bg(t.raised).child(prose(t, `kit-mine-${u.id}`, text, url => this.chat.go(p, url), bubble.inside, null, { menu: this.messageMenu(p, u) }))
         .when(long, el => el.child(div().id(`kit-more-${u.id}`).text_size(12.5).text_color(t.dim).cursor_pointer().hover(s => s.text_color(t.foreground)).on_click((_e, cx) => { this.unfold(p, key); cx.notify(); }).child(open ? T("Collapse") : T("Show in full")))))))
       .children([this.motion.slot(`unread-${u.id}`, u.unread, () => h_flex().w_full().justify_end().child(h_flex().id(`kit-unread-${u.id}`).h(18).pr(4).gap(6).items_center().text_size(12).text_color(t.dim).tooltip(T("It's sent. The agent looks at new messages between its steps, a long command holds it up")).child(icon("clock", 12)).child(T("The agent hasn't read it yet"))))].filter(Boolean));
@@ -243,7 +243,7 @@ export class Turn extends View {
       x.now && x.st === "run" && div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(only(x.now)),
       x.back && div().flex_none().text_size(12).text_color(t.dim).child(T("in the background")),
       bad && div().flex_none().text_size(12).text_color(t.blocked).child(T("failed")), x.st === "stopped" && div().flex_none().text_size(12).text_color(t.dim).child(T("stopped")),
-    ].filter(Boolean), read && !x.pics ? () => this.chat.open(p, x.path) : flip, x.st === "run" && !x.back)), x.pics?.length > 0 && div().pl(21).pt(3).pb(7).children([this.pics(t, p, i.id, x.pics, x.icon === "image" || open ? 420 : 96, i.end ?? i.ts)].filter(Boolean)), !(read && x.pics) && this.motion.fold(i.id, open, () => this.detail(t, p, i))].filter(Boolean);
+    ].filter(Boolean), read && !x.pics ? () => this.chat.open(p, x.path) : flip, x.st === "run" && !x.back).when(Boolean(x.path), el => el.on_mouse_up("right", this.chat.fileMenu(p, x.path)))), x.pics?.length > 0 && div().pl(21).pt(3).pb(7).children([this.pics(t, p, i.id, x.pics, x.icon === "image" || open ? 420 : 96, i.end ?? i.ts)].filter(Boolean)), !(read && x.pics) && this.motion.fold(i.id, open, () => this.detail(t, p, i))].filter(Boolean);
   }
   detail(t, p, i) {
     const x = i.tool, rows = (x.diff ?? []).filter(r => r.k !== "h" || r.s);
@@ -258,7 +258,7 @@ export class Turn extends View {
   /** What the turn changed; a press shows the difference on the right. */
   edited(t, p, x) {
     const key = `f-${x.id}`, all = p.open.has(key), shown = all ? x.files : x.files.slice(0, 4);
-    return h_flex().w_full().flex_wrap().gap(6).children([...shown.map(f => h_flex().id(`kit-edited-${x.id}-${f.path}`).h(27).max_w(280).px(9).gap(7).items_center().rounded(8).border_1().border_color(t.border).cursor_pointer().text_size(12.5).hover(s => s.bg(t.hover)).tooltip(f.path)
+    return h_flex().w_full().flex_wrap().gap(6).children([...shown.map(f => h_flex().id(`kit-edited-${x.id}-${f.path}`).h(27).max_w(280).px(9).gap(7).items_center().rounded(8).border_1().border_color(t.border).cursor_pointer().text_size(12.5).hover(s => s.bg(t.hover)).tooltip(f.path).on_mouse_up("right", this.chat.fileMenu(p, f.path))
       .on_click(() => { const top = this.chat.beside(p); if (f.path.startsWith(`${top}/`)) store.openChange(top, f.path.slice(top.length + 1)); else this.chat.open(p, f.path); })
       .child(icon("file-text", 12).text_color(t.dim)).child(div().min_w(0).truncate().child(base(f.path)))
       .children([f.add > 0 && div().flex_none().text_color(t.ansi2).child(`+${f.add}`), f.del > 0 && div().flex_none().text_color(t.ansi1).child(`−${f.del}`)].filter(Boolean))),

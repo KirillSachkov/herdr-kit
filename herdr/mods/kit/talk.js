@@ -214,6 +214,8 @@ export function resolve(dir, path) {
 export const fullOf = (root, path) => absolute(path) ? path : `${root}/${path}`;
 export const within = (root, full) => full.startsWith(`${root}/`) ? full.slice(root.length + 1) : full;
 const EDITORS = /^(?:vscode|vscode-insiders|vscodium|cursor|windsurf|zed|antigravity|trae|kiro):\/\/file\/?(\/.*)$/i;
+/** What the person's browser shows as a page. */
+export const isPage = path => /\.x?html?$/i.test(path);
 /** Where a link leads, whoever wrote it: { page } to a site, { path, line } to a file of this disk, { out } to another program, a letter for example; null: nowhere. */
 export function leads(url) {
   const s = url.trim();

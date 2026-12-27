@@ -12,7 +12,7 @@ import { Folders } from "./folders.js";
 import { known } from "./known.js";
 import * as store from "./store.js";
 import { here, resumeOf, startOf } from "./agents.js";
-import { wrong } from "./talk.js";
+import { isPage, leads, wrong } from "./talk.js";
 import { icon, line, mark, programIcon, spinner } from "./ui.js";
 
 /** Arrow keys, Enter and Esc over a list of `{ action }`. */
@@ -50,7 +50,7 @@ export class Menu {
     this.moved = new Map((await asOfNow(this.engine, list)).map(({ id, a, b, lost }) => [id, { a, b, lost }]));
   }
   items() {
-    const { project, thread: r, copies, send, trees, file, places, scope: view } = props();
+    const { project, thread: r, copies, send, trees, file, link, places, scope: view } = props();
     // `cx` is of the press: the one of the drawing is over by then.
     const item = (glyph, label, action) => ({ glyph, label, action: cx => { store.dismiss(); action(cx); } });
     const fresh = path => [
@@ -99,7 +99,13 @@ export class Menu {
         ...view.commits.map((c, i) => pick(c, c.title, "git-branch", { separated: i === 0, about: ago(c.at, Date.now()) }))];
     }
     if (trees) return trees.list.map(w => item(w.path === trees.root ? "check" : "git-branch", `${w.branch ?? T("no branch")} · ${base(w.path)}`, () => store.setTree(trees.home, w.path)));
+    const browser = what => item("globe", T("Open in the browser"), () => store.outside(what));
+    if (link) return [
+      ...(leads(link)?.page ? [browser(leads(link).page)] : []),
+      item("copy", T("Copy the link"), cx => cx.write_to_clipboard(link)),
+    ];
     if (file) return [
+      ...(isPage(file.path) && !file.gone ? [browser(file.path)] : []),
       item("files", T("Copy the path"), cx => cx.write_to_clipboard(file.path)),
       item("folder", store.revealed(), () => store.reveal(file.path)),
     ];

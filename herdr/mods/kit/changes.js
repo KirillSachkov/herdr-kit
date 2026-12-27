@@ -290,7 +290,7 @@ export class Changes {
       .drag_paths([`${this.repo.root}/${f.path}`])
       .on_hover((over, cx) => { if (over) this.under = key; else if (this.under === key) this.under = null; else return; this.names.settled(cx); })
       .on_click((e, cx) => { if (e.click_count === 2 && f.m !== "D") this.openFile(f, key); else cx.spawn(cx => this.go(cx, x.id, f)); cx.notify(); })
-      .on_mouse_down("right", () => store.openMenu({ file: { path: `${this.repo.root}/${f.path}` } }))
+      .on_mouse_down("right", () => store.openMenu({ file: { path: `${this.repo.root}/${f.path}`, gone: f.m === "D" } }))
       .child(icon("file-text", 14).text_color(color))
       .child(h_flex().flex_1().min_w(0).gap(8).child(div().min_w(0).truncate().text_color(t.foreground).child(x.name))
         .when(Boolean(x.about), el => el.child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(x.about))))

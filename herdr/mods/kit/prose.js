@@ -134,7 +134,7 @@ export function prose(t, id, text, go, width, look, { motion, live = false, menu
   text = cited(text);
   const list = pieces(id, text);
   const el = page(t, list.map((p, i) => p.kind === "text" && motion ? flow(`${id}-${i}`, p, go, motion, live && i === list.length - 1, look, menu) : piece(t, `${id}-${i}`, p, go, width, look, menu)));
-  return menu ? el.id(`${id}-message`).on_mouse_down("right", (_e, cx) => menu.open(cx)) : el;
+  return menu ? el.id(`${id}-message`).on_mouse_up("right", (_e, cx) => menu.open(cx)) : el;
 }
 const SLOW = { duration: 420, easing: "ease-out" };
 const page = (t, kids) => v_flex().w_full().gap(10).font_family(face()).text_size(14).line_height("22px").text_color(t.foreground).children(kids);
@@ -185,7 +185,7 @@ function paintedCode(source, width) {
 function code(t, id, source, width, menu) {
   const p = paintedCode(source, width);
   return div().id(id).w_full().relative().rounded(10).bg(t.surface).border_1().border_color(t.border).px(13).py(10)
-    .when(Boolean(menu), el => el.on_mouse_down("right", (_e, cx) => menu.open(cx, p.text)))
+    .when(Boolean(menu), el => el.on_mouse_up("right", (_e, cx) => menu.open(cx, p.text)))
     .child(div().w_full().relative().font_family(codeFont().family).text_size(12.5).line_height("19px").whitespace_nowrap()
       .children(p.layers.map(({ kind, text }, n) => div().when(n > 0, el => el.absolute().top(0).left(0)).text_color(kindColor(t, kind) ?? t.foreground).child(text || " "))))
     .child(div().absolute().top(6).right(6).child(copyButton(t, `${id}-copy`, T("Copy"), p.text)));

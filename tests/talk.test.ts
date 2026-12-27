@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { resolve, fullOf, agentsOf, behind, going, handover, offered, upNext, leads, letter, opening, ago, changed, flags, speedsOf, suits, stuck, unlinked, wrong, modelName, parts, pasted, pick, place, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
+import { isPage, resolve, fullOf, agentsOf, behind, going, handover, offered, upNext, leads, letter, opening, ago, changed, flags, speedsOf, suits, stuck, unlinked, wrong, modelName, parts, pasted, pick, place, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
 const user = (id: string, ts = 1000) => ({ id, kind: "user", text: id, ts }), text = (id: string, more = {}) => ({ id, kind: "text", text: id, ts: 5000, ...more });
 const tool = (id: string, icon = "terminal", more = {}) => ({ id, kind: "tool", tool: { icon, title: id, st: "ok", ...more }, ts: 3000 });
 
@@ -118,6 +118,10 @@ test("a message of another thread is told from the person's own words", () => {
   expect([letter(text.replace('"ok"', '"error"')).says, letter("просто <thread kind="), letter(`Смотри: ${text}`), letter(undefined)]).toEqual(["Broke off", null, null, null]);
 });
 
+test("a page is an HTML file, whatever its name looks like", () => {
+  expect(["/w/shop/out/report.html", "a.HTM", "b.xhtml"].map(isPage)).toEqual([true, true, true]);
+  expect(["/w/shop/report.html.ts", "html", "a.md", "/w/site.html/app.js"].map(isPage)).toEqual([false, false, false, false]);
+});
 test("every link leads into the window, but for what belongs to another program", () => {
   const page = (url: string) => ({ page: url });
   expect(leads("https://x.y/a")).toEqual(page("https://x.y/a"));
