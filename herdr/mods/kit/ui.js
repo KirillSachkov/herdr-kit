@@ -2,12 +2,12 @@ import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { appHome, home } from "herdr";
 import { T } from "./lang.js";
-import { linkPaths } from "./markdown.js";
+import { linkPaths, literalPath } from "./markdown.js";
 import { HUES, hueOf, initials } from "./model.js";
 import { pill } from "./motion.js";
-import { place, resolve, unlinked } from "./talk.js";
+import { resolve, unlinked } from "./talk.js";
 
-const OURS = new Set(["phone", "code", "list", "tree", "comment", "arrow-up", "arrow-down", "chevron-up", "open", "shield", "copy", "globe", "tool", "agent", "think", "bolt", "stop", "play", "image", "worktree", "comet", "undo", "reload", "sliders", "unread", "handoff", "is-done", "is-blocked", "is-failed", "is-waiting"]);
+const OURS = new Set(["download", "more", "fit", "phone", "code", "list", "tree", "comment", "arrow-up", "arrow-down", "chevron-up", "open", "shield", "copy", "globe", "tool", "agent", "think", "bolt", "stop", "play", "image", "worktree", "comet", "undo", "reload", "sliders", "unread", "handoff", "is-done", "is-blocked", "is-failed", "is-waiting"]);
 export const icon = (name, size = 14) => svg(`mods/${OURS.has(name) ? "kit" : "workspace-chrome"}/${name}.svg`).size(size).flex_none();
 
 export const iconButton = (t, id, glyph, label, action, size = 14) => h_flex().id(id).size(24).flex_none().items_center().justify_center().rounded(6)
@@ -117,7 +117,7 @@ export function standsAt(engine, path) {
 export const linked = (engine, dirs, text) => linkPaths(text, s => stood(engine, dirs, s));
 /** Where a path written there stands, looked for from each of `dirs`. */
 export function stood(engine, dirs, s) {
-  const { path } = place(s);
+  const path = literalPath(s);
   return (path.startsWith("~/") ? [home() + path.slice(1)] : dirs.map(d => resolve(d, path))).find(p => standsAt(engine, p));
 }
 /** Whether it's still being made ready. */

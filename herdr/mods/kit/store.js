@@ -1,12 +1,17 @@
 import { nativeWindows, slash } from "./platform.js";
 // Pins, the chosen project and the way from a click to an open thread.
-import { closeOverlay, openOverlay, agents, exec, home, layout, notify, panes, pickFolder, props, run, setShared, settings, shared, spaces, terminals, window } from "herdr";
+import { closeOverlay, openOverlay, agents, home, layout, notify, panes, pickFolder, props, run, setShared, shared, spaces, terminals } from "herdr";
+import { launch, revealed } from "./openers.js";
+import { keep, known } from "./known.js";
+import { imageName } from "./actions.js";
+export { on } from "./openers.js";
+export { revealed };
 import { ready } from "./agents.js";
 import { lang, T } from "./lang.js";
 import { buildProjects, buildThreads, guestsOf, heir, LOOK, turned, UNREAD, usedOf } from "./model.js";
 import { format } from "./code.js";
 import { mail, talk } from "./mail.js";
-import { leads } from "./talk.js";
+import { leads, wrong } from "./talk.js";
 import { folderOf } from "./where.js";
 
 const PINNED_PROJECTS = "kit.pins.projects", PINNED_THREADS = "kit.pins.threads", ADDED = "kit.projects", HIDDEN = "kit.projects.gone", TOLD = "kit.projects.told", CHOSEN = "kit.project", LOOKED = "kit.look", FOCUS = "kit.focus", SHARE = "kit.share", ONE = "kit.one", FOLDS = "kit.folds", AGENT = "kit.agent", VISITS = "kit.visits";
@@ -263,6 +268,7 @@ export const openMobile = () => open({ kind: "dialog", width: 436, height: 514, 
 export const openUpdates = () => open({ kind: "dialog", width: 540, height: 442, props: { view: "updates" } });
 export const openSearch = () => open({ kind: "dialog", width: 560, height: 440, props: { view: "search" } });
 export const openKeys = () => open({ kind: "dialog", width: 720, height: 560, props: { view: "keys" } });
+export const openSave = file => open({ kind: "dialog", width: 470, height: 214, props: { view: "save", file } });
 export const openRename = row => open({ kind: "dialog", width: 420, height: 60, props: { view: "rename", row } });
 /** `tall`: the room below the button; there is more to choose from than a low window can show. */
 export const openLook = tall => open({ kind: "popup", width: 336, props: { view: "look", tall } });
@@ -335,24 +341,32 @@ export function openFile(root, path, more = {}) {
   files.post({ root, path, ...more });
   showPanel("files", true);
 }
-/** To the program the system has for it: a site to the person's own browser. */
-export const outside = what => { if (what) (nativeWindows ? exec("explorer.exe", [what]) : on().wsl ? sh('case "$1" in *://*|mailto:*) rundll32.exe url.dll,FileProtocolHandler "$1" ;; *) explorer.exe "$(wslpath -w "$1")" ;; esac', what) : exec(on().mac ? "open" : "xdg-open", [what])).catch(() => {}); };
-/** Herdr on Windows runs what we start inside its Linux, `wsl`; the programs of Windows can be called from there. */
-export const on = () => ({ mac: window()?.platform === "macos", wsl: Boolean(settings()?.wsl) });
-const sh = (script, ...args) => exec("sh", ["-c", script, "sh", ...args]);
-/** A file in the program that shows folders, and what that is called. */
-export const reveal = path => { (nativeWindows ? exec("explorer.exe", ["/select,", path.replaceAll("/", "\\")]) : on().mac ? exec("open", ["-R", path]) : on().wsl ? sh('explorer.exe "/select,$(wslpath -w "$1")"', path) : sh('xdg-open "$(dirname "$1")"', path)).catch(() => {}); };
-export const revealed = () => on().mac ? T("Show in Finder") : nativeWindows || on().wsl ? T("Show in Explorer") : T("Show in the file manager");
+export const outside = target => launch(target).catch(e => say(T("Couldn't open it"), wrong(e).why));
+let download = 0;
+/** A toast can outlive a file or a change of thread. Bind it to this exact saved copy. */
+export function copySaved(path) {
+  const recent = known().downloads ??= new Map();
+  const id = `saved-${Date.now()}-${++download}`;
+  keep(recent, id, path);
+  notify({ title: T("Copy saved") + " · " + revealed(), body: path, level: "success", action: { name: `kit.${id}` } });
+}
+export function showSaved(id) {
+  const path = known().downloads?.get(id);
+  if (path) outside({ path, reveal: true });
+}
+export const fileMenu = (file, more = {}) => openMenu({ file, ...more }, 268);
+export const fileAction = (id, file, app) => please("asset", { id, file, app });
 /** Files an agent refers to open here, sites and what belongs to other programs, such as a letter, outside. */
 export function openLink(url) {
   const to = leads(url), out = to?.page ?? to?.out;
-  if (out) outside(out); else if (to) openFile(null, to.path, to.line ? { a: to.line } : {});
+  if (out) outside({ url: out }); else if (to) openFile(null, to.path, { a: to.line, suffix: to.suffix });
 }
 /** The menu of a link or of a file in the chat. `paths`: where the file may be, the first that is there counts; `url`: what isn't a file. */
-export async function linkMenu(engine, { paths, url }) {
-  if (!paths) return openMenu({ link: url });
-  const there = await engine.call("exists", { paths }).catch(() => []), n = paths.findIndex((_, i) => there[i]);
-  openMenu({ file: { path: paths[Math.max(0, n)], gone: n < 0 } });
+export async function linkMenu(engine, { paths, url, ...more }) {
+  if (!paths) return openMenu({ link: url, selected: more.selected }, 248);
+  const there = await engine.call("exists", { paths }, true).catch(() => []), n = paths.findIndex((_, i) => there[i]);
+  const path = paths[Math.max(0, n)];
+  fileMenu({ path, suggested: imageName(path, more.resource), gone: n < 0, dir: there[n] === "dir", ...more });
 }
 // The terminals of the panel, see side.js: which one each folder shows, and a request to open one there, { fresh } for one more.
 const SIDE = "kit.side";

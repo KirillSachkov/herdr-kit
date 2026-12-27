@@ -1,7 +1,7 @@
 import { absolute } from "./platform.js";
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState, ScrollHandle } from "gpui-base";
-import { checking, exec, home, props, run } from "herdr";
+import { checking, exec, home, pickFolder, props, run } from "herdr";
 import { Engine } from "./engine.js";
 import { hint, sheet } from "./keys.js";
 import { T } from "./lang.js";
@@ -12,14 +12,19 @@ import { Folders } from "./folders.js";
 import { known } from "./known.js";
 import * as store from "./store.js";
 import { here, resumeOf, startOf } from "./agents.js";
-import { isPage, leads, wrong } from "./talk.js";
+import { leads, wrong } from "./talk.js";
+import { action } from "./comments.js";
+import { fileActions, linkActions, validName } from "./actions.js";
+import { appsFor } from "./openers.js";
 import { icon, line, mark, programIcon, spinner } from "./ui.js";
 
 /** Arrow keys, Enter and Esc over a list of `{ action }`. */
 function keys(view, items) {
   return (e, cx) => {
     const n = items().length;
-    if (e.key === "escape") store.dismiss();
+    if (view.apps && (e.key === "escape" || e.key === "left")) view.back(cx);
+    else if (e.key === "escape") store.dismiss();
+    else if (e.key === "right" && items()[view.at]?.submenu) items()[view.at].action(cx);
     else if ((e.key === "down" || e.key === "up") && n) {
       view.at = (view.at + (e.key === "down" ? 1 : n - 1)) % n;
       view.scroll?.scroll_to_item(view.at);
@@ -36,6 +41,7 @@ export class Menu {
     this.focus = cx.focus_handle();
     this.focus.focus();
     if (props().places) this.projects = this.known();
+    if (props().file || props().link) this.scroll = ScrollHandle.new();
     // Only comments need the engine here: what takes time the bar does, a closed menu can't.
     if (props().send) { this.engine = new Engine(cx, [], () => {}); cx.spawn(cx => this.recount(cx, store.waiting(props().send.root))); }
   }
@@ -48,6 +54,28 @@ export class Menu {
   async recount(cx, list) {
     for (let i = 0; !this.engine.ws && i < 40; i++) await cx.sleep(25);
     this.moved = new Map((await asOfNow(this.engine, list)).map(({ id, a, b, lost }) => [id, { a, b, lost }]));
+  }
+  back(cx) {
+    this.apps = null;
+    this.at = this.before ?? 0;
+    this.scroll.scroll_to_item(this.at);
+    cx.notify();
+  }
+  /** The menu stays on screen while the system looks up applications. */
+  choose(cx, target) {
+    if (this.finding) return;
+    this.finding = true;
+    cx.spawn(async cx => {
+      try {
+        const apps = await appsFor(target.browser ? null : target.path);
+        if (apps === null) { store.dismiss(); store.fileAction("with", target); return; }
+        if (!apps.length) { store.say(T("No applications found"), target.path ?? target.url); return; }
+        this.before = this.at; this.apps = apps; this.target = target; this.at = 1;
+        this.scroll.scroll_to_item(0);
+      } catch (e) { store.say(T("Couldn't list applications"), wrong(e).why); }
+      finally { this.finding = false; cx.notify(); }
+    });
+    cx.notify();
   }
   items() {
     const { project, thread: r, copies, send, trees, file, link, places, scope: view } = props();
@@ -99,16 +127,22 @@ export class Menu {
         ...view.commits.map((c, i) => pick(c, c.title, "git-branch", { separated: i === 0, about: ago(c.at, Date.now()) }))];
     }
     if (trees) return trees.list.map(w => item(w.path === trees.root ? "check" : "git-branch", `${w.branch ?? T("no branch")} · ${base(w.path)}`, () => store.setTree(trees.home, w.path)));
-    const browser = what => item("globe", T("Open in the browser"), () => store.outside(what));
-    if (link) return [
-      ...(leads(link)?.page ? [browser(leads(link).page)] : []),
-      item("copy", T("Copy the link"), cx => cx.write_to_clipboard(link)),
-    ];
-    if (file) return [
-      ...(isPage(file.path) && !file.gone ? [browser(file.path)] : []),
-      item("files", T("Copy the path"), cx => cx.write_to_clipboard(file.path)),
-      item("folder", store.revealed(), () => store.reveal(file.path)),
-    ];
+    if (file || link) {
+      const target = file ?? { url: leads(link)?.page ?? link };
+      if (this.apps) return [
+        { glyph: "chevron-left", label: T("Back"), action: cx => this.back(cx) },
+        ...this.apps.map((app, i) => ({ ...item("open", app.name, () => store.fileAction(this.target.browser ? "browser" : "with", this.target, app)), separated: !i, about: app.first ? T("Default") : "" })),
+      ];
+      return (file ? fileActions(file, store.revealed()) : linkActions(link, props().selected)).map(x => {
+        if (x.id === "follow") return item(x.glyph, x.label, () => store.openLink(file.link));
+        if (["with", "choose-browser", "choose-link"].includes(x.id)) {
+          const forApp = x.id === "choose-link" ? { url: leads(file.link).page } : x.id === "choose-browser" ? { ...file, browser: true } : target;
+          return { ...x, submenu: true, action: cx => this.choose(cx, forApp), about: this.finding ? "…" : "›" };
+        }
+        const row = x.value != null ? item(x.glyph, x.label, cx => cx.write_to_clipboard(x.value)) : item(x.glyph, x.label, () => store.fileAction(x.id, target));
+        return { ...row, separated: x.separated };
+      });
+    }
     return [
       ...fresh(project.path),
       { ...item(project.pinned ? "pin-off" : "pin", project.pinned ? T("Unpin") : T("Pin"), () => store.togglePinnedProject(project.path)), separated: true },
@@ -123,12 +157,64 @@ export class Menu {
   render(t) {
     const items = this.items();
     return v_flex().id("kit-menu").track_focus(this.focus).w_full().min_h(0).p(5).rounded(8).bg(t.popover).text_size(12.8).on_key_down(keys(this, () => items))
+      .when(Boolean(this.scroll), el => el.max_h(530).overflow_y_scrollbar().track_scroll(this.scroll))
       .children(items.map((x, i) => {
         const row = h_flex().id(`kit-item-${i}`).h(31).px(8).gap(9).rounded(7).items_center().flex_none().text_color(t.foreground)
           .when(i === this.at, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer().on_click((_e, cx) => x.action(cx))
           .child(x.agent ? programIcon(t, x) : icon(x.glyph, 14).text_color(t.muted)).child(div().flex_1().min_w(0).truncate().child(x.label)).when(Boolean(x.about), el => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(x.about)));
         return x.separated ? v_flex().flex_none().child(line(t).mx(7)).child(row) : row;
       }));
+  }
+}
+
+/** The one-click download uses the original name. This dialog can change both name and folder. */
+export class SaveCopy {
+  constructor() {
+    this.file = props().file;
+    const value = this.file.suggested || base(this.file.path);
+    this.input = InputState.new({ placeholder: T("File name"), value });
+    this.destination = InputState.new({ placeholder: T("Downloads") });
+    this.destination.on("submit", () => this.save());
+    this.destination.on("change", (_e, cx) => cx.notify());
+    this.input.on("submit", () => this.save());
+    this.input.on("change", (_e, cx) => cx.notify());
+    this.input.focus();
+    this.input.set_selected_range({ start: 0, end: value.lastIndexOf(".") > 0 ? value.lastIndexOf(".") : value.length });
+  }
+  folder() {
+    const path = this.destination.value().trim();
+    return path === "~" ? home() : path.startsWith("~/") ? home() + path.slice(1) : path;
+  }
+  save() {
+    const name = this.input.value().trim(), folder = this.folder();
+    if (folder && !absolute(folder)) return;
+    if (!validName(name) || this.saving) return;
+    this.saving = true;
+    store.dismiss();
+    store.fileAction("download", { path: this.file.path, suggested: name, folder: folder || undefined });
+  }
+  choose(cx) {
+    cx.spawn(async cx => {
+      try {
+        const path = await pickFolder({ prompt: T("Choose") });
+        if (path) this.destination.set_value(path);
+        this.input.focus();
+      } catch (e) { store.say(T("Couldn't select a folder"), wrong(e).why); }
+      cx.notify();
+    });
+  }
+  render(t) {
+    const dir = this.folder(), bad = !validName(this.input.value().trim()) ? T("Enter a file name without a path") : dir && !absolute(dir) ? T("Enter the full folder path") : null;
+    return v_flex().id("kit-save-copy").size_full().p(18).gap(12).rounded(12).bg(t.popover).text_color(t.foreground).text_size(13)
+      .on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); store.dismiss(); } })
+      .child(div().text_size(15).font_semibold().child(T("Save a copy")))
+      .child(h_flex().h(32).flex_none().items_center().px(9).bg(t.hover).rounded(7).child(Input.new(this.input).flex_1().h(25)))
+      .child(h_flex().h(32).flex_none().items_center().pl(9).pr(3).gap(7).rounded(7).bg(t.hover)
+        .child(icon("folder", 14).text_color(t.dim)).child(Input.new(this.destination).flex_1().min_w(0).h(25))
+        .child(action(t, "kit-destination", T("Choose a folder…"), false, cx => this.choose(cx)).text_color(t.accent)))
+      .child(div().flex_1().text_size(12).text_color(bad ? t.blocked : t.dim).child(bad || T("If the name is taken, a number will be added.")))
+      .child(h_flex().flex_none().justify_end().gap(8).child(action(t, "kit-cancel-copy", T("Cancel"), false, store.dismiss))
+        .child(action(t, "kit-save-as", T("Save"), true, () => this.save()).when(Boolean(bad), el => el.opacity(0.45))));
   }
 }
 

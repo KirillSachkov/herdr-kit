@@ -1,7 +1,11 @@
 // Files that aren't text to edit, and texts that have a look: tables, pages, pictures, sound. The engine makes them into what the window can draw.
-import { div, image } from "gpui-kit";
+import { div } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle, Scrollbar } from "gpui-base";
 import { appHome } from "herdr";
+import { fileOf } from "./actions.js";
+import { menuFor, pictureFile, thumbnail } from "./file-tools.js";
+import { imageView } from "./image-view.js";
+import { roomForPage, SLOTS } from "./preview.js";
 import { isMarkdown } from "./code.js";
 import { action } from "./comments.js";
 import { codeFont } from "./font.js";
@@ -9,10 +13,11 @@ import { grouped, T, Tn } from "./lang.js";
 import { Live } from "./live.js";
 import { blocks, pictures } from "./markdown.js";
 import { empty, Rows } from "./panel.js";
+import { base } from "./model.js";
 import { dark } from "./plot.js";
 import { prose } from "./prose.js";
 import { columns, order, turn } from "./sheet.js";
-import { outside, revealed } from "./store.js";
+import { fileAction, outside, revealed } from "./store.js";
 import { isPage, resolve, unlinked, wrong } from "./talk.js";
 import { blank, copyButton, icon, iconButton, leaf, linked, lost, shown } from "./ui.js";
 
@@ -27,7 +32,7 @@ export const formOf = d => d.kind === "text" ? isMarkdown(d.path) ? "md" : /\.(m
 export const viewOf = form => ({ glyph: VIEWS[form][0], label: VIEWS[form][1] });
 /** What the button to another program says. */
 export const opener = d => d.kind === "dir" ? revealed() : isPage(d.path) ? T("Open in the browser") : T("Open in its app");
-export const openOut = d => outside(d.full);
+export const openOut = d => outside({ path: d.full, browser: isPage(d.full), suffix: d.suffix });
 
 export class Viewer {
   /** `show(path)`: opens a picture of a page; `go(d)`: what a press on a link does there. */
@@ -37,14 +42,17 @@ export class Viewer {
     this.leaves = new Rows(cx, "kit-leaves", 0);
     this.cells = new Rows(cx, "kit-cells", 40, false);
     this.across = ScrollHandle.new();
-    // Pages and videos are alive: the engine's browser shows them.
-    this.live = new Live(cx, engine, "file", { go: url => { if (this.at) this.go(this.now)(url, cx); } });
+    this.pages = Array.from({ length: SLOTS }, () => new Live(cx, engine, (d, url, how) => this.go(d)(url, cx, how)));
   }
-  /** Which file is open, `form`: as what; and whether anybody sees it. */
-  watch(form, seen) {
-    const here = form === "web" || form === "video";
-    // One that is being got ready isn't open yet.
-    if (this.live.on && !here && Date.now() - this.live.began > 1500) this.live.close(); else if (this.live.on && here && !seen) this.live.hide(true);
+  hear(topic, d) { return this.pages.find(p => p.topic === topic)?.hear(d) ?? false; }
+  pageOf(d) { return this.pages.find(p => p.doc === d); }
+  forget(d) { this.pageOf(d)?.close(); }
+  reload(d) { this.pageOf(d)?.retry(); }
+  changed(d) { const p = this.pageOf(d); return p?.version != null && p.version !== d.version; }
+  /** Pause hidden players, stop receiving pictures, and retain the page's scroll and form state. */
+  watch(d, form, preparing) {
+    if (this.playing && (d?.full !== this.playing.full || form !== "audio")) this.hush();
+    for (const p of this.pages) if (p.on && p.doc !== preparing && (p.doc !== d || !this.lives(d, form))) p.hide(true);
   }
 
   /** What the engine made of the file: { v, error }. The last stays until the next is ready. */
@@ -68,22 +76,27 @@ export class Viewer {
     if (!form || form === "md") return !form || pics(d.text);
     if (form === "dir" || form === "diagram") return true;
     if (form === "image") return Boolean(shown(this.engine, d.full, d.version) || lost(d.full, d.version));
-    if (this.lives(d, form)) return this.alive(t, cx, d, form, w, h) || this.live.ready;
+    if (this.lives(d, form)) return this.alive(t, cx, d, form, w, h)?.ready;
     const s = this.ask(cx, d, form), v = s.v;
     if (s.error) return true;
     if (!v) return false;
     if (v.page !== undefined) return pics(v.page);
     return !v.pages || Boolean(leaf(this.engine, d.full, d.version, 0, sharp(w)));
   }
-  /** A video the browser can't play, and any where there is none, is shown in pictures. */
-  lives(d, form) { return form === "web" || form === "video" && d.pictures !== d.version; }
-  /** Brings the page up in the browser; told what went wrong before that. */
+  /** Without a working browser a video has stills and sound has the system player. */
+  lives(d, form) { return form === "web" || (form === "video" || form === "audio") && d.pictures !== d.version; }
+  /** A player is itself a tiny HTML file. The engine supplies the fallback if it cannot play. */
   alive(t, cx, d, form, w, h) {
-    const s = form === "video" ? this.ask(cx, d, "player") : null, url = s ? s.v?.player : d.full;
-    this.now = d;
-    if (url) this.live.show(url, d.version, w, h, dark(t));
-    if (form === "video" && (s.error || this.live.url === url && (this.live.failed || this.live.error))) { d.pictures = d.version; cx.timer.after(1, cx => { this.live.close(); cx.notify(); }); }
-    return s?.error ?? null;
+    const s = form === "web" ? null : this.ask(cx, d, "player"), url = s ? s.v?.player : d.full;
+    const p = roomForPage(this.pages, d);
+    p.use(d);
+    if (url) p.show(url, d.suffix, w, h, dark(t));
+    if (s && (s.error || p.failed || p.error || p.state?.error)) {
+      d.pictures = d.version;
+      cx.timer.after(1, cx => { this.forget(d); cx.notify(); });
+      return null;
+    }
+    return p;
   }
 
   render(t, cx, d, form, w, h) {
@@ -92,13 +105,13 @@ export class Viewer {
     if (form === "dir") return this.folder(t, cx, d);
     if (form === "image") return this.picture(t, d, w, h);
     if (form === "diagram") return this.page(t, d, `\`\`\`mermaid\n${d.text.trimEnd()}\n\`\`\``, w);
-    if (this.lives(d, form)) { this.alive(t, cx, d, form, w, h); return this.live.ready ? this.live.render(t, w, h, { url: d.full }) : this.wait(t, cx, d, form); }
+    if (this.lives(d, form)) { const p = this.alive(t, cx, d, form, w, h); return p?.ready ? p.render(t, w, h, { url: d.full }) : this.wait(t, cx, d, form); }
     const s = this.ask(cx, d, form), v = s.v;
     if (s.error) return v_flex().flex_1().child(empty(t, s.error)).child(h_flex().px(PAD).child(action(t, "kit-open", opener(d), false, () => { openOut(d); })));
     if (!v) return this.wait(t, cx, d, form);
     if (v.tables) return this.table(t, d, s, w);
     if (v.page !== undefined) return this.page(t, d, v.page, w);
-    if (v.pages) return this.pdf(t, d, v.pages, w);
+    if (v.pages) return this.pdf(t, d, v.pages, w, h);
     if (v.shots) return this.shots(t, d, v, w);
     return this.sound(t, cx, d, v);
   }
@@ -115,22 +128,59 @@ export class Viewer {
   picture(t, d, w, h) {
     const p = shown(this.engine, d.full, d.version), why = lost(d.full, d.version);
     if (!p) return why ? v_flex().flex_1().child(empty(t, why)) : h_flex().flex_1().p(PAD).child(blank(t, "kit-picture-wait", Math.max(40, w - PAD * 2), Math.min(320, h * 0.6)));
-    const fit = Math.min(1, (w - PAD * 2) / (p.w || 1), (h - PAD * 2 - 30) / (p.h || 1)), k = d.whole ? 1 : fit, big = fit < 1;
-    const el = div().id("kit-picture").flex_none().when(big, x => x.cursor_pointer().on_click((_e, cx) => { d.whole = !d.whole; cx.notify(); }).tooltip(d.whole ? T("Fit") : T("Show at full size")))
-      .child(p.w ? image(`cache/kit/${p.name}`).w(Math.round(p.w * k)).h(Math.round(p.h * k)) : image(`cache/kit/${p.name}`).max_w_full().max_h_full());
-    return v_flex().flex_1().min_h(0).child(d.whole && big ? div().flex_1().min_h(0).relative().child(div().id("kit-picture-all").absolute().inset_0().overflow_scroll().child(el)).child(Scrollbar.new("kit-picture-all").absolute().inset_0())
-      : h_flex().flex_1().min_h(0).p(PAD).items_center().justify_center().child(el)).children(p.w ? [this.foot(t, `${p.w} × ${p.h}`)] : []);
+    const room = { w: Math.max(1, w - PAD * 2), h: Math.max(1, h - PAD * 2 - 30) };
+    const { body, controls } = imageView(t, "kit-picture", p, room, d, menuFor(fileOf(d)));
+    return v_flex().flex_1().min_h(0).child(div().p(PAD).child(body))
+      .child(this.foot(t, div().flex_1().min_w(0).truncate().child(p.w ? `${p.w} × ${p.h}` : ""), controls));
   }
-  pdf(t, d, pages, w) {
+  /** A single page uses the picture controls. The list keeps its scroll position behind it. */
+  turn(d, step) {
+    if (!d.single) return false;
+    const i = d.single.i + step;
+    if (!step) d.single = null;
+    else if (i >= 0 && i < (d.seen?.v?.pages?.length ?? 0)) d.single = { i };
+    return true;
+  }
+  copyPage(d) {
+    if (!d.single?.file) return false;
+    fileAction("image", d.single.file);
+    return true;
+  }
+  pdf(t, d, pages, w, h) {
     const wide = paper(w), tall = pages.map(([pw, ph]) => Math.round(ph * wide / pw));
-    return v_flex().flex_1().min_h(0).child(this.leaves.render(tall.map(h => h + 12), i => h_flex().w_full().h(tall[i] + 12).flex_none().justify_center().items_start().child(this.sheet(t, `kit-leaf-${i}`, leaf(this.engine, d.full, d.version, i, sharp(w)), wide, tall[i]))))
+    const pageFile = (i, p) => ({ ...pictureFile(p), suggested: `${base(d.path).replace(/\.pdf$/i, "")}-${i + 1}.png`, backTo: d.full });
+    if (d.single && d.single.i >= pages.length) d.single = null;
+    if (d.single) {
+      const { i } = d.single, p = leaf(this.engine, d.full, d.version, i, Math.max(1000, sharp(w))) ?? leaf(this.engine, d.full, d.version, i, sharp(w));
+      const room = { w: Math.max(1, w - PAD * 2), h: Math.max(1, h - PAD * 2 - 30) };
+      const turn = step => (_e, cx) => { this.turn(d, step); cx.notify(); };
+      const file = d.single.file = p && pageFile(i, p);
+      const view = p && imageView(t, "kit-pdf-page", { ...p, w: p.w * 2, h: p.h * 2 }, room, d.single, menuFor(file));
+      return v_flex().flex_1().min_h(0).child(div().p(PAD).child(view?.body ?? blank(t, "kit-leaf-wait", room.w, room.h)))
+        .child(this.foot(t, iconButton(t, "kit-all-pages", "list", T("All pages"), turn(0)),
+          i > 0 && iconButton(t, "kit-prev-page", "chevron-left", T("Previous"), turn(-1)),
+          div().flex_1().min_w(0).truncate().child(T`${i + 1} of ${pages.length}`),
+          i + 1 < pages.length && iconButton(t, "kit-next-page", "chevron-right", T("Next"), turn(1)), view?.controls));
+    }
+    const row = i => {
+      const p = leaf(this.engine, d.full, d.version, i, sharp(w)), id = `kit-leaf-${i}`;
+      const sheet = p ? thumbnail(t, id, { ...p, w: wide, h: tall[i] }, wide, tall[i], () => { d.single = { i }; }, pageFile(i, p)) : blank(t, id, wide, tall[i]);
+      return h_flex().w_full().h(tall[i] + 12).flex_none().justify_center().items_start().child(sheet);
+    };
+    return v_flex().flex_1().min_h(0).child(this.leaves.render(tall.map(h => h + 12), row))
       .child(this.foot(t, count(pages.length, "{} page", "{} pages")));
   }
-  sheet(t, id, p, w, h) { return p ? div().id(id).w(w).h(h).flex_none().rounded(4).border_1().border_color(t.border).overflow_hidden().child(image(`cache/kit/${p.name}`).size_full()) : blank(t, id, w, h); }
   shots(t, d, v, w) {
-    const room = w - PAD * 2, gap = 12, all = v.shots.map(s => { const k = Math.min(1, room / s.w); return { ...s, w: Math.round(s.w * k), h: Math.round(s.h * k) }; });
-    return v_flex().flex_1().min_h(0).child(this.leaves.render(all.map(s => s.h + gap), i => h_flex().w_full().h(all[i].h + gap).flex_none().justify_center().items_start().child(image(`cache/kit/${all[i].name}`).w(all[i].w).h(all[i].h))))
-      .child(this.foot(t, v.seconds != null && clock(v.seconds), div().flex_1().child(T("Frames of the video")), action(t, "kit-watch", T("Watch in an app"), true, () => { openOut(d); }).h(22)));
+    const room = w - PAD * 2, gap = 12, video = d.kind === "video";
+    if (!v.shots.length) return empty(t, T("This format can't be shown here"));
+    const row = i => {
+      const p = v.shots[i], file = { ...pictureFile(p), backTo: d.full };
+      return h_flex().w_full().flex_none().justify_center().items_start()
+        .child(thumbnail(t, `kit-still-${i}`, p, room, p.h, () => this.show(file.path), file));
+    };
+    const heights = v.shots.map(s => Math.round(s.h * Math.min(1, room / s.w)) + gap);
+    return v_flex().flex_1().min_h(0).child(this.leaves.render(heights, i => row(i).h(heights[i])))
+      .child(this.foot(t, v.seconds != null && clock(v.seconds), div().flex_1().child(video ? T("Frames of the video") : base(d.path)), action(t, "kit-watch", video ? T("Watch in an app") : T("Open in its app"), true, () => { openOut(d); }).h(22)));
   }
 
   /** A folder from elsewhere: what is in it, to press on. */
@@ -139,6 +189,7 @@ export class Viewer {
     if (!s.v && !s.asked && this.engine.ws) { s.asked = true; this.engine.call("tree", { root: d.full, dirs: [""] }).then(r => { s.v = r[""] ?? []; }, () => { s.asked = false; }); }
     if (!s.v) return this.wait(t, cx, d);
     return s.v.length ? this.leaves.render(s.v.map(() => 27), i => { const [name, dir] = s.v[i]; return div().px(6).w_full().flex_none().child(h_flex().id(`kit-in-${i}`).h(27).w_full().px(8).gap(7).items_center().rounded(6).cursor_pointer().hover(x => x.bg(t.hover))
+      .on_mouse_up("right", menuFor({ path: `${d.full}/${name}`, dir, root: d.root, backTo: d.full }))
       .on_click((_e, cx) => { this.show(`${d.full}/${name}`); cx.notify(); }).child(icon(dir ? "folder" : "file-text", 13).text_color(t.dim)).child(div().min_w(0).truncate().child(name))); }) : empty(t, T("The folder is empty"));
   }
 
@@ -165,7 +216,7 @@ export class Viewer {
   page(t, d, text, w) {
     if (d.told?.text !== text) { const l = blocks(text); d.told = { text, list: l, limit: PORTION }; }
     const { list, limit } = d.told, more = list.length - limit, part = more > 0 ? text.slice(0, list[limit - 1].end) : text;
-    const look = { engine: this.engine, cwd: d.full.slice(0, d.full.lastIndexOf("/")) || "/", at: d.version, show: p => this.show(p.path), link: s => linked(this.engine, [d.full.slice(0, d.full.lastIndexOf("/")) || "/"], s) };
+    const look = { engine: this.engine, root: d.root, backTo: d.full, go: this.go(d), cwd: d.full.slice(0, d.full.lastIndexOf("/")) || "/", at: d.version, show: p => this.show(pictureFile(p).path), link: s => linked(this.engine, [d.full.slice(0, d.full.lastIndexOf("/")) || "/"], s) };
     return div().flex_1().min_h(0).w_full().relative()
       .child(v_flex().id(`kit-told-${d.full}`).absolute().inset_0().overflow_y_scroll().track_scroll(d.scroll).px(20).pt(6).pb(40).gap(12)
         .child(prose(t, `kit-told-${d.full}`, part, this.go(d), Math.max(100, w - 40), look))

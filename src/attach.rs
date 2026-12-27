@@ -162,6 +162,21 @@ function run(argv) {
 /// The same of Windows, a path in a line.
 const COPIED: &str = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $c = [Windows.Forms.Clipboard]; if ($c::ContainsFileDropList()) { $c::GetFileDropList() } elseif ($c::ContainsImage()) { $c::GetImage().Save('TO', [Drawing.Imaging.ImageFormat]::Png); 'TO' }";
 
+/// A MIME type at a time on X11 or Wayland. On desktops with both, prefer the native clipboard.
+pub fn selection(kind: &str, write: bool) -> Command {
+    let wl = if write { "wl-copy" } else { "wl-paste" };
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() && std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).any(|p| p.join(wl).is_file()) {
+        let mut cmd = Command::new(wl);
+        if !write { cmd.arg("--no-newline"); }
+        cmd.args(["--type", kind]);
+        cmd
+    } else {
+        let mut cmd = Command::new("xclip");
+        cmd.args(["-selection", "clipboard", "-t", kind, if write { "-i" } else { "-o" }]);
+        cmd
+    }
+}
+
 /// Files copied in Finder, or a copied picture saved as a file. `board`: a pasteboard's name, for tests.
 pub async fn clipboard(board: &str) -> Result<Value> {
     let dir = state_dir().join("pasted");
@@ -179,7 +194,10 @@ pub async fn clipboard(board: &str) -> Result<Value> {
         let o = Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &COPIED.replace("TO", &win)]).output().await?;
         return Ok(String::from_utf8_lossy(&o.stdout).lines().map(str::trim).filter(|l| !l.is_empty()).map(windows::here).collect());
     }
-    let o = Command::new("xclip").args(["-selection", "clipboard", "-t", "image/png", "-o"]).output().await?;
+    let o = selection("text/uri-list", false).output().await?;
+    let files: Vec<_> = String::from_utf8_lossy(&o.stdout).lines().filter_map(|line| crate::web::file(line.trim())).collect();
+    if !files.is_empty() { return Ok(json!(files)) }
+    let o = selection("image/png", false).output().await?;
     if !o.status.success() || o.stdout.is_empty() { return Ok(json!([])) }
     cache::write(&to, o.stdout)?;
     Ok(json!([to]))

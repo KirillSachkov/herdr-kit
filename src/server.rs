@@ -207,11 +207,15 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
             let turn = FEW.acquire().await?;
             off(move || { let _turn = turn; view::leaf(&p, n, w, &d) }).await.context(said!("Couldn't draw the page"))
         }
-        "web.open" => app.web.open(s("tab"), s("url"), look(), Path::new(s("dir")), v["again"] == true).await,
+        "web.open" => app.web.open(s("tab"), s("url"), s("suffix"), look(), Path::new(s("dir")), v["again"] == true).await,
         "web.size" => { app.web.size(s("tab"), look()).await; Ok(Value::Null) }
         "web.input" => { app.web.input(s("tab"), v["l"].as_array().map_or(&[][..], |l| l)).await; Ok(Value::Null) }
         "web.do" => app.web.act(s("tab"), s("do"), &v).await,
         "web.close" => { app.web.close(s("tab")).await; Ok(Value::Null) }
+        "video.frame" => {
+            let frame = view::frame(Path::new(s("path")), v["at"].as_f64().unwrap_or(-1.0)).await?;
+            Ok(json!({"path": frame}))
+        }
         "play" => view::play(Path::new(s("path"))).await,
         "hush" => { view::hush(); Ok(Value::Null) }
         "picture" => { let (p, d) = (view::familiar(Path::new(s("path"))).await?, PathBuf::from(s("dir"))); off(move || files::picture(&p, &d)).await.context(said!("Couldn't show the picture")) }
@@ -232,6 +236,17 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
         "git.new_tree" => Ok(json!({"path": git::new_tree(&root, &trees_dir(), s("title"), v["from"].as_str()).await?})),
         "text" => attach::text(s("text")).context(said!("Couldn't save the pasted text")),
         "clipboard" => attach::clipboard(s("board")).await.context(said!("Couldn't read the clipboard")),
+        "copy" => {
+            crate::export::copy(Path::new(s("path")), v["image"] == true, s("board")).await.context(said!("Couldn't copy the file"))?;
+            Ok(Value::Null)
+        }
+        "save.copy" => {
+            let path = PathBuf::from(s("path"));
+            let dir = v["dir"].as_str().map(PathBuf::from);
+            let name = v["name"].as_str().map(str::to_owned);
+            let saved = off(move || crate::export::save(&path, dir.as_deref(), name.as_deref())).await.context(said!("Couldn't save a copy"))?;
+            Ok(json!({"path": saved}))
+        }
         "commands" => chats.commands(s("agent"), s("cwd")).await.context(said!("Couldn't get the agent's commands")),
         "catalog" => Ok(chats.catalog()),
         "catalog.look" => chats.look(s("agent"), v["model"].as_str()).await.map(|_| Value::Null),

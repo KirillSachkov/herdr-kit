@@ -21,6 +21,7 @@ The window speaks English and Russian. Runs on macOS, Linux and [Windows](docs/w
 - **Handoff.** The agent writes a short brief and a fresh one goes on from it, even when the first has hit its limit.
 - **Files and changes** with comments that go to the agent.
 - **Any file an agent makes opens on the right**, wherever it lies: Markdown with pictures and diagrams, live HTML pages, PDF, images, CSV and Excel with sorting, Word, PowerPoint, notebooks, SQLite, archives, audio, video. A path in an answer or in the terminal is a link.
+- **File actions** in chat and in the panel let you choose an app or browser, reveal the original, copy the file or picture and save a copy. [Open, zoom, copy and save](docs/guide.md#files-and-changes).
 - **What an agent starts with `open`, `code` or `cursor` opens here too**, when it is a file. Sites and localhost open in your own browser.
 - **Drawings in answers:** charts, sliders with formulas, diagrams, tables.
 
@@ -57,7 +58,7 @@ herdr-app do layout.switch --name kit    # back: --name main
 
 The script is [short](install.sh): it downloads the [release](https://github.com/KirillSachkov/herdr-kit/releases/latest), compares its checksum and puts it in place. The same line updates. In Kit, click ↑ by Settings for [update channels and rollback](INSTALL.md#kit-updates). Tested with Herdr 0.1.21. [From the source](CONTRIBUTING.md#building) it also builds on Intel Macs.
 
-HTML files and videos are shown by the Chrome, Edge, Brave or Chromium you have, in a profile of its own; some sound and rare videos need `ffmpeg`. Old Word files, RTF and Apple's own formats open on macOS only.
+HTML files and media use your installed Chrome, Edge, Brave or Chromium in a separate profile. Saving a video frame and playing some formats require `ffmpeg`. On Linux the file and image clipboard uses `wl-clipboard` or `xclip`. Old Word files, RTF and Apple's own formats open on macOS only.
 
 ## Use
 

@@ -2,6 +2,8 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState, ScrollHandle, Scrollbar } from "gpui-base";
 import { checking, home, pickFiles, window } from "herdr";
+import { fileTools, menuFor, pictureFile } from "./file-tools.js";
+import { imageView } from "./image-view.js";
 import { Chats } from "./chats.js";
 import { action } from "./comments.js";
 import { bindKeys, chip, Composer } from "./composer.js";
@@ -26,7 +28,7 @@ import { EFFORTS, handover, letter, leads, parts, resolve, unlinked, upNext, wit
 import { Picker } from "./picker.js";
 import { FADE, GLIDE, MOVE, Motion, pill } from "./motion.js";
 import { changes, drop, output, Turn } from "./turn.js";
-import { icon, iconButton, line, linked, mark, pictures, relinked, shot, shown, programIcon, spinner } from "./ui.js";
+import { icon, iconButton, line, linked, mark, pictures, relinked, shown, programIcon, spinner } from "./ui.js";
 import { folderOf, startOf, there, where } from "./where.js";
 import { going, tray } from "./work.js";
 
@@ -305,7 +307,7 @@ export class Chat {
   }
   /** Draws the chat itself. What is asked for during a press in a view inside a view may redraw only that view: then the chat's own clock does it. */
   again() { this.cx.notify(); this.stale = true; }
-  show(pic) { this.big = pic; this.again(); }
+  show(pic) { this.focus.focus(); this.big = pic; this.again(); }
   /** Puts the turns over the mark without a move of what is under it. A scroll told from here comes a frame late, so:
    *  0 – they are laid out unseen, to be measured; 1 – they are in their place, and everything is drawn as much higher as they are tall;
    *  2 – the scroll is told, and Herdr itself takes the shift away on the frame that comes with it. */
@@ -595,17 +597,17 @@ export class Chat {
 
   places(p, path) { return path.startsWith("~/") ? [home() + path.slice(1)] : [...new Set([resolve(p.cwd, path), resolve(this.beside(p), path)])]; }
   /** `path` as the agent wrote it: from the folder it works in, or from the root of its checkout. Wherever the file lies, it opens on the right. */
-  open(p, path, line) {
+  open(p, path, line, suffix) {
     const top = this.beside(p), [first, ...or] = this.places(p, path).map(f => within(top, f));
-    store.openFile(top, first, { or, ...(line ? { a: line } : {}) });
+    store.openFile(top, first, { or, a: line, suffix });
   }
   go(p, url) {
     const to = leads(url);
-    if (to && byRight()) this.linkMenu(p, to.path ? { paths: this.places(p, to.path) } : { url: to.page ?? to.out });
-    else if (to?.path) this.open(p, to.path, to.line); else if (to) store.openLink(url);
+    if (to && byRight()) this.linkMenu(p, to.path ? { paths: this.places(p, to.path), line: to.line, suffix: to.suffix, linked: true } : { url: to.page ?? to.out });
+    else if (to?.path) this.open(p, to.path, to.line, to.suffix); else if (to) store.openLink(url);
   }
 
-  linkMenu(p, what) { if (p === this.now && !this.big) store.linkMenu(this.engine, what); }
+  linkMenu(p, what) { if (p === this.now && !this.big) store.linkMenu(this.engine, { root: this.beside(p), ...what }); }
   /** A right click on a file outside of the text. */
   fileMenu(p, path) { return (_e, cx) => { cx.stop_propagation(); this.linkMenu(p, { paths: this.places(p, path) }); }; }
 
@@ -631,6 +633,7 @@ export class Chat {
     const w = this.words(() => Boolean(p));
     if (w) cx.spawn(async cx => { await cx.sleep(1); if (w.first) { p.composer.set(w.text + p.composer.held.text); p.composer.focus(); this.again(); } else this.say(p, w.text); cx.notify(); });
     const copySelection = cx => {
+      if (this.big) { cx.stop_propagation(); store.fileAction("image", pictureFile(this.big)); return; }
       const text = p?.selections?.copy(p.index);
       if (!text) return cx.propagate();
       cx.write_to_clipboard(text);
@@ -660,24 +663,35 @@ export class Chat {
   }
   /** One picture over the whole chat. */
   large(t) {
-    const b = this.wasBig = this.big ?? this.wasBig, k = Math.min(((this.width ?? 800) - 64) / b.w, ((this.height ?? 600) - 110) / b.h, b.grow ? 1.8 : 1), size = { ...b, w: b.w * k, h: b.h * k };
-    return v_flex().id("kit-large").size_full().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_scroll_wheel((_e, cx) => cx.stop_propagation()).bg(`${t.background}f2`).on_click((_e, cx) => { this.big = null; cx.notify(); })
-      .child(h_flex().h(48).px(14).gap(6).flex_none().items_center().justify_end().children(b.list?.length > 1 ? [div().px(6).text_color(t.dim).child(T`${b.n + 1} of ${b.list.length}`)] : []).children(b.path ? [action(t, "kit-large-open", T("Open the file"), false, () => { this.big = null; if (this.now) this.open(this.now, b.path); })] : []).child(iconButton(t, "kit-large-close", "x", T("Close Esc"), (_e, cx) => { this.big = null; cx.notify(); }, 16)))
-      .child(h_flex().flex_1().min_h(0).relative().items_center().justify_center().pb(48).child(shot(t, "kit-large-pic", size, size.w, size.h))
-        .children(b.list?.length > 1 ? [this.turner(t, "left", b.n > 0, -1), this.turner(t, "right", b.n < b.list.length - 1, 1)].filter(Boolean) : []));
+    const b = this.wasBig = this.big ?? this.wasBig, width = this.width ?? 800;
+    const file = { ...pictureFile(b), root: this.now && this.beside(this.now), current: true };
+    const close = (_e, cx) => { this.big = null; cx.notify(); };
+    const room = { w: Math.max(1, width - 32), h: Math.max(1, (this.height ?? 600) - 96) };
+    const { body, controls } = imageView(t, "kit-large-pic", b, room, b, menuFor(file));
+    return v_flex().id("kit-large").size_full().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_scroll_wheel((_e, cx) => cx.stop_propagation()).bg(t.background)
+      .child(h_flex().h(48).px(14).gap(6).flex_none().items_center()
+        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).tooltip(file.path).child(base(file.path)))
+        .child(iconButton(t, "kit-large-open", "panel-right", T("Open in Herdr"), (_e, cx) => { close(_e, cx); if (this.now) this.open(this.now, file.path); }))
+        .child(fileTools(t, "kit-large", file, width - 190))
+        .child(iconButton(t, "kit-large-close", "x", T("Close Esc"), close, 16)))
+      .child(h_flex().flex_1().min_h(0).relative().items_center().justify_center().on_click(close).child(body)
+        .children(b.list?.length > 1 ? [this.turner(t, "left", b.n > 0, -1), this.turner(t, "right", b.n < b.list.length - 1, 1)].filter(Boolean) : []))
+      .child(h_flex().h(48).flex_none().items_center().gap(10).px(16).text_color(t.dim).text_size(12)
+        .child(div().flex_1().min_w(0).truncate().child(b.w ? `${b.w} × ${b.h}` : ""))
+        .children(b.list?.length > 1 ? [div().flex_none().child(T`${b.n + 1} of ${b.list.length}`)] : []).child(controls));
   }
   turner(t, side, can, d) {
     if (!can) return null;
     const b = h_flex().id(`kit-large-${side}`).size(36).items_center().justify_center().rounded(18).border_1().border_color(t.border).bg(t.popover).text_color(t.muted).cursor_pointer().hover(s => s.text_color(t.foreground)).accessibility_label(d < 0 ? T("Previous") : T("Next"))
       .on_click((_e, cx) => { cx.stop_propagation(); this.leaf(d); cx.notify(); }).child(icon(`chevron-${side}`, 16));
-    return (d < 0 ? h_flex().left(16) : h_flex().right(16)).absolute().top(0).bottom(48).items_center().child(b);
+    return (d < 0 ? h_flex().left(16) : h_flex().right(16)).absolute().top(0).bottom(0).items_center().child(b);
   }
   /** Puts words into the field, after what is there: the person sends them. */
   say(p, text) {
     p.composer.set([p.composer.text, text].filter(Boolean).join("\n\n")); p.composer.focus(); this.again();
   }
   /** What pictures and diagrams in a text need. */
-  media(p) { return p.media ??= { engine: this.engine, cwd: p.cwd, show: b => this.show(b), link: s => linked(this.engine, [...new Set([p.cwd, this.top(p)])], s) }; }
+  media(p) { return p.media ??= { engine: this.engine, cwd: p.cwd, root: this.beside(p), show: b => this.show(b), go: url => this.go(p, url), link: s => linked(this.engine, [...new Set([p.cwd, this.top(p)])], s) }; }
   finder(t) {
     const f = this.found, key = (el, name, run) => el.on_action(name, (_e, cx) => { run(cx); cx.notify(); });
     let field = div().flex_1().min_w(0).key_context("KitFind").child(Input.new(this.query).w_full().h(28).text_size(13).text_color(t.foreground));

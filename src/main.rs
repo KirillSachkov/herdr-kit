@@ -20,6 +20,7 @@ mod kin;
 #[cfg(windows)]
 #[path="kin_windows.rs"] mod kin;
 mod kit;
+mod export;
 mod mobile;
 mod office;
 mod proc;

@@ -13,6 +13,14 @@ check(drawn.w > 0 && /^[0-9a-f]{16}\.png$/.test(drawn.name), "a picture of Windo
 check((await call("exists", { paths: [picture, "C:\\nowhere"] })).join() === "file,", "paths of Windows are found", await call("exists", { paths: [picture] }));
 const copied = await call("clipboard");
 check(copied.length === 1 && copied[0].startsWith("/") && existsSync(copied[0]), "a copied picture comes as a file", copied);
+await call("copy", { path: picture });
+const files = await call("clipboard");
+check(files.length === 1 && files[0].startsWith("/") && files[0].endsWith("/" + picture.split("\\").at(-1)) && existsSync(files[0]), "a file copied from WSL comes back as a local path", files);
+await call("copy", { path: picture, image: true });
+const pixels = await call("clipboard");
+check(pixels.length === 1 && pixels[0] !== files[0] && existsSync(pixels[0]), "the image itself can be pasted", pixels);
+const saved = await call("save.copy", { path: picture, dir });
+check(saved.path !== files[0] && readFileSync(saved.path).equals(readFileSync(files[0])), "a copy keeps the original bytes", saved);
 const { chat } = await call("chat.new", { agent: "claude", cwd: `${process.env.HOME}/work/shop`, title: "Pricing", mode: "full" });
 await call("chat.send", { chat, text: "Compare two pricing tiers", files: [picture] });
 for (let i = 0; i < 80 && !(i > 5 && now.get(chat) === "idle"); i++) await Bun.sleep(150);

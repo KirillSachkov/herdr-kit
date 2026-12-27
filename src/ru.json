@@ -1,4 +1,11 @@
 {
+  "Enter a file name without a path": "Введите имя файла без пути",
+  "Couldn't get the video frame": "Не удалось получить кадр видео",
+  "Couldn't copy the file": "Не удалось скопировать файл",
+  "Couldn't convert the picture to PNG": "Не удалось преобразовать изображение в PNG",
+  "Only a regular file can be saved here": "Здесь можно сохранить только обычный файл",
+  "There are too many copies of this file": "Слишком много копий файла с таким именем",
+  "Couldn't save a copy": "Не удалось сохранить копию",
   "Enter an SSH host and an HTTPS address": "Введите имя хоста SSH и адрес HTTPS",
   "Use a name of up to 48 characters": "В названии должно быть не больше 48 символов",
   "Choose an existing SSH key file": "Выберите существующий файл ключа SSH",

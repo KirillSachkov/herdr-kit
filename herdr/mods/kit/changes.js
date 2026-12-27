@@ -15,7 +15,8 @@ import { empty, kindColor, MARK, markColor, Place, Repo, Rows, treeName } from "
 import { measured, pointer } from "./size.js";
 import * as store from "./store.js";
 import { wrong } from "./talk.js";
-import { icon, iconButton, pictures, shot, shown } from "./ui.js";
+import { menuFor, thumbnail } from "./file-tools.js";
+import { icon, iconButton, pictures, shown } from "./ui.js";
 
 /** From this width the files stand beside the diff, not over it. */
 export const WIDE = 760, SIDE = 270;
@@ -290,7 +291,7 @@ export class Changes {
       .drag_paths([`${this.repo.root}/${f.path}`])
       .on_hover((over, cx) => { if (over) this.under = key; else if (this.under === key) this.under = null; else return; this.names.settled(cx); })
       .on_click((e, cx) => { if (e.click_count === 2 && f.m !== "D") this.openFile(f, key); else cx.spawn(cx => this.go(cx, x.id, f)); cx.notify(); })
-      .on_mouse_down("right", () => store.openMenu({ file: { path: `${this.repo.root}/${f.path}`, gone: f.m === "D" } }))
+      .on_mouse_down("right", menuFor(this.file(f)))
       .child(icon("file-text", 14).text_color(color))
       .child(h_flex().flex_1().min_w(0).gap(8).child(div().min_w(0).truncate().text_color(t.foreground).child(x.name))
         .when(Boolean(x.about), el => el.child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(x.about))))
@@ -302,6 +303,7 @@ export class Changes {
         div().w(11).flex_none().text_size(12).text_right().font_medium().text_color(color).child(f.m === "?" ? "A" : f.m),
       ].filter(Boolean));
   }
+  file(f) { return { path: `${this.repo.root}/${f.path}`, root: this.repo.root, gone: f.m === "D", from: "changes" }; }
   openFile(f, key) {
     const r = this.diffs.get(key)?.rows?.find(r => r.k === "+");
     store.openFile(this.repo.root, f.path, { from: "changes", ...(r && r.n > 1 ? { a: r.n } : {}) });
@@ -315,7 +317,7 @@ export class Changes {
     if (x.k === "say") return div().h(x.h).px(14).pt(10).text_size(12.5).text_color(t.dim).child(x.text);
     if (x.k === "pic") {
       const p = this.pic(x.f);
-      return h_flex().h(x.h).w_full().px(14).py(12).items_start().children(p ? [shot(t, `kit-pic-${i}`, p, (this.geom?.[2] ?? 500) - 28, x.h - 24, () => this.openFile(x.f, ""))] : [div().text_size(12.5).text_color(t.dim).child(T("Loading…"))]);
+      return h_flex().h(x.h).w_full().px(14).py(12).items_start().children(p ? [thumbnail(t, `kit-pic-${i}`, p, (this.geom?.[2] ?? 500) - 28, x.h - 24, () => this.openFile(x.f, ""), this.file(x.f))] : [div().text_size(12.5).text_color(t.dim).child(T("Loading…"))]);
     }
     if (x.k === "gap") return h_flex().h(x.h).w_full().pl(at.gutter).items_center().text_size(11.5).text_color(t.dim).child(div().min_w(0).truncate().child(x.text ? `⋯ ${x.text}` : "⋯"));
     if (x.k === "draft") return div().h(x.h).w_full().px(14).py(5).child(this.draft ? this.motion.enter("draft", this.draft.render(t, (this.geom?.[2] ?? 500) - 28)) : "");
@@ -328,6 +330,7 @@ export class Changes {
   head(t, { f, key, folded, count }, i) {
     const name = base(f.path);
     return h_flex().id(`diff-${key}`).h(ROOM.head).w_full().pl(10).pr(10).gap(7).items_center().border_t(i ? 1 : 0).border_color(t.border).cursor_pointer().hover(s => s.bg(t.hover))
+      .on_mouse_down("right", menuFor(this.file(f)))
       .on_click((_e, cx) => { this.folds.set(key, !folded); this.stamp++; this.fetch(); cx.notify(); })
       .child(icon(folded ? "chevron-right" : "chevron-down", 12).text_color(t.dim))
       .child(h_flex().flex_1().min_w(0).gap(8).child(div().min_w(0).truncate().font_medium().child(name)).child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(f.path.slice(0, -name.length - 1))))

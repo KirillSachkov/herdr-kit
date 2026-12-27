@@ -82,8 +82,13 @@ The list has the projects you added and those where you worked in the last two w
 ## Files and changes
 
 - ⌘⇧E files, ⌘⇧G changes, ⌘P finds a file or a text.
-- A path in an answer or in a terminal (there with ⌘) is a link: the file opens on the right as what it is, a page, a table, a PDF or a video. The code is one switch away.
-- Right-click a file or a link to open an HTML page in your browser, copy the path or show the file in its folder.
+- Click a file in chat or ⌘-click its path in a terminal to see it on the right. Use the buttons by the name or **…**. You can also right-click an attachment, a link, a file in the tree or a change.
+- **Open with…** picks an app for this file. On a Mac use **Other app…** for programs outside the list. **Show in Finder** selects it on a Mac. Windows uses Explorer and Linux opens the containing folder. Right-click a website or an HTML link for **Choose browser…**. It applies to this click only.
+- **Copy file** puts the original on the clipboard, ready to paste into a folder or attach to a message. **Copy image** puts the full-size picture there. The menu also offers the path, the path relative to the project and the contents of a complete text file.
+- The download button saves to Downloads. **Save a copy to…** lets you change the name and destination. If a file already has that name, Kit adds a number. The copy keeps the original bytes, including any animation. Click the confirmation to find the saved copy in its folder.
+- **Pictures** have copy and download buttons on hover. Click to enlarge, drag to move, use + and − to zoom, click the percentage for 100% or fit the picture back into the window. In the chat viewer use the arrows to move between pictures and ⌘C to copy. Click a PDF page to zoom, copy or save it as a PNG. Esc returns to the list of pages.
+- **HTML** keeps forms and scrolling when you switch to source or another file. Kit keeps up to three live previews and closes a hidden one after 15 minutes. When the file changes, the reload button lights up. Press it or ⌘R to load the new version. Right-click a link or picture inside the page to see its actions.
+- **Video and audio** pause when hidden. Right-click a video to copy or save the current frame with `ffmpeg`.
 - A file can be edited in place, ⌘S saves.
 - **A comment for the agent:** select lines in a file or in the changes and press the comment icon or ⌘⇧M. Comments gather and go with your next message.
 - “All changes” chooses what to compare: not committed, in the commits of the branch, or a single commit.

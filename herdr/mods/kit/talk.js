@@ -213,11 +213,13 @@ export function resolve(dir, path) {
 /** Files are known by their folder's root and the path in it; one from elsewhere, by its whole path. */
 export const fullOf = (root, path) => absolute(path) ? path : `${root}/${path}`;
 export const within = (root, full) => full.startsWith(`${root}/`) ? full.slice(root.length + 1) : full;
+const decode = s => { try { return decodeURIComponent(s); } catch { return s; } };
 const EDITORS = /^(?:vscode|vscode-insiders|vscodium|cursor|windsurf|zed|antigravity|trae|kiro):\/\/file\/?(\/.*)$/i;
 /** What the person's browser shows as a page. */
 export const isPage = path => /\.x?html?$/i.test(path);
 /** Where a link leads, whoever wrote it: { page } to a site, { path, line } to a file of this disk, { out } to another program, a letter for example; null: nowhere. */
 export function leads(url) {
+  if (typeof url !== "string" || /[\u0000-\u001f\u007f]/.test(url)) return null;
   const s = url.trim();
   if (/^https?:\/\//i.test(s)) return { page: s };
   if (/^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)?(?:[/?#]|$)/i.test(s)) return { page: `http://${s}` };
@@ -225,15 +227,18 @@ export function leads(url) {
   // A link made for an editor is a link to the file.
   const file = EDITORS.exec(s)?.[1] ?? /^(?:idea|webstorm|pycharm|txmt|subl|mvim):\/\/open\/?\?(.*)$/i.exec(s)?.[1];
   if (absolute(file)) return place(file);
-  if (file) { const q = k => decodeURIComponent(new RegExp(`(?:^|&)(?:${k})=([^&]*)`).exec(file)?.[1] ?? ""), p = q("file|url"); return p ? { ...place(p), ...(q("line") ? { line: Number(q("line")) || null } : {}) } : null; }
-  if (/^(?!file:)[a-z][a-z+.-]*:(?!\d+(?:[:-]\d+)?$)/i.test(s)) return /^(?:javascript|data|about|blob|chrome|view-source):/i.test(s) ? null : { out: s };
+  if (file) { const q = k => decode(new RegExp(`(?:^|&)(?:${k})=([^&]*)`).exec(file)?.[1] ?? ""), p = q("file|url"); return p ? { ...place(p), ...(q("line") ? { line: Number(q("line")) || null } : {}) } : null; }
+  if (!absolute(s) && /^(?!file:)[a-z][a-z\d+.-]*:(?!\d+(?:[:-]\d+)?$)/i.test(s)) return /^(?:javascript|vbscript|data|about|blob|chrome(?:-extension)?|view-source|devtools):/i.test(s) ? null : { out: s };
+  if (/^file:\/\//i.test(s) && !/^file:\/\/(?:localhost)?\//i.test(s)) return null;
   const to = place(s);
   return to.path ? to : null;
 }
 /** "/a/b.js:12", "b.js#L12-L20", "b.md#part" → { path, line } */
 export function place(url) {
-  let s = url.replace(/^file:\/\/(?:localhost)?/, "").replace(/#(?!L\d)[^#/]*$/, "");
-  try { s = decodeURIComponent(s); } catch {}
-  const m = /^(.*?)(?:#L(\d+)(?:-L?\d+)?|:(\d+)(?:[:-]\d+)?)?$/.exec(s);
-  return { path: m[1], line: Number(m[2] ?? m[3]) || null };
+  const s = url.replace(/^file:\/\/(?:localhost)?(?=\/)/i, "").replace(/^file:(?=\/)/i, "");
+  const at = s.search(/[?#]/), suffix = at < 0 ? "" : s.slice(at);
+  const raw = at < 0 ? s : s.slice(0, at), m = /:(\d+)(?:[:-]\d+)?$/.exec(raw);
+  const path = decode(m ? raw.slice(0, m.index) : raw).replace(/^\/(?=[A-Za-z]:[\\/])/, "");
+  const line = Number(/^#L(\d+)(?:-L?\d+)?$/i.exec(suffix)?.[1] ?? m?.[1]) || null;
+  return { path: path.includes("\0") ? "" : path, line, ...(suffix && !line && isPage(path) ? { suffix } : {}) };
 }

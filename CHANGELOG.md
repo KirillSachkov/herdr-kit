@@ -6,6 +6,16 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+### Added
+
+- **File actions** in chat, Files and Changes. Open in a chosen app or browser, show the original in its folder, copy a file, an image, a path or text, and save a copy to Downloads or a folder of your choice. Existing files are kept.
+- **Pictures and PDF pages** support zoom, panning and copying. Browse chat pictures with the arrow keys. Right-click a video to copy or save a frame with `ffmpeg`.
+
+### Fixed
+
+- Local HTML keeps input and scroll position across source view, panel resizes and visits to other files. Reload when you choose. Links inside the page have their own menus and keep queries and anchors. Hidden players pause.
+- Large or minified source files open without syntax highlighting to avoid blocking the window.
+
 ## [0.18.0] - 2026-12-27
 
 ### Added

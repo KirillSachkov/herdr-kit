@@ -52,7 +52,7 @@ pub fn parts(p: &Path) -> Result<PathBuf> {
     Ok(to)
 }
 
-/// `how`: a word of `kind`, or "player" for a video and "sheet" or "page" for a text that has such a look.
+/// `how`: a word of `kind`, or "player" for video or audio and "sheet" or "page" for a text that has such a look.
 /// Told: {tables}, {page}, {pages}, {shots}, {player} or {seconds}. `dir`: Herdr's own folder for pictures.
 pub async fn show(path: PathBuf, how: &str, dir: PathBuf) -> Result<Value> {
     async fn off(f: impl FnOnce() -> Result<Value> + Send + 'static) -> Result<Value> { tokio::task::spawn_blocking(f).await.context(said!("Couldn't make sense of the file"))? }
@@ -243,6 +243,23 @@ async fn seconds(p: &Path) -> Option<f64> {
     let out = match out { Ok(o) => o, Err(_) => run(Command::new("mdls").args(["-raw", "-name", "kMDItemDurationSeconds"]).arg(p), 5).await.ok()? };
     String::from_utf8_lossy(&out).trim().parse().ok().filter(|s: &f64| s.is_finite())
 }
+/// Capture at the instant of the right click, at the resolution of the original video.
+pub async fn frame(path: &Path, seconds: f64) -> Result<PathBuf> {
+    if kind(path) != Some("video") || !seconds.is_finite() || seconds < 0.0 { bail!(said!("Couldn't get the video frame")) }
+    let dir = parts(path)?;
+    let ms = (seconds * 1000.0).round() as u64;
+    let to = dir.join(format!("frame-{ms}ms.png"));
+    if !to.exists() {
+        // Seek just before the presentation timestamp. Rounding up can skip the requested frame.
+        let seek = (seconds - 0.0005).max(0.0);
+        let bytes = run(tool("ffmpeg").args(["-v", "error", "-ss", &format!("{seek:.6}"), "-protocol_whitelist", "file,pipe", "-i"])
+            .arg(path).args(["-frames:v", "1", "-an", "-f", "image2pipe", "-c:v", "png", "-"]), 20).await?;
+        if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") { bail!(said!("Couldn't get the video frame")) }
+        cache::write(&to, bytes)?;
+    }
+    Ok(to)
+}
+
 async fn video(p: &Path, dir: &Path) -> Result<Value> {
     std::fs::create_dir_all(dir)?;
     let (long, name) = (seconds(p).await, stamp(p, "film")?);
@@ -346,6 +363,21 @@ mod tests {
         let p = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/herdr/mods/kit/fonts")).unwrap().flatten().map(|e| e.path()).find(|p| kind(p) == Some("font")).unwrap();
         assert_eq!(font(&p, d.path()).unwrap()["shots"][0]["w"], 720.0);
         assert!(font(&file(&d, "x.ttf", "нет"), d.path()).is_err());
+    }
+    #[tokio::test]
+    async fn a_video_frame_keeps_its_size_and_time() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("clip #1.avi");
+        assert!(frame(&p, -1.0).await.is_err());
+        assert!(frame(&p, f64::NAN).await.is_err());
+        if tool("ffmpeg").arg("-version").output().await.is_err() { return }
+        run(tool("ffmpeg").args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=96x54:rate=16", "-frames:v", "4", "-c:v", "rawvideo", "-threads", "1"]).arg(&p), 10).await.unwrap();
+        let first = frame(&p, 0.0).await.unwrap();
+        let last = frame(&p, 3.0/16.0).await.unwrap();
+        assert_ne!(std::fs::read(&first).unwrap(), std::fs::read(&last).unwrap());
+        let pic = imagesize::size(&last).unwrap();
+        assert_eq!((pic.width, pic.height), (96, 54));
+        assert_eq!(last, frame(&p, 3.0/16.0).await.unwrap());
     }
     #[tokio::test]
     async fn an_archive_lists_what_is_in_it() {

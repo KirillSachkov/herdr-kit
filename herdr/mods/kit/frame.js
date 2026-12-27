@@ -78,6 +78,7 @@ export class Bar {
       };
       for (;;) {
         const c = await nextCommand();
+        if (c.startsWith("saved-")) { store.showSaved(c); continue; }
         // One that fails must not take the keys of all others with it.
         try { await (c.startsWith("tab-") ? store.guests().some(g => g.id === c.slice(4)) && this.toggle(c.slice(4)) : c.startsWith("go-") ? this.go(store.order()[Number(c.slice(3)) - 1]) : commands[c]?.()); } catch (e) { store.say(T("It didn't work"), unlinked(wrong(e).text) ? T("The engine is restarting, try again") : wrong(e).why); }
         cx.notify();
@@ -116,6 +117,11 @@ export class Bar {
     /** A chat by its id, as `kit new` prints it; closed meanwhile, it opens again. */
     thread: r => { const c = this.chats.list.find(c => c.id === r.id); if (c) store.goTo(c, this.threads()); else store.say(T("The thread is gone"), r.id); },
     file: r => store.openFile(null, r.path),
+    // The popup has closed by now. Don't hold up keyboard commands for a picker or a large video.
+    asset: r => { this.cx.spawn(async cx => {
+      try { await this.asset(r, cx); }
+      catch (e) { store.say(T("It didn't work"), wrong(e).why); }
+    }); },
     /** Words for the message field, not sent. `first`: they are a command, which stands before what is written there. */
     words: r => {
       if (store.chatShown()) return store.words.post(r);
@@ -157,6 +163,31 @@ export class Bar {
   };
   /** Known for sure, unlike what a list draws; without an engine a folder stands for itself. */
   projectOf(dir) { return this.folders.find(dir).then(r => r.project, () => dir); }
+  async asset({ id, file, app }, cx) {
+    if (id === "copy-frame" || id === "save-frame") {
+      const frame = await this.engine.call("video.frame", { path: file.path, at: file.frame }, true);
+      return this.asset({ id: id === "copy-frame" ? "image" : "download", file: frame }, cx);
+    }
+    const { path, url, line, suffix, from, backTo } = file;
+    if (id === "here") return store.openFile(null, path, { a: line, suffix, from, backTo });
+    if (id === "file" || id === "image") {
+      await this.engine.call("copy", { path, image: id === "image" }, true);
+      store.say(T("Copied"), base(path), "info");
+    } else if (id === "text") {
+      const edit = store.editOf(path);
+      const r = edit ? { kind: "text", text: edit.text } : await this.engine.call("read", { path }, true);
+      if (r.kind !== "text" || r.part) return store.say(T("Copy failed"), T("Copy the file instead"));
+      cx.write_to_clipboard(r.text);
+      store.say(T("Copied"), base(path), "info");
+    } else if (id === "save") {
+      store.openSave(file);
+    } else if (id === "download") {
+      const saved = await this.engine.call("save.copy", { path, dir: file.folder, name: file.suggested }, true);
+      store.copySaved(saved.path);
+    } else {
+      await store.outside({ path, url, app, suffix: id === "browser" || id === "with" && app ? suffix : undefined, browser: id === "browser", reveal: id === "reveal", choose: id === "with" && !app });
+    }
+  }
   /** A tab in the project's space; the first thread of a project makes the space. */
   async start(project, argv, folder) {
     const ps = panes(), all = spaces().filter(s => !s.machine), of = await Promise.all(all.map(s => this.projectOf(ps.find(p => p.cwd && s.tabs.some(tab => tab.id === p.tab))?.cwd ?? s.folder)));

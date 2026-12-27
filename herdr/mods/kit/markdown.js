@@ -1,5 +1,6 @@
-import { absolute } from "./platform.js";
 // A Markdown source as blocks that are drawn and commented on one at a time. Pure: tests/markdown.test.ts runs it.
+import { isPicture } from "./actions.js";
+import { absolute } from "./platform.js";
 import { fullOf, leads, place, resolve, within } from "./talk.js";
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/, LIST = /^ {0,3}([-*+]|\d+[.)])(\s|$)/, HEAD = /^ {0,3}(#{1,6})(\s|$)/, RULE = /^ {0,3}([-*_])(\s*\1){2,}\s*$/, TABLE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
@@ -84,25 +85,24 @@ export function table(source) {
   return { rows, align, wide };
 }
 
+const escapedPath = s => s.replaceAll("%", "%25").replaceAll("#", "%23").replaceAll("?", "%3F").replaceAll(" ", "%20");
 /** Codex names its sources with a mark of its own app: here it's a link to the file. */
-export const cited = text => text.includes(":codex-file-citation{") ? text.replace(/:codex-file-citation\{([^{}\n]*)\}/g, (all, a) => { const path = /path="([^"]+)"/.exec(a)?.[1]; return path ? `[${path.split("/").at(-1)}](<${path}>)` : ""; }) : text;
+export const cited = text => text.includes(":codex-file-citation{") ? text.replace(/:codex-file-citation\{([^{}\n]*)\}/g, (all, a) => { const path = /path="([^"]+)"/.exec(a)?.[1]; return path ? `[${path.split("/").at(-1)}](<${escapedPath(path)}>)` : ""; }) : text;
 
 /** Where a link on a page leads: { path, line, or } in `root` or elsewhere on the disk, `or`: where else it may be; { open } for a page of the web or another program, null for a place on the same page. `dir`: the folder of the page. */
 export function target(root, dir, url) {
-  const file = /^file:/i.test(url);
-  const to = file ? null : leads(url);
-  if (!file && !to?.path) return to && { open: url };
-  // Made for an editor: the whole path is in it.
-  if (!file && /^[a-z-]+:\/\//i.test(url)) return { path: within(root, to.path), ...(to.line ? { line: to.line } : {}) };
-  const { path, line } = place(url), more = line ? { line } : {};
-  if (!path) return null;
+  const to = leads(url);
+  if (!to?.path) return to && { open: to.page ?? to.out };
+  const { path, line, suffix } = to, more = { ...(line ? { line } : {}), ...(suffix ? { suffix } : {}) };
+  // Explicit file and editor URLs, including Windows drives, are already on this disk.
+  if (/^(?:[a-z-]+:\/\/|file:|[a-z]:[\\/])/i.test(url)) return { path: within(root, resolve("", path)), ...more };
   if (!absolute(path)) return { path: within(root, resolve(fullOf(root, dir), path)), ...more };
   // On a site "/" is the root of the project; on this disk it's the root of the disk.
-  return file || path.startsWith(`${root}/`) ? { path: within(root, resolve("", path)), ...more } : { path: within(root, resolve(root, `.${path}`)), or: [resolve("", path)], ...more };
+  return path.startsWith(`${root}/`) ? { path: within(root, resolve("", path)), ...more } : { path: within(root, resolve(root, `.${path}`)), or: [resolve("", path)], ...more };
 }
 
-const PIC = /(`+)[^`][\s\S]*?\1(?!`)|\[\s*!\[([^\]]*)\]\(\s*(<[^>\n]+>|(?:[^()\n]|\([^()\n]*\))+?)(?:\s+"[^"\n]*")?\s*\)\s*\]\([^)\n]*\)|!\[([^\]]*)\]\(\s*(<[^>\n]+>|(?:[^()\n]|\([^()\n]*\))+?)(?:\s+"[^"\n]*")?\s*\)|<img\b[^>]*>/gi;
-const DRAWN = /\.(?:png|jpe?g|gif|webp|bmp|ico|tiff?|svg|heic|heif|avif)$/i, BARE = /^(?:\s|<\/?[a-z][^>]*>|&nbsp;)*$/i, MARK = /^\s*(?:[-*+]|\d+[.)]|>)\s*$/;
+const PIC = /(`+)[^`][\s\S]*?\1(?!`)|\[\s*!\[([^\]]*)\]\(\s*(<[^>\n]+>|(?:[^()\n]|\([^()\n]*\))+?)(?:\s+"[^"\n]*")?\s*\)\s*\]\(\s*(?<link><[^>\n]+>|(?:[^()\n]|\([^()\n]*\))+?)(?:\s+"[^"\n]*")?\s*\)|!\[([^\]]*)\]\(\s*(<[^>\n]+>|(?:[^()\n]|\([^()\n]*\))+?)(?:\s+"[^"\n]*")?\s*\)|<img\b[^>]*>/gi;
+const BARE = /^(?:\s|<\/?[a-z][^>]*>|&nbsp;)*$/i, MARK = /^\s*(?:[-*+]|\d+[.)]|>)\s*$/;
 /** A text with pictures of this disk in it, in parts: { text, start } and { pic, alt, wide }. null: it has none. */
 export function pictures(source) {
   if (!source.includes("![") && !/<img/i.test(source)) return null;
@@ -112,11 +112,12 @@ export function pictures(source) {
   for (const m of source.matchAll(PIC)) {
     if (m[1]) continue;
     const tag = m[0][0] === "<" ? k => new RegExp(`\\b${k}\\s*=\\s*["']?([^"'>]+)`, "i").exec(m[0])?.[1] : null;
-    const url = (tag ? tag("src") : m[3] ?? m[5])?.trim().replace(/^<|>$/g, "").replace(/[?#].*$/, "");
-    if (!url || /^(?!file:)[a-z][a-z+.-]+:/i.test(url) || !DRAWN.test(url)) continue;
+    const url = (tag ? tag("src") : m[3] ?? m[6])?.trim().replace(/^<|>$/g, "").replace(/[?#].*$/, "");
+    if (!url || /^(?!file:)[a-z][a-z+.-]+:/i.test(url) || !isPicture(url)) continue;
     words(m.index);
     const wide = tag && /^\d+(?:px)?$/.test(tag("width")?.trim() ?? "") ? parseInt(tag("width")) : null;
-    out.push({ pic: place(url).path, alt: (tag ? tag("alt") : m[2] ?? m[4]) ?? "", ...(wide ? { wide } : {}) });
+    const link = m.groups?.link?.trim().replace(/^<|>$/g, "");
+    out.push({ pic: place(url).path, alt: (tag ? tag("alt") : m[2] ?? m[5]) ?? "", ...(wide ? { wide } : {}), ...(link && leads(link) ? { link } : {}) });
     from = m.index + m[0].length;
   }
   if (!from) return null;
@@ -125,8 +126,10 @@ export function pictures(source) {
 }
 
 const CODE = /(^|[^`[])(`+)([^`\n]+)\2(?!`|\]\()/g;
-const PATH = /^(?:~\/|\.{0,2}\/)?[^\s`'"<>|*?(){}[\]$;,=\\:]+(?::\d+(?:[:-]\d+)?)?$/;
-const pathy = s => s.length < 400 && !/^(?:\.{1,2}|-.*|\/+)$/.test(s) && PATH.test(s) && (s.includes("/") || /\.[a-z][a-z0-9]{0,8}(?::\d+(?:[:-]\d+)?)?$/i.test(s));
+// Inline code is a literal file name, not a URL. Spaces, #, % and parentheses are common in downloads.
+const PATH = /^(?:[a-z]:[\\/])?[^`"<>|*?{}$;=:\u0000-\u001f]+(?::\d+(?:[:-]\d+)?)?$/i;
+const pathy = s => s.length < 400 && !/^(?:\.{1,2}|-.*|[\\/]+)$/.test(s) && PATH.test(s) && (/[\\/]/.test(s) || /\.[a-z][a-z0-9]{0,8}(?::\d+(?:[:-]\d+)?)?$/i.test(s));
+export const literalPath = s => s.replace(/:\d+(?:[:-]\d+)?$/, "");
 /** Words written as code that may be the path of a file. */
 export const paths = source => source.includes("`") ? [...source.matchAll(CODE)].map(m => m[3].trim()).filter(pathy) : [];
 /** Herdr takes "$15** and 8, then $" for a formula, draws it as it's written and loses the bold in it: a dollar is a dollar. Code and addresses keep theirs. */
@@ -135,8 +138,11 @@ const DOLLAR = /(`+)[\s\S]*?[^`]\1(?!`)|\S*:\/\/\S*|\\[\s\S]|\$/g;
 export function linkMarks(source, to) {
   const out = to && source.includes("$") ? [...source.matchAll(DOLLAR)].filter(m => m[0] === "$").map(m => ({ at: m.index, add: "\\" })) : [];
   if (to && source.includes("`")) for (const m of source.matchAll(CODE)) {
-    const s = m[3].trim(), full = pathy(s) && to(s), at = m.index + m[1].length, end = m.index + m[0].length;
-    const url = /^https?:\/\/[^\s<>]+$/i.test(s) ? s : full ? `${full.replaceAll("%", "%25")}${/:\d+/.exec(s)?.[0] ?? ""}` : null;
+    const s = m[3].trim(), at = m.index + m[1].length, end = m.index + m[0].length;
+    const dest = !/[\s<>]/.test(s) && leads(s);
+    const link = dest?.page ?? (dest?.path && /^[a-z][a-z-]+:\/\//i.test(s) || /^(?:mailto|tel):/i.test(s) && dest?.out ? s : null);
+    const full = !link && pathy(s) && to(s);
+    const url = link || (full && `${escapedPath(full)}${/:\d+/.exec(s)?.[0] ?? ""}`);
     if (url) out.push({ at, add: "[" }, { at: end, add: `](<${url}>)` });
   }
   return out.sort((a, b) => a.at - b.at);

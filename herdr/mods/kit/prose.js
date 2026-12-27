@@ -9,8 +9,10 @@ import { extendWord, wordRows } from "./selection.js";
 import { codeFont, face } from "./font.js";
 import { kindColor } from "./panel.js";
 import { VISUAL, read } from "./spec.js";
-import { resolve } from "./talk.js";
-import { blank, copyButton, drawn, lost, shot, shown } from "./ui.js";
+import { fileURL } from "./actions.js";
+import { pictureFile, thumbnail } from "./file-tools.js";
+import { leads, resolve } from "./talk.js";
+import { blank, copyButton, drawn, lost, shown } from "./ui.js";
 
 const memo = new Map();
 /** Text between tables and code stays in one piece, so a selection can run through it. */
@@ -157,7 +159,11 @@ export function mixed(t, key, list, width, tall, look, say) {
 }
 function drawing(t, key, x, width, tall, look) {
   const full = resolve(look.cwd, x.pic), pic = shown(look.engine, full, look.at), room = Math.min(width, x.wide ?? width);
-  if (pic) return shot(t, key, pic, room, tall, () => look.show({ ...pic, path: full }));
+  if (pic) {
+    const to = x.link && leads(x.link);
+    const link = to?.path ? fileURL(resolve(look.cwd, to.path), to.suffix || (to.line ? "#L" + to.line : "")) : to?.page ?? to?.out;
+    return thumbnail(t, key, pic, room, tall, cx => link && look.go ? look.go(x.link, cx) : look.show({ ...pic, path: full }), { path: full, root: look.root, backTo: look.backTo, link });
+  }
   return lost(full, look.at) ? div().id(key).text_size(12.5).text_color(t.dim).child(T`There is no picture ${x.pic}`) : blank(t, key, Math.min(room, 320), Math.min(tall, 200));
 }
 
@@ -202,7 +208,7 @@ export function diagram(t, id, source, width, look) {
   const d = whole ? drawn(look.engine, body, { text: c("foreground"), line: c("muted"), fill: c("raised"), border: c("input"), soft: bg, note: c("hover"), ink: bg, hues: ["ansi4", "ansi2", "ansi3", "ansi5", "ansi6", "ansi1"].map(c) }) : null;
   if (!whole || d?.failed) return code(t, id, source, width);
   return h_flex().id(`${id}-box`).w_full().min_h(90).relative().justify_center().items_center().p(16).rounded(10).bg(t.surface).border_1().border_color(t.border)
-    .child(d ? shot(t, `${id}-pic`, d, width - 34, 460, () => look.show({ ...d, grow: true })) : div().text_color(t.dim).child(T("Drawing the diagram…")))
+    .child(d ? thumbnail(t, `${id}-pic`, d, width - 34, 460, () => look.show({ ...d }), { ...pictureFile(d), backTo: look.backTo }) : div().text_color(t.dim).child(T("Drawing the diagram…")))
     .child(div().absolute().top(6).right(6).child(copyButton(t, `${id}-copy`, T("Copy the source of the diagram"), body)));
 }
 
