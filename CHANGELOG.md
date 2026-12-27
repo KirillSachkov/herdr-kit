@@ -6,6 +6,10 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+### Fixed
+
+- **Opening a chat** no longer shifts the conversation several times as collapsed agent steps load.
+
 ## [0.22.0] - 2026-12-27
 
 ### Added

@@ -196,6 +196,20 @@ export function edges({ off, vh, total, stick, tail, older, from }) {
   };
 }
 
+/** Before revealing a thread, fill a short viewport from the local turns
+ *  first. Hundreds of collapsed steps can fit on a single line. A reader
+ *  away from the end keeps their own position, even on a short page. */
+export function opening(page) {
+  const { stick, off, vh, total } = page;
+  if (!page.measured || !vh || !total || page.loading) return "wait";
+  if (!stick) return "show";
+  if (total - off - vh > 1) return "end";
+  const edge = edges(page);
+  if (edge.before) return "more";
+  if (edge.request && !page.retry) return "read";
+  return "show";
+}
+
 /** Which of `n` turns are drawn. Both numbers count from the end. */
 export function span(n, { shown, tail = 0 }) { return { from: Math.max(0, n - shown), to: tail < n ? n - tail : n }; }
 /** The same numbers for a place far back: some turns from it on, not everything up to the end. */

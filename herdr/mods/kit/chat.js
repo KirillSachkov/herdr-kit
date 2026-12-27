@@ -10,7 +10,7 @@ import { command } from "./commands.js";
 import { bindKeys, chip, Composer } from "./composer.js";
 import { asOfNow, Conversation, outgoing } from "./conversation.js";
 import { Engine } from "./engine.js";
-import { aim, around, batch, blocks, edges, HEAD, markAt, PAD, PAGE, portion, PREFETCH, span, TURNS, viewport } from "./feed.js";
+import { aim, around, batch, blocks, edges, HEAD, markAt, opening, PAD, PAGE, portion, PREFETCH, span, TURNS, viewport } from "./feed.js";
 import { Folders } from "./folders.js";
 import { fontKey } from "./font.js";
 import { ahead } from "./changes.js";
@@ -41,7 +41,7 @@ const TARGET = 0, MARK = 3, END = 5;
 const AHEAD = 300;
 /** Conversations kept ready to be shown at once; the engine has the others. */
 const PAGES = 8;
-/** How long the page before may stay on screen after a press, in milliseconds. */
+/** Time budget in milliseconds for the engine reply and for the layout after it. */
 const PATIENCE = 220;
 
 /** How much of what is drawn lies under the view. */
@@ -117,6 +117,7 @@ export class Chat {
 
   /** Follows what the person opened. Runs outside of drawing: it makes fields and scrolls. */
   async turn(cx, o) {
+    if (this.want !== o.at) return;
     this.failed = null;
     const mine = () => this.want === o.at, soon = cx.sleep(PATIENCE), keys = cx.sleep(40);
     if (o.new) {
@@ -128,14 +129,14 @@ export class Chat {
       cx.notify();
     } else {
       // The page on screen stays until the next one can be drawn whole. What takes longer than an eye forgives is waited for on an empty page: its name is on the bar.
-      let id = null, whole = false;
-      soon.then(() => { if (mine() && !whole && this.at !== id) { this.land(id); cx.notify(); } });
+      let id = null, waiting = true;
+      soon.then(() => { if (mine() && waiting && this.at !== id) { this.land(null); cx.notify(); } });
       try {
         // One the engine doesn't have any more is made again from what it was.
         // A copy just made here is known before the engine broadcasts its row.
         id = this.chats.heard && this.created !== o.chat && !this.chats.list.some(c => c.id === o.chat) ? null : o.chat ?? null;
         this.created = null;
-        if (!id && !o.session && !o.fork) { whole = true; return store.openNew(); }
+        if (!id && !o.session && !o.fork) { waiting = false; return store.openNew(); }
         if (!id) {
           const known = o.session && this.chats.list.find(c => c.session === o.session);
           const r = known ? { chat: known.id } : await this.engine.call("chat.new", { agent: o.agent, cwd: o.cwd, session: o.session, fork: o.fork, before: o.before, of: o.of, leg: o.leg, title: o.title, updated: 0, open: o.order });
@@ -153,12 +154,14 @@ export class Chat {
         this.forget(p);
         const branch = this.branch(p);
         await this.engine.call("chat.open", { chat: id, limit: PAGE, show: true });
-        if (this.next === id) await Promise.race([soon, Promise.all([p.branch ? null : branch, this.drawn(cx, p)])]);
+        if (!mine()) return;
+        waiting = false;
+        if (this.next === id) await Promise.all([p.branch ? null : Promise.race([soon, branch]), this.drawn(cx, p, mine)]);
       } catch (e) {
         if (mine()) this.failed = e;
       }
       if (!mine()) return;
-      whole = true;
+      waiting = false;
       if (this.at !== id) this.land(id);
       cx.notify();
     }
@@ -174,12 +177,34 @@ export class Chat {
     this.ofKids();
   }
   /** Everything on a page has its size, its visuals and pictures, and it stands at its end. */
-  async drawn(cx, p) {
+  async drawn(cx, p, mine) {
+    const s = p.scroll, fillUntil = Date.now() + PATIENCE;
+    let until = fillUntil, last = p.layout;
     this.settle(p); cx.notify();
     const made = s => s.near === "-" || s.h !== undefined && !s.waits && ![...s.visuals.values()].some(v => v.hold.waits?.());
-    while (this.next === p.id && !(p.whole && p.foot !== undefined && [...p.seats.values()].every(made) && p.scroll.content_size().height && (!p.stick || under(p.scroll) <= 1))) {
-      if (p.stick && under(p.scroll) > 1) { p.scroll.scroll_to_item(END); cx.notify(); }
+    while (Date.now() < until) {
       await cx.sleep(4);
+      if (!mine() || this.next !== p.id) return;
+      // ScrollHandle keeps the previous visit's measurements while hidden.
+      if (last === p.layout) continue;
+      last = p.layout;
+      const { from } = viewport(p);
+      const step = opening({
+        stick: p.stick, off: s.offset().y, vh: s.viewport_size().height, total: s.content_size().height,
+        from, older: p.reading.older, retry: p.retry === "before", loading: p.loading,
+        measured: p.whole && p.foot !== undefined && last.foot === p.foot && [...p.seats.values()].every(made),
+      });
+      if (step === "show") return;
+      // Give the last batch time to reach the bottom, even if it arrived
+      // just as the budget for requesting more history ran out.
+      if (step === "read" || step === "more") {
+        if (Date.now() >= fillUntil) return;
+        until = Date.now() + PATIENCE;
+        if (step === "read") this.loadPage(cx, p, "before");
+        else this.more(p, blocks(p), from);
+      }
+      if (step === "end") s.scroll_to_item(END);
+      if (!p.loading) cx.notify();
     }
   }
   /** Shows a page from now on, null: an empty one. One that has its words is there at once, those of a slow one fade in. */
@@ -327,7 +352,7 @@ export class Chat {
   async extend(cx, p, back = 0) {
     const was = p.items, limit = Math.max(was.length + PAGE, back + 40);
     await this.engine.call("chat.open", { chat: p.id, limit });
-    for (let i = 0; p.items === was && p === this.now && i < 75; i++) await cx.sleep(20);
+    for (let i = 0; p.items === was && (p === this.now || p.id === this.next) && i < 75; i++) await cx.sleep(20);
   }
   /** Read just the missing page. A late reply cannot overwrite an open,
    *  a jump, a different thread or a message received during the read. */
@@ -346,10 +371,11 @@ export class Chat {
         const page = await this.engine.call("chat.history", { chat: p.id, [direction]: id, limit: PAGE });
         // Keep the measurements and their native target in one layout.
         while (p.lift && p.loading === token && p === this.now) await cx.sleep(16);
-        if (p.loading !== token || p !== this.now || view !== p.reading) return;
+        if (p.loading !== token || p !== this.now && p.id !== this.next || view !== p.reading) return;
         const count = p.items.length;
         if (next ? p.browse(page) : view.prepend(page)) {
           if (p.items.length !== count) this.rail.update(p, { added: p.items.length - count });
+          if (p.stick) p.scroll.scroll_to_item(END);
           this.settle(p);
         } else p.retry = direction;
       } catch {
@@ -460,6 +486,12 @@ export class Chat {
     const s = p.scroll;
     return p.size && s.offset().y < p.off - 1 && p.size === `${s.content_size().height} ${s.viewport_size().height}` && under(s) > 1;
   }
+  /** Fill the room above a short tail without losing the last message. */
+  more(p, list, from) {
+    p.shown += batch(list, from, -1);
+    p.scroll.scroll_to_item(END);
+    this.settle(p);
+  }
   /** Stays at the end while new text comes, until the person scrolls up. */
   watch(cx) {
     if (this.stale) { this.stale = false; cx.notify(); }
@@ -485,9 +517,9 @@ export class Chat {
     if (edge.after && p.past && p.tail <= PREFETCH) this.loadPage(cx, p, "after");
     if (edge.before && !p.stick) return this.lift(cx, p, list, from);
     if (edge.after && p.tail || edge.before && p.stick) {
-      if (edge.after) p.tail -= batch(list, to, 1);
-      else { p.shown += batch(list, from, -1); s.scroll_to_item(END); }
-      this.settle(p); cx.notify(); return;
+      if (edge.after) { p.tail -= batch(list, to, 1); this.settle(p); }
+      else this.more(p, list, from);
+      cx.notify(); return;
     }
     // Grown (or the room for it shrank) under a view that follows it: go after it.
     if (p.stick && left > 1 && resized) { s.scroll_to_item(END); cx.notify(); }
@@ -1010,6 +1042,7 @@ export class Chat {
   // A conversation
 
   feed(t, p) {
+    if (p.id === this.next) p.layout = { foot: p.foot };
     const { more, older: before, body: rest } = this.plan(p), all = p.reading.turns, seen = p.seats, wants = [...before, ...rest].filter(w => w.near !== "-");
     // Something a turn shows has changed with a press here: its view learns it right after this drawing.
     if (!this.late && wants.some(w => !seen.has(w.key) || !same(seen.get(w.key), w))) { this.late = true; this.cx.spawn(async cx => { await cx.sleep(1); this.late = false; if ((this.now === p || this.next === p.id) && this.settle(p)) cx.notify(); }); }

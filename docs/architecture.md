@@ -198,7 +198,7 @@ Herdr draws all motion itself, the mod's code does not run during it. The rules 
 
 What changed before your eyes moves. What the person has gone to simply stands in its place. Hence:
 
-- **A transition is one frame.** The next thread is prepared invisible under the previous one and replaces it as a whole (`await`, `drawn`, `land` in `chat.js`), the previous file and changes stand until the new ones are read (`PATIENCE`). The redraw after a transition is calm: `begin(cx, true)`.
+- **A transition is one frame.** The next thread is prepared invisible under the previous one and replaces it as a whole (`await`, `drawn`, `land` in `chat.js`), the previous file and changes stand until the new ones are read (`PATIENCE`). The redraw after a transition is calm: `begin(cx, true)`. On return the chat waits for a fresh measurement. If collapsed steps leave room on screen, `opening` in `feed.js` fills it with earlier messages before the switch. It allows 220 ms to request more history and up to another 220 ms to position the final batch. A reader away from the end keeps their place.
 - **What is known is shown at once.** The latest answers of the engine lie in `known.js`, shared by all copies of the mod. "Loading…" appears no earlier than after 300 ms.
 - **Space opens up and folds away** rather than popping up: `slot` is one place, `rows` is rows, `turned` is what comes by itself, `fit` is a place where the content changed.
 - **Side parts slide out.** The content of the list and the panel comes from its own edge (`Arrival`), and the conversation glides to its new middle (`shift`), also when the panel itself changes width to suit a file. If the person drags the edge, the conversation follows the hand.

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { Chats } from "../herdr/mods/kit/chats.js";
 import { alike, asOfNow, Conversation, outgoing } from "../herdr/mods/kit/conversation.js";
-import { aim, around, atHit, batch, blocks, bubbleWidth, edges, laid, markAt, nearby, PAD, plan, portion, sections, span, viewport } from "../herdr/mods/kit/feed.js";
+import { aim, around, atHit, batch, blocks, bubbleWidth, edges, laid, markAt, nearby, opening, PAD, plan, portion, sections, span, viewport } from "../herdr/mods/kit/feed.js";
 const user = (id: string, ts = 1000) => ({ id, kind: "user", text: id, ts }), text = (id: string, more = {}) => ({ id, kind: "text", text: id, ts: 5000, ...more });
 const tool = (id: string, more = {}) => ({ id, kind: "tool", tool: { icon: "terminal", title: id, st: "ok", ...more }, ts: 3000 });
 
@@ -85,6 +85,30 @@ test("paging is automatic near either edge and follow resumes only at the live e
   expect(edges({ ...page, off: 6090 }).follow).toBe(false);
   expect(edges({ ...page, off: 6098 }).follow).toBe(true);
   expect(edges({ ...page, off: 6100, tail: 500 })).toEqual({ request: false, before: false, after: true, follow: false });
+});
+test("opening fills the screen behind the previous chat before revealing the last reply", () => {
+  const p = Object.assign(new Conversation(), { shown: 10, tail: 0, stick: true, open: new Set(), heights: new Map() });
+  const steps = Array.from({ length: 545 }, (_, i) => tool("step" + i));
+  const earlier = Array.from({ length: 10 }, (_, i) => [user("u" + i), text("a" + i)]).flat();
+  const items = [...earlier, user("question"), ...steps, text("answer")];
+  p.hear({ snapshot: { items: items.slice(-200), older: items.length - 200, state: state("idle"), paged: true } });
+  const next = (changes = {}) => opening({ measured: true, stick: p.stick, from: viewport(p).from, older: p.older, vh: 800, total: 800, off: 0, ...changes });
+  expect(next({ measured: false })).toBe("wait");
+  expect(next({ stick: false })).toBe("show");
+  expect(next({ retry: true })).toBe("show");
+  for (const n of [199, 399]) {
+    expect(p.turns[0].steps).toHaveLength(n);
+    expect(next()).toBe("read");
+    expect(next({ loading: true })).toBe("wait");
+    const older = Math.max(0, p.older - 200);
+    expect(p.prepend({ before: p.items[0].id, items: items.slice(older, p.older), older })).toBe(true);
+  }
+  expect(p.turns.at(-1)?.steps).toHaveLength(545);
+  expect(next()).toBe("more");
+  expect(next({ total: 1500 })).toBe("end");
+  expect(next({ total: 1500, off: 700 })).toBe("show");
+  expect(next({ stick: false, total: 1500, off: 120 })).toBe("show");
+  expect(opening({ measured: true, stick: true, vh: 800, total: 800, off: 0, older: 0, from: 0 })).toBe("show");
 });
 test("of a long conversation a few turns are drawn: the last ones, or those around a place", () => {
   expect(span(100, { shown: 10, tail: 0 })).toEqual({ from: 90, to: 100 });
