@@ -99,6 +99,8 @@ The same menu shows **Effort** and **Speed** when the model offers them. Tap a l
 
 To attach a file, tap the plus in the message field, choose one file up to 25 MB and add a message. The percentage shows how much the computer has received. A complete upload is saved under `pasted` in the Kit state folder. If the connection drops, check the thread before sending again. A retry starts the upload from the beginning. Update the VPS and the connector on each computer to use these features.
 
+Tap **Images** at the top of a thread to see pictures from the last 2,000 messages and steps, newest first. Tap a thumbnail there or in the chat, swipe to browse and tap **Save** for the original. The computer sends attachments, pictures from steps and local files linked in agent replies. Supported formats are PNG, JPEG, GIF, WebP and AVIF up to 25 MB. Deleted files and disconnected drives are unavailable. Web images stay links.
+
 Agent replies show Markdown headings, lists, quotes, links, tables and code. Swipe sideways inside a wide table or code block to see the rest. Copy keeps the original Markdown.
 
 Tap the shield below the message field to change permissions for this thread. The choices depend on the next agent. Full access lets the agent run commands without confirmation.

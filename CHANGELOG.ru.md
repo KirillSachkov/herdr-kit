@@ -6,6 +6,12 @@
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-27
+
+### Добавлено
+
+- **Изображения на телефоне**. Миниатюры видны прямо в чате. Кнопка вверху треда открывает галерею, где можно листать картинки и сохранять оригиналы. Обнови Kit на компьютере и [сервис на VPS](docs/mobile.ru.md).
+
 ## [0.16.0] - 2026-12-27
 
 ### Добавлено
@@ -205,7 +211,8 @@
 
 Тексты окна – на русском.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.13.1...v0.14.0

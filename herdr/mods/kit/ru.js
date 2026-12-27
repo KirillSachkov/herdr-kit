@@ -1,5 +1,8 @@
 // Russian, by the English text in the code. Forms for 1, 2 and 5 are divided by "|"; "##" tells apart meanings that Russian says differently.
 export default {
+  "Images": "Изображения",
+  "No images in this thread": "В этом треде нет изображений",
+  "Image unavailable": "Изображение недоступно",
   "This browser is already paired with that computer.": "Этот браузер уже подключён к компьютеру.",
   "The connector could not start. Check Node.js and turn mobile access off and on.": "Подключение не запустилось. Проверьте Node.js, выключите и снова включите доступ с телефона.",
   "Copy address": "Скопировать адрес",

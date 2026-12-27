@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { maxBytes, partBytes } from "./limits.js";
+import { pictures } from "./pictures.js";
 
 // Accept bytes only, never a path supplied by the phone. Keep the saved copy for chat history.
 function decode(data,limit) {
@@ -115,7 +116,7 @@ export function request({id,op,chat,text,ask,choice,answers,limit,model,agent,fi
 // A phone is either an authenticated WebSocket or a private, ordered channel over SSH.
 export function conversation(phone, address, follow, computer, Client = WebSocket) {
   let ready = false, catalog, subscribed = false;
-  const chats = new Map(), upload = uploadBuffer();
+  const chats = new Map(), upload = uploadBuffer(), images = pictures();
   const {port,token} = address();
   const engine = new Client("ws://127.0.0.1:"+Number(port));
   engine.addEventListener("error", () => phone.close(4010));
@@ -144,6 +145,11 @@ export function conversation(phone, address, follow, computer, Client = WebSocke
       }
       const state=m.data?.snapshot?.state || m.data?.state;
       if (state?.id && m.ev==="chat:"+state.id) chats.set(state.id,state);
+      if (typeof m.ev==="string" && m.ev.startsWith("chat:")) {
+        const chat=m.ev.slice(5), source=chats.get(chat);
+        if (source?.open && images.collect(chat,source.cwd,m.data)) changed=true;
+        if (!source?.open) images.drop(chat);
+      }
       if (m.data?.chat && m.data.agent) chats.set(m.data.chat,{...m.data,open:1});
       if (m.id === 0 && m.ok && !ready) {
         clearTimeout(timeout);
@@ -154,7 +160,10 @@ export function conversation(phone, address, follow, computer, Client = WebSocke
         }));
         for (const c of m.data) chats.set(c.id,c);
       }
-      if (m.ev === "chats" && m.data.one) chats.set(m.data.one.id,m.data.one);
+      if (m.ev === "chats" && m.data.one) {
+        chats.set(m.data.one.id,m.data.one);
+        if (!m.data.one.open) images.drop(m.data.one.id);
+      }
     }
     if (phone.bufferedAmount > 4000000) return phone.terminate();
     if (phone.readyState === 1) phone.send(changed?JSON.stringify(batch):data.toString());
@@ -163,6 +172,7 @@ export function conversation(phone, address, follow, computer, Client = WebSocke
   phone.once("close", () => {
     clearTimeout(timeout);
     upload.clear();
+    images.clear();
     engine.close();
   });
   phone.on("message", raw => {
@@ -170,6 +180,13 @@ export function conversation(phone, address, follow, computer, Client = WebSocke
       if (!ready) return phone.close(1008);
       const input = JSON.parse(raw);
       if (input.ack === 1) return engine.send('{"ack":1}');
+      if (input.op==="picture.part" && Number.isSafeInteger(input.id) && input.id>0) {
+        const reply=data=>{
+          if (phone.readyState===1) phone.send(JSON.stringify([{id:input.id,ok:!!data,part:true,data}]));
+        };
+        if (!chats.get(input.chat)?.open) return reply();
+        return images.part(input).then(reply,()=>reply());
+      }
       if (input.op==="upload.part" && Number.isSafeInteger(input.id) && chats.get(input.chat)?.open) {
         const reply={id:input.id,ok:true,part:true};
         try { reply.data=upload.part(input); } catch { reply.ok=false; }
@@ -177,6 +194,7 @@ export function conversation(phone, address, follow, computer, Client = WebSocke
       }
       const call = request(input,chats,catalog);
       if (!call) return phone.send(JSON.stringify([{id:input.id,ok:false}]));
+      if (call.op==="unsub") images.drop(input.chat);
       if (call.op==="chat.open" && !subscribed) {
         subscribed=true;
         engine.send(JSON.stringify({id:"models",op:"sub",topic:"catalog"}));

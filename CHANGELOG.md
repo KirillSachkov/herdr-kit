@@ -6,6 +6,12 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-27
+
+### Added
+
+- **Images on your phone**. Preview pictures in chat or tap the gallery button at the top of a thread to swipe through them and save originals. Update Kit on your computer and the [service on your VPS](docs/mobile.md).
+
 ## [0.16.0] - 2026-12-27
 
 ### Added
@@ -205,7 +211,8 @@ The first release. Tested with Herdr 0.1.21 on macOS (Apple Silicon) and Linux.
 
 The texts of the window are in Russian.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.13.1...v0.14.0
