@@ -4,11 +4,32 @@ English · [Русский](README.ru.md)
 
 This fork of [KirillSachkov/herdr-kit](https://github.com/KirillSachkov/herdr-kit) adds a **pinned chat with your existing ChatGPT Dot** on macOS. Press **⌘0** to ask Dot a question, switch back to Codex or Kimi, and see when the reply arrives. Your coding agents keep their own threads and sessions.
 
-[Connect Dot](dot/README.md#before-installing) · [Email and file limits](dot/README.md#limits-and-private-data) · [Rollback and updates](dot/README.md#rollback-and-updates) · [Original Herdr Kit](#original-herdr-kit)
+[Herdr Snow](#herdr-snow) · [Connect Dot](dot/README.md#before-installing) · [Email and file limits](dot/README.md#limits-and-private-data) · [Rollback and updates](dot/README.md#rollback-and-updates) · [Original Herdr Kit](#original-herdr-kit)
 
 ![Dot reviewing customer feedback in Herdr Kit, with rates.txt ready to send](docs/images/dot-chat.png)
 
 *Demo conversation with fictional data. Dot reviews checkout feedback while the implementation stays in a separate coding thread.*
+
+## Herdr Snow
+
+Three layers of pixel snow drift behind chat messages. Small flakes fall more slowly than large ones. The sidebar and terminal stay clear.
+
+| Agent chat | Pinned Dot |
+| --- | --- |
+| [![Store hours in a chat with snow](docs/images/snow-chat.png)](docs/images/snow-chat.png) | [![Pickup reminder in Dot with snow](docs/images/snow-dot.png)](docs/images/snow-dot.png) |
+
+*Herdr screenshots with a fictional conversation. Click either image for the full size.*
+
+On macOS, start with Herdr Kit 0.16.0, Node.js 22+ and `herdr-app` on your PATH. Dot is optional. To include it in the snowy layout, install the [Dot add-on](dot/README.md) first. From the root of this branch, run
+
+```sh
+node snow/install.mjs
+herdr-app do layout.switch '{"name":"snow"}'
+```
+
+Turn off **Settings → Look → Herdr Snow → Pixel snow** to keep the palette without motion. To return to the original layout, select **Kit** or run `herdr-app do layout.switch '{"name":"kit"}'`.
+
+Snow copies the installed mods and adds shortcuts for those copies. Kit updates do not propagate to them automatically. Before rolling back Dot, switch to Kit and restore the original `keys.json` from `~/.config/herdr-app/.snow-keys-before`. Save any later shortcut edits first. The installer refuses to overwrite an existing installation.
 
 ## What this fork adds
 

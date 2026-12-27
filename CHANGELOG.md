@@ -8,6 +8,7 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ### Added
 
+- [Herdr Snow](README.md#herdr-snow) adds a separate layout with optional pixel snowfall in Kit and Dot chats.
 - Optional [personal Dot chat](dot/README.md) for macOS with Gmail delivery, unread counts and adaptive polling.
 
 ## [0.16.0] - 2026-12-27
