@@ -103,7 +103,7 @@ pub struct Look { pub w: u32, pub h: u32, pub dark: bool, pub scale: f64 }
 /// The file in a tab. `going`: which sending to an address hasn't been answered yet; 0: none.
 #[derive(Default)]
 struct Leaf { target: String, session: String, url: String, title: String, loading: bool, going: u64, error: Option<String>, dialog: Value, chooser: Option<i64>, movie: Option<(u64, u64)> }
-struct Tab { leaf: Leaf, look: Look, dir: PathBuf, n: u64, frame: Value, casts: Option<String>, acked: Instant, touched: Option<Instant>, seen: Instant }
+struct Tab { leaf: Leaf, look: Look, dir: PathBuf, n: u64, frame: Value, painted: bool, casts: Option<String>, acked: Instant, touched: Option<Instant>, seen: Instant }
 impl Tab {
     fn state(&self) -> Value {
         let l = &self.leaf;
@@ -208,10 +208,16 @@ impl Web {
                     let now = Instant::now();
                     // No name is used twice: the window knows a picture by its name.
                     let n = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as u64);
-                    self.tabs.lock().unwrap().insert(id.into(), Tab { leaf, look, dir: dir.into(), n, frame: Value::Null, casts: None, acked: now, touched: None, seen: now });
+                    self.tabs.lock().unwrap().insert(id.into(), Tab { leaf, look, dir: dir.into(), n, frame: Value::Null, painted: false, casts: None, acked: now, touched: None, seen: now });
                     self.prepare(&b, &session, look);
                     // An address given sooner would come to a page that isn't ready for it.
                     b.ask(&session, "Page.getFrameTree", json!({})).await?;
+                    // A document that blocks its own scripts must still be visible.
+                    let (me, weak, s) = (self.me.clone(), Arc::downgrade(&b), session.clone());
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        if let (Some(me), Some(b)) = (me.upgrade(), weak.upgrade()) { me.painted(&b, &s); }
+                    });
                     session
                 }
             }
@@ -355,7 +361,7 @@ impl Web {
         if want == t.casts { return }
         if want.is_some() || t.casts.is_some() { t.seen = Instant::now(); }
         if let Some(s) = t.casts.take() {
-            b.put(&s, "Page.stopScreencast", json!({}));
+            if t.painted { b.put(&s, "Page.stopScreencast", json!({})); }
             // Chrome ignores "frozen" while a page has emulated focus.
             b.put(&s, "Emulation.setFocusEmulationEnabled", json!({"enabled":false}));
             b.put(&s, "Page.setWebLifecycleState", json!({"state": "frozen"}));
@@ -363,9 +369,19 @@ impl Web {
         if let Some(s) = &want {
             b.put(s, "Page.setWebLifecycleState", json!({"state": "active"}));
             b.put(s, "Emulation.setFocusEmulationEnabled", json!({"enabled":true}));
-            b.put(s, "Page.startScreencast", json!({"format": if b.png.load(Ordering::Relaxed) { "png" } else { "jpeg" }, "quality": 85, "maxWidth": 8000, "maxHeight": 8000, "everyNthFrame": 1}));
+            if t.painted { Self::screencast(b, s); }
         }
         t.casts = want;
+    }
+    fn screencast(b: &Browser, s: &str) {
+        b.put(s, "Page.startScreencast", json!({"format": if b.png.load(Ordering::Relaxed) { "png" } else { "jpeg" }, "quality": 85, "maxWidth": 8000, "maxHeight": 8000, "everyNthFrame": 1}));
+    }
+    fn painted(&self, b: &Browser, s: &str) {
+        let mut tabs = self.tabs.lock().unwrap();
+        if let Some(t) = tabs.values_mut().find(|t| t.leaf.session == s && !t.painted) {
+            t.painted = true;
+            if t.casts.is_some() { Self::screencast(b, s); }
+        }
     }
     fn event(&self, b: &Arc<Browser>, v: &Value) {
         let (p, s, w) = (&v["params"], v["sessionId"].as_str().unwrap_or(""), |v: &Value| v.as_str().unwrap_or("").to_owned());
@@ -419,6 +435,7 @@ impl Web {
             "Inspector.targetCrashed" => if let Some(id) = self.with(s, |l, _| { l.loading = false; l.error = Some(tr!("The page crashed").into()); }) { self.told(&id); },
             "Runtime.bindingCalled" if p["name"] == "__kit" => {
                 let Ok(m) = serde_json::from_str::<Value>(p["payload"].as_str().unwrap_or("")) else { return };
+                if m["painted"] == true { self.painted(b, s); return }
                 if let Some(title) = m["title"].as_str() {
                     if let Some(id) = self.with(s, |l, _| l.title = title.chars().take(300).collect()) { self.told(&id); }
                     return
@@ -711,9 +728,14 @@ mod tests {
     const AT: &str = "<!doctype html><meta charset=utf-8><style>*{position:absolute;margin:0;left:0;width:200px;height:40px}html,body{width:600px;height:400px}</style>";
     #[tokio::test]
     async fn a_page_is_drawn_and_takes_the_mouse_and_the_keys() {
-        let Some(mut p) = Panel::new(&format!("{AT}<input id=i style='top:0' oninput='document.title=value'><select style='top:50px' onchange='document.title=value'><option>один<option>два<option>три</select><button style='top:100px' onclick='document.title=prompt(\"имя?\",\"x\")'>b</button><button style='top:150px' onclick='window.open(\"b.html\")'>нов</button>")).await else { return };
-        let f = p.until(|v| v["frame"]["w"] == 600).await;
-        let pic = p.dir.path().join("pics").join(f["frame"]["name"].as_str().unwrap());
+        let Some(mut p) = Panel::new(&format!("{AT}<style>html{{background:#08794a}}</style><input id=i style='top:0' oninput='document.title=value'><select style='top:50px' onchange='document.title=value'><option>один<option>два<option>три</select><button style='top:100px' onclick='document.title=prompt(\"имя?\",\"x\")'>b</button><button style='top:150px' onclick='window.open(\"b.html\")'>нов</button>")).await else { return };
+        if p.web.snapshot("t")["frame"].is_null() { p.until(|v| v["frame"]["w"] == 600).await; }
+        // Check the first one on disk, even when the window has already heard of the next.
+        let pic = std::fs::read_dir(p.dir.path().join("pics")).unwrap().flatten().map(|f| f.path())
+            .filter(|f| f.extension().is_some_and(|s| s == "jpg")).min().unwrap();
+        let pixels = image::load_from_memory(&std::fs::read(&pic).unwrap()).unwrap().to_rgb8();
+        let [red, green, blue] = pixels.get_pixel(900, 600).0;
+        assert!(red < 35 && green > 90 && blue < 100, "first frame is the document, not about:blank: {red} {green} {blue}");
         // Twice as sharp as it's big.
         assert_eq!(imagesize::size(&pic).map(|s| (s.width, s.height)).unwrap(), (1200, 800));
         p.press(20, 20).await;

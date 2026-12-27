@@ -174,10 +174,15 @@ export class Files {
     // A line is a place in the source; the drawn page has none.
     d.source = Boolean(more.a);
     if (d.kind === "loading") await Promise.race([this.sync(d).then(async () => { if (n !== this.nth || root !== this.root) return; this.reveal(d); await this.whole(d, n); }), this.cx.sleep(PATIENCE)]);
+    // The source can still be in the history after its browser tab has been evicted.
+    else if (d !== this.doc && this.viewer.lives(d, this.form(d)) && !this.viewer.pageOf(d)?.ready) await this.whole(d, n);
     this.mark = null;
     // Another one was asked for meanwhile.
     if (n !== this.nth || root !== this.root) { if (this.shown.get(root) !== d) this.let(d); return; }
-    if (this.doc !== d) this.leave(d);
+    if (this.doc !== d) {
+      this.viewer.transition(this.cx, this.doc, d);
+      this.leave(d);
+    }
     this.shown.delete(root); this.shown.set(root, d);
     this.viewer.watch(d, this.form(d));
     // A file with nothing to lose in a checkout left long ago is read anew when it's needed.
@@ -192,8 +197,9 @@ export class Files {
   }
   /** Waits until its first screen can be drawn at once. */
   async whole(d, n) {
-    // The panel is about to take the width it has for files.
-    const w = Math.floor(store.roomFor("code")), until = Date.now() + PATIENCE;
+    // On a link the panel is already open. Use its measured width, even a one-pixel
+    // difference from the estimate causes a second layout of the HTML file.
+    const w = this.doc && this.width || Math.floor(store.roomFor("code")), until = Date.now() + PATIENCE;
     this.preparing = d;
     try {
       while (n === this.nth && !this.repo.away && Date.now() < until && this.docs.get(d.full) === d && !this.viewer.ready(theme(), this.cx, d, this.form(d) ?? (this.reading(d) ? "md" : null), w >= WIDE ? w - SIDE : w, (this.height ?? 700) - 42)) await this.cx.sleep(8);

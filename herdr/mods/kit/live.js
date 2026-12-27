@@ -132,7 +132,7 @@ export class Live {
     Object.assign(this, { tab: null, topic: null, doc: null, asked: null, tried: null, url: null, state: null, field: null, cursor: null, frames: [], error: null, failed: false, line: [], busy: false });
   }
   /** Whether what was asked for is on screen, or why not is known. */
-  get ready() { return this.frames.length > 0 || Boolean(this.error || this.state?.error || this.failed); }
+  get ready() { return this.frames.length > 0 || Boolean(this.error || this.state?.error || this.state?.dialog || this.failed); }
   get redraw() { return () => this.cx.notify(); }
   call(op, args = {}) { return this.engine.call(op, { tab: this.tab, ...args }, true).catch(() => {}); }
   act(what, args) { return this.call("web.do", { do: what, ...args }); }
@@ -165,12 +165,13 @@ export class Live {
   choose(many) { const tab = this.tab; pickFiles({ prompt: T("Choose"), multiple: many }).then(paths => { if (this.tab === tab && paths?.length) this.act("files", { paths }); }).catch(() => {}); }
 
   /** The picture and what stands over it, in a box of this size. */
-  render(t, w, h, { url }) {
+  render(t, w, h, { url, still }) {
     const why = this.error ?? this.state?.error, ask = this.state?.dialog;
     const frame = this.frames.at(-1), media = frame && ["video", "audio"].includes(this.doc.kind);
     return div().id("kit-live-area").w(w).h(h).flex_none().relative().overflow_hidden()
       .when(Boolean(media), el => el.on_mouse_down("right", menuFor(fileOf(this.doc)))).children([
-      !why && (media ? div().absolute().left(Math.round((w - frame.w) / 2)).top(Math.round((h - frame.h) / 2)).w(frame.w).h(frame.h).child(this.view) : this.view),
+      !why && still && image(`cache/kit/${still.name}`).absolute().top(0).left(0).w(still.w).h(still.h),
+      !why && frame && (media ? div().absolute().left(Math.round((w - frame.w) / 2)).top(Math.round((h - frame.h) / 2)).w(frame.w).h(frame.h).child(this.view) : this.view),
       why && v_flex().absolute().inset_0().child(empty(t, why)).child(h_flex().px(14).gap(6).child(action(t, "kit-live-again", T("Try again"), true, () => this.retry())).child(action(t, "kit-live-out", T("Open in the browser"), false, () => store.outside({ path: url, browser: true, suffix: this.doc.suffix })))),
       ask && h_flex().absolute().inset_0().items_start().justify_center().pt(48).bg("#00000055").on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_key_down((e, cx) => { if (e.key === "escape") { this.reply(false); cx.stop_propagation(); cx.notify(); } }).child(this.ask(t, ask, w)),

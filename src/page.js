@@ -8,6 +8,12 @@
 
   // Its name, also one that changes: the browser tells only of the first.
   if (top === self) {
+    // The first animation callback still runs before the document's first paint.
+    // Never start the screencast on the blank target that precedes the file.
+    if (location.protocol === "file:") {
+      const next = requestAnimationFrame.bind(window);
+      next(() => next(() => tell({ painted: true })));
+    }
     let was = "";
     const name = () => { if (document.title !== was) tell({ title: was = document.title }); };
     addEventListener("DOMContentLoaded", () => { name(); new MutationObserver(name).observe(document.head ?? document, { subtree: true, childList: true, characterData: true }); });

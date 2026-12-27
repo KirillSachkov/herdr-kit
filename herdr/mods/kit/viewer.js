@@ -99,13 +99,26 @@ export class Viewer {
     return p;
   }
 
+  /** While Herdr decodes the first new picture, keep only the old pixels, without
+   * the page's click handlers or focus. Take them before the previous tab is parked. */
+  transition(cx, from, to) {
+    this.still = null;
+    const p = from && this.pageOf(from);
+    if (!p?.on || p.url !== from.full || !isPage(to.path) || !p.frames.length) return;
+    const still = this.still = { to, frame: p.frames.at(-1) };
+    cx.timer.after(160, cx => { if (this.still === still) { this.still = null; cx.notify(); } });
+  }
+
   render(t, cx, d, form, w, h) {
     // Another file starts at its top.
     if (this.at !== d.full) { this.hush(); this.at = d.full; this.leaves.home(); this.cells.home(); }
     if (form === "dir") return this.folder(t, cx, d);
     if (form === "image") return this.picture(t, d, w, h);
     if (form === "diagram") return this.page(t, d, `\`\`\`mermaid\n${d.text.trimEnd()}\n\`\`\``, w);
-    if (this.lives(d, form)) { const p = this.alive(t, cx, d, form, w, h); return p?.ready ? p.render(t, w, h, { url: d.full }) : this.wait(t, cx, d, form); }
+    if (this.lives(d, form)) {
+      const p = this.alive(t, cx, d, form, w, h), still = this.still?.to === d && this.still.frame;
+      return p && (p.ready || still) ? p.render(t, w, h, { url: d.full, still }) : this.wait(t, cx, d, form);
+    }
     const s = this.ask(cx, d, form), v = s.v;
     if (s.error) return v_flex().flex_1().child(empty(t, s.error)).child(h_flex().px(PAD).child(action(t, "kit-open", opener(d), false, () => { openOut(d); })));
     if (!v) return this.wait(t, cx, d, form);
