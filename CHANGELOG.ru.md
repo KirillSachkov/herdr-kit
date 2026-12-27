@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [0.22.1] - 2026-12-28
+
 ### Исправлено
 
 - **При открытии чата** переписка больше не прыгает несколько раз подряд, пока загружаются свёрнутые шаги агента.
@@ -267,7 +269,8 @@
 
 Тексты окна – на русском.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.22.1...HEAD
+[0.22.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.22.0...v0.22.1
 [0.22.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.21.2...v0.22.0
 [0.21.2]: https://github.com/KirillSachkov/herdr-kit/compare/v0.21.1...v0.21.2
 [0.21.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.21.0...v0.21.1
