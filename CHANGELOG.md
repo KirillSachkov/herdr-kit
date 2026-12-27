@@ -6,6 +6,8 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+## [0.21.2] - 2026-12-27
+
 ### Fixed
 
 - **Claude’s context meter** follows the working window shown by `/context`, even when the model can hold more.
@@ -255,7 +257,8 @@ The first release. Tested with Herdr 0.1.21 on macOS (Apple Silicon) and Linux.
 
 The texts of the window are in Russian.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.21.1...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.21.2...HEAD
+[0.21.2]: https://github.com/KirillSachkov/herdr-kit/compare/v0.21.1...v0.21.2
 [0.21.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.19.1...v0.20.0

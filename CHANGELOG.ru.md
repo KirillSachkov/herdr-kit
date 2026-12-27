@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [0.21.2] - 2026-12-27
+
 ### Исправлено
 
 - **Индикатор контекста Claude** показывает рабочее окно из `/context`, даже если модель вмещает больше.
@@ -255,7 +257,8 @@
 
 Тексты окна – на русском.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.21.1...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.21.2...HEAD
+[0.21.2]: https://github.com/KirillSachkov/herdr-kit/compare/v0.21.1...v0.21.2
 [0.21.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.19.1...v0.20.0
