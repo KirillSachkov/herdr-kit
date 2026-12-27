@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-27
+
 ### Добавлено
 
 - **Шкала сообщений справа** – наведи для просмотра запроса и ответа, листай колесом и нажми для перехода. ⌘⇧H или Ctrl+Shift+H ищет среди твоих сообщений.
@@ -234,7 +236,8 @@
 
 Тексты окна – на русском.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.19.1...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.19.1...v0.20.0
 [0.19.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.18.0...v0.19.1
 [0.18.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.16.0...v0.17.0

@@ -6,6 +6,8 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-27
+
 ### Added
 
 - **Message rail** on the right. Hover to preview prompts and replies, scroll through them and click to jump. Search your messages with ⌘⇧H or Ctrl+Shift+H.
@@ -234,7 +236,8 @@ The first release. Tested with Herdr 0.1.21 on macOS (Apple Silicon) and Linux.
 
 The texts of the window are in Russian.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.19.1...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.19.1...v0.20.0
 [0.19.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.18.0...v0.19.1
 [0.18.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.16.0...v0.17.0
