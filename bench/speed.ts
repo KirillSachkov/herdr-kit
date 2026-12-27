@@ -79,8 +79,18 @@ await measure("switching, 4 a second", async () => { for (let i = 0; i < 20; i++
 await measure("the switch key held down", async () => { sh("xdotool keydown alt; for i in $(seq 90); do xdotool key Down; sleep 0.02; done; xdotool keyup alt"); await sleep(500); });
 await measure("a new thread and back", async () => { for (let i = 0; i < 5; i++) { key("ctrl+shift+n"); await sleep(400); key("ctrl+3"); await sleep(400); } });
 await measure("menus and windows", async () => { for (let i = 0; i < 4; i++) { key("ctrl+shift+slash"); await sleep(300); key("Escape"); await sleep(200); at(120, 130); sh("xdotool click 3"); await sleep(300); key("Escape"); await sleep(200); } at(700, 400); });
-await measure("scrolling the huge one", async () => { await wheel(45, 4); await wheel(15, 5); }, () => go(chats[1]));
+await measure("scrolling the huge one", async () => { await wheel(45, 4); await wheel(15, 5); }, async () => {
+  await go(chats[1]);
+  // Selecting the same chat preserves its position. Compare the same
+  // stretch each time, including on versions that don't handle End.
+  if (times > 1) { sh("xdotool click --repeat 55 --delay 8 5"); await sleep(600); }
+});
 await measure("typing in the huge one", async () => { key("ctrl+l"); type("the quick brown fox jumps over the lazy dog and runs away from it", 45); key("ctrl+a"); key("BackSpace"); }, () => go(chats[1]));
+// Keep moving through earlier pages, including their first layout.
+await measure("continuous history", async () => {
+  sh("xdotool click --repeat 220 --delay 27 4");
+  sh("xdotool click --repeat 40 --delay 27 5");
+}, () => go(chats[1]));
 await measure("an agent that talks on screen", async () => { await storm(live); await sleep(5000); }, () => go(live));
 await measure("three at work behind", async () => { for (const id of [live, chats[8], chats[9]]) await storm(id); await sleep(5000); }, () => go(chats[5]));
 await measure("work in the background", async () => { await call("chat.send", { chat: live, text: "back beside", files: [] }); await sleep(5000); await call("chat.stop", { chat: live }).catch(() => {}); }, () => go(live));

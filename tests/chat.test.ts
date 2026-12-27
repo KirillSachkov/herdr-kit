@@ -48,6 +48,30 @@ test("a long answer and an open group both read straight through in bounded view
   expect(atHit(split[0].steps, "step9").filter(y => y.header)).toHaveLength(1);
 });
 
+test("a large Markdown section keeps its own view as the surrounding text crosses the viewport", () => {
+  const c = new Conversation(), rich = text("rich", { text: "A row in the table\n".repeat(200) });
+  const list = [...Array.from({ length: 10 }, (_, n) => text("a" + n)), rich, ...Array.from({ length: 11 }, (_, n) => text("b" + n))];
+  c.hear({ snapshot: { items: [user("u"), ...list], older: 0, state: state("idle") } });
+  const parts = sections(c.turns[0], new Set());
+  expect(parts.map(b => b.rest.length)).toEqual([10, 1, 11]);
+  expect(parts.flatMap(b => b.rest)).toEqual(list);
+  const visible = (a: number) => plan(parts, { shown: 3, range: { a, b: a + 3000 }, height: () => 4000 }).body.find(w => w.x === parts[1])?.near ?? "-";
+  expect(visible(1500)).toBe("");
+  expect(visible(6700)).toBe("");
+  expect(visible(8400)).toBe("-");
+  const tables = Array.from({ length: 20 }, (_, n) => text("table" + n, { text: rich.text }));
+  c.hear({ snapshot: { items: [user("u"), ...tables], older: 0, state: state("idle") } });
+  const views = sections(c.turns[0], new Set());
+  expect(batch(views, 0, 1)).toBeLessThan(4);
+  expect(batch(views, views.length, -1)).toBeLessThan(4);
+  // An answer in progress must not split under the reader mid-sentence.
+  const many = Array.from({ length: 19 }, (_, n) => text("p" + n));
+  c.hear({ snapshot: { items: [user("u"), ...many, text("end")], older: 0, state: state("working") } });
+  const before = sections(c.turns[0], new Set()).map(b => b.id);
+  c.hear({ item: text("end", { text: rich.text }) });
+  expect(sections(c.turns[0], new Set()).map(b => b.id)).toEqual(before);
+});
+
 test("paging is automatic near either edge and follow resumes only at the live end", () => {
   const page = { off: 400, vh: 900, total: 7000, stick: false, tail: 0, older: 60, from: 7 };
   expect(edges(page)).toEqual({ request: true, before: true, after: false, follow: false });
@@ -152,6 +176,23 @@ test("the turns of a new page are made a few in a frame, from the end", () => {
 });
 
 const state = (status: string, more = {}) => ({ status, asks: [], ...more });
+test("successive snapshots on an older host can each start halfway through different turns", () => {
+  const items = Array.from({ length: 330 }, (_, i) => [user("u" + i), text("a" + i)]).flat();
+  const p = Object.assign(new Conversation(), { shown: 230, tail: 200, open: new Set(), stick: false, heights: new Map() });
+  const snapshot = (n: number) => p.hear({ snapshot: { items: items.slice(n), older: n, state: state("idle") } });
+  snapshot(201);
+  const first = blocks(p)[0];
+  expect(first.id).toBe("start");
+  snapshot(1);
+  const view = viewport(p);
+  expect(view.body[0].key).toBe("u100");
+  expect(view.body.at(-1).key).toBe("u129");
+  const place = plan(blocks(p), { shown: 330, mark: markAt(first, { y: 0 }), height: () => 10 });
+  expect(place.body[0].key).toBe("u100");
+  expect(p.paged).toBe(false);
+  p.hear({ snapshot: { items: items.slice(201), older: 201, state: state("idle"), paged: true } });
+  expect(p.paged).toBe(true);
+});
 test("the first page may start in an expanded group and end far below it", () => {
   const group = Array.from({ length: 545 }, (_, i) => tool("step" + i));
   const p = Object.assign(new Conversation(), { shown: 5, tail: 0, open: new Set(["start", "g-step345"]), stick: false });

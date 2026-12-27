@@ -239,7 +239,10 @@ export class Chat {
       if (!p || p !== this.now && p.id !== this.next) { this.unfollow(topic.slice(5)); return false; }
       // The agent shows something: beside its own conversation only, and the keyboard stays where it is.
       if (d.show) { if (p === this.now && store.chatShown()) this.present(p, d.show); return false; }
-      if (d.snapshot) { p.loading = null; p.retry = false; }
+      if (d.snapshot) {
+        p.retry = p.loading?.before && d.snapshot.older && p.loading.before === d.snapshot.items[0]?.id ? "before" : null;
+        p.loading = null;
+      }
       if (p.stick && p === this.now && p.dragUntil > Date.now() && this.dragged(p)) p.stick = false;
       const last = p.items.at(-1), { first, done } = p.hear(d);
       const news = !p.stick && !p.unseen && (d.item || d.snapshot && last && last.id !== p.items.at(-1)?.id);
@@ -316,6 +319,13 @@ export class Chat {
   /** Draws the chat itself. What is asked for during a press in a view inside a view may redraw only that view: then the chat's own clock does it. */
   again() { this.cx.notify(); this.stale = true; }
   show(pic) { this.focus.focus(); this.big = pic; this.again(); }
+  /** After an update an older session host can finish its running turns.
+   *  While it does, it can only send a longer snapshot of the live tail. */
+  async extend(cx, p, back = 0) {
+    const was = p.items, limit = Math.max(was.length + PAGE, back + 40);
+    await this.engine.call("chat.open", { chat: p.id, limit });
+    for (let i = 0; p.items === was && p === this.now && i < 75; i++) await cx.sleep(20);
+  }
   /** Read just the missing page. A late reply cannot overwrite an open,
    *  a jump, a different thread or a message received during the read. */
   loadPage(cx, p, direction) {
@@ -324,6 +334,12 @@ export class Chat {
     const token = p.loading = { direction };
     cx.spawn(async cx => {
       try {
+        if (!p.paged) {
+          token.before = id;
+          await this.extend(cx, p);
+          if (p.loading === token) p.retry = direction;
+          return;
+        }
         const page = await this.engine.call("chat.history", { chat: p.id, [direction]: id, limit: PAGE });
         // Keep the measurements and their native target in one layout.
         while (p.lift && p.loading === token && p === this.now) await cx.sleep(16);
@@ -461,6 +477,7 @@ export class Chat {
     const list = blocks(p), { from, to } = span(list.length, p);
     const edge = edges({ off, vh, total, stick: p.stick, tail: p.tail || p.past, older: p.reading.older, from });
     if (edge.request) this.loadPage(cx, p, "before");
+    if (p.loading?.before && edge.before) return;
     if (edge.after && p.past && p.tail <= TURNS) this.loadPage(cx, p, "after");
     if (edge.before && !p.stick) return this.lift(cx, p, list, from);
     if (edge.after && p.tail || edge.before && p.stick) {
@@ -561,7 +578,14 @@ export class Chat {
       if (start && !p.reading.older) id = p.reading.items[0]?.id;
       if (!p.reading.index.has(id)) {
         if (p.index.has(id)) p.past = null;
-        else {
+        else if (!p.paged) {
+          const back = this.found?.hits.find(i => i.id === id)?.from_end;
+          const saved = p.prompts?.find(i => i.id === id)?.back;
+          const distance = start ? p.older : saved;
+          await this.extend(cx, p, back ?? (p.items.length + (distance ?? 0))).catch(() => {});
+          // A cut journal only knows it has a prefix until the first read.
+          if (current() && start && p.older) await this.extend(cx, p, p.items.length + p.older).catch(() => {});
+        } else {
           const where = start ? { first: true } : { around: id };
           const page = await this.engine.call("chat.history", { chat: p.id, ...where, limit: PAGE }).catch(() => null);
           if (!current()) return done();

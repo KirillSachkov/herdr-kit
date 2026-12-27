@@ -239,7 +239,7 @@ impl Chat {
         let from = (early.len() + i.talk.items().len()).saturating_sub(i.limit);
         let items: Vec<&Value> = early.iter().chain(i.talk.items()).skip(from).collect();
         // How many there are on the disk alone nobody has counted yet: at least one.
-        json!({"snapshot": {"state": self.state(i), "items": items, "older": from + (i.cut && early.is_empty()) as usize}})
+        json!({"snapshot": {"state": self.state(i), "items": items, "older": from + (i.cut && early.is_empty()) as usize, "paged": true}})
     }
     /// A title the agent made up: the person's own stays.
     pub fn name(&self, title: &str) {
@@ -1028,6 +1028,7 @@ mod tests {
         assert_eq!(last["newer"], 0);
         let i = c.lock();
         assert_eq!((i.limit, i.talk.items().len()), (3, original.len() - 437 + 1));
+        assert_eq!(c.snapshot(&i, &[])["snapshot"]["paged"], true);
     }
     #[tokio::test]
     async fn a_part_too_far_from_the_end_is_found_and_shown_and_not_kept() {

@@ -152,7 +152,8 @@ export function conversation(phone, address, follow, computer, Client = WebSocke
       if (state?.id && m.ev==="chat:"+state.id) chats.set(state.id,state);
       if (typeof m.ev==="string" && m.ev.startsWith("chat:")) {
         const chat=m.ev.slice(5), source=chats.get(chat);
-        if (m.data?.snapshot) { m.data.snapshot.pages=true; changed=true; }
+        // Both the session host and this connector must understand cursors.
+        if (m.data?.snapshot?.paged) { m.data.snapshot.pages=true; changed=true; }
         if (source?.open && images.collect(chat,source.cwd,m.data)) changed=true;
         if (!source?.open) images.drop(chat);
       }

@@ -36,6 +36,8 @@ bench/bench push          # after an edit in herdr/ or tests/
 bench/bench engine        # after an edit in src/
 bench/bench scroll        # three long chats with numbered rows, checks the page boundaries
 bench/bench speed         # a minute: what the window and the engine cost with a thousand sessions; `speed switching` runs one part, `speed switching 5` five times and gives the middle
+bench/bench speed scrolling 5    # the same stretch from the end five times
+bench/bench speed continuous 3   # keep reading up across earlier pages
 bench/bench do <<'S'
 at 610 640                # a click at a point of the picture
 say 'ask'                 # paste a text

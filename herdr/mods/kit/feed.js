@@ -26,6 +26,7 @@ export function bubbleWidth(room, text) {
 /** Bound the cost of a view even when a single reply consists of thousands
  *  of pieces or the reader opens a group with hundreds of tool calls. */
 const PIECES = 12;
+const rich = item => item?.text?.length > 2048;
 export const FEW = 20;
 export const TURNS = 10;
 export const PAGE = 200;
@@ -71,10 +72,13 @@ export function sections(x, open, starts) {
     }
   }
   if (rows.length <= PIECES && !rows.some(y => y.expanded)) return [x];
+  // Rich Markdown can be taller than a screen on its own. Crossing the
+  // edge of a nearby paragraph should not build its tables and code again.
+  const alone = y => y.expanded || rich(y.item) && (!x.live || y !== rows.at(-1));
   const blocks = [];
   for (let i = 0; i < rows.length;) {
     let end = i + 1;
-    if (!rows[i].expanded) while (end < rows.length && !rows[end].expanded && end - i < PIECES &&
+    if (!alone(rows[i])) while (end < rows.length && !alone(rows[end]) && end - i < PIECES &&
       !starts?.has(rows[end].item ?? rows[end].group[0])) end++;
     const chunk = rows.slice(i, end), first = i === 0;
     const key = rows[i].expanded ? `part-${rows[i].group[0].id}` : rows[i].id;
@@ -95,7 +99,9 @@ export function batch(all, edge, direction) {
     const x = all[direction < 0 ? edge - n - 1 : edge + n];
     if (!x) break;
     const size = x.root ? x.rest.length : Math.min(PIECES, x.answer.length);
-    cost += 1 + size;
+    // One large block of Markdown costs about as much as several small
+    // paragraphs. Limit how many tables or code blocks enter one layout.
+    cost += 1 + (x.root && size === 1 && rich(x.rest[0]) ? 8 : size);
     if (n && cost > FEW + PIECES) break;
     n++;
   }
@@ -144,10 +150,17 @@ export function blocks(p) {
     p.tail = 0;
   } else {
     const { from, to } = span(old.list.length, p), first = old.list[from];
-    const start = first && (list[from]?.id === first.id ? from : list.findIndex(x => x.id === first.id));
+    const locate = (w, n) => {
+      if (!w) return -1;
+      // "start" names any incomplete turn at the top of a page. An
+      // earlier page can start halfway through a different turn.
+      if (w.id === "start" && w.rest.length) return list.findIndex(x => x.rest.some(i => i.id === w.rest[0].id));
+      return list[n]?.id === w.id ? n : list.findIndex(x => x.id === w.id);
+    };
+    const start = locate(first, from);
     if (start >= 0) {
       p.shown = list.length - start;
-      const last = old.list[to - 1], end = last && (list[to - 1]?.id === last.id ? to - 1 : list.findIndex(x => x.id === last.id));
+      const end = locate(old.list[to - 1], to - 1);
       // Expanding a long turn at the top should not draw all of it at once.
       const cap = Math.max(TURNS, to - from);
       p.tail = Math.max(0, p.shown - Math.min(cap, end < start || !p.tail ? cap : end - start + 1));
@@ -210,7 +223,12 @@ export function plan(all, { shown, tail, older: unread = 0, mark, range, height,
   const { from, to } = span(all.length, { shown, tail }), more = from > 0 || unread > 0;
   let at = from;
   if (mark) {
-    while (at < to && all[at].id !== mark.id && (!mark.last || all[at].rest.at(-1)?.id !== mark.last)) at++;
+    const named = mark.id !== "start" || !mark.last;
+    while (at < to) {
+      const x = all[at];
+      if (named && x.id === mark.id || mark.last && x.rest.at(-1)?.id === mark.last) break;
+      at++;
+    }
     if (at === to) at = from;
   }
   const half = Boolean(mark?.hit && all[at] && mark.hit !== all[at].id);
@@ -220,7 +238,10 @@ export function plan(all, { shown, tail, older: unread = 0, mark, range, height,
     for (let i = a; i < b; i++) {
       const x = all[i], next = all[i + 1], side = half && i === at ? above ? "before" : "after" : null;
       const key = side === "after" ? `${x.id}/after` : x.id, h = height(key), space = side === "before" ? PAD.cut : gap(x, next);
-      const near = lifting && above ? "" : nearby(range, y, h), user = (x.root ?? x).user;
+      const clip = lifting && above ? "" : nearby(range, y, h), user = (x.root ?? x).user;
+      // A section that fits in a screen crosses each edge as a whole.
+      // Its contents need no fresh layout for every shift of the range.
+      const near = clip && clip !== "-" && x.root && (x.rest.length === 1 || h <= (range.b - range.a) / 4) ? "" : clip;
       const last = rows.at(-1);
       if (near === "-" && last?.near === "-") {
         last.skip += last.gap + h; last.gap = space;

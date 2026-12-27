@@ -112,6 +112,8 @@ export class Conversation {
   hear(d) {
     const said = { first: false, done: null };
     if (d.snapshot) {
+      this.paged = d.snapshot.paged === true;
+      if (!this.paged) this.past = null;
       const had = this.index, was = this.items, prior = this.older;
       ({ items: this.items, older: this.older, state: this.state } = d.snapshot);
       // Reopening, reconnecting and undo all replace the live tail. Keep the

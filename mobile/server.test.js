@@ -134,6 +134,13 @@ test("origin and key precede engine access", {timeout:5000}, async t=>{
   base = "paper";
   await once(good,"message");
   assert.deepEqual(frames[2],{ev:"desktop.theme",data:{base:"paper"}});
+  // The host can still be serving an earlier version during an update.
+  const [host]=engine.clients;
+  const event=flag=>({ev:"chat:a",data:{snapshot:{state:{id:"a",open:1},items:[],...flag}}});
+  host.send(JSON.stringify([event({}),event({paged:true})]));
+  const [legacy,current]=JSON.parse((await once(good,"message"))[0]);
+  assert.equal(legacy.data.snapshot.pages,undefined);
+  assert.equal(current.data.snapshot.pages,true);
   good.close();
 });
 

@@ -36,6 +36,8 @@ bench/bench push          # после правки в herdr/ или tests/
 bench/bench engine        # после правки в src/
 bench/bench scroll        # три длинных чата с нумерацией и проверкой границ страниц
 bench/bench speed         # минута: чего стоят окно и движок при тысяче сессий; `speed switching` – одна часть, `speed switching 5` – пять раз, с серединой
+bench/bench speed scrolling 5    # пять раз один и тот же участок с конца
+bench/bench speed continuous 3   # непрерывное чтение с подгрузкой старых страниц
 bench/bench do <<'S'
 at 610 640                # клик по точке снимка
 say 'ask'                 # вставить текст
