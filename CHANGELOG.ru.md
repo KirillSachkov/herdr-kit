@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-27
+
 ### Добавлено
 
 - **Действия с файлами** в чате, «Файлах» и «Изменениях». Можно выбрать программу или браузер, показать оригинал в папке, скопировать файл, картинку, путь или текст, сохранить копию в «Загрузки» или выбранную папку. Существующие файлы остаются целы.
@@ -227,7 +229,8 @@
 
 Тексты окна – на русском.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.15.0...v0.16.0
