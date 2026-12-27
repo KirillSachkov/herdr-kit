@@ -2,6 +2,8 @@
 
 English · [Русский](README.ru.md)
 
+**In this fork · [Personal Dot for macOS](dot/README.md)** — Pin your existing ChatGPT Dot above Search. Open it with ⌘0 and exchange messages through Gmail. The optional add-on has its own [setup and rollback guide](dot/README.md#set-up).
+
 [![Test](https://github.com/KirillSachkov/herdr-kit/actions/workflows/test.yml/badge.svg)](https://github.com/KirillSachkov/herdr-kit/actions/workflows/test.yml) [![Release](https://img.shields.io/github/v/release/KirillSachkov/herdr-kit)](https://github.com/KirillSachkov/herdr-kit/releases/latest) [![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 **A calmer [Herdr](https://herdr.dev) for people who work with several coding agents at once.** Open threads on the left, one chat for Claude Code, Codex, OpenCode, Kimi and others in the middle, files and changes on the right. It is a separate layout: Herdr's own window stays as it is, one command away.

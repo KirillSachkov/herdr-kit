@@ -1,0 +1,21 @@
+export default {
+  "Open Dot": "Открыть Dot",
+  "Checking connection…": "Проверяю подключение…",
+  "Check mail": "Проверить почту",
+  "Waiting for a reply": "Жду ответ",
+  "Reply received": "Ответ получен",
+  "Ready to send": "Можно отправлять",
+  "Email not connected": "Почта не подключена",
+  "Check Sent before retrying": "Проверьте отправленные в Gmail. Повтор заблокирован",
+  "Run Connect.command in the dot folder, then check mail.": "Запустите Connect.command в папке dot, затем проверьте почту.",
+  "Send your first message to Dot.": "Отправьте первое сообщение Dot.",
+  "Message your dot": "Написать Dot…",
+  "Send": "Отправить",
+  "Attach .txt": "Добавить .txt",
+  "Only UTF-8 .txt files up to 1 MB": "Только .txt в UTF-8 до 1 МБ",
+  "You": "Вы",
+  "No connection to the adapter": "Нет связи с адаптером",
+  "Refresh the connection in Connect.command": "Проверьте подключение в Connect.command",
+  "Check the Gmail thread": "Проверьте цепочку писем в Gmail",
+  "Sending…": "Отправляю…"
+};

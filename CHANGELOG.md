@@ -6,6 +6,10 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+### Added
+
+- Optional [personal Dot chat](dot/README.md) for macOS with Gmail delivery, unread counts and adaptive polling.
+
 ## [0.15.0] - 2026-12-27
 
 ### Added
