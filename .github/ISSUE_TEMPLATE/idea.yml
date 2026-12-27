@@ -1,6 +1,6 @@
 name: Idea · Идея
 description: Something to add or change · Что добавить или изменить
-labels: [proposal]
+labels: [idea]
 body:
   - type: textarea
     id: need

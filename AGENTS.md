@@ -24,7 +24,7 @@ Reply to the owner, write issues and commits in Russian. Everything else has Eng
 | Which check to run, the bench | [docs/testing.md](docs/testing.md) |
 | A choice of behaviour or looks, a new feature | [docs/decisions.md](docs/decisions.md) |
 
-Open work and ideas are the [GitHub issues](https://github.com/KirillSachkov/herdr-kit/issues). An issue labelled `proposal` waits for the owner's yes. An unfinished piece of work leaves its state and the next step in its issue.
+Open work and ideas are the [GitHub issues](https://github.com/KirillSachkov/herdr-kit/issues). Their labels and rules: [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md). One labelled `idea` waits for the owner's yes. An unfinished piece of work leaves its state and the next step in its issue.
 
 ## Rules
 
