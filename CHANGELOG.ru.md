@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-27
+
 ### Добавлено
 
 - **Непрерывная история чата** на компьютере и телефоне. Длинные ответы и раскрытые шаги можно листать целиком. Поиск и шкала сообщений приводят к нужному месту в переписке.
@@ -242,7 +244,8 @@
 
 Тексты окна – на русском.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.19.1...v0.20.0
 [0.19.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.18.0...v0.19.1
 [0.18.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.17.0...v0.18.0
