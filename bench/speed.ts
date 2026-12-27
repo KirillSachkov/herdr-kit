@@ -70,7 +70,16 @@ if (!only) {
   await ask("open a chat of 4000 steps", "chat.open", { chat: chats[1], limit: 60 }); await ask("open a small chat", "chat.open", { chat: chats[5], limit: 60 });
   await ask("find a file", "find", { root: `${home}/work/shop`, q: "lo" }); await ask("commands", "commands", { agent: "claude", cwd: `${home}/work/shop` }); await ask("branches", "git.trees", { root: `${home}/work/shop` });
 }
-const go = async (id: string) => { const l = (await call("sub", { topic: "chats" })).filter((c: any) => c.open).sort((x: any, y: any) => y.open - x.open); key(`ctrl+${l.findIndex((c: any) => c.id === id) + 1}`); await sleep(1200); };
+const go = async (id: string) => {
+  const list = (await call("sub", { topic: "chats" })).filter((c: any) => c.open).sort((x: any, y: any) => y.open - x.open);
+  const position = list.findIndex((c: any) => c.id === id) + 1;
+  if (!position) throw Error("The measured thread is closed");
+  // The numbered scroll fixtures can push a measured thread past the
+  // nine shortcuts. xdotool takes "10" as a raw keycode and opens #1.
+  key(`ctrl+${Math.min(position, 9)}`);
+  for (let n = 9; n < position; n++) { await sleep(220); key("alt+Down"); }
+  await sleep(1200);
+};
 const wheel = async (n: number, b: number) => { for (let i = 0; i < n; i++) { sh(`xdotool click ${b}`); await sleep(40); } }, storm = (id: string, s = 5) => call("chat.send", { chat: id, text: `storm ${s}`, files: [] });
 const closed = async () => { key("ctrl+shift+e"); await sleep(400); key("ctrl+shift+e"); await sleep(700); };
 at(700, 400); key("ctrl+1"); await sleep(1000);
