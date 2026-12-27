@@ -416,6 +416,7 @@ export class Chat {
   /** Page keys belong to the conversation and the empty composer only. */
   navigate(cx, p, key) {
     if (!p?.ready || p.id === "new" || this.menus.now || this.big || this.found || this.rail.search || store.keyboard.chat && p.composer.ta.value()) return false;
+    if (!p.reading.older && !p.reading.firstVisible) return false;
     if (key === "last") { p.pageKey = null; this.home(p); this.settle(p); cx.notify(); return true; }
     if (key === "first") { p.pageKey = null; this.jump(cx, p); return true; }
     if (p.lift || this.jumping || p.paging) {
@@ -575,7 +576,7 @@ export class Chat {
       p.lift = p.loading = null;
       p.stick = false; p.wheel = Date.now() + 800;
       const start = !id;
-      if (start && !p.reading.older) id = p.reading.items[0]?.id;
+      if (start && !p.reading.older) id = p.reading.firstVisible;
       if (!p.reading.index.has(id)) {
         if (p.index.has(id)) p.past = null;
         else if (!p.paged) {
@@ -596,7 +597,7 @@ export class Chat {
       }
       if (!current()) return done();
       const view = p.reading;
-      if (start) id = view.items[0]?.id;
+      if (start) id = view.firstVisible;
       const x = view.turns.find(x => x.user?.id === id || x.rest.some(i => i.id === id));
       if (!x) { this.failed = T("Could not load that message"); cx.notify(); return done(); }
       if (x.steps.some(i => i.id === id)) p.open.add(x.id);

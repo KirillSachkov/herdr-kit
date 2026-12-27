@@ -176,6 +176,17 @@ test("the turns of a new page are made a few in a frame, from the end", () => {
 });
 
 const state = (status: string, more = {}) => ({ status, asks: [], ...more });
+test("Home skips hidden work and has no target in an empty conversation", () => {
+  const c = new Conversation();
+  c.hear({ snapshot: { items: [], older: 0, state: state("idle") } });
+  expect(c.firstVisible).toBeUndefined();
+  c.hear({ item: tool("quiet", { quiet: true }) });
+  expect(c.firstVisible).toBeUndefined();
+  c.hear({ item: text("first") });
+  expect(c.firstVisible).toBe("first");
+  c.hear({ snapshot: { items: [user("u"), text("first")], older: 0, state: state("idle") } });
+  expect(c.firstVisible).toBe("u");
+});
 test("successive snapshots on an older host can each start halfway through different turns", () => {
   const items = Array.from({ length: 330 }, (_, i) => [user("u" + i), text("a" + i)]).flat();
   const p = Object.assign(new Conversation(), { shown: 230, tail: 200, open: new Set(), stick: false, heights: new Map() });

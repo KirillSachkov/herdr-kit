@@ -57,6 +57,11 @@ export class Conversation {
   /** A distant search result has a small window of its own. The live end
    *  keeps receiving patches, even when it is a thousand turns away. */
   get reading() { return this.past ?? this; }
+  /** An empty chat or a page of hidden work has no keyboard target. */
+  get firstVisible() {
+    const first = this.turns[0];
+    return first?.user?.id ?? first?.rest[0]?.id;
+  }
   browse({ items, older, newer, after }) {
     const page = after ? this.past : new Conversation();
     if (!page || !items?.length || after && page.items.at(-1)?.id !== after) return false;
