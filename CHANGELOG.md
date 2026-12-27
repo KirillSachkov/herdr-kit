@@ -6,6 +6,10 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+### Fixed
+
+- **Reading position on desktop** stays put when a question or earlier paragraphs load above an answer already in view, even on a slow connection.
+
 ## [0.21.0] - 2026-12-27
 
 ### Added

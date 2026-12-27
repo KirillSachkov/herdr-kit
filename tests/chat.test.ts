@@ -77,6 +77,7 @@ test("paging is automatic near either edge and follow resumes only at the live e
   expect(edges(page)).toEqual({ request: true, before: true, after: false, follow: false });
   expect(edges({ ...page, from: 0 }).before).toBe(false);
   expect(edges({ ...page, older: 0 }).request).toBe(false);
+  expect(edges({ ...page, from: 26 }).request).toBe(true);
   expect(edges({ ...page, from: 32 }).request).toBe(false);
   expect(edges({ ...page, off: 3400 }).before).toBe(false);
   expect(edges({ ...page, stick: true }).before).toBe(false);
@@ -196,13 +197,34 @@ test("successive snapshots on an older host can each start halfway through diffe
   expect(first.id).toBe("start");
   snapshot(1);
   const view = viewport(p);
-  expect(view.body[0].key).toBe("u100");
+  expect(view.body[0].key).toBe("block-a100");
+  expect(view.body[0].x.root.user.id).toBe("u100");
   expect(view.body.at(-1).key).toBe("u129");
   const place = plan(blocks(p), { shown: 330, mark: markAt(first, { y: 0 }), height: () => 10 });
-  expect(place.body[0].key).toBe("u100");
+  expect(place.older.at(-1).key).toBe("u100");
+  expect(place.body[0].key).toBe("block-a100");
   expect(p.paged).toBe(false);
   p.hear({ snapshot: { items: items.slice(201), older: 201, state: state("idle"), paged: true } });
   expect(p.paged).toBe(true);
+});
+test("a delayed question and earlier paragraphs are measured above an answer already in view", () => {
+  for (const before of [[user("u")], [user("u"), text("a"), text("b")]]) {
+    const p = Object.assign(new Conversation(), { shown: 2, tail: 0, open: new Set(), stick: false, heights: new Map() });
+    p.hear({ snapshot: { items: [text("c"), text("d"), user("last"), text("end")], older: before.length, paged: true, state: state("idle") } });
+    const first = viewport(p).body[0].x;
+    expect(first.id).toBe("start");
+    expect(p.prepend({ before: "c", items: before, older: 0 })).toBe(true);
+    const top = viewport(p).body[0].x;
+    expect(top.rest).toEqual(first.rest);
+    expect(top.user).toBeNull();
+    expect(top.first).toBe(false);
+    expect(top.final).toBe(true);
+    const all = blocks(p);
+    expect(all[0].user.id).toBe("u");
+    expect(all[0].rest).toEqual(before.slice(1));
+    expect(all[0].final).toBe(false);
+    expect(p.shown).toBe(2);
+  }
 });
 test("the first page may start in an expanded group and end far below it", () => {
   const group = Array.from({ length: 545 }, (_, i) => tool("step" + i));

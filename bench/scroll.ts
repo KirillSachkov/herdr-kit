@@ -23,6 +23,9 @@ export async function scroll(call: (op: string, args: object) => Promise<any>, c
         const body = i % 8 ? "Shop and site." : "Long answer with a table\n\n| A | B |\n|---|---|\n| Shop | Site |\n| A | B |";
         add("assistant", "a" + i, [{ type: "text", text: `Answer ${n} – ${body}` }]);
       }
+      // Leave the first question of the initial page just outside its
+      // 200 items. Restoring it should not move the answer below.
+      if (k === 3) add("assistant", "end", [{ type: "text", text: "End of the report." }]);
       writeFileSync(path, lines.join("\n") + "\n", { flag: "wx" });
     }
     const chat = chats.find(c => c.session === session)?.id ?? (await call("chat.new", { agent: "claude", cwd, session, title })).chat;

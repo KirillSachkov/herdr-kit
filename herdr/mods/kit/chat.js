@@ -9,7 +9,7 @@ import { action } from "./comments.js";
 import { bindKeys, chip, Composer } from "./composer.js";
 import { asOfNow, Conversation, outgoing } from "./conversation.js";
 import { Engine } from "./engine.js";
-import { aim, around, batch, blocks, edges, HEAD, markAt, PAD, PAGE, portion, span, TURNS, viewport } from "./feed.js";
+import { aim, around, batch, blocks, edges, HEAD, markAt, PAD, PAGE, portion, PREFETCH, span, TURNS, viewport } from "./feed.js";
 import { Folders } from "./folders.js";
 import { fontKey } from "./font.js";
 import { ahead } from "./changes.js";
@@ -479,7 +479,7 @@ export class Chat {
     const edge = edges({ off, vh, total, stick: p.stick, tail: p.tail || p.past, older: p.reading.older, from });
     if (edge.request) this.loadPage(cx, p, "before");
     if (p.loading?.before && edge.before) return;
-    if (edge.after && p.past && p.tail <= TURNS) this.loadPage(cx, p, "after");
+    if (edge.after && p.past && p.tail <= PREFETCH) this.loadPage(cx, p, "after");
     if (edge.before && !p.stick) return this.lift(cx, p, list, from);
     if (edge.after && p.tail || edge.before && p.stick) {
       if (edge.after) p.tail -= batch(list, to, 1);

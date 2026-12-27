@@ -29,6 +29,8 @@ const PIECES = 12;
 const rich = item => item?.text?.length > 2048;
 export const FEW = 20;
 export const TURNS = 10;
+/** Fetch the next page while there are still two or three batches to draw. */
+export const PREFETCH = TURNS * 3;
 export const PAGE = 200;
 
 /** A command found inside an open group gets its own scroll target, even
@@ -51,7 +53,8 @@ export function sections(x, open, starts) {
   // Keep the first piece of a partial page on a boundary. Otherwise the
   // whole reply is re-sliced when a page of a different length arrives.
   if (x.id === "start" && x.rest.length) starts?.add(x.rest[0]);
-  if (x.rest.length <= PIECES) return [x];
+  const joined = starts && x.rest.some((item, n) => (n || x.user) && starts.has(item));
+  if (!joined && x.rest.length <= PIECES) return [x];
   const endOf = (list, i) => {
     let end = i + 1;
     while (end < list.length && end - i < PIECES && !starts?.has(list[end])) end++;
@@ -71,22 +74,29 @@ export function sections(x, open, starts) {
       } else rows.push({ ...y, step });
     }
   }
-  if (rows.length <= PIECES && !rows.some(y => y.expanded)) return [x];
+  if (!joined && rows.length <= PIECES && !rows.some(y => y.expanded)) return [x];
   // Rich Markdown can be taller than a screen on its own. Crossing the
   // edge of a nearby paragraph should not build its tables and code again.
   const alone = y => y.expanded || rich(y.item) && (!x.live || y !== rows.at(-1));
-  const blocks = [];
+  const head = y => y.item ?? y.group[0], blocks = [];
+  // Even a single answer may have been on screen before its question
+  // arrived. Let lift measure that question above the existing answer.
+  const append = (chunk, end) => {
+    const first = !blocks.length, y = chunk[0];
+    const key = y?.expanded ? `part-${y.group[0].id}` : y?.id;
+    const id = first && x.id !== "start" ? x.id : `block-${key}`;
+    blocks.push({
+      id, user: first ? x.user : null, rest: chunk.flatMap(y => y.group ?? [y.item]),
+      root: x, first, final: end === rows.length, live: x.live, back: x.back,
+      steps: chunk.filter(y => y.step), answer: chunk.filter(y => !y.step), rule: y?.step && !rows[end]?.step,
+    });
+  };
+  if (x.user && rows.length && starts?.has(head(rows[0]))) append([], 0);
   for (let i = 0; i < rows.length;) {
     let end = i + 1;
     if (!alone(rows[i])) while (end < rows.length && !alone(rows[end]) && end - i < PIECES &&
-      !starts?.has(rows[end].item ?? rows[end].group[0])) end++;
-    const chunk = rows.slice(i, end), first = i === 0;
-    const key = rows[i].expanded ? `part-${rows[i].group[0].id}` : rows[i].id;
-    blocks.push({
-      id: first && x.id !== "start" ? x.id : `block-${key}`, user: first ? x.user : null, rest: chunk.flatMap(y => y.group ?? [y.item]),
-      root: x, first, final: end === rows.length, live: x.live, back: x.back,
-      steps: chunk.filter(y => y.step), answer: chunk.filter(y => !y.step), rule: rows[i].step && !rows[end]?.step,
-    });
+      !starts?.has(head(rows[end]))) end++;
+    append(rows.slice(i, end), end);
     i = end;
   }
   return blocks;
@@ -135,9 +145,10 @@ export function blocks(p) {
   const turns = p.reading.turns, old = p.blocks;
   if (old?.turns === turns && old.rev === p.open.rev) return old.list;
   inherit(p.open, old?.turns[0], turns);
-  const list = [], starts = old?.starts ?? new WeakSet(), cache = old && old.rev === p.open.rev ? old.cache : new WeakMap();
+  const list = [], starts = old?.starts ?? (turns[0]?.id === "start" ? new WeakSet() : null);
+  const cache = old && old.rev === p.open.rev ? old.cache : new WeakMap();
   for (const x of turns) {
-    if (x.rest.length <= PIECES && x.id !== "start") list.push(x);
+    if (!starts && x.rest.length <= PIECES) list.push(x);
     else {
       if (!cache.has(x)) cache.set(x, sections(x, p.open, starts));
       for (const part of cache.get(x)) list.push(part);
@@ -178,7 +189,7 @@ export function edges({ off, vh, total, stick, tail, older, from }) {
   const below = total - off - vh, short = total <= vh + 1, near = off <= Math.max(600, vh * 1.6);
   const read = near && (!stick || short);
   return {
-    request: Boolean(read && older && from <= TURNS),
+    request: Boolean(read && older && from <= PREFETCH),
     before: Boolean(read && from > 0),
     after: Boolean(tail && below <= vh * 1.6),
     follow: !tail && below <= 4,
