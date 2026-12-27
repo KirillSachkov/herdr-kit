@@ -101,6 +101,8 @@ To attach a file, tap the plus in the message field, choose one file up to 25 MB
 
 Tap **Images** at the top of a thread to see pictures from the last 2,000 messages and steps, newest first. Tap a thumbnail there or in the chat, swipe to browse and tap **Save** for the original. The computer sends attachments, pictures from steps and local files linked in agent replies. Supported formats are PNG, JPEG, GIF, WebP and AVIF up to 25 MB. Deleted files and disconnected drives are unavailable. Web images stay links.
 
+Double-tap a detail or pinch to zoom. Drag to pan the enlarged picture. Tap the percentage to fit the picture again, then swipe to browse in chat or gallery order. The arrow and zoom buttons also work without gestures. Download the original from the toolbar. Copy and system sharing appear when the browser supports them.
+
 Agent replies show Markdown headings, lists, quotes, links, tables and code. Swipe sideways inside a wide table or code block to see the rest. Copy keeps the original Markdown.
 
 Tap the shield below the message field to change permissions for this thread. The choices depend on the next agent. Full access lets the agent run commands without confirmation.

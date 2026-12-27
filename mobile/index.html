@@ -55,8 +55,19 @@
   <div class="grid"></div>
 </dialog>
 <dialog id="photo" aria-labelledby="photo-title">
-  <div class="heading"><span id="photo-title"></span><button data-icon="close"></button></div>
+  <div class="heading">
+    <button data-icon="close" autofocus></button>
+    <div><strong id="photo-title"></strong><small id="position" aria-live="polite"></small></div>
+    <button data-icon="copy" hidden></button>
+    <a download data-icon="download" hidden></a>
+    <button data-icon="share" hidden></button>
+  </div>
   <div class="stage"></div>
-  <div class="bar"><button data-icon="back"></button><span></span><button data-icon="next"></button><a download></a></div>
+  <output hidden></output>
+  <div class="bar">
+    <button data-icon="back"></button>
+    <div><button data-icon="minus"></button><button id="fit"></button><button data-icon="plus"></button></div>
+    <button data-icon="next"></button>
+  </div>
 </dialog>
 </body></html>

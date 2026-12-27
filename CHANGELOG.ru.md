@@ -6,6 +6,12 @@
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-27
+
+### Добавлено
+
+- **Просмотр картинок на телефоне.** Увеличивай детали двойным касанием или двумя пальцами, двигай кадр и возвращай его к размеру экрана нажатием на проценты. Можно копировать изображение и делиться оригиналом, если это поддерживает браузер. Обнови [сервис на VPS](docs/mobile.ru.md).
+
 ## [0.17.0] - 2026-12-27
 
 ### Добавлено
@@ -211,7 +217,8 @@
 
 Тексты окна – на русском.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.14.0...v0.15.0

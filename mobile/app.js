@@ -30,6 +30,9 @@ const el = (name,text,cls="") => {
 $("label").textContent = T("Scan the QR code in Herdr Kit on your computer or enter the code below.");
 $("#key").placeholder = T("Pairing code or access key");
 const paths = {
+  share:"M12 15V2m-4 4 4-4 4 4M7 9H4v12h16V9h-3",
+  download:"M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
+  minus:"M5 12h14",
   photos:"M3 3h18v18H3zM3 17l5-5 4 4 4-5 5 6M8 7a1 1 0 1 0 .01 0",
   qr:"M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5M7 7h3v3H7zM14 7h3v3h-3zM7 14h3v3H7zM14 14h3v3m-3 0h.1",
   bolt:"M14 2 4 14h7l-1 8 10-12h-7z",
@@ -163,7 +166,9 @@ const sheet = $("#sheet");
 const photos=gallery({
   labels:{title:T("Images"),empty:T("No images in this thread"),loading:T("Loading…"),
     missing:T("Image unavailable"),retry:T("Try again"),previous:T("Previous"),
-    next:T("Next"),close:T("Close"),save:T("Save")},
+    next:T("Next"),close:T("Close"),save:T("Save original"),copy:T("Copy picture"),
+    share:T("Share image"),shareFailed:T("Could not share image"),copied:T("Copied"),
+    copyFailed:T("Copy failed"),fit:T("Fit"),larger:T("Zoom in on image"),smaller:T("Zoom out of image")},
   read:fields=>new Promise((resolve,reject)=>{
     if (!ready || !owner(current)?.online || owner(current).ws.readyState!==1) return reject();
     call("picture.part",fields,resolve,current,reject);

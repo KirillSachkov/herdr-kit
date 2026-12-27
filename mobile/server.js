@@ -9,7 +9,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import { followDesktop } from "./desktop.js";
 
 const assets = new Map();
-for (const name of ["index.html","app.js","gallery.js","scanner.js","pair.js","secure.js","steps.js","markdown.js","limits.js","style.css","sw.js","app.webmanifest","192.png","512.png","access.js","choice.js","model.js","lang.js","ru.js","locale.js"]) {
+for (const name of ["index.html","app.js","gallery.js","zoom.js","scanner.js","pair.js","secure.js","steps.js","markdown.js","limits.js","style.css","sw.js","app.webmanifest","192.png","512.png","access.js","choice.js","model.js","lang.js","ru.js","locale.js"]) {
   const dir = ["access.js","choice.js","model.js","lang.js","ru.js","locale.js"].includes(name) ? "../herdr/mods/kit/" : "./";
   assets.set("/" + name, readFileSync(new URL(dir + name, import.meta.url)));
 }

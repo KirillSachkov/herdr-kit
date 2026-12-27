@@ -223,9 +223,28 @@ button.copy svg{width:16px;height:16px}
 #gallery-title{font-size:19px;margin:0}
 #gallery .grid{display:flex;flex-wrap:wrap;align-content:flex-start;gap:8px;overflow:auto;overscroll-behavior:contain}
 #gallery .grid .snapshot{width:calc(50% - 4px);margin:0;aspect-ratio:4/3}
-#photo{background:#08090b;color:white;width:100%}
-#photo-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
-#photo .stage{flex:1;min-height:0;display:grid;place-items:center;grid-template:100%/100%;touch-action:pan-y pinch-zoom}
-#photo .bar{display:flex;align-items:center;justify-content:center;gap:14px;margin-top:8px;min-height:48px}
-#photo .bar a{color:white;background:#ffffff20;text-decoration:none;padding:10px 14px;border-radius:12px}
-#photo .bar span{font-variant-numeric:tabular-nums;font-size:14px}
+#photo{background:#090a0d;color:white;width:100%;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);overflow:hidden;overscroll-behavior:contain}
+#photo .heading,#photo .bar{margin:0;display:flex;align-items:center;gap:4px;padding:6px 8px;flex:none}
+#photo .heading div{flex:1;min-width:0;padding:0 6px}
+#photo-title{font-size:14px;line-height:20px}
+#position{font-variant-numeric:tabular-nums;color:#bbc0ca;font-size:12px}
+#photo :is(a,button){min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center;border-radius:22px;color:white;touch-action:manipulation}
+#photo :is(a,button):active{background:#ffffff26}
+#photo .stage{flex:1;min-height:0;display:grid;place-items:center;grid-template:100%/100%;touch-action:none;overflow:hidden;user-select:none;-webkit-user-select:none}
+#photo img{pointer-events:none}
+#photo .enlarged{cursor:grab}
+#photo .enlarged:active{cursor:grabbing}
+#photo .bar{justify-content:space-between}
+#photo .bar>button,#photo .bar div{display:flex;border-radius:25px;background:#ffffff14}
+#photo #fit{width:64px;font-size:14px;font-variant-numeric:tabular-nums}
+#photo output{position:absolute;bottom:calc(65px + env(safe-area-inset-bottom));align-self:center;background:#272930;color:#fff;padding:7px 14px;border-radius:18px;font-size:14px;pointer-events:none}
+@media (orientation:landscape) and (max-height:520px) and (min-width:560px){
+  #photo[open]{flex-direction:row}
+  #photo .heading,#photo .bar,#photo .bar div{flex-direction:column}
+  #photo .heading div{display:none}
+  #photo .heading{justify-content:flex-start}
+  #photo .bar div{flex-direction:column-reverse}
+  #photo .stage{min-width:0}
+  #photo #fit{width:48px}
+  #photo output{left:50%;transform:translateX(-50%);bottom:12px}
+}
