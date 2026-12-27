@@ -38,6 +38,7 @@ try {
   await call("sub", { topic: "chats" });
   const boss = (await call("chat.new", { agent: "claude", cwd, title: "Lead", mode: "edits" })).chat, mine = (await call("chat.new", { agent: "claude", cwd: other, title: "Mine" })).chat;
   await tell(mine, "hello");
+  check(await until(() => of(mine)?.ctx?.[1] === 400000), "Claude reports its automatic window separately from model capacity");
 
   await tell(boss, "$ kit new --report --title 'Login check' 'Check the login'");
   const child = chats.find(c => c.parent === boss);
@@ -91,6 +92,7 @@ try {
   check(of(both).agent === "codex" && !of(both).to && of(both).mode === "edits" && (await last()).includes('Got: "here we start"'), "it goes on in the same chat and knows what was said", await last());
   check(of(both).root === key && of(both).title === "Two of us" && !(await items(both)).some(i => i.kind === "user" && i.text.includes("<earlier")), "one thread by the same name, without a trace of the retelling", of(both).root);
   await call("chat.set", { chat: both, agent: "claude" }); await tell(both, "you again");
+  check(!of(both).model, "returning keeps the agent's default model");
   check(of(both).agent === "claude" && of(both).session === key.slice(7) && (await items(both)).filter(i => i.kind === "user").map(i => i.leg ?? 0).join() === "0,1,2", "the first one comes back to its own session", of(both).session);
   await tell(both, "limit"); await call("chat.set", { chat: both, agent: "codex" }); await tell(both, "carry on for it");
   check((await last()).includes("Codex here"), "after a limit the other one goes on", await last());

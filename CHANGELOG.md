@@ -6,6 +6,11 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+### Fixed
+
+- **Claude’s context meter** follows the working window shown by `/context`, even when the model can hold more.
+- **Switching back to an agent** keeps its default model setting unless you picked a model yourself.
+
 ## [0.21.1] - 2026-12-27
 
 ### Fixed

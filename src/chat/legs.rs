@@ -122,19 +122,19 @@ impl Chats {
         let Some(to) = was.to.clone() else { return Ok(()) };
         let (old, next) = (c.agent(), self.agent(&to.agent)?);
         old.leave(c).await?;
-        c.with(Talk::gone);
+        // A resolved model (possibly with a context suffix) is not a choice to replay on resume.
+        c.with(|t| { t.gone(); t.model = None; });
         {
             let mut i = c.lock();
             let (now, last) = (i.meta.legs.len(), i.talk.items().iter().rev().find(|i| i["kind"] == "user").map(leg_of));
             // A message that never got to the agent isn't a word said to it.
             let said = !i.meta.new_here() && (last == Some(now) || last.is_none() && now == 0 && !i.talk.items().is_empty());
-            let actual = i.talk.model.take();
             let m = &mut i.meta;
             // The same access as before. Nothing chosen means the settings of each agent, and those of the next may allow more.
             m.mode = m.mode.take().or_else(|| self.catalog.read()[&m.agent]["now"]["mode"].as_str().map(str::to_owned)).or(Some("ask".into()));
             if said {
                 let (session, theirs, until) = match m.session.take() { Some(s) => (s, false, undone), None => (m.fork.take().unwrap_or_default(), true, undone.or(m.before.take())) };
-                m.legs.push(Leg { agent: m.agent.clone(), session, model: m.model.take().or(actual), effort: m.effort.take(), speed: m.speed.take(), since: m.since.take(), until, theirs });
+                m.legs.push(Leg { agent: m.agent.clone(), session, model: m.model.take(), effort: m.effort.take(), speed: m.speed.take(), since: m.since.take(), until, theirs });
             } else if undone.is_some() && let Some(l) = m.legs.iter_mut().rev().find(|l| Some(&l.session) == m.session.as_ref()) { l.until = undone; }
             // What was undone is still in its session: it would remember it.
             let undone: HashSet<String> = m.legs.iter().filter(|l| l.until.is_some()).map(|l| l.session.clone()).collect();
@@ -335,6 +335,19 @@ mod tests {
         again.load(&c).await.unwrap();
         assert_eq!(told(&c), all);
         assert_eq!(again.sessions().len(), 2);
+    }
+    #[tokio::test]
+    async fn a_default_model_is_still_the_agents_choice_after_a_switch() {
+        let b = two();
+        let c = b.chat();
+        b.turn(&c, "one").await;
+        c.with(|t| t.model = Some("large[1m]".into()));
+        b.choose(&c, "codex");
+        b.turn(&c, "two").await;
+        b.all.set(&c, &json!({"agent": "claude"})).unwrap();
+        assert_eq!(meta(&c).to.unwrap().model, None);
+        b.turn(&c, "three").await;
+        assert_eq!(meta(&c).model, None);
     }
     #[tokio::test]
     async fn one_that_comes_back_works_as_it_did_here() {
