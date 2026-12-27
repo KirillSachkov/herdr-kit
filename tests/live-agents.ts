@@ -133,6 +133,18 @@ for (const [agent, other] of [["claude", "codex"], ["codex", "claude"]]) all[`${
   const e = await l.turn("Which words did I ask to remember before this message? Only the words, or: none.", { instead: l.users[1].id });
   check(`an earlier message said anew is answered by ${agent}`, /mango/i.test(e) && !/kiwi/i.test(e) && l.users.length === 2 && l.st.agent === agent, [e, l.items, l.st]);
 };
+for (const agent of ["codex", "claude"]) all[agent + " chat commands"] = async () => {
+  const l = await Chat.open(agent);
+  await l.turn("Reply with only the word mango.");
+  const old = l.st.session;
+  await l.call("chat.compact", { chat: l.id });
+  await l.until("compacted", () => l.st.status === "idle" && l.items.some(i => i.kind === "note" && /Context compacted/.test(i.text)), 90);
+  check(agent + " compacts the conversation", l.st.session === old, l.st);
+  await l.call("chat.clear", { chat: l.id });
+  await l.until("cleared", () => l.items.length === 1 && l.items[0].id === "cleared");
+  await l.turn("Reply with only the word pear.");
+  check(agent + " starts over", l.st.session && l.st.session !== old && l.users.length === 1 && /pear/i.test(l.said), l.items);
+};
 all["claude command first"] = async () => {
   const l = await Chat.open("codex"); await l.turn("Answer: ok."); await l.call("chat.set", { chat: l.id, agent: "claude", model: "haiku" });
   await l.send("/clear"); await l.idle("clears"); await Bun.sleep(1500);

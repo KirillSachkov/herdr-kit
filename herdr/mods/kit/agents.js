@@ -28,3 +28,9 @@ export const resumeOf = (id, session) => (AGAIN[id] ?? agentOf(id).again)?.map(a
 /** Words for a shell, the way the person's own terminal would run them; it stays open after them. */
 export const inShell = words => nativeWindows ? [shell, "-NoLogo", "-NoExit", "-Command", words] : ["/bin/sh", "-c", `"\${SHELL:-/bin/sh}" -ilc "$1"; exec "\${SHELL:-/bin/sh}" -il`, "sh", words];
 export const loginOf = id => { const l = agentOf(id).login ?? [id]; return inShell(l.map(w => /^[\w./-]+$/.test(w) ? w : `'${w.replace(/'/g, "'\\''")}'`).join(" ")); };
+
+/** What the chat can run even before the project command list arrives. */
+export function commandOptions(id) {
+  const agent = agentOf(id), modes = modesOf(id).map(m => m.id);
+  return { dollar: id === "codex", instructions: id === "claude", compact: agent.compact !== false, modes };
+}

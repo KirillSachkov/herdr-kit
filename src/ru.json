@@ -134,6 +134,7 @@
   "Codex hasn't answered for long: the message may have arrived or may be lost. Wait or stop it before you send again": "Codex долго не отвечает: сообщение могло и дойти, и потеряться. Подожди или останови его, прежде чем отправлять ещё раз",
   "Codex hasn't begun the turn yet": "Codex ещё не начал ход",
   "Can't return to this message": "К этому сообщению вернуться нельзя",
+  "Finish pending work and empty the queue before clearing the conversation": "Перед очисткой разговора дождитесь окончания работы и освободите очередь",
   "The chat is still empty": "Чат ещё пуст",
   "thread/fork: no id": "thread/fork: нет id",
   "Codex answered with an error: {0}": "Codex ответил ошибкой: {0}",

@@ -6,6 +6,10 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+### Added
+
+- **Commands in chat** – type `/` to compact context, start over, change models or open a copy. The list also includes all commands and skills the agent offers for the project. Codex distinguishes `/compact` from a skill named `$compact`.
+
 ## [0.21.2] - 2026-12-27
 
 ### Fixed

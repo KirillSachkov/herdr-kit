@@ -198,7 +198,10 @@ fn picked(o: &Value) -> Value { json!({"outcome": {"outcome": "selected", "optio
 /// Slash commands as the window lists them. Those that open every door by themselves are left out: the mode of the chat is for that.
 pub fn commands(l: &Value) -> Value {
     const DOORS: [&str; 5] = ["allow-all", "always-approve", "permissions", "autopilot", "yolo"];
-    l.as_array().into_iter().flatten().filter(|c| !DOORS.contains(&c["name"].as_str().unwrap_or(""))).map(|c| json!({"name": c["name"].as_str().unwrap_or("").trim_start_matches('/'), "about": c["description"]})).collect()
+    l.as_array().into_iter().flatten().filter_map(|c| {
+        let name = c["name"].as_str()?.trim_start_matches('/');
+        (!name.is_empty() && !DOORS.contains(&name)).then(|| json!({"name": name, "about": c["description"], "first": true}))
+    }).collect()
 }
 /// "[Retry 1/10] {…}. Retrying in 4s..."
 fn again(s: &str) -> Option<(u64, u64, u64)> {

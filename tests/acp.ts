@@ -40,6 +40,7 @@ const fresh = async (agent: string, cwd: string, more = {}) => (await call("chat
 try {
   await up();
   check(catalog.opencode?.installed && catalog.gemini?.installed && !catalog.kimi?.installed && catalog.kimi.install.includes("curl") && !catalog.opencode.models, "the window knows who is there before any of them was started");
+  check(catalog.opencode.compact && catalog.gemini.compact && !catalog.dsh.compact, "only supported agents offer compaction");
   const cwd = place("shop"), a = await fresh("opencode", cwd, { mode: "ask" });
   await tell(a, "hello");
   check((await last(a)).startsWith('opencode here. Got: "hello", and where I am'), "it answers, and knows where it is", await last(a));

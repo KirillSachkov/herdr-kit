@@ -289,6 +289,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
             _ => chats.queued(&chats.get(s("chat"))?, s("of"), false).await,
         },
         "chat.job" => chats.job(&chats.get(s("chat"))?, s("of"), s("do") == "stop").await,
+        "chat.clear" => chats.clear(&chats.get(s("chat"))?).await.map(|_| Value::Null),
         "chat.compact" => chats.compact(&chats.get(s("chat"))?).await.map(|_| Value::Null),
         "chat.history" => chats.history(&chats.get(s("chat"))?, &v).await,
         "chat.outline" => chats.outline(&chats.get(s("chat"))?).await,

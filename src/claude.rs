@@ -242,10 +242,7 @@ fn follow(c: &Arc<Chat>, session: Option<&str>) {
         let mut i = c.lock();
         if i.meta.session.as_deref() == Some(new) { return }
         let old = i.meta.session.replace(new.into()).filter(|s| history::claude_file(s).is_some());
-        (i.meta.fork, i.meta.before, i.meta.since) = (None, None, None);
-        // What other agents had before is of the conversation that was cleared.
-        let legs = std::mem::take(&mut i.meta.legs).into_iter().filter(|l| !l.theirs).map(|l| l.session);
-        i.meta.past.extend(legs.chain(old));
+        i.meta.retire(old);
     }
     c.with(|t| t.anew(cleared()));
 }

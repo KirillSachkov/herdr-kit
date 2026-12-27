@@ -66,7 +66,7 @@ Pure modules draw nothing and are checked in `tests/*.test.ts`. Put new logic in
 | `bindings.js`, `keys.js` | the table of keys; their names in hints and the digits in the list |
 | `lang.js`, `ru.js`, `locale.js` | the words of the window, the Russian dictionary, the chosen language |
 | `chat.js`, `turn.js`, `prose.js`, `work.js` | the chat and the cards of questions and permissions; one turn; the text of an answer; sub-agents and the tray above the field |
-| `composer.js`, `hints.js`, `fresh.js` | the field; the lists on `/` and `@`, for the field and a comment; a new chat |
+| `composer.js`, `commands.js`, `hints.js`, `fresh.js` | the field; the lists on `/` and `@`, for the field and a comment; a new chat |
 | `visual.js`, `plot.js` | drawing of drawings |
 | `panel.js`, `files.js`, `viewer.js`, `changes.js`, `comments.js` | the right panel; files; everything that is not text; changes; a comment |
 | `side.js`, `slots.js` | the terminal in the right panel; which one stands where |
@@ -157,6 +157,7 @@ The agent chooses its context window. Codex reports `modelContextWindow` and ACP
 - A long output of a command keeps its beginning and end (`clip_middle`), and the engine counts how many lines were changed over the whole change (`files` of a step), even if only a part is shown. Before sending, comments get the numbers of the lines where the code stands now (`asOfNow`).
 - A permission card says what exactly is granted: what "Always" means and for how long, which rights beyond the usual ones, with what an MCP tool is called (`about`). In "Full access" there is none: Claude Code asks about some removals even in its mode without questions, and the engine answers for the person (`Mapper::free` in `claude.rs`). A question, a plan and what the person's own rules, hooks and `isolatePeerMachines` ask about still come as cards.
 - While the agent waits for an answer to a question, sending from the queue and editing a message do not count as an answer.
+- As in [Orca’s chat menu](https://github.com/stablyai/orca/blob/ab7332fe0fff2c1c51958e7aed7fa82ef818dc75/src/shared/agent-session/view/structured-agent-session-slash-menu.ts), `commands.js` combines chat actions with commands and skills from the selected agent. Each entry has its own prefix. One list drives suggestions and typed actions. Built-ins work while the catalog loads. `chat.compact` uses the queue and `chat.clear` requires an idle agent and an empty queue.
 - `/clear` starts the conversation anew in the same chat, search finds the previous one. When leaving a chat the agent ends everything it started; only what was started with `nohup … &` remains.
 - Sent messages follow the chat column and the length of the text. Attachments have their own rows above it. When the window widens or a panel closes, long paragraphs can use up to 82% of the column again. Short replies stay compact.
 - Pictures from a message and from an answer stand side by side, a click opens them large, ← and → page through them.

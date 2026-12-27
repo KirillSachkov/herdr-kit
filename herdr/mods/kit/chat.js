@@ -6,6 +6,7 @@ import { fileTools, menuFor, pictureFile } from "./file-tools.js";
 import { imageView } from "./image-view.js";
 import { Chats } from "./chats.js";
 import { action } from "./comments.js";
+import { command } from "./commands.js";
 import { bindKeys, chip, Composer } from "./composer.js";
 import { asOfNow, Conversation, outgoing } from "./conversation.js";
 import { Engine } from "./engine.js";
@@ -23,7 +24,7 @@ import { prose } from "./prose.js";
 import { keep, known } from "./known.js";
 import { byRight, hearRight, measured, zoom } from "./size.js";
 import * as store from "./store.js";
-import { agentOf, here, modesOf, nameOf } from "./agents.js";
+import { agentOf, commandOptions, here, modesOf, nameOf } from "./agents.js";
 import { EFFORTS, handover, letter, leads, parts, resolve, unlinked, upNext, within, wrong } from "./talk.js";
 import { Rail } from "./rail.js";
 import { Picker } from "./picker.js";
@@ -92,7 +93,7 @@ export class Chat {
     // The conversation, and how it's shown here.
     p = Object.assign(new Conversation(), { id, agent, cwd, shown: TURNS, tail: 0, heights: new Map(), seats: new Map(), gone: [], ticks: 0, open: new Open(), set: new Map(), stick: true, scroll: ScrollHandle.new() });
     p.composer = new Composer(cx, {
-      rows: id === "new" ? 2 : 1, placeholder: id === "new" ? T("Describe the task. @ for files, / for commands") : T("Message"),
+      rows: id === "new" ? 2 : 1, placeholder: id === "new" ? T("Describe the task. @ for files, / for commands") : T("Message. / for commands"),
       engine: this.engine, agent: () => upNext(p.state) ?? p.agent, focused: on => { store.keyboard.chat = on; if (on) known().typing = null; this.light(on); },
       send: (cx, swift) => this.send(cx, p, swift), long: (cx, text) => this.long(cx, p, text), changed: cx => this.keep(cx, p),
       past: () => p.items.filter(i => i.kind === "user" && i.text && !letter(i.text)).map(i => i.text).reverse(),
@@ -131,7 +132,9 @@ export class Chat {
       soon.then(() => { if (mine() && !whole && this.at !== id) { this.land(id); cx.notify(); } });
       try {
         // One the engine doesn't have any more is made again from what it was.
-        id = this.chats.heard && !this.chats.list.some(c => c.id === o.chat) ? null : o.chat ?? null;
+        // A copy just made here is known before the engine broadcasts its row.
+        id = this.chats.heard && this.created !== o.chat && !this.chats.list.some(c => c.id === o.chat) ? null : o.chat ?? null;
+        this.created = null;
         if (!id && !o.session && !o.fork) { whole = true; return store.openNew(); }
         if (!id) {
           const known = o.session && this.chats.list.find(c => c.session === o.session);
@@ -633,9 +636,65 @@ export class Chat {
 
   /** Words in the field answer the question of the thread's own agent. */
   replies(p) { return Boolean(p.state?.asks?.length) && !p.waits[0].of && !p.composer.files.length && !p.edit && !p.state.to; }
+  /** Local commands never become question answers or collect pending comments and files. */
+  runCommand(cx, p) {
+    const c = p.composer, s = p.state, agent = upNext(s) ?? p.agent, options = commandOptions(agent);
+    const current = this.picker.now(agent, this.chosen(p), agent === p.agent ? s?.actual_model : null);
+    const cmd = command(c.text, options, { ...current, speed: current.was });
+    if (!cmd) return false;
+    const { action, error, set, title, instructions, question } = cmd;
+    const fail = message => { this.failed = { said: true, message }; cx.notify(); return true; };
+    if (error) return fail(error);
+    if (p.edit) return fail(T("Finish editing before running a command"));
+    if (["compact", "clear", "fork", "side", "context", "rename"].includes(action) && p.id === "new") return fail(T("Send a message first"));
+    if (["compact", "clear", "context"].includes(action) && s?.to) return fail(T("Finish switching agents first"));
+    if (["fork", "side"].includes(action) && !s?.session) return fail(T("Send a message first"));
+    if (action === "compact" && !p.older && !p.items.some(i => i.kind === "user")) return fail(T("Send a message first"));
+    if (action === "context" && (!s?.ctx?.[0] || !s.ctx[1])) return fail(T("Context usage is not available yet"));
+    this.failed = null;
+    const text = c.text;
+    c.set(""); c.hints.close();
+    const row = { chat: p.id, agent: p.agent, cwd: p.cwd, session: s?.session, project: s?.project, title: s?.title };
+    if (set) this.choose(cx, p, set);
+    else if (action === "model" || action === "effort") {
+      this.picker.opened(cx, agent, current.known);
+      this.menus.now = "model";
+    } else if (action === "permissions") this.menus.now = "mode";
+    else if (action === "plan" || action === "default") this.choose(cx, p, { mode: action === "plan" ? "plan" : "ask" });
+    else if (action === "context") this.menus.now = "ctx";
+    else if (action === "usage") store.openLimits();
+    else if (action === "resume") store.openSearch();
+    else if (action === "fork") store.openCopy(row);
+    else if (action === "rename" && !title) store.openRename(row);
+    else if (action === "diff") store.showPanel("changes", true);
+    else {
+      p.busy = true;
+      cx.spawn(cx => this.guard(cx, async () => {
+        try {
+          if (question) {
+            const copy = await this.engine.call("chat.new", { of: p.id, fork: s.session, agent: p.agent, cwd: p.cwd, title: question.slice(0, 60), mode: s.mode, model: s.model, effort: s.effort });
+            await this.engine.call("chat.send", { chat: copy.chat, text: question, files: [] });
+            if (this.now === p && store.chatShown()) { this.created = copy.chat; store.openChat(copy); }
+          } else if (instructions) await this.engine.call("chat.send", { chat: p.id, text: "/compact " + instructions, files: [], later: true });
+          else if (title) await this.engine.call("chat.set", { chat: p.id, title });
+          else {
+            await this.engine.call("chat." + action, { chat: p.id });
+            if (action === "clear" && this.now === p) { this.home(p); this.settle(p); }
+          }
+        } catch (e) {
+          if (!c.text) c.set(text);
+          throw e;
+        } finally { p.busy = false; this.keep(null, p); }
+      }));
+    }
+    this.keep(null, p);
+    cx.notify();
+    return true;
+  }
   /** After the turn that is going; `swift`: into it, and from an empty field the first that waits goes. `root`: sent from beside the code: all comments of that folder. `now`: the comments with the lines they are about by now. */
   send(cx, p, swift, root, now) {
     if (p.busy) return;
+    if (!now && root === undefined && p.composer.text.startsWith("/") && this.runCommand(cx, p)) return;
     if (!now && this.notes(p, root).length) {
       p.busy = true;
       cx.spawn(async cx => {

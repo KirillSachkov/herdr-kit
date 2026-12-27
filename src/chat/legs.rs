@@ -128,7 +128,7 @@ impl Chats {
             let mut i = c.lock();
             let (now, last) = (i.meta.legs.len(), i.talk.items().iter().rev().find(|i| i["kind"] == "user").map(leg_of));
             // A message that never got to the agent isn't a word said to it.
-            let said = !i.meta.new_here() && (last == Some(now) || last.is_none() && now == 0 && !i.talk.items().is_empty());
+            let said = !i.meta.new_here() && (last == Some(now) || last.is_none() && now == 0 && i.talk.items().iter().any(|item| item["id"] != "cleared"));
             let m = &mut i.meta;
             // The same access as before. Nothing chosen means the settings of each agent, and those of the next may allow more.
             m.mode = m.mode.take().or_else(|| self.catalog.read()[&m.agent]["now"]["mode"].as_str().map(str::to_owned)).or(Some("ask".into()));

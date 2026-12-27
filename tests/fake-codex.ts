@@ -31,6 +31,19 @@ async function turn(t: Thread, u: any, p: any) {
 const fork = (p: any) => { const from = read(p.threadId), n = p.beforeTurnId ? from.turns.findIndex(u => u.id === p.beforeTurnId) : from.turns.length; if (n < 0) throw new Error("no such turn"); const t = { ...structuredClone(from), id: id(), createdAt: now(), turns: structuredClone(from.turns.slice(0, n)) }; loaded.set(t.id, t); keep(t); return { thread: shown(t), model: "gpt-5.6" }; };
 const does: Record<string, (p: any) => any> = {
   "model/list": () => ({ data: [["gpt-5.6", "GPT-5.6"], ["gpt-5.6-mini", "GPT-5.6 Mini"], ["gpt-5.5-codex", "GPT-5.5 Codex"]].map(([model, displayName]) => ({ model, displayName, description: "", hidden: false, serviceTiers: [{ id: "priority", name: "Fast" }, ...(model === "gpt-5.6" ? [{ id: "ultrafast", name: "Ultrafast" }] : [])], supportedReasoningEfforts: ["low", "medium", "high", "xhigh"].map(reasoningEffort => ({ reasoningEffort })) })) }),
+  "thread/compact/start": ({ threadId }) => {
+    const t = read(threadId), item = { type: "contextCompaction", id: id() }, turn = { id: id(), status: "inProgress", items: [item] };
+    t.turns.push(turn);
+    tell("turn/started", { threadId, turn });
+    tell("item/started", { threadId, turnId: turn.id, item });
+    setTimeout(() => {
+      turn.status = "completed"; keep(t);
+      tell("item/completed", { threadId, turnId: turn.id, item });
+      tell("thread/tokenUsage/updated", { threadId, tokenUsage: { last: { totalTokens: 3000 }, modelContextWindow: 258400 } });
+      tell("turn/completed", { threadId, turn });
+    }, 500);
+    return {};
+  },
   "thread/start": p => { const t: Thread = { id: id(), cwd: p.cwd, createdAt: now(), updatedAt: now(), turns: [] }; loaded.set(t.id, t); return { thread: shown(t), model: p.model ?? "gpt-5.6" }; },
   "thread/resume": p => { if (loaded.has(p.threadId)) loaded.delete(p.threadId); const t = read(p.threadId); loaded.set(t.id, t); return { thread: shown(t), model: "gpt-5.6" }; },
   "thread/fork": fork,

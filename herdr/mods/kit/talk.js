@@ -1,6 +1,6 @@
 import { absolute, slash } from "./platform.js";
 // A conversation as turns, and what a chat says about agents: no drawing here, tests/talk.test.ts runs it.
-import { nameOf } from "./agents.js";
+import { commandOptions, nameOf } from "./agents.js";
 import { T, Tn } from "./lang.js";
 
 export const ms = ts => typeof ts === "string" ? Date.parse(ts) || 0 : ts ?? 0;
@@ -154,15 +154,13 @@ export function wanted(text, cursor, agent) {
   const start = head.length - m[3].length - 1;
   if (m[2] === "@") return { kind: "file", q: m[3], start, end: cursor };
   // A path isn't a command.
-  if (m[3].includes("/") || m[2] === "$" && agent !== "codex") return null;
-  return { kind: "command", q: m[3], start, end: cursor, first: !head.slice(0, start).trim() };
+  if (m[3].includes("/") || m[2] === "$" && !commandOptions(agent).dollar) return null;
+  return { kind: "command", q: m[3], start, end: cursor, first: m[2] === "/" && !head.slice(0, start).trim() };
 }
-/** The commands to choose from. `first`: at the start of a message; elsewhere the agent reads a skill, but not a command of its own. */
-export const offered = (list, q, first) => pick(first ? list : list.filter(x => !x.first), q);
 /** Names that start with it, then ones with a word that does, then the rest that have it. */
 export function pick(list, q, max = 40) {
   q = q.toLowerCase();
-  const score = n => n.startsWith(q) ? 0 : n.split(/[-:_ ]/).some(w => w.startsWith(q)) ? 1 : n.includes(q) ? 2 : 9;
+  const score = n => n === q ? -1 : n.startsWith(q) ? 0 : n.split(/[-:_ ]/).some(w => w.startsWith(q)) ? 1 : n.includes(q) ? 2 : 9;
   return list.map((x, i) => ({ x, i, s: score(x.name.toLowerCase()) })).filter(x => x.s < 9).sort((a, b) => a.s - b.s || a.i - b.i).slice(0, max).map(x => x.x);
 }
 
