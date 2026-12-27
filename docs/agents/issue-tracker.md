@@ -14,7 +14,7 @@ A task or an idea is an Issue of this repository. One label says where it stands
 1. An open Issue has exactly one of these labels. Unclear whether it is decided → `idea`.
 2. Change the label to `in-progress` first, then start the work.
 3. `waiting` comes with a comment: what exactly the owner has to do, with the link.
-4. Close after the owner accepted, with the result in a comment.
+4. Close after the owner accepted, or at the point this project names below, with the result in a comment.
 5. One request is one Issue. Subtasks are made when the owner asks or the process below says so; the labels above are for the task over them.
 6. Record what the owner asks to record. What you noticed on the way, name at the end of the answer.
 
