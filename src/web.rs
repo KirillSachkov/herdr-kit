@@ -103,7 +103,7 @@ pub struct Look { pub w: u32, pub h: u32, pub dark: bool, pub scale: f64 }
 /// The file in a tab. `going`: which sending to an address hasn't been answered yet; 0: none.
 #[derive(Default)]
 struct Leaf { target: String, session: String, url: String, title: String, loading: bool, going: u64, error: Option<String>, dialog: Value, chooser: Option<i64>, movie: Option<(u64, u64)> }
-struct Tab { leaf: Leaf, look: Look, dir: PathBuf, n: u64, frame: Value, painted: bool, casts: Option<String>, acked: Instant, touched: Option<Instant>, seen: Instant }
+struct Tab { leaf: Leaf, look: Look, dir: PathBuf, n: u64, frame: Value, painted: bool, switching: Arc<tokio::sync::Mutex<()>>, casts: Option<String>, acked: Instant, touched: Option<Instant>, seen: Instant }
 impl Tab {
     fn state(&self) -> Value {
         let l = &self.leaf;
@@ -208,7 +208,7 @@ impl Web {
                     let now = Instant::now();
                     // No name is used twice: the window knows a picture by its name.
                     let n = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as u64);
-                    self.tabs.lock().unwrap().insert(id.into(), Tab { leaf, look, dir: dir.into(), n, frame: Value::Null, painted: false, casts: None, acked: now, touched: None, seen: now });
+                    self.tabs.lock().unwrap().insert(id.into(), Tab { leaf, look, dir: dir.into(), n, frame: Value::Null, painted: false, switching: Default::default(), casts: None, acked: now, touched: None, seen: now });
                     self.prepare(&b, &session, look);
                     // An address given sooner would come to a page that isn't ready for it.
                     b.ask(&session, "Page.getFrameTree", json!({})).await?;
@@ -231,7 +231,7 @@ impl Web {
             if !there || again { l.loading = true; l.error = None; }
             there
         };
-        self.cast(&b, id);
+        self.cast(&b, id).await;
         self.told(id);
         if there { if again { b.put(&session, "Page.reload", json!({})); } } else { self.go(&b, id, &session, url); }
         Ok(self.snapshot(id))
@@ -319,7 +319,7 @@ impl Web {
     pub async fn tidy(&self) {
         let Some(b) = self.link.lock().await.clone() else { return };
         let ids: Vec<String> = self.tabs.lock().unwrap().keys().cloned().collect();
-        for id in ids { self.cast(&b, &id); }
+        futures_util::future::join_all(ids.iter().map(|id| self.cast(&b, id))).await;
     }
     /// Pages nobody has looked at for long are closed, and with the last of them the browser.
     pub async fn rest(self: Arc<Self>) {
@@ -353,25 +353,34 @@ impl Web {
         Some(id.clone())
     }
     fn told(&self, id: &str) { if let Some(t) = self.tabs.lock().unwrap().get(id) { self.hub.publish(&topic(id), Some("state"), json!({"state": t.state()})); } }
-    /// Pictures come while somebody looks.
-    fn cast(&self, b: &Browser, id: &str) {
-        let mut tabs = self.tabs.lock().unwrap();
-        let Some(t) = tabs.get_mut(id) else { return };
-        let want = self.hub.watched(&topic(id)).then(|| t.leaf.session.clone());
-        if want == t.casts { return }
-        if want.is_some() || t.casts.is_some() { t.seen = Instant::now(); }
-        if let Some(s) = t.casts.take() {
-            if t.painted { b.put(&s, "Page.stopScreencast", json!({})); }
-            // Chrome ignores "frozen" while a page has emulated focus.
-            b.put(&s, "Emulation.setFocusEmulationEnabled", json!({"enabled":false}));
-            b.put(&s, "Page.setWebLifecycleState", json!({"state": "frozen"}));
-        }
-        if let Some(s) = &want {
-            b.put(s, "Page.setWebLifecycleState", json!({"state": "active"}));
-            b.put(s, "Emulation.setFocusEmulationEnabled", json!({"enabled":true}));
-            if t.painted { Self::screencast(b, s); }
-        }
-        t.casts = want;
+    /// Order changes of visibility within one tab. A slow renderer must not hold
+    /// the other tabs or the reader of the browser's answers.
+    async fn cast(&self, b: &Browser, id: &str) {
+        let Some(switching) = self.tabs.lock().unwrap().get(id).map(|t| t.switching.clone()) else { return };
+        let _one = switching.lock().await;
+        let s = {
+            let mut tabs = self.tabs.lock().unwrap();
+            let Some(t) = tabs.get_mut(id).filter(|t| Arc::ptr_eq(&switching, &t.switching)) else { return };
+            let watched = self.hub.watched(&topic(id));
+            if watched == t.casts.is_some() { return }
+            t.seen = Instant::now();
+            let s = &t.leaf.session;
+            if watched {
+                t.casts = Some(s.clone());
+                b.put(s, "Page.setWebLifecycleState", json!({"state": "active"}));
+                b.put(s, "Emulation.setFocusEmulationEnabled", json!({"enabled":true}));
+                if t.painted { Self::screencast(b, s); }
+                return
+            }
+            t.casts = None;
+            if t.painted { b.put(s, "Page.stopScreencast", json!({})); }
+            s.clone()
+        };
+        // Focus belongs to the renderer, freezing to the browser. Sending both
+        // without an acknowledgement can leave the hidden page running.
+        let release = b.ask(&s, "Emulation.setFocusEmulationEnabled", json!({"enabled": false}));
+        let _ = tokio::time::timeout(Duration::from_millis(250), release).await;
+        b.put(&s, "Page.setWebLifecycleState", json!({"state": "frozen"}));
     }
     fn screencast(b: &Browser, s: &str) {
         b.put(s, "Page.startScreencast", json!({"format": if b.png.load(Ordering::Relaxed) { "png" } else { "jpeg" }, "quality": 85, "maxWidth": 8000, "maxHeight": 8000, "everyNthFrame": 1}));
@@ -503,9 +512,11 @@ impl Web {
         let Ok(pic) = data_encoding::BASE64.decode(p["data"].as_str().unwrap_or("").as_bytes()) else { return };
         if !b.png.load(Ordering::Relaxed) && !readable(&pic) {
             b.png.store(true, Ordering::Relaxed);
-            let id = { let mut tabs = self.tabs.lock().unwrap(); tabs.iter_mut().find(|(_, t)| t.casts.as_deref() == Some(s)).map(|(id, t)| { t.casts = None; id.clone() }) };
-            b.put(s, "Page.stopScreencast", json!({}));
-            if let Some(id) = id { self.cast(b, &id); }
+            let tabs = self.tabs.lock().unwrap();
+            if tabs.values().any(|t| t.casts.as_deref() == Some(s)) {
+                b.put(s, "Page.stopScreencast", json!({}));
+                Self::screencast(b, s);
+            }
             return
         }
         let wait = {
@@ -707,6 +718,8 @@ mod tests {
             // Where a browser can't run at all there is nothing to try.
             if let Err(e) = p.open("a.html").await { eprintln!("браузер не открылся: {e:#}"); return None }
             p.until(|v| v["state"]["loading"] == false && v["state"]["url"].as_str().is_some_and(|u| u.ends_with("a.html"))).await;
+            // The window cannot press anything before the first frame is on screen.
+            if p.web.snapshot("t")["frame"].is_null() { p.until(|v| v["frame"]["w"] == 600).await; }
             Some(p)
         }
         async fn open(&mut self, file: &str) -> Result<Value> { self.web.open("t", &self.dir.path().join(file).to_string_lossy(), "", Look { w: 600, h: 400, dark: false, scale: 2.0 }, &self.dir.path().join("pics"), false).await }
@@ -729,7 +742,6 @@ mod tests {
     #[tokio::test]
     async fn a_page_is_drawn_and_takes_the_mouse_and_the_keys() {
         let Some(mut p) = Panel::new(&format!("{AT}<style>html{{background:#08794a}}</style><input id=i style='top:0' oninput='document.title=value'><select style='top:50px' onchange='document.title=value'><option>один<option>два<option>три</select><button style='top:100px' onclick='document.title=prompt(\"имя?\",\"x\")'>b</button><button style='top:150px' onclick='window.open(\"b.html\")'>нов</button>")).await else { return };
-        if p.web.snapshot("t")["frame"].is_null() { p.until(|v| v["frame"]["w"] == 600).await; }
         // Check the first one on disk, even when the window has already heard of the next.
         let pic = std::fs::read_dir(p.dir.path().join("pics")).unwrap().flatten().map(|f| f.path())
             .filter(|f| f.extension().is_some_and(|s| s == "jpg")).min().unwrap();
@@ -810,9 +822,9 @@ mod tests {
         p.press(20, 20).await;
         p.keys(&[("a", Some("a"), 0)]).await;
         p.title("a").await;
+        p.web.act("t", "pause", &Value::Null).await.unwrap();
         p.c.subscribe("web:t", false);
         p.web.tidy().await;
-        p.web.act("t", "pause", &Value::Null).await.unwrap();
         std::fs::write(p.dir.path().join("a.html"), "<title>updated</title>").unwrap();
         let other = p.dir.path().join("b #2.html");
         std::fs::write(&other, "<title>shop</title><p id=end>End</p>").unwrap();
@@ -820,6 +832,17 @@ mod tests {
         let suffix = "?id=4#end";
         p.web.open("other", &other.to_string_lossy(), suffix, size, &p.dir.path().join("pics"), false).await.unwrap();
         assert!(p.web.snapshot("other")["state"]["url"].as_str().unwrap().ends_with("/b%20%232.html?id=4#end"));
+        // Verify suspension while hidden, independently of restoring the input on return.
+        let browser = p.web.link.lock().await.clone().unwrap();
+        let session = p.web.tabs.lock().unwrap()["t"].leaf.session.clone();
+        let check = json!({"expression":"({frozen, visibility:document.visibilityState, focused:document.hasFocus()})", "returnByValue":true});
+        let end = Instant::now() + Duration::from_secs(2);
+        loop {
+            let state = browser.ask(&session, "Runtime.evaluate", check.clone()).await.unwrap();
+            if state["result"]["value"]["frozen"] == true { break }
+            assert!(Instant::now() < end, "hidden page kept running: {state}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
         p.web.size("t", size).await;
         p.c.subscribe("web:t", true);
         p.web.tidy().await;

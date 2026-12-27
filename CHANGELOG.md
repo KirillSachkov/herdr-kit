@@ -6,8 +6,6 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
-## [0.19.0] - 2026-12-27
-
 ### Added
 
 - **File actions** in chat, Files and Changes. Open in a chosen app or browser, show the original in its folder, copy a file, an image, a path or text, and save a copy to Downloads or a folder of your choice. Existing files are kept.
@@ -15,7 +13,7 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ### Fixed
 
-- Local HTML keeps input and scroll position across source view, panel resizes and visits to other files. Reload when you choose. Links inside the page have their own menus and keep queries and anchors. Hidden players pause.
+- Local HTML keeps input and scroll position across source view, panel resizes and visits to other files. Reload when you choose. Links inside the page have their own menus and keep queries and anchors. Hidden pages pause their players and timers.
 - Large or minified source files open without syntax highlighting to avoid blocking the window.
 
 ## [0.18.0] - 2026-12-27
@@ -229,8 +227,7 @@ The first release. Tested with Herdr 0.1.21 on macOS (Apple Silicon) and Linux.
 
 The texts of the window are in Russian.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.19.0...HEAD
-[0.19.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.18.0...v0.19.0
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.18.0...HEAD
 [0.18.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.15.0...v0.16.0
