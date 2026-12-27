@@ -7,11 +7,11 @@ Open the same threads on your computer and phone. The agents keep running on the
 ## Pair a phone
 
 1. Click the phone at the bottom of the Herdr Kit sidebar. Turn on **Mobile access**. If it asks for a server, set up your VPS below first.
-2. Scan the QR code with the phone's camera. For a second phone, click **Pair a phone**. The code works once for ten minutes. **New code** invalidates the previous one.
+2. On the sign-in page tap **Scan QR code**, allow camera access and point it at the code in Herdr Kit. You can also use the phone’s regular camera. For a second phone, click **Pair a phone**. The code works once for ten minutes. **New code** invalidates the previous one.
 3. Check that the same six digits appear on both screens. Click **Approve** on the computer only if they match and you made the request. A paired phone can read chats, send messages, set permissions and answer agent questions.
 4. In **Feed**, tap your computer and open a project, or tap **Threads** for all open chats. Start the very first thread on the computer.
 
-Bookmark the address or choose **Add to Home Screen** in the browser menu or Share sheet. Some browsers keep separate data for the installed app. If the icon opens the sign-in screen, choose **Pair a phone** on the computer and enter the new 16-character code there on the phone. For another computer on the same relay, use **Feed → Pair computer**. Spaces in the code are optional.
+Bookmark the address or choose **Add to Home Screen** in the browser menu or Share sheet. Some browsers keep separate data for the installed app. If the icon opens the sign-in screen, choose **Pair a phone** on the computer and scan the new QR code inside the app or enter the 16 characters manually. For another computer on the same relay, use **Feed → Pair computer**. Spaces in the code are optional.
 
 The phone reconnects automatically. Turning off **Mobile access** disconnects every phone and cancels the invitation. Turning it back on keeps existing pairings. To remove a lost phone, click **Revoke → Confirm** next to it, even while access is off. Other phones stay paired. **Sign out** on the phone only clears that browser's keys.
 
@@ -80,6 +80,7 @@ Use this command on the computer for the restricted key. The SSH host must alrea
 
 ## Troubleshooting and updates
 
+- **Camera** – the page reads the code locally. Frames stay on the phone. The camera stops after a scan, on cancel or when the page is hidden. If it is unavailable, check browser permissions or enter the code manually. When upgrading from 0.14.0, change `camera=()` to `camera=(self)` in the site’s `Permissions-Policy` header and reload nginx.
 - **Offline** – check the computer, SSH key, relay and certificate. `herdr-kitd mobile status` omits the pairing code. If Node moved, turn access off and on with the new Node on your PATH.
 - **New phone or browser** – generate a fresh invitation. The code in the URL fragment is cleared when the page loads. Avoid sharing the QR code, screenshots or the output of `mobile pair` or `mobile show`.
 - **Update** – update the desktop normally. On the VPS run `git pull --ff-only`, repeat the install commands from `npm ci` through `ln -sfn` for the new revision, skipping `useradd`. Update the unit and nginx configuration if changed, then `sudo systemctl restart herdr-kit-phone`. Reload the web app.

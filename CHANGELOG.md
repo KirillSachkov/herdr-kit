@@ -6,6 +6,10 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+### Added
+
+- **Scan QR code** on the sign-in page and in **Feed → Pair computer**. Open the camera in the browser or the home screen app. Update the [nginx settings](docs/mobile.md#troubleshooting-and-updates) on your VPS.
+
 ## [0.14.0] - 2026-12-26
 
 ### Added

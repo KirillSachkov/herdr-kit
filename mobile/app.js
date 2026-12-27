@@ -1,4 +1,5 @@
 import { PhoneSocket, forget, pairingCode } from "./pair.js";
+import { camera, invitation } from "./scanner.js";
 import { workGroups } from "./steps.js";
 import { accessModes } from "./access.js";
 import "./markdown-it.js";
@@ -28,6 +29,7 @@ const el = (name,text,cls="") => {
 $("label").textContent = T("Scan the QR code in Herdr Kit on your computer or enter the code below.");
 $("#key").placeholder = T("Pairing code or access key");
 const paths = {
+  qr:"M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5M7 7h3v3H7zM14 7h3v3h-3zM7 14h3v3H7zM14 14h3v3m-3 0h.1",
   bolt:"M14 2 4 14h7l-1 8 10-12h-7z",
   feed:"M3 13l4-9h10l4 9v6H3zM3 13h5l2 3h4l2-3h5",
   projects:"M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v10H3z",
@@ -307,6 +309,49 @@ function showSheet(name,...nodes) {
   $("#choices").replaceChildren(...nodes);
   if (!sheet.open) sheet.showModal();
 }
+const scanner=$("#scanner"), preview=$("#scanner video"), hint=$("#scanner p");
+let capture;
+function closeScanner() {
+  capture?.abort();
+  capture=null;
+  scanner.close();
+}
+$("#scanner button").onclick=closeScanner;
+scanner.oncancel=closeScanner;
+window.addEventListener("pagehide",closeScanner);
+document.addEventListener("visibilitychange",()=>{ if (document.hidden) closeScanner(); });
+function openScanner() {
+  const controller=capture=new AbortController();
+  const {signal}=controller;
+  $("#scan-title").textContent=T("Scan QR code");
+  $("#scanner button").textContent=T("Cancel");
+  preview.hidden=false;
+  hint.textContent=T("Point the camera at the QR code in Herdr Kit on your computer.");
+  scanner.showModal();
+  camera(preview,signal,text=>{
+    const code=invitation(text,location.origin);
+    if (!code) {
+      hint.textContent=T("Use a Herdr Kit QR code for this server.");
+      return;
+    }
+    closeScanner();
+    if (sheet.open) sheet.close();
+    scan(code);
+  }).catch(error=>{
+    if (signal.aborted) return;
+    preview.hidden=true;
+    hint.textContent=error.name==="NotAllowedError"
+      ? T("Allow camera access in your browser settings or enter the code manually.")
+      : T("Camera unavailable. Enter the code manually.");
+    $("#scanner button").textContent=T("Close");
+  });
+}
+function scanButton() {
+  const b=button(T("Scan QR code"),openScanner,"qr","scan");
+  b.type="button";
+  return b;
+}
+$("#login .field").before(scanButton());
 function pair() {
   const form = el("form",""), input = el("input","");
   input.type="password";
@@ -315,7 +360,7 @@ function pair() {
   input.autocomplete="off";
   form.append(input,el("button",T("Connect"),"primary"));
   form.onsubmit=e=>{e.preventDefault();sheet.close();add(input.value.trim());};
-  showSheet(T("Pair computer"),form);
+  showSheet(T("Pair computer"),scanButton(),form);
 }
 function manage(pc) {
   const field = el("input","");
@@ -932,6 +977,7 @@ if (computers.size) {
 }
 function scan(invite) {
   if (invite === null) return;
+  if (scanner.open) closeScanner();
   if (pairingCode(invite)) add(invite);
   else $("#error").textContent=T("Check mobile access on your computer and scan a fresh QR code.");
 }
