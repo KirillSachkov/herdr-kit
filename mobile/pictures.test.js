@@ -15,6 +15,35 @@ async function folder(t) {
   return join(root,"shop");
 }
 
+test("paging preserves handles for the live tail and adds only pictures from that page",async t=>{
+  const cwd=await folder(t), path=join(cwd,"shop.png");
+  await writeFile(path,png);
+  const live={id:"now",kind:"user",files:[{image:true,path}]};
+  const old={id:"then",kind:"text",text:"![shop](shop.png)"};
+  const store=pictures();
+  store.collect("one",cwd,{snapshot:{items:[live]}});
+  store.collect("one",cwd,{before:"now",items:[old]});
+  for (const item of [live,old]) {
+    const part=await store.part({chat:"one",item:item.id,key:item.mobilePictures[0].key,offset:0});
+    assert.equal(part.size,png.length);
+  }
+});
+
+test("renewing a live tail preserves a read prefix and revokes removed pictures",async t=>{
+  const cwd=await folder(t), path=join(cwd,"shop.png");
+  await writeFile(path,png);
+  const image=id=>({id,kind:"user",files:[{image:true,path}]});
+  const store=pictures(), prefix=image("before"), last=image("last"), joinAt={id:"anchor",text:"Shop"};
+  const bytes=i=>store.part({chat:"a",item:i.id,key:i.mobilePictures[0].key,offset:0});
+  store.collect("a",cwd,{snapshot:{items:[joinAt,last],older:1}});
+  store.collect("a",cwd,{before:"anchor",items:[prefix]});
+  store.collect("a",cwd,{snapshot:{items:[joinAt],older:1}});
+  assert.equal((await bytes(prefix)).size,png.length);
+  await assert.rejects(bytes(last));
+  store.collect("a",cwd,{snapshot:{items:[{id:"new"}],older:1}});
+  await assert.rejects(bytes(prefix));
+});
+
 test("only pictures in received items can be read, until the chat closes",async t=>{
   const cwd=await folder(t), path=join(cwd,"front page.png");
   await writeFile(path,png);

@@ -1,7 +1,7 @@
 // One rail per chat view. The feed keeps its scroll position while the reader browses.
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
-import { PAD, HEAD, span } from "./feed.js";
+import { viewport } from "./feed.js";
 import { tip } from "./keys.js";
 import { T } from "./lang.js";
 import { ago } from "./model.js";
@@ -28,7 +28,10 @@ export class Rail {
     });
   }
   update(p, d) {
-    if (d.snapshot) {
+    if (d.added) {
+      const rest = (p.prompts ?? []).filter(i => i.back && !p.index.has(i.id)).map(i => ({ ...i, back: i.back - d.added }));
+      p.prompts = prompts(p.items, rest);
+    } else if (d.snapshot) {
       p.prompts = prompts(p.items);
       const token = p.outline = {};
       if (!p.older) return;
@@ -61,16 +64,12 @@ export class Rail {
   active(p) {
     const last = p.prompts?.at(-1)?.id;
     if (p.stick) return last;
-    const { from, to } = span(p.turns.length, p);
-    let y = (p.lid ?? 0) + (from || p.older ? HEAD : PAD.top), id;
-    const line = p.scroll.offset().y + this.chat.cut(p) + 108;
-    for (let n = from; n < to; n++) {
-      const x = p.turns[n];
-      if (y > line && id) break;
-      if (x.user) id = x.id;
-      y += (p.seats.get(x.id)?.h ?? 0) + PAD.gap;
-      const after = p.seats.get(x.id + "/after");
-      if (after) y += (after.h ?? 0) + PAD.cut;
+    const { older, body } = viewport(p);
+    const line = p.scroll.offset().y + this.chat.cut(p) + 108 - (p.lid ?? 0);
+    let id;
+    for (const w of [...(p.lift ? [] : older), ...body]) {
+      if (w.top > line && id) break;
+      if (w.prompt) id = w.prompt;
     }
     return id ?? last;
   }
@@ -97,7 +96,7 @@ export class Rail {
     if (!item || p !== this.chat.now) return;
     this.close();
     p.composer.focus();
-    this.chat.jump(cx, p, item.id, item.back ? item.back + p.items.length : 0);
+    this.chat.jump(cx, p, item.id);
     cx.notify();
   }
   render(t, p, height, width) {

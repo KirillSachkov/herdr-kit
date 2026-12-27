@@ -46,6 +46,7 @@ export class Conversation {
   /** When what came before the person's eyes came. */
   fresh = new Map();
   #turns = null;
+  #changed = Infinity;
   #draft = null;
   /** How far each question is answered, by its chat and id. */
   #begun = new Map();
@@ -53,23 +54,81 @@ export class Conversation {
   #quiet = new Set();
 
   get working() { return Boolean(this.state) && this.state.status !== "idle"; }
-  /** As turns; made anew only when something was heard. */
-  get turns() { return this.#turns ??= this.#draft !== null && !this.items.length ? turns([{ id: "draft", kind: "user", text: this.#draft }], true) : turns(this.items, this.working); }
+  /** A distant search result has a small window of its own. The live end
+   *  keeps receiving patches, even when it is a thousand turns away. */
+  get reading() { return this.past ?? this; }
+  browse({ items, older, newer, after }) {
+    const page = after ? this.past : new Conversation();
+    if (!page || !items?.length || after && page.items.at(-1)?.id !== after) return false;
+    if (after && items.some(i => page.index.has(i.id))) return false;
+    const join = items.findIndex(i => this.index.has(i.id));
+    if (join >= 0) {
+      // Always use the current copy of anything that may still be streaming.
+      if (items[join].id === this.items[0].id &&
+          !this.prepend({ before: items[join].id, items: page.items.concat(items.slice(0, join)), older: after ? page.older : older })) return false;
+      this.past = null;
+      return true;
+    }
+    if (!newer) return false;
+    if (!after) page.older = older;
+    for (const i of items) { page.index.set(i.id, page.items.length); page.items.push(i); }
+    page.#turns = null;
+    this.past = page;
+    return true;
+  }
+  /** Streaming text normally changes just the last turn. Keep finished turns,
+   *  including the leg and duration a later turn inherits from them. */
+  get turns() {
+    if (this.#turns && this.#changed === Infinity) return this.#turns;
+    const changed = this.#changed;
+    this.#changed = Infinity;
+    if (this.#draft !== null && !this.items.length) return this.#turns = turns([{ id: "draft", kind: "user", text: this.#draft }], true);
+    for (let i = (this.#turns?.length ?? 0) - 1; i > 0; i--) {
+      const user = this.#turns[i].user, at = user && this.index.get(user.id);
+      if (user && at < changed && this.items[at] === user) return this.#turns = turns(this.items, this.working, at, this.#turns.slice(0, i));
+    }
+    return this.#turns = turns(this.items, this.working);
+  }
   /** The first message of a new chat, until the engine has it; null: it's there, or didn't get there. */
   say(text) { this.#draft = text; this.#turns = null; if (text !== null) this.fresh.set("draft", Date.now()); }
+
+  /** A page belongs immediately before its cursor. A replay, a stale reply
+   *  or a page which makes no progress cannot start another load. */
+  prepend({ before, items, older }) {
+    if (!before || before !== this.items[0]?.id || !Array.isArray(items) || !(older >= 0) || !items.length && older) return false;
+    const ids = new Set();
+    for (const i of items) {
+      if (!i.id || ids.has(i.id) || this.index.has(i.id)) return false;
+      ids.add(i.id);
+    }
+    this.items = items.concat(this.items);
+    this.index = new Map(this.items.map((x, i) => [x.id, i]));
+    this.older = older;
+    this.#turns = null;
+    return true;
+  }
 
   /** What the engine tells of this chat. `first`: its first words; `done`: the turn that has just ended. */
   hear(d) {
     const said = { first: false, done: null };
     if (d.snapshot) {
-      const had = this.index, was = this.items;
+      const had = this.index, was = this.items, prior = this.older;
       ({ items: this.items, older: this.older, state: this.state } = d.snapshot);
+      // Reopening, reconnecting and undo all replace the live tail. Keep the
+      // prefix only if this snapshot still meets it at the same item.
+      const join = this.older && had.get(this.items[0]?.id);
       // What hasn't changed stays the same thing: what is drawn of it stays, too.
       this.items = this.items.map(x => { const i = had.get(x.id); return i !== undefined && alike(was[i], x) ? was[i] : x; });
+      if (join) {
+        this.items = was.slice(0, join).concat(this.items);
+        this.older = prior;
+      }
       this.index = new Map(this.items.map((x, i) => [x.id, i]));
+      this.#turns = null;
       this.ready = true;
     } else if (d.item) {
       const i = this.index.get(d.item.id);
+      this.#changed = Math.min(this.#changed, i ?? this.items.length);
       said.first = !this.items.length;
       if (i !== undefined) this.items[i] = d.item;
       else {
@@ -79,9 +138,9 @@ export class Conversation {
       }
     } else if (d.state) {
       if (this.state?.status === "working" && d.state.status === "idle") said.done = this.turns.at(-1)?.id ?? null;
+      if (this.working !== (d.state.status !== "idle")) this.#changed = Math.min(this.#changed, this.items.length);
       this.state = d.state;
     }
-    this.#turns = null;
     return said;
   }
 

@@ -90,16 +90,38 @@ export function pictures() {
   const chats=new Map();
   let active=0;
   function collect(chat,cwd,data) {
-    if (!data?.snapshot && !data?.item) return false;
-    const old=chats.get(chat) || new Map();
-    const rows=data.snapshot ? new Map() : old;
-    const known=new Map();
-    for (const list of old.values()) for (const p of list) known.set(p.path,p.key);
-    chats.set(chat,rows);
+    const items=data?.snapshot?.items || data?.items || (data?.item ? [data.item] : null);
+    if (!items) return false;
+    const state=chats.get(chat) || {rows:new Map(),live:new Set()};
+    const old=state.rows;
+    if (data.snapshot) {
+      // The phone keeps a read prefix when the renewed live tail reaches
+      // a known item. Revoke handles in the replaced suffix, including
+      // messages removed by an edit. A disjoint snapshot starts over.
+      const first=items[0]?.id;
+      state.rows=new Map();
+      if (data.snapshot.older && state.live.has(first)) {
+        state.rows=new Map(old);
+        let replace=false;
+        for (const id of state.live) {
+          replace ||= id===first;
+          if (replace) state.rows.delete(id);
+        }
+      }
+      state.live.clear();
+    }
+    const rows=state.rows;
+    let known;
+    chats.set(chat,state);
     let changed=false;
-    for (const item of data.snapshot?.items || [data.item]) {
+    for (const item of items) {
+      if (data.snapshot || data.item) state.live.add(item.id);
       const list=[];
       for (const f of files(item,cwd)) {
+        if (!known) {
+          known=new Map();
+          for (const row of old.values()) for (const p of row) known.set(p.path,p.key);
+        }
         if (!known.has(f.path) && !existsSync(f.path)) continue;
         const key=known.get(f.path) || randomBytes(16).toString("hex");
         known.set(f.path,key);
@@ -114,13 +136,13 @@ export function pictures() {
     return changed;
   }
   async function part({chat,item,key,offset,preview}) {
-    const row=chats.get(chat)?.get(item);
+    const row=chats.get(chat)?.rows.get(item);
     const f=row?.find(p=>p.key===key);
     if (!f || active>=3 || !Number.isSafeInteger(offset) || offset<0 || offset%partBytes || offset>=maxBytes) throw Error();
     active++;
     try {
       const result=await readPart(f,offset,preview===true);
-      if (!chats.get(chat)?.get(item)?.some(p=>p.key===key)) throw Error();
+      if (!chats.get(chat)?.rows.get(item)?.some(p=>p.key===key)) throw Error();
       return result;
     } finally { active--; }
   }

@@ -22,6 +22,21 @@ test("model changes only use the selected agent's catalog and reset incompatible
   assert.deepEqual(request({...input,agent:"other",model:"large"},chats,catalog),{id:1,op:"chat.set",chat:"a",agent:"other",model:"large"});
 });
 
+test("history needs an open thread, a bounded cursor and a small page",()=>{
+  const chats=new Map([["a",{open:1}],["b",{open:0}]]);
+  const input={id:1,op:"chat.history",chat:"a",before:"u1",limit:120};
+  assert.deepEqual(request({...input,limit:99999,after:"x",first:true,around:"y",path:"other"},chats),input);
+  assert.deepEqual(request({...input,limit:80},chats),{...input,limit:80});
+  for (const direction of ["after","around"]) {
+    const page={id:1,op:"chat.history",chat:"a",[direction]:"u2",limit:120};
+    assert.deepEqual(request({...page,limit:500,path:"other"},chats),page);
+    assert.equal(request({...page,[direction]:42},chats),undefined);
+    assert.equal(request({...page,chat:"b"},chats),undefined);
+  }
+  for (const change of [{chat:"b"},{chat:"x"},{before:""},{before:42},{before:"a".repeat(4097)}])
+    assert.equal(request({...input,...change},chats),undefined);
+});
+
 test("large uploads require consecutive parts on one connection and one thread",()=>{
   const u=uploadBuffer();
   const data=Buffer.alloc(partBytes,65).toString("base64");

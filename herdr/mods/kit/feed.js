@@ -1,9 +1,11 @@
 // The feed of a conversation: which turns and pieces of them are drawn, and where they stand. No drawing here, tests/chat.test.ts runs it.
 
+import { parts } from "./talk.js";
+
 /** The room between things. A place in the feed is counted from these, so whoever draws takes them from here.
- *  `more`: the button "Show earlier"; `cut`: between two halves of a turn; `piece`: between the pieces of one. */
+ *  `more`: the loading indicator; `cut`: between two halves of a turn; `piece`: between the pieces of one. */
 export const PAD = { top: 26, more: 28, gap: 30, cut: 12, piece: 12 };
-/** What "Show earlier" takes over the first turn. */
+/** Room before the first turn while there is more to read. */
 export const HEAD = PAD.top + PAD.more + PAD.gap;
 
 /** Markdown can report its last wrapped width even after the column grows. Give the
@@ -21,16 +23,155 @@ export function bubbleWidth(room, text) {
   return { pad, inside, max, min: Math.min(max, 2 * pad + longest * 6) };
 }
 
-/** Parts of one turn drawn at once: an agent makes a thousand steps in one. */
-export const PARTS = 40;
-/** Of those never drawn before, how many are made in one frame while nobody sees the page. */
+/** Bound the cost of a view even when a single reply consists of thousands
+ *  of pieces or the reader opens a group with hundreds of tool calls. */
+const PIECES = 12;
 export const FEW = 20;
-/** The first of `n` parts to draw. `from`: the one before. It moves by leaps, and only for one who follows the end: nothing slides under a reader. */
-export function since(n, from, { follow, hit = -1 }) {
-  let f = from ?? Math.max(0, n - PARTS);
-  if (follow && n - f > PARTS * 2 || f >= n) f = Math.max(0, n - PARTS);
-  return hit >= 0 ? Math.min(f, hit) : f;
+export const TURNS = 10;
+export const PAGE = 200;
+
+/** A command found inside an open group gets its own scroll target, even
+ *  if the previous command has several screens of output. */
+export function atHit(rows, hit) {
+  if (!hit) return rows;
+  return rows.flatMap(y => {
+    const n = y.group?.findIndex(i => i.id === hit);
+    if (!(n > 0)) return [y];
+    return [
+      { ...y, group: y.group.slice(0, n), expanded: true, header: y.expanded ? y.header : y.group.length > 4 ? y.group : null },
+      { ...y, group: y.group.slice(n), expanded: true, id: `hit-${hit}`, header: null },
+    ];
+  });
 }
+
+/** Most turns stay whole. A longer one shares its header, copy/fork actions
+ *  and fold state across small, independently measured pieces. */
+export function sections(x, open, starts) {
+  // Keep the first piece of a partial page on a boundary. Otherwise the
+  // whole reply is re-sliced when a page of a different length arrives.
+  if (x.id === "start" && x.rest.length) starts?.add(x.rest[0]);
+  if (x.rest.length <= PIECES) return [x];
+  const endOf = (list, i) => {
+    let end = i + 1;
+    while (end < list.length && end - i < PIECES && !starts?.has(list[end])) end++;
+    return end;
+  };
+  const steps = open.has(x.id) ? parts(x.steps) : [], answer = parts(x.answer);
+  const rows = [];
+  for (const [list, step] of [[steps, true], [answer, false]]) {
+    for (const y of list) {
+      if (y.group?.length > PIECES && open.has(y.id)) {
+        const g = y.group;
+        for (let i = 0; i < g.length;) {
+          const end = endOf(g, i);
+          rows.push({ step, id: i ? `part-${g[i].id}` : y.id, group: g.slice(i, end), expanded: true, header: i ? null : g });
+          i = end;
+        }
+      } else rows.push({ ...y, step });
+    }
+  }
+  if (rows.length <= PIECES && !rows.some(y => y.expanded)) return [x];
+  const blocks = [];
+  for (let i = 0; i < rows.length;) {
+    let end = i + 1;
+    if (!rows[i].expanded) while (end < rows.length && !rows[end].expanded && end - i < PIECES &&
+      !starts?.has(rows[end].item ?? rows[end].group[0])) end++;
+    const chunk = rows.slice(i, end), first = i === 0;
+    const key = rows[i].expanded ? `part-${rows[i].group[0].id}` : rows[i].id;
+    blocks.push({
+      id: first && x.id !== "start" ? x.id : `block-${key}`, user: first ? x.user : null, rest: chunk.flatMap(y => y.group ?? [y.item]),
+      root: x, first, final: end === rows.length, live: x.live, back: x.back,
+      steps: chunk.filter(y => y.step), answer: chunk.filter(y => !y.step), rule: rows[i].step && !rows[end]?.step,
+    });
+    i = end;
+  }
+  return blocks;
+}
+
+/** A page of several small replies or a few blocks of a large one. */
+export function batch(all, edge, direction) {
+  let n = 0, cost = 0;
+  while (n < TURNS) {
+    const x = all[direction < 0 ? edge - n - 1 : edge + n];
+    if (!x) break;
+    const size = x.root ? x.rest.length : Math.min(PIECES, x.answer.length);
+    cost += 1 + size;
+    if (n && cost > FEW + PIECES) break;
+    n++;
+  }
+  return n;
+}
+
+/** Keep the same rhythm at a view boundary as inside a reply or tool group. */
+export function gap(x, next) {
+  if (x.final !== false) return PAD.gap;
+  const y = next?.steps?.[0] ?? next?.answer?.[0];
+  return y?.expanded && !y.header ? 1 : PAD.piece;
+}
+
+/** A page can begin in the middle of a group. When the beginning arrives,
+ *  its actual first step takes over the fold state of the temporary one. */
+function inherit(open, before, turns) {
+  const first = before?.id === "start" && before.rest[0];
+  if (!first || turns[0]?.rest[0] === first || !open.has("start") && !open.has(`g-${first.id}`)) return;
+  const x = turns.find(t => t.rest.includes(first));
+  if (!x) return;
+  if (open.delete("start")) open.add(x.id);
+  if (open.delete(`g-${first.id}`)) {
+    const group = parts(x.rest).find(y => y.group?.includes(first));
+    if (group) open.add(group.id);
+  }
+}
+
+/** Reuse the projection while the scroll moves. When work starts below
+ *  a reader, keep both edges of their window at the same messages. */
+export function blocks(p) {
+  const turns = p.reading.turns, old = p.blocks;
+  if (old?.turns === turns && old.rev === p.open.rev) return old.list;
+  inherit(p.open, old?.turns[0], turns);
+  const list = [], starts = old?.starts ?? new WeakSet(), cache = old && old.rev === p.open.rev ? old.cache : new WeakMap();
+  for (const x of turns) {
+    if (x.rest.length <= PIECES && x.id !== "start") list.push(x);
+    else {
+      if (!cache.has(x)) cache.set(x, sections(x, p.open, starts));
+      for (const part of cache.get(x)) list.push(part);
+    }
+  }
+  p.blocks = { turns, list, rev: p.open.rev, cache, starts };
+  if (!old || !list.length) return list;
+  if (p.stick) {
+    p.shown = Math.max(1, batch(list, list.length, -1));
+    p.tail = 0;
+  } else {
+    const { from, to } = span(old.list.length, p), first = old.list[from];
+    const start = first && (list[from]?.id === first.id ? from : list.findIndex(x => x.id === first.id));
+    if (start >= 0) {
+      p.shown = list.length - start;
+      const last = old.list[to - 1], end = last && (list[to - 1]?.id === last.id ? to - 1 : list.findIndex(x => x.id === last.id));
+      // Expanding a long turn at the top should not draw all of it at once.
+      const cap = Math.max(TURNS, to - from);
+      p.tail = Math.max(0, p.shown - Math.min(cap, end < start || !p.tail ? cap : end - start + 1));
+    } else {
+      p.shown = Math.max(1, Math.min(p.shown, list.length));
+      p.tail = Math.min(p.tail, p.shown - 1);
+    }
+  }
+  return list;
+}
+
+/** How far to read ahead, independent of the platform's wheel units.
+ *  An upward gesture takes the reader out of follow mode even near the end. */
+export function edges({ off, vh, total, stick, tail, older, from }) {
+  const below = total - off - vh, short = total <= vh + 1, near = off <= Math.max(600, vh * 1.6);
+  const read = near && (!stick || short);
+  return {
+    request: Boolean(read && older && from <= TURNS),
+    before: Boolean(read && from > 0),
+    after: Boolean(tail && below <= vh * 1.6),
+    follow: !tail && below <= 4,
+  };
+}
+
 /** Which of `n` turns are drawn. Both numbers count from the end. */
 export function span(n, { shown, tail = 0 }) { return { from: Math.max(0, n - shown), to: tail < n ? n - tail : n }; }
 /** The same numbers for a place far back: some turns from it on, not everything up to the end. */
@@ -60,21 +201,54 @@ export function nearby(r, top, h) {
 }
 
 /** A place the feed is held by: over it the earlier turns, under it `turn` and the rest. Known by the turn's last item too, since more of its beginning may come and rename it.
- *  `hit`: the item a search found there; `y`: how far from the place to scroll to; `wait`: until those earlier turns come. */
-export const markAt = (turn, { y, hit = null, wait = false }) => ({ id: turn.id, last: turn.rest.at(-1)?.id, hit, y, wait });
+ *  `hit`: the item a search found there; `y`: how far from the place to scroll to. */
+export const markAt = (turn, { y, hit = null }) => ({ id: turn.id, last: turn.rest.at(-1)?.id, hit, y });
 
-/** What to draw of all turns: { from, more, older, body, half, cut }. `older` stands over the mark, `body` under it, `more` is the button on top.
- *  A turn is { key, x, last, next, side, near }; one that a search cut in two is there twice, `side` says which half. `height(key)`: as it was measured, if it was. */
-export function plan(all, { shown, tail, older: unread = 0, mark, range, height }) {
-  const { from, to } = span(all.length, { shown, tail }), seen = all.slice(from, to), hit = mark?.hit, more = from > 0 || unread > 0;
-  const cut = mark ? Math.max(0, seen.findIndex(x => x.id === mark.id || x.rest.at(-1)?.id === mark.last)) : 0;
-  // A place found by a search may be deep in a turn: the turn is cut in two there.
-  const half = Boolean(hit && seen[cut] && hit !== seen[cut].id);
-  const make = (x, n, side) => ({ key: side === "after" ? `${x.id}/after` : x.id, x, last: from + n === all.length - 1, next: all[from + n + 1]?.user, side });
-  const older = seen.slice(0, cut + (half ? 1 : 0)).map((x, i) => make(x, i, half && i === cut ? "before" : null)), body = seen.slice(cut).map((x, i) => make(x, cut + i, half && !i ? "after" : null));
+/** Coalesce adjacent measured rows outside the viewport. The spacer carries
+ *  the gap after its last row and the prompt just above the next real view. */
+export function plan(all, { shown, tail, older: unread = 0, mark, range, height, lifting = false }) {
+  const { from, to } = span(all.length, { shown, tail }), more = from > 0 || unread > 0;
+  let at = from;
+  if (mark) {
+    while (at < to && all[at].id !== mark.id && (!mark.last || all[at].rest.at(-1)?.id !== mark.last)) at++;
+    if (at === to) at = from;
+  }
+  const half = Boolean(mark?.hit && all[at] && mark.hit !== all[at].id);
   let y = more ? HEAD : PAD.top;
-  for (const w of [...older, ...body]) { const h = height(w.key); w.near = nearby(range, y, h); y += (h ?? 0) + (w.side === "before" ? PAD.cut : PAD.gap); }
-  return { from, more, older, body, half, cut };
+  const place = (a, b, above) => {
+    const rows = [];
+    for (let i = a; i < b; i++) {
+      const x = all[i], next = all[i + 1], side = half && i === at ? above ? "before" : "after" : null;
+      const key = side === "after" ? `${x.id}/after` : x.id, h = height(key), space = side === "before" ? PAD.cut : gap(x, next);
+      const near = lifting && above ? "" : nearby(range, y, h), user = (x.root ?? x).user;
+      const last = rows.at(-1);
+      if (near === "-" && last?.near === "-") {
+        last.skip += last.gap + h; last.gap = space;
+        if (user) last.prompt = user.id;
+      } else {
+        rows.push({ key, x, last: i === all.length - 1, next: next?.user, side, near, top: y, prompt: user?.id, gap: space, skip: near === "-" ? h : null });
+      }
+      y += (h ?? 0) + space;
+    }
+    return rows;
+  };
+  const older = place(from, at + (half ? 1 : 0), true);
+  // New views are measured above the previous origin until the native scroll
+  // has caught up. Keep the existing views mounted at their original offsets.
+  if (lifting) y = HEAD;
+  const body = place(at, to, false);
+  return { from, more, older, body, half, cut: at - from };
+}
+
+/** A mouse move or repaint of the composer should cost the same however far
+ *  the reader has scrolled. A new measurement invalidates the plan in Turn. */
+export function viewport(p) {
+  const list = blocks(p), was = p.viewport, { shown, tail, mark, range, lift } = p, { older } = p.reading;
+  if (was && was.list === list && was.shown === shown && was.tail === tail && was.mark === mark && was.range === range &&
+      was.lift === lift && was.older === older) return was.plan;
+  const next = plan(list, { shown, tail, mark, range, older, lifting: Boolean(lift), height: key => p.heights.get(key) });
+  p.viewport = { list, shown, tail, mark, range, lift, older, plan: next };
+  return next;
 }
 
 /** The pieces of a turn, from top to bottom, each with `skip`: null for one to draw, else the height of the empty box in its place. `rows`: [{ key }], or { inner: rows } for those that unfold in one box.

@@ -34,6 +34,7 @@ bench/bench up            # a few minutes the first time
 bench/bench demo          # a few threads that look like work
 bench/bench push          # after an edit in herdr/ or tests/
 bench/bench engine        # after an edit in src/
+bench/bench scroll        # three long chats with numbered rows, checks the page boundaries
 bench/bench speed         # a minute: what the window and the engine cost with a thousand sessions; `speed switching` runs one part, `speed switching 5` five times and gives the middle
 bench/bench do <<'S'
 at 610 640                # a click at a point of the picture
@@ -77,5 +78,7 @@ Claude's place is taken by `tests/fake-claude.ts`, which speaks the protocol of 
 ## What to check with a mouse
 
 Any edit in `herdr/mods/kit/` that can be seen: the case itself, the neighbouring thread, the light and the dark theme. Look right after `bench/bench push` too: parts of the previous build are still on screen then. The tests don't see overlaps, jumps or a click that didn't arrive. On a Mac `herdr-app status` is enough after the installation: the `errors` field is empty.
+
+For continuous scrolling, run `bench/bench scroll`. In **Long history**, scroll up past 100 prompts and back, drag the scrollbar, then try Home, Page Down, Page Up and End with the composer empty. Start the stand-in with `slow`, scroll up while it writes and switch away and back. Check the same message stays in view and the down arrow returns to the reply. In **One long turn** search for `Answer 0217` on the first opening and wait for earlier pages to arrive. The match should stay in view. In **Many steps** find `Step 0248` and open it. Its output should say `Fine 0248`.
 
 In a narrow window with Files open, open a thread with a long paragraph and two portrait images. Widen the window without leaving the thread. The paragraph should be as wide as when opening the thread directly in a wide window. Repeat without attachments and with a short reply.

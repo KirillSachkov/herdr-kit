@@ -192,7 +192,13 @@ export function gallery({read,more,labels}) {
   const order=()=>panel.open?[...refs.keys()].reverse():[...refs.keys()];
   function draw() {
     const keys=order();
-    if (keys.length && keys.length===grid.children.length && keys.every((key,i)=>grid.children[i].dataset.key===key)) return;
+    // Older pictures append at the end. Keep the existing tiles, including
+    // the one under the reader's finger, mounted and observed.
+    const n=grid.children.length;
+    if (n && n<=keys.length && [...grid.children].every((tile,i)=>tile.dataset.key===keys[i])) {
+      if (n<keys.length) grid.append(...keys.slice(n).map(k=>tile(refs.get(k))));
+      return;
+    }
     detach(grid);
     grid.replaceChildren(...keys.map(k=>tile(refs.get(k))));
     if (!keys.length) grid.textContent=labels.empty;
@@ -202,6 +208,12 @@ export function gallery({read,more,labels}) {
     draw();
     if (more() && !refs.size) grid.textContent=labels.loading;
   };
+  // Page while browsing the grid too. A short grid may have older images
+  // before the messages already on screen.
+  function fill() {
+    if (panel.open && grid.scrollHeight-grid.scrollTop-grid.clientHeight<400 && more() && !refs.size) grid.textContent=labels.loading;
+  }
+  grid.onscroll=fill;
   panel.onclose=()=>{detach(grid);grid.replaceChildren();pump();};
 
   function release() {
@@ -274,7 +286,6 @@ export function gallery({read,more,labels}) {
     if (e.key==="0") fit.click();
   };
   function update(items) {
-    detach($("article"));
     refs.clear();
     for (const i of items) for (const p of i.mobilePictures || []) {
       refs.delete(p.key);
@@ -282,7 +293,7 @@ export function gallery({read,more,labels}) {
     }
     if (selected && !refs.has(selected)) viewer.close();
     else if (selected) navigate();
-    if (panel.open) draw();
+    if (panel.open) { draw(); requestAnimationFrame(fill); }
   }
   function clear() {
     version++;
@@ -297,5 +308,5 @@ export function gallery({read,more,labels}) {
     bytes=0;
     loading=false;
   }
-  return {mount,update,clear};
+  return {mount,detach,update,clear};
 }

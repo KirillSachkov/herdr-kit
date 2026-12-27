@@ -59,7 +59,7 @@ export function uploadBuffer() {
   return {part,finish,clear};
 }
 
-export function request({id,op,chat,text,ask,choice,answers,limit,model,agent,field,value}, chats, catalog={}) {
+export function request({id,op,chat,text,ask,choice,answers,limit,before,after,around,model,agent,field,value}, chats, catalog={}) {
   if (!Number.isSafeInteger(id) || id<=0) return;
   const source = chats.get(chat);
   if (!source?.open) return;
@@ -101,6 +101,11 @@ export function request({id,op,chat,text,ask,choice,answers,limit,model,agent,fi
     case "upload.send":
     case "chat.send": if (typeof text === "string" && text.length <= 120000 && text.trim()) return {id,op:"chat.send",chat,text,later:true}; break;
     case "chat.new": return {id,op,agent:source.agent,cwd:source.cwd,model:source.model};
+    case "chat.history": {
+      const field=before!==undefined?"before":after!==undefined?"after":"around", cursor={before,after,around}[field];
+      if (typeof cursor!=="string" || !cursor || cursor.length>4096) return;
+      return {id,op,chat,[field]:cursor,limit:Math.min(120,Math.max(1,limit|0 || 120))};
+    }
     case "chat.open": return {id,op,chat,limit:Math.min(2000,Math.max(120,limit|0))};
     case "unsub": return {id,op,topic:"chat:"+chat};
     case "chat.stop": return {id,op,chat};
@@ -147,8 +152,13 @@ export function conversation(phone, address, follow, computer, Client = WebSocke
       if (state?.id && m.ev==="chat:"+state.id) chats.set(state.id,state);
       if (typeof m.ev==="string" && m.ev.startsWith("chat:")) {
         const chat=m.ev.slice(5), source=chats.get(chat);
+        if (m.data?.snapshot) { m.data.snapshot.pages=true; changed=true; }
         if (source?.open && images.collect(chat,source.cwd,m.data)) changed=true;
         if (!source?.open) images.drop(chat);
+      }
+      if ((m.data?.before || m.data?.after || m.data?.around) && Array.isArray(m.data.items)) {
+        const chat=m.data.chat, source=chats.get(chat);
+        if (source?.open && images.collect(chat,source.cwd,m.data)) changed=true;
       }
       if (m.data?.chat && m.data.agent) chats.set(m.data.chat,{...m.data,open:1});
       if (m.id === 0 && m.ok && !ready) {

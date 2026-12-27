@@ -39,23 +39,26 @@ export const left = t => t > 0 ? ago(t + 999) : null;
  * A turn that ended without an answer keeps everything in `steps` and shows it.
  * An agent may go on by itself after it has answered: a background task came back, a hook sent it on. That is a turn with no message, or the answer would be taken for a step.
  */
-export function turns(items, working = false) {
-  const out = [];
-  let t = null;
-  const open = (user, id = user?.id ?? "start") => { out.push(t = { id, user, rest: [] }); };
-  const goOn = () => { const end = t?.rest.find(x => x.over); if (end) open(null, `on-${end.id}`); };
-  for (const i of items) {
+export function turns(items, working = false, start = 0, out = []) {
+  const kept = out.length;
+  let t = null, end = null;
+  const open = (user, id = user?.id ?? "start") => { end = null; out.push(t = { id, user, rest: [] }); };
+  const goOn = () => { if (end) open(null, `on-${end.id}`); };
+  for (let j = start; j < items.length; j++) {
+    const i = items[j];
     if (i.tool?.quiet) continue;
     if (i.kind === "user") open(i);
     else {
       if (!t) open(null);
       else if (["text", "think", "tool"].includes(i.kind)) goOn();
       t.rest.push(i);
+      if (i.over) end ??= i;
     }
   }
   // At work again, with nothing to show yet: the answer before is final all the same.
   if (working) goOn();
-  out.forEach((t, n) => {
+  for (let n = kept; n < out.length; n++) {
+    const t = out[n];
     // Whose part of the chat it is, by its number, and the part before when another agent begins here.
     const was = out[n - 1]?.leg;
     t.leg = t.user ? t.user.leg ?? 0 : was ?? 0;
@@ -76,7 +79,7 @@ export function turns(items, working = false) {
     t.files = t.live ? [] : changed(t.rest);
     // A picture the agent made is a result, not a step on the way.
     t.pics = t.steps.flatMap(i => i.tool?.icon === "image" ? i.tool.pics ?? [] : []);
-  });
+  }
   return out;
 }
 

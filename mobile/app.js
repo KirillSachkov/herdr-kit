@@ -1,6 +1,7 @@
 import { PhoneSocket, forget, pairingCode } from "./pair.js";
 import { camera, invitation } from "./scanner.js";
-import { workGroups } from "./steps.js";
+import { advance, timeline, prepend } from "./timeline.js";
+import { feed } from "./feed.js";
 import { accessModes } from "./access.js";
 import "./markdown-it.js";
 import { createRenderer } from "./markdown.js";
@@ -40,7 +41,7 @@ const paths = {
   projects:"M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v10H3z",
   threads:"M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6l-4 3v-3H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z",
   activity:"M3 13h4l3-9 4 16 3-7h4",
-  plus:"M12 5v14M5 12h14",next:"M9 6l6 6-6 6",
+  down:"M12 4v16m-7-7 7 7 7-7",plus:"M12 5v14M5 12h14",next:"M9 6l6 6-6 6",
   copy:"M8 8h12v13H8zM4 16V4h11",
   computer:"M3 4h18v13H3zM12 17v3m-4 0h8",
   dots:"M5 12h.2M12 12h.2M19 12h.2",
@@ -117,13 +118,13 @@ $("#logout").textContent = T("Sign out");
 $("#logout").prepend(icon("logout"));
 
 $("#search").placeholder = T("Search or start");
-$("#more").textContent = T("Earlier messages");
+$("#retryLater").textContent = $("#retry").textContent = T("Try again");
 $("#create").ariaLabel = $("#start").ariaLabel = T("New thread");
 $("#stop").ariaLabel = T("Stop");
 $("textarea").placeholder = T("Message");
 $("#compose .primary").ariaLabel = T("Send");
 $("#back").ariaLabel = T("Back");
-const chats = new Map(), pending = new Map(), drafts = new Map(), items = new Map(), computers = new Map();
+const chats = new Map(), pending = new Map(), drafts = new Map(), computers = new Map();
 const attachments = new Map();
 $("#attach").ariaLabel=T("Attach");
 $("#attach").onclick=()=>$("#upload").click();
@@ -139,7 +140,10 @@ $("#upload").onchange=()=>{
   $("#error").textContent="";
   composer();
 };
-let seq = 0, current, ready, limit, loaded, question, tab = "feed", machine, filter = 0;
+const PAGE=120, foldedWork=new Set(), expanded=new Set();
+const places=new Map();
+let items=new Map(), older=0, past, loading, retry, lastQueue=[];
+let seq = 0, current, ready, loaded, question, tab = "feed", machine, filter = 0;
 const labels = {feed:T("Feed"),projects:T("Projects"),threads:T("Threads"),activity:T("Activity")};
 const owner = id => computers.get(id?.split(":")[0]);
 const local = id => id.slice(id.indexOf(":")+1);
@@ -173,12 +177,112 @@ const photos=gallery({
     if (!ready || !owner(current)?.online || owner(current).ws.readyState!==1) return reject();
     call("picture.part",fields,resolve,current,reject);
   }),
-  more:()=>{
-    if ($("#more").hidden) return false;
-    call("chat.open",{limit:limit=2000});
-    return true;
+  more:()=>page(past?"after":"before")
+});
+const stream=feed({
+  pane:$("main"),render:renderRow,detach:photos.detach,edge:page,gap:()=>!!past,
+  header:()=>{
+    $("#earlier").hidden=!(past?.older??older);
+    $("#later").hidden=!past;
+  },
+  status:(visible,news)=>{
+    $("#jump").hidden=!visible;
+    const b=$("#latest"), label=news?T("New messages"):T("To the last message");
+    if (b.ariaLabel===label) return;
+    b.ariaLabel=label;
+    b.replaceChildren(...(news?[label]:[]),icon("down",16));
   }
 });
+$("#latest").onclick=latest;
+$("#retry").onclick=$("#retryLater").onclick=()=>{ const direction=retry; retry=null; page(direction); };
+
+function latest() {
+  if (past || loading?.direction==="around") {
+    past=loading=retry=null;
+    indicator();
+    photos.update(items.values());
+    refresh();
+  }
+  stream.end();
+}
+
+function indicator() {
+  $("#earlier span").textContent=loading?.direction==="before"?T("Loading…"):"";
+  $("#later span").textContent=loading?.direction==="after"?T("Loading…"):"";
+  $("#retry").hidden=retry!=="before";
+  $("#retryLater").hidden=retry!=="after";
+}
+
+function* pictures() {
+  if (past) yield* past.items.values();
+  yield* items.values();
+}
+
+function page(direction,mark) {
+  if (!ready || !loaded || retry || direction==="before" && !(past?.older??older)) return false;
+  if (loading) return true;
+  const before=direction==="before", id=current;
+  const cursor=before?(past?.items??items).keys().next().value:mark?.cursor??past?.after;
+  if (!cursor || owner(id)?.ws?.readyState!==1) return false;
+  const token=loading={direction,cursor};
+  const valid=()=>loading===token && current===id;
+  function failed() {
+    if (!valid()) return;
+    loading=null;
+    // The remembered message may have been edited away.
+    if (mark) { places.delete(id); stream.end(); refresh(); }
+    else retry=direction;
+    indicator();
+    photos.update(pictures());
+  }
+  indicator();
+  // Older connectors only understand a growing snapshot. A repeated cursor
+  // stops the fallback, including at the old connector's own size limit.
+  if (!owner(id).pages) call("chat.open",{limit:items.size+PAGE},()=>{},id,failed);
+  else call("chat.history",{limit:PAGE,[direction]:cursor},data=>{
+    if (!valid()) return;
+    if (data?.[direction]!==cursor) return failed();
+    if (before) {
+      const all=prepend(past?.items??items,data);
+      if (!all) return failed();
+      if (past) { past.items=all; past.older=data.older; }
+      else { items=all; older=data.older; }
+    } else {
+      const result=advance(items,past,data);
+      if (!result) return failed();
+      if (result.after) past=result;
+      else { items=result.items; older=result.older; past=null; }
+      if (mark) stream.resume(mark);
+    }
+    loading=null;
+    indicator();
+    photos.update(pictures());
+    refresh();
+  },id,failed);
+  return true;
+}
+
+// Keep only row ids and the position in them, in memory on this phone.
+// Coming back to a distant message costs one small page, however far back.
+function remember() {
+  if (!current || !loaded || loading?.direction==="around") return;
+  const mark=stream.place();
+  places.delete(current);
+  if (!mark) return;
+  places.set(current,{mark,folded:[...foldedWork],expanded:[...expanded]});
+  if (places.size>8) places.delete(places.keys().next().value);
+}
+
+function resetFeed() {
+  stream.clear();
+  foldedWork.clear(); expanded.clear(); items.clear();
+  older=0; past=loading=retry=null; lastQueue=[];
+  $("#earlier").hidden=$("#later").hidden=true;
+  indicator();
+}
+function refresh(live=false) {
+  stream.refresh(()=>timeline((past?.items??items).values(),past?[]:lastQueue,foldedWork),live);
+}
 function metrics(c) {
   const pc=owner(current), agent=c?.to?.agent || c?.agent;
   const entry=pc?.catalog?.[agent], access=$("#access"), usage=$("#usage");
@@ -531,6 +635,7 @@ function list() {
   if (!nav.children.length) empty(tab==="activity"?T("No active tasks"):T("No threads found"));
 }
 function select(id) {
+  remember();
   photos.clear();
   if (current) {
     drafts.set(current,$("textarea").value);
@@ -543,7 +648,7 @@ function select(id) {
   $("#settings").replaceChildren(icon("settings"));
   $("#settings").onclick=()=>dialog.showModal();
   syncTheme();
-  limit = 120;
+  resetFeed();
   loaded = false;
   question = null;
   $("#ask").replaceChildren();
@@ -552,8 +657,7 @@ function select(id) {
   $("article").replaceChildren();
   $("#home").hidden = !!id;
   for (const s of ["main","footer","#back"]) $(s).hidden = !id;
-  $("#more").hidden = true;
-  if (id) call("chat.open",{limit});
+  if (id) call("chat.open",{limit:PAGE});
   controls();
   if (!id) list();
 }
@@ -647,24 +751,48 @@ function ask(a) {
   }
 }
 function update(d) {
-  const pane = $("main"), before = pane.scrollHeight, top = pane.scrollTop;
-  const follow = !loaded || before-top-pane.clientHeight < 70;
+  const place=d.snapshot && !loaded && places.get(current);
   if (d.snapshot) {
-    loaded = true;
-    items.clear();
-    $("#more").hidden = !d.snapshot.older || limit >= 2000;
-    for (const i of d.snapshot.items) items.set(i.id,i);
+    const next=new Map(d.snapshot.items.map(i=>[i.id,i]));
+    const first=next.keys().next().value;
+    // Keep an already read prefix across a renewal of the live tail.
+    if (loaded && d.snapshot.older && items.has(first) && first!==items.keys().next().value) {
+      for (const id of [...items.keys()].reverse()) {
+        items.delete(id);
+        if (id===first) break;
+      }
+      for (const [id,i] of next) items.set(id,i);
+    } else { items=next; older=d.snapshot.older; }
+    owner(current).pages=!!d.snapshot.pages;
+    retry=loading && !owner(current).pages && older && first===loading.cursor?"before":null;
+    loading=null; loaded=true;
+    indicator();
+    photos.update(pictures());
+    if (place) {
+      for (const id of place.folded) foldedWork.add(id);
+      for (const id of place.expanded) expanded.add(id);
+      if (items.has(place.mark.cursor)) stream.resume(place.mark);
+      else if (owner(current).pages) page("around",place.mark);
+    }
   }
-  if (d.item) items.set(d.item.id,d.item);
-  photos.update(items.values());
+  if (d.item) {
+    const old=items.get(d.item.id);
+    items.set(d.item.id,d.item);
+    if (old?.mobilePictures || d.item.mobilePictures) photos.update(pictures());
+  }
   const c = d.state || d.snapshot?.state || chats.get(current);
   c.id=current;
   chats.set(current,c);
   ask(c.asks?.[0]);
   controls();
   if ((d.state || d.snapshot) && sheet.open && $("#models")) $("#choices input").oninput();
-  const nodes = [];
-  const states=new Map([...document.querySelectorAll("article details")].map(x=>[x.dataset.step,x.open]));
+  lastQueue=c.queue;
+  if (loading?.direction==="around") return;
+  if (past && d.item) stream.notify();
+  else if (!d.item || !stream.update(d.item)) refresh(!!d.item);
+}
+function renderRow(row,node) {
+  const nodes=[];
   function render(i,parent,step=false) {
     const x=i.tool;
     const body=[x?.title || i.text,i.files?.map(f=>f.name).join(", ")].filter(Boolean).join("\n");
@@ -674,7 +802,7 @@ function update(d) {
       const bad=x?.st==="error", running=x?.st==="run";
       const symbol=({terminal:"terminal",file:"file",edit:"file",search:"search"})[x?.icon] || (x?"plug":"eye");
       row.dataset.step="item-"+i.id;
-      row.open=states.get(row.dataset.step) ?? false;
+      row.open=expanded.has(row.dataset.step);
       head.append(icon(bad?"alert":running?"working":symbol,15),el("span",body));
       if (bad) {
         head.className="bad";
@@ -686,7 +814,13 @@ function update(d) {
         if (!row.open || row.childElementCount>1) return;
         for (const line of new Set([body,x?.detail,x?.out])) if (line) row.append(el("p",line));
       };
-      row.ontoggle=expand;
+      head.onclick=()=>stream.pause();
+      row.ontoggle=()=>{
+        if (!row.isConnected) return;
+        if (row.open) expanded.add(row.dataset.step);
+        else expanded.delete(row.dataset.step);
+        expand();
+      };
       expand();
       parent.push(row);
       if (i.mobilePictures?.length) {
@@ -712,25 +846,22 @@ function update(d) {
       parent.push(copy);
     }
   }
-  for (const g of workGroups(items.values())) {
-    if (g.user) { render(g.user,nodes); continue; }
-    if (g.steps.length) {
-      const group=el("details","","work"), rows=[];
-      group.dataset.step="work-"+g.steps[0].id;
-      group.open=states.get(group.dataset.step) ?? true;
-      const seconds=Math.round(g.elapsed/1000);
-      const duration=[seconds>=60 && T`${Math.floor(seconds/60)}m`,T`${seconds%60}s`].filter(Boolean).join(" ");
-      const head=el("summary",seconds>0 && g.answer.length?T`Worked for ${duration}`:T("Work steps"));
-      if (g.errors) head.append(el("span"," · "+T`Errors: ${g.errors}`,"error"));
-      for (const i of g.steps) render(i,rows,true);
-      group.append(head,...rows);
-      nodes.push(group);
-    }
-    for (const i of g.answer) render(i,nodes);
+  if (row.item) render(row.item,nodes,row.step);
+  else if (row.queued!==undefined) nodes.push(el("p",T("Queued")+" · "+row.queued,"queue"));
+  else {
+    const {seconds,key}=row;
+    const duration=[seconds>=60 && T`${Math.floor(seconds/60)}m`,T`${seconds%60}s`].filter(Boolean).join(" ");
+    const head=el("button",seconds>0?T`Worked for ${duration}`:T("Work steps"),"work");
+    head.setAttribute("aria-expanded",String(row.open));
+    if (row.errors) head.append(el("span"," · "+T`Errors: ${row.errors}`,"error"));
+    head.onclick=()=>{
+      stream.pause();
+      if (row.open) foldedWork.add(key); else foldedWork.delete(key);
+      refresh();
+    };
+    nodes.push(head);
   }
-  for (const q of c.queue || []) nodes.push(el("p",T("Queued")+ " · "+q.text,"queue"));
-  $("article").replaceChildren(...nodes);
-  pane.scrollTop = follow ? pane.scrollHeight : d.snapshot ? top+pane.scrollHeight-before : top;
+  node.append(...nodes);
 }
 function save() {
   const saved=[...computers.values()].filter(p=>p.saved).map(({id,name,key,host,platform})=>({id,name,key,host,platform}));
@@ -749,7 +880,7 @@ function dropChats(pc) {
 }
 function clearPrivateData(pc) {
   dropChats(pc);
-  for (const map of [drafts,attachments]) {
+  for (const map of [drafts,attachments,places]) {
     for (const id of map.keys()) if (id.startsWith(pc.id+":")) map.delete(id);
   }
   for (const [id,entry] of pending) if (entry.pc===pc) pending.delete(id);
@@ -839,7 +970,7 @@ function connect(pc) {
       else if (pending.get(m.id)?.pc===pc) {
         const {done,fail,op}=pending.get(m.id);
         pending.delete(m.id);
-        if (op==="picture.part") {
+        if (op==="picture.part" || op==="chat.history") {
           if (m.ok) done(m.data);
           else fail();
           continue;
@@ -861,7 +992,7 @@ function connect(pc) {
     pc.usage=null;
     pc.connecting=false;
     for (const [n,entry] of pending) if (entry.pc===pc) {
-      if (entry.op==="picture.part") entry.fail();
+      if (entry.op==="picture.part" || entry.op==="chat.history") entry.fail();
       pending.delete(n);
     }
     if (owner(current)===pc) photos.clear();
@@ -898,9 +1029,10 @@ function connect(pc) {
       return;
     }
     if (owner(current)===pc) {
+      remember();
       ready=loaded=false;
       if (sheet.open) sheet.close();
-      items.clear();
+      resetFeed();
       ask(null);
       $("article").replaceChildren(el("p",T("Open Herdr Kit on the computer and check the connection."),"empty"));
       $("textarea").readOnly=false;
@@ -956,7 +1088,6 @@ window.onpopstate=e=>{
   $("#search").value=next.search||"";
   select(chats.has(next.chat)?next.chat:null);
 };
-$("#more").onclick=()=>call("chat.open",{limit:limit+=120});
 $("#stop").onclick=()=>call("chat.stop");
 $("#create").onclick=()=>newThread(current);
 function upload(pc,id,file,text,done) {
@@ -1000,7 +1131,7 @@ $("#compose").onsubmit = e => {
   if (!pc?.online || (file && pc.transfer)) return;
   function done() {
     attachments.delete(id);
-    if (current === id && input.value === text) input.value = "";
+    if (current === id && input.value === text) { input.value = ""; latest(); }
     drafts.delete(id);
   }
   if (file) upload(pc,id,file,text,done);

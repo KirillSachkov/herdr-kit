@@ -6,6 +6,12 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+### Added
+
+- **Continuous chat history** on desktop and phone. Scroll through long answers and expanded steps. Search and the message rail take you to the matching part of the chat.
+- **New messages** takes you back to the live answer. You can read earlier messages while the agent writes and return to your place after switching between recent threads.
+- **Page Up, Page Down, Home and End** move through a chat when the message field is empty.
+
 ## [0.20.0] - 2026-12-27
 
 ### Added

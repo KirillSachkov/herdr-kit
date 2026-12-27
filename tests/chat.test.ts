@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { Chats } from "../herdr/mods/kit/chats.js";
 import { alike, asOfNow, Conversation, outgoing } from "../herdr/mods/kit/conversation.js";
-import { aim, around, bubbleWidth, laid, markAt, nearby, PAD, plan, portion, since, span } from "../herdr/mods/kit/feed.js";
+import { aim, around, atHit, batch, blocks, bubbleWidth, edges, laid, markAt, nearby, PAD, plan, portion, sections, span, viewport } from "../herdr/mods/kit/feed.js";
 const user = (id: string, ts = 1000) => ({ id, kind: "user", text: id, ts }), text = (id: string, more = {}) => ({ id, kind: "text", text: id, ts: 5000, ...more });
 const tool = (id: string, more = {}) => ({ id, kind: "tool", tool: { icon: "terminal", title: id, st: "ok", ...more }, ts: 3000 });
 
@@ -27,16 +27,39 @@ test("short messages stay compact and the controls still fit in a narrow chat", 
   expect(bubbleWidth(0, "OK").inside).toBe(0);
 });
 
-test("a long turn is drawn from near its end, and stands still while it's read", () => {
-  expect(since(10, undefined, { follow: true })).toBe(0);
-  expect(since(500, undefined, { follow: true })).toBe(460);
-  // Grows by leaps, not with every step, and only for one who watches the end.
-  expect(since(530, 460, { follow: true })).toBe(460);
-  expect(since(541, 460, { follow: true })).toBe(501);
-  expect(since(900, 460, { follow: false })).toBe(460);
-  // What a search found is always there.
-  expect(since(500, undefined, { follow: false, hit: 12 })).toBe(12);
-  expect(since(5, 460, { follow: false })).toBe(0);
+test("a long answer and an open group both read straight through in bounded views", () => {
+  const c = new Conversation(), group = Array.from({ length: 545 }, (_, i) => tool("step" + i)), answer = Array.from({ length: 565 }, (_, i) => text("a" + i));
+  c.hear({ snapshot: { items: [user("u"), ...group, ...answer], older: 0, state: state("idle") } });
+  const x = c.turns[0], split = sections(x, new Set(["u", "g-step0"]));
+  expect(split.flatMap(b => b.rest)).toEqual([...group, ...answer]);
+  expect(split.every(b => b.rest.length <= 12)).toBe(true);
+  expect(new Set(split.map(b => b.id)).size).toBe(split.length);
+  expect(split.filter(b => b.first || b.final || b.user)).toHaveLength(2);
+  expect(split.filter(b => b.rule)).toHaveLength(1);
+  expect(split.flatMap(b => b.steps).filter(y => y.header)).toHaveLength(1);
+  expect(sections(x, new Set()).flatMap(b => b.rest)).toEqual(answer);
+  expect(batch(split, split.length, -1)).toBeLessThan(5);
+  expect(batch(split, 0, 1)).toBeLessThan(5);
+  expect(batch(split, 0, -1)).toBe(0);
+  const found = atHit(split[1].steps, "step19");
+  expect(found[1].group[0].id).toBe("step19");
+  expect(found.flatMap(y => y.group)).toEqual(group.slice(12, 24));
+  expect(found.some(y => y.header)).toBe(false);
+  expect(atHit(split[0].steps, "step9").filter(y => y.header)).toHaveLength(1);
+});
+
+test("paging is automatic near either edge and follow resumes only at the live end", () => {
+  const page = { off: 400, vh: 900, total: 7000, stick: false, tail: 0, older: 60, from: 7 };
+  expect(edges(page)).toEqual({ request: true, before: true, after: false, follow: false });
+  expect(edges({ ...page, from: 0 }).before).toBe(false);
+  expect(edges({ ...page, older: 0 }).request).toBe(false);
+  expect(edges({ ...page, from: 32 }).request).toBe(false);
+  expect(edges({ ...page, off: 3400 }).before).toBe(false);
+  expect(edges({ ...page, stick: true }).before).toBe(false);
+  expect(edges({ ...page, off: 0, stick: true, total: 900 }).request).toBe(true);
+  expect(edges({ ...page, off: 6090 }).follow).toBe(false);
+  expect(edges({ ...page, off: 6098 }).follow).toBe(true);
+  expect(edges({ ...page, off: 6100, tail: 500 })).toEqual({ request: false, before: false, after: true, follow: false });
 });
 test("of a long conversation a few turns are drawn: the last ones, or those around a place", () => {
   expect(span(100, { shown: 10, tail: 0 })).toEqual({ from: 90, to: 100 });
@@ -82,10 +105,24 @@ test("pieces of a turn stand from top to bottom, the unfolded ones in their plac
 });
 const talk = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `t${i}`, user: user(`t${i}`), rest: [text(`a${i}`), text(`b${i}`)] }));
 const keys = (l: any[]) => l.map(w => w.key);
+test("a thousand measured turns outside the window need only two spacers and keep every gap", () => {
+  const turns = talk(1200), heights = new Map(turns.map(t => [t.id, 100]));
+  const p = { reading: { turns, older: 0 }, shown: 1200, tail: 0, range: { a: 75000, b: 77000 }, heights, open: new Set() };
+  const page = viewport(p);
+  expect(viewport(p)).toBe(page);
+  expect(page.body.length).toBeLessThan(20);
+  expect(page.body.filter(w => w.skip !== null)).toHaveLength(2);
+  expect(page.body.reduce((n, w) => n + (w.skip ?? heights.get(w.key)!) + w.gap, 0)).toBe(1200 * (100 + PAD.gap));
+  expect(page.body[0].prompt).toBe("t575");
+  expect(page.body[1].key).toBe("t576");
+  expect(page.body[1].top).toBe(PAD.top + 576 * (100 + PAD.gap));
+  p.range = { a: 0, b: 800 };
+  expect(viewport(p).body[0].skip).toBeNull();
+});
 test("the feed: the last turns, each with the stretch of it that is near", () => {
   const all = talk(30), range = { a: 0, b: 1000 }, p = plan(all, { shown: 3, range, height: () => 600 });
   expect([p.from, p.more, keys(p.older), keys(p.body)]).toEqual([27, true, [], ["t27", "t28", "t29"]]);
-  // The paddings count: 26 over it, 28 of the button and 30 after it.
+  // The paddings count: 26 over it, 28 for loading and 30 after it.
   expect(PAD.top + PAD.more + PAD.gap).toBe(84);
   expect(p.body.map((w: any) => w.near)).toEqual(["", `0 ${1000 - 84 - 630}`, "-"]);
   expect(p.body.map((w: any) => [w.last, w.next?.id])).toEqual([[false, "t28"], [false, "t29"], [true, undefined]]);
@@ -115,6 +152,33 @@ test("the turns of a new page are made a few in a frame, from the end", () => {
 });
 
 const state = (status: string, more = {}) => ({ status, asks: [], ...more });
+test("the first page may start in an expanded group and end far below it", () => {
+  const group = Array.from({ length: 545 }, (_, i) => tool("step" + i));
+  const p = Object.assign(new Conversation(), { shown: 5, tail: 0, open: new Set(["start", "g-step345"]), stick: false });
+  p.hear({ snapshot: { items: [...group.slice(345), text("result"), user("last"), text("live")], older: 346, state: state("working") } });
+  const partial = blocks(p);
+  expect(partial.length).toBeGreaterThan(15);
+  p.prepend({ before: "step345", items: [user("u"), ...group.slice(0, 345)], older: 0 });
+  const all = blocks(p);
+  expect([...p.open]).toEqual(["u", "g-step0"]);
+  expect(all.flatMap(b => b.rest).filter(i => i.kind === "tool")).toEqual(group);
+  expect(all.slice(-partial.length).map(b => b.id)).toEqual(partial.map(b => b.id));
+  p.hear({ item: text("live", { text: "more" }) });
+  expect(blocks(p)[3]).toBe(all[3]);
+});
+test("the first search in a long answer survives a page of a different length arriving above it", () => {
+  const rows = Array.from({ length: 565 }, (_, i) => text("a" + (i + 1)));
+  const p = Object.assign(new Conversation(), { shown: 5, tail: 0, open: new Set(), stick: false, heights: new Map() });
+  p.hear({ snapshot: { items: rows.slice(166), older: 167, state: state("idle") } });
+  const list = blocks(p), at = list.findIndex(b => b.rest.some(i => i.id === "a217"));
+  const jump = Object.assign(p, around(list.length, at - 1, 10), { mark: markAt(list[at], { y: 80, hit: "a217" }) });
+  const before = viewport(jump);
+  p.prepend({ before: "a167", items: [user("u"), ...rows.slice(0, 166)], older: 0 });
+  const after = viewport(jump);
+  expect(keys(after.body)).toEqual(keys(before.body));
+  expect(keys(after.older)).toEqual(keys(before.older));
+  expect(after.body[0].x.rest).toEqual(before.body[0].x.rest);
+});
 test("a conversation follows what the engine tells", () => {
   const c = new Conversation();
   expect([c.working, c.turns.length]).toEqual([false, 0]);
@@ -128,6 +192,61 @@ test("a conversation follows what the engine tells", () => {
   expect(c.hear({ state: state("idle") })).toEqual({ first: false, done: "u" });
   expect([c.hear({ state: state("idle") }).done, c.turns[0].live]).toEqual([null, false]);
 });
+test("a page can arrive during an answer or be replayed after reconnecting", () => {
+  const c = new Conversation(), snap = { items: [user("u"), text("t")], older: 1, state: state("working") };
+  c.hear({ snapshot: snap });
+  const page = { before: "u", items: [user("first"), text("a")], older: 3 };
+  c.hear({ item: text("live") });
+  expect(c.prepend(page)).toBe(true);
+  expect(c.items.map(i => i.id)).toEqual(["first", "a", "u", "t", "live"]);
+  expect(c.index.get("live")).toBe(4);
+  expect(c.prepend(page)).toBe(false);
+  expect(c.prepend({ ...page, before:"first", items: [] })).toBe(false);
+  expect(c.prepend({ ...page, before:"first", items: [user("u")] })).toBe(false);
+  expect(c.prepend({ ...page, before:"first", items: [user("x"), user("x")] })).toBe(false);
+  c.hear({ snapshot: { ...snap, items: [text("t"), text("live")] } });
+  expect(c.items.map(i => i.id)).toEqual(["first", "a", "u", "t", "live"]);
+  expect(c.older).toBe(3);
+  expect(c.working).toBe(true);
+  expect(c.prepend({ before: "first", items: [], older: 0 })).toBe(true);
+  expect(c.older).toBe(0);
+  c.hear({ snapshot: { ...snap, items: [user("new")] } });
+  expect(c.items.map(i => i.id)).toEqual(["new"]);
+});
+
+test("a distant hit reads in both directions and joins the live tail by id", () => {
+  const c = new Conversation(), snap = { items: [user("u7"), text("a7")], older: 12, state: state("working") };
+  c.hear({ snapshot: snap });
+  const pair = (n: number) => [user("u" + n), text("a" + n)];
+  expect(c.browse({ items: pair(3), older: 4, newer: 8 })).toBe(true);
+  expect(c.reading.turns[0].live).toBe(false);
+  expect(c.reading.prepend({ before: "u3", items: pair(2), older: 2 })).toBe(true);
+  expect(c.reading.items.map(x => x.id)).toEqual(["u2", "a2", "u3", "a3"]);
+  expect(c.browse({ items: pair(4), after: "obsolete", older: 6, newer: 6 })).toBe(false);
+  expect(c.browse({ items: pair(4), after: "a3", older: 6, newer: 6 })).toBe(true);
+  c.hear({ item: text("a7", { text: "live" }) });
+  c.hear({ item: text("later") });
+  expect(c.browse({ items: [...pair(5), ...pair(6), ...pair(7)], newer: 0, after: "a4", older: 8 })).toBe(true);
+  expect(c.reading).toBe(c);
+  expect(c.turns.map(t => t.id)).toEqual(["u2", "u3", "u4", "u5", "u6", "u7"]);
+  expect(c.older).toBe(2);
+  expect(c.turns.at(-1)?.answer.map(t => t.text)).toEqual(["live", "later"]);
+});
+
+test("streaming changes the live turn without rebuilding everything the reader scrolled past", () => {
+  const c = new Conversation(), items = Array.from({ length: 2000 }, (_, i) => [user("u" + i), text("a" + i)]).flat();
+  c.hear({ snapshot: { state: state("working"), items, older: 0 } });
+  const p = Object.assign(c, { shown: 100, tail: 0, open: new Set(), stick: false }), before = blocks(p);
+  c.hear({ item: text("a1999", { text: "new" }) });
+  expect(blocks(p)[1998]).toBe(before[1998]);
+  expect(c.turns.at(-1)?.answer.at(-1)?.text).toBe("new");
+  c.hear({ item: user("u2000") });
+  expect(span(blocks(p).length, p)).toEqual({ from: 1900, to: 2000 });
+  c.hear({ item: text("a5", { text: "updated" }) });
+  expect(c.turns[5].answer[0].text).toBe("updated");
+  expect(c.turns.at(-1)?.live).toBe(true);
+});
+
 test("what didn't change while a thread was off screen stays the same thing", () => {
   const c = new Conversation(), say = (words: string) => c.hear({ snapshot: { items: [user("u"), tool("a", { diff: [{ k: "+", s: "x" }] }), text("t", { text: words })], older: 0, state: state("idle") } });
   say("one"); const [u, a, t] = c.items;

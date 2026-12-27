@@ -112,6 +112,8 @@ pub struct Inner {
     loaded: bool,
     /// The agent has more of it than is here: a session too big to keep.
     cut: bool,
+    /// Replaced when a reload changes the boundary with the journal.
+    history: Arc<()>,
     used: Instant,
     /// How much of it a view asked for last.
     limit: usize,
@@ -277,6 +279,8 @@ pub struct Chats {
     map: Mutex<HashMap<String, Arc<Chat>>>,
     agents: Vec<(&'static str, Arc<dyn Agent>)>,
     catalog: Arc<Catalog>,
+    /// One bounded read-ahead buffer shared by all history readers.
+    history: Mutex<Option<Arc<outline::History>>>,
     /// An agent started while the first message is being written, and what it was started with.
     spare: Mutex<Option<(String, Arc<Chat>)>>,
     /// Which of them is wanted: they may be ready in another order.
@@ -300,7 +304,7 @@ impl Chats {
             }
             l
         }).unwrap_or_default();
-        let all = Arc::new_cyclic(|me| Self { hub, file, map: Mutex::default(), agents, catalog, spare: Mutex::default(), wanted: AtomicU64::new(0), asked: AtomicBool::new(false), news: Mutex::default(), saving: Mutex::new(false), me: me.clone() });
+        let all = Arc::new_cyclic(|me| Self { hub, file, map: Mutex::default(), agents, catalog, history: Mutex::default(), spare: Mutex::default(), wanted: AtomicU64::new(0), asked: AtomicBool::new(false), news: Mutex::default(), saving: Mutex::new(false), me: me.clone() });
         for mut m in metas {
             if m.made == 0 { m.made = now(); }
             if let Some(from) = m.copy() {
@@ -329,6 +333,7 @@ impl Chats {
     /// An agent nobody has used for a while gives its memory back, and so does the conversation: both are on disk.
     /// However many chats were opened, only the last few keep an agent ready.
     fn rest(&self, after: Duration) {
+        self.history.lock().unwrap().take_if(|h| h.expired());
         let mut idle: Vec<_> = self.each().into_iter().filter_map(|c| { let i = c.lock(); let used = i.used; let q = i.talk.quiet(); drop(i); q.then_some((used, c)) }).collect();
         idle.sort_by_key(|(used, _)| std::cmp::Reverse(*used));
         let mut ready = 0;
@@ -345,7 +350,7 @@ impl Chats {
                 }
             } else if old && !self.hub.watched(&c.topic()) {
                 let mut i = c.lock();
-                if i.loaded && (i.meta.session.is_some() || !i.meta.legs.is_empty()) { i.talk.load(vec![], vec![]); i.loaded = false; }
+                if i.loaded && (i.meta.session.is_some() || !i.meta.legs.is_empty()) { i.talk.load(vec![], vec![]); i.loaded = false; i.history = Arc::new(()); }
             }
         }
     }
@@ -363,7 +368,7 @@ impl Chats {
         let loaded = meta.session.is_none() && meta.fork.is_none() && meta.legs.is_empty();
         Ok(Arc::new(Chat {
             id: meta.id.clone(), agent: RwLock::new(self.agent(&meta.agent)?), claude: Default::default(), acp: Default::default(), op: Default::default(), hub: self.hub.clone(), all: self.me.clone(),
-            inner: Mutex::new(Inner { talk, meta, loaded, cut: false, used: Instant::now(), limit: 200, told: None, undone: None, scheduled: false }),
+            inner: Mutex::new(Inner { talk, meta, loaded, cut: false, history: Arc::new(()), used: Instant::now(), limit: 200, told: None, undone: None, scheduled: false }),
         }))
     }
     fn each(&self) -> Vec<Arc<Chat>> {
@@ -522,7 +527,7 @@ impl Chats {
             i.talk.load(past.items, past.plan);
             if let Some(e) = i.meta.broke(i.talk.items()) { i.talk.put(e); }
         }
-        (i.loaded, i.cut) = (true, past.cut);
+        (i.loaded, i.cut, i.history) = (true, past.cut, Arc::new(()));
         self.hub.renew(&c.topic(), c.snapshot(&i, &[]));
         Ok(())
     }
@@ -531,15 +536,20 @@ impl Chats {
         let early = if more { self.early(c).await.unwrap_or_else(|e| { eprintln!("{e:#}"); vec![] }) } else { vec![] };
         c.show(client, limit, &early);
     }
-    /// What was said before the part that is here. Read each time: it's too big to keep.
+    /// What was said before the part that is here. Only history paging
+    /// caches a small interval of this journal.
     async fn early(&self, c: &Arc<Chat>) -> Result<Vec<Value>> {
         let (mut p, meta) = (Past { items: c.agent().whole(c).await?, ..Past::default() }, c.lock().meta.clone());
         self.join(&meta, &mut p, true).await;
-        let mut all = p.items;
-        let i = c.lock();
-        let n = i.talk.items().first().and_then(|f| all.iter().position(|x| x["id"] == f["id"])).unwrap_or(0);
-        all.truncate(n);
-        Ok(all)
+        // Finding the boundary and dropping large tool outputs must not
+        // hold the conversation lock while the agent is writing.
+        let first = c.lock().talk.items().first().map(|f| f["id"].clone());
+        Ok(tokio::task::spawn_blocking(move || {
+            let mut all = p.items;
+            let n = first.and_then(|id| all.iter().position(|x| x["id"] == id)).unwrap_or(0);
+            all.truncate(n);
+            all
+        }).await?)
     }
     /// Starts the agent ahead of the first message, so it answers sooner.
     pub async fn warm(&self, c: &Arc<Chat>) -> Result<()> {
@@ -786,7 +796,7 @@ mod tests {
     #[derive(Default)]
     pub(super) struct Script { pub said: Mutex<Vec<(String, bool)>>, pub broken: AtomicBool, pub live: Mutex<HashSet<String>>, left: AtomicU64, slow: AtomicU64,
         /// What is on the disk, and how much of it is too far from the end.
-        pub disk: Mutex<Vec<Value>>, far: AtomicU64,
+        pub disk: Mutex<Vec<Value>>, far: AtomicU64, reads: AtomicU64,
         /// The same for each session, once it `writes`; and what came in front of each message.
         pub files: Mutex<HashMap<String, Vec<Value>>>, pub writes: AtomicBool, pub before: Mutex<Vec<Option<String>>> }
     impl Agent for Script {
@@ -825,7 +835,10 @@ mod tests {
             let far = self.far.load(Ordering::Relaxed) as usize;
             Box::pin(async move { Ok((!loaded).then(|| Past { items: self.disk.lock().unwrap()[far..].to_vec(), plan: vec![], cut: far > 0 })) })
         }
-        fn whole<'a>(&'a self, _: &'a Arc<Chat>) -> Fut<'a, Vec<Value>> { Box::pin(async { Ok(self.disk.lock().unwrap().clone()) }) }
+        fn whole<'a>(&'a self, _: &'a Arc<Chat>) -> Fut<'a, Vec<Value>> {
+            self.reads.fetch_add(1, Ordering::Relaxed);
+            Box::pin(async { Ok(self.disk.lock().unwrap().clone()) })
+        }
         fn kept<'a>(&'a self, c: &'a Arc<Chat>) -> Fut<'a, bool> { Box::pin(async { Ok(c.lock().meta.session.is_some() && !self.disk.lock().unwrap().is_empty()) }) }
         fn has(&self, session: &str) -> bool { session == "there" || self.files.lock().unwrap().contains_key(session) }
         fn stop_job<'a>(&'a self, _: &'a Arc<Chat>, _: &'a Value) -> Fut<'a> { Box::pin(async { Ok(()) }) }
@@ -945,6 +958,76 @@ mod tests {
         b.all.prepare(&ask("high")).await.unwrap();
         slow.await.unwrap().unwrap();
         assert_eq!(b.all.spare.lock().unwrap().as_ref().unwrap().1.lock().meta.effort.as_deref(), Some("high"));
+    }
+    #[tokio::test]
+    async fn history_cache_moves_in_either_direction_and_is_scoped_to_one_loaded_thread() {
+        let b = bench();
+        let data = old(6010);
+        *b.agent.disk.lock().unwrap() = data.clone();
+        b.agent.far.store(6000, Ordering::Relaxed);
+        let create = || b.all.create(&json!({"agent":"claude","cwd":"/","session":"there"})).unwrap();
+        let c = create();
+        b.all.load(&c).await.unwrap();
+        for start in (0..6000).step_by(200) {
+            let req = if start == 0 { json!({"first":true,"limit":200}) }
+                else { json!({"after":format!("o{}", start-1),"limit":200}) };
+            let page = b.all.history(&c, &req).await.unwrap();
+            assert_eq!(page["items"].as_array().unwrap(), &data[start..start + 200]);
+            assert_eq!(page["newer"], data.len() - start - 200);
+        }
+        let reads = b.agent.reads.load(Ordering::Relaxed);
+        assert!(reads > 1 && reads < 10);
+        let x = b.all.history(&c, &json!({"before":"o1000","limit":200})).await.unwrap();
+        assert_eq!(x["items"].as_array().unwrap(), &data[800..1000]);
+        b.agent.disk.lock().unwrap()[999]["text"] = json!("shop");
+        let other = b.all.create(&json!({"agent":"claude","cwd":"/","session":"site"})).unwrap();
+        b.all.load(&other).await.unwrap();
+        let y = b.all.history(&other, &json!({"before":"o1000","limit":200})).await.unwrap();
+        assert_eq!(y["items"][199]["text"], "shop");
+    }
+    #[tokio::test]
+    async fn history_pages_cross_the_disk_boundary_once_and_never_renew_the_live_feed() {
+        let b = bench();
+        let original = old(2640);
+        *b.agent.disk.lock().unwrap() = original.clone();
+        b.agent.far.store(437, Ordering::Relaxed);
+        let c = b.all.create(&json!({"agent":"claude","cwd":"/","session":"there"})).unwrap();
+        b.all.load(&c).await.unwrap();
+        let v = b.hub.add(1);
+        b.all.show(&c, &v, 3).await;
+        let mut end = original.len() - 3;
+        let before = format!("o{end}");
+        let first = b.all.history(&c, &json!({"before":before,"limit":usize::MAX})).await.unwrap();
+        c.with(|t| t.note("text", "new"));
+        assert_eq!(b.all.history(&c, &json!({"before":before,"limit":usize::MAX})).await.unwrap(), first);
+        assert_eq!(first["items"].as_array().unwrap().len(), 199);
+        while end > 0 {
+            let before = format!("o{end}");
+            let page = b.all.history(&c, &json!({"before":before,"limit":120})).await.unwrap();
+            let batch = page["items"].as_array().unwrap();
+            assert!(!batch.is_empty() && batch.len() <= 120);
+            assert_eq!(page["before"], before);
+            assert_eq!(batch, &original[end - batch.len()..end]);
+            end -= batch.len();
+            assert_eq!(page["older"] == 0, end == 0);
+        }
+        assert_eq!(b.agent.reads.load(Ordering::Relaxed), 1);
+        assert_eq!(b.all.history(&c, &json!({"before":"o0","limit":10})).await.unwrap()["items"], json!([]));
+        assert_eq!(b.all.history(&c, &json!({"before":"o1","limit":0})).await.unwrap()["items"], json!([original[0]]));
+        assert!(b.all.history(&c, &json!({"before":"gone"})).await.is_err());
+        let start = b.all.history(&c, &json!({"first":true})).await.unwrap();
+        assert_eq!(start["older"], 0);
+        assert_eq!(start["items"].as_array().unwrap(), &original[..120]);
+        let around = b.all.history(&c, &json!({"around":"o450","limit":200})).await.unwrap();
+        assert_eq!(around["items"].as_array().unwrap(), &original[400..600]);
+        assert_eq!(around["newer"], original.len() + 1 - 600);
+        let crossing = b.all.history(&c, &json!({"after":"o421","limit":60})).await.unwrap();
+        assert_eq!(crossing["items"].as_array().unwrap(), &original[422..482]);
+        let last = b.all.history(&c, &json!({"after":"o2639","limit":60})).await.unwrap();
+        assert_eq!(last["items"].as_array().unwrap().len(), 1);
+        assert_eq!(last["newer"], 0);
+        let i = c.lock();
+        assert_eq!((i.limit, i.talk.items().len()), (3, original.len() - 437 + 1));
     }
     #[tokio::test]
     async fn a_part_too_far_from_the_end_is_found_and_shown_and_not_kept() {
