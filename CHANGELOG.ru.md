@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-27
+
 ### Исправлено
 
 - **Место чтения на компьютере** сохраняется, даже когда вопрос или начало ответа подгружаются с задержкой над уже видимым текстом.
@@ -248,7 +250,8 @@
 
 Тексты окна – на русском.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.21.1...HEAD
+[0.21.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.19.1...v0.20.0
 [0.19.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.18.0...v0.19.1
