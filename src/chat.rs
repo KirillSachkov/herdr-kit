@@ -4,6 +4,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 mod legs;
+mod outline;
 mod threads;
 pub use legs::{Leg, Next};
 pub use threads::plain;

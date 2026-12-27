@@ -42,7 +42,9 @@ A thread keeps its place until you close it. Only the mark changes:
 - **While the agent works**, Enter puts a message into the queue over the field, and it goes when the agent has finished; ⌘Enter sends it at once, Esc stops the agent. The arrow at a waiting message, or ⌘Enter in an empty field, sends it into the conversation right away; the pencil takes it back to edit. An agent that can't hear you in the middle of an answer gets the message after it.
 - **The pencil** at your message starts the conversation anew from there, **the branch** at an answer goes on in a copy. The files of the project are not rolled back.
 - **Change the agent or the model** whenever you like: pick another in the field, and it answers, knowing what was said. Out of limits? The error has a button “Continue with …”.
-- **Hand off** – right-click anywhere in the conversation and choose “Hand off or assign a task…” or click the arrow in the header. Choose an agent and click “Start thread”. By default it receives the first request, recent steps and task list. You can add a next step, ask it to read the full conversation or copy the brief. The original thread stays in the list.
+- **Return to a message** – hover over the marks on the right. Scroll to preview each prompt and its reply, then click to jump. The magnifier or ⌘⇧H searches the opening words of your messages. Use ↑ and ↓ to choose, Enter to jump and Esc to dismiss. In a narrow window use the shortcut or the clock in ⌘F.
+- **Continue from this message…** – right-click your prompt or an agent reply, or use the arrow in the prompt list. A new session gets the conversation through that message. The original keeps its tasks. Both agents see the current files in the same folder.
+- **Hand off** – click the arrow in the header or beside a usage limit error. Choose an agent and model, then “Start session”. The agent receives the first request, latest exchange, recent steps and task list. “Read full history” asks it to read the chat snapshot first. Add a next step or copy the brief if needed. The original stays in the list.
 - **Assign a task** – under the same arrow choose “Get a reply” or “Independent”. The first brings the answer back to the original thread. Choose a new worktree to edit files in parallel.
 - **Copy an ID** – right-click in the conversation, on its title or on the thread in the list. The session ID belongs to the current agent. The thread ID stays the same when you switch agents. Paste either into search to return to the chat.
 - **Continue in the terminal** (the terminal icon in the header) gives the same session to the agent's own program.
@@ -129,6 +131,7 @@ Ask for “a chart”, “a table to compare”, “sliders to play with the num
 | To the message field | ⌘L | Ctrl+Shift+I |
 | Send at once while the agent works, stop the agent | ⌘Enter, Esc | Ctrl+Enter, Esc |
 | Search the chat | ⌘F | Ctrl+F |
+| Find your messages | ⌘⇧H | Ctrl+Shift+H |
 | Files, changes | ⌘⇧E, ⌘⇧G | Ctrl+Shift+E, Ctrl+Shift+G |
 | Find a file or a text | ⌘P | Ctrl+Shift+O |
 | New terminal, terminal on the right | ⌘T, ⌘J | Ctrl+Shift+T, Ctrl+Shift+J |

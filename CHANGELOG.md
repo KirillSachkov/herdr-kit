@@ -6,6 +6,11 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+### Added
+
+- **Message rail** on the right. Hover to preview prompts and replies, scroll through them and click to jump. Search your messages with ⌘⇧H or Ctrl+Shift+H.
+- **Continue from a message** via right-click or the rail. Handoff also lets you choose a model. The new session gets a short brief and a link to a snapshot of the conversation.
+
 ## [0.19.1] - 2026-12-27
 
 ### Added

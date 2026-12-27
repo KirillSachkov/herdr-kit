@@ -1,5 +1,10 @@
 // Russian, by the English text in the code. Forms for 1, 2 and 5 are divided by "|"; "##" tells apart meanings that Russian says differently.
 export default {
+  "Context": "Контекст",
+  "Continue from this message…": "Продолжить с этого сообщения…",
+  "Your messages": "Ваши сообщения",
+  "Find your messages": "Найти свои сообщения",
+  "Could not load that message": "Не удалось загрузить сообщение",
   "Images": "Изображения",
   "No images in this thread": "В этом треде нет изображений",
   "Image unavailable": "Изображение недоступно",
@@ -94,7 +99,10 @@ export default {
   "Latest status": "Кратко",
   "Read full history": "Вся переписка",
   "Ask for a brief": "Бриф от агента",
-  "First request, recent steps and task list.": "Первый запрос, последние шаги и список задач.",
+  "First request, latest exchange and recent steps.": "Первый запрос, последние сообщения и шаги.",
+  "Start session": "Начать сессию",
+  "Continue in a new session": "Продолжить в новой сессии",
+  "Includes this message. Later messages and tasks stay here.": "До этого сообщения включительно. Дальнейшая переписка и задачи останутся здесь.",
   "Reading the whole conversation uses more of your limit.": "Чтение всей переписки расходует больше лимита.",
   "The current agent writes the brief and starts the next thread.": "Текущий агент составит бриф и запустит новый тред.",
   "Current folder": "Текущая папка",

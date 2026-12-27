@@ -78,7 +78,7 @@ export class Menu {
     cx.notify();
   }
   items() {
-    const { project, thread: r, copies, send, trees, file, link, places, scope: view } = props();
+    const { project, thread: r, copies, through, send, trees, file, link, places, scope: view } = props();
     // `cx` is of the press: the one of the drawing is over by then.
     const item = (glyph, label, action) => ({ glyph, label, action: cx => { store.dismiss(); action(cx); } });
     const fresh = path => [
@@ -99,6 +99,7 @@ export class Menu {
     const handoff = r && transfers(r).length ? item("handoff", T("Hand off or assign a task…"), () => store.openHandoff(r)) : null;
     if (r) return [
       ...(copies ?? []).map(([label, text]) => item("copy", label, cx => cx.write_to_clipboard(text))),
+      ...(through ? [item("handoff", T("Continue from this message…"), () => store.openHandoff({ ...r, through, excerpt: copies.at(-1)?.[1]?.slice(0, 180) ?? "" }))] : []),
       ...(copies && handoff ? [{ ...handoff, separated: copies.length > 0 }] : []),
       ...(r.session ? [item(r.pinned ? "pin-off" : "pin", r.pinned ? T("Unpin") : T("Pin"), () => store.togglePinnedThread(r))] : []),
       ...(r.session ? [item("square-pen", T("Rename"), () => store.please("rename", r))] : r.kind !== "past" ? [item("square-pen", T("Rename"), () => run("tab.rename", { id: r.tab }))] : []),

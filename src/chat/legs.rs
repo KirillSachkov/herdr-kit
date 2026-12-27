@@ -222,7 +222,7 @@ fn excerpt(m: &Meta, items: &[Value], plan: &[Value], back: bool) -> String {
 
 /// The task list and a bounded conversation, also used to start a separate thread.
 pub(super) fn history_text(m: &Meta, items: &[Value], plan: &[Value], back: bool, budget: usize) -> (String, String) {
-    struct Piece { who: String, text: String, user: bool }
+    struct Piece { who: String, text: String, user: bool, prose: bool }
     let who = |leg: usize| m.legs.get(leg).map_or(&m.agent, |l| &l.agent);
     let turn = items.iter().rposition(|i| i["kind"] == "user").unwrap_or(0);
     let (mut leg, mut left) = (0, PRINTED);
@@ -239,16 +239,22 @@ pub(super) fn history_text(m: &Meta, items: &[Value], plan: &[Value], back: bool
     for (n, i) in items.iter().enumerate() {
         if i["kind"] == "user" { leg = leg_of(i); }
         let Some((user, s)) = threads::line(i) else { continue };
-        let mut text = tools::clip(&s, ONE.min(budget / 4));
+        let limit = ONE.min(budget / 4);
+        let mut text = if s.chars().count() > limit {
+            let half = (limit.saturating_sub(24) / 2).max(1);
+            let tail = s.char_indices().rev().nth(half - 1).unwrap().0;
+            format!("{}\n[… middle omitted …]\n{}", tools::clip(&s, half), &s[tail..])
+        } else { s };
         if let Some(d) = i["tool"]["detail"].as_str().map(str::trim).filter(|d| !d.is_empty() && !d.contains('\n') && !text.contains(d)) { text += &format!(" ({})", tools::clip(d, 200)); }
         if let Some(p) = prints.get(&n) { text += &format!("\n```\n{p}\n```"); }
-        l.push(Piece { who: if user { "User".into() } else { format!("Agent ({})", who(leg)) }, text, user });
+        l.push(Piece { who: if user { "User".into() } else { format!("Agent ({})", who(leg)) }, text, user, prose: i["kind"] == "text" });
     }
     let size = |p: &Piece| p.text.chars().count() + 24;
     let first = if back { None } else { l.iter().position(|p| p.user) };
     // A long run of commands can otherwise crowd out the request they were for.
     let latest = l.iter().rposition(|p| p.user);
-    let keep = |n| Some(n) == first || Some(n) == latest;
+    let reply = l.iter().rposition(|p| p.prose);
+    let keep = |n| Some(n) == first || Some(n) == latest || Some(n) == reply;
     let mut room = budget;
     for n in 0..l.len() { if keep(n) { room = room.saturating_sub(size(&l[n])); } }
     let mut from = l.len();
@@ -269,7 +275,7 @@ pub(super) fn history_text(m: &Meta, items: &[Value], plan: &[Value], back: bool
     for (n, piece) in l.iter().enumerate() {
         if n < from && !keep(n) { skipped += 1; continue }
         if skipped > 0 {
-            add(&Piece { who: "…".into(), text: format!("({skipped} steps are left out here)"), user: false });
+            add(&Piece { who: "…".into(), text: format!("({skipped} steps are left out here)"), user: false, prose: false });
             skipped = 0;
         }
         add(piece);
@@ -461,10 +467,11 @@ mod tests {
     }
     #[test]
     fn a_short_brief_keeps_the_latest_request_even_after_many_steps() {
-        let mut items = vec![json!({"kind":"user", "text":"Build the shop"}), json!({"kind":"user", "text":"Check the cart"})];
+        let mut items = vec![json!({"kind":"user", "text":"Build the shop"}), json!({"kind":"user", "text":"Check the cart"}), json!({"kind":"text","text":format!("First line {} last line", "a".repeat(9000))})];
         for n in 0..500 { items.push(json!({"kind":"tool", "tool":{"title":format!("Step {n}"), "out":"x".repeat(2000)}})); }
         let (_, text) = history_text(&Meta::default(), &items, &[], false, 16_000);
         assert!(text.contains("Build the shop") && text.contains("Check the cart") && text.contains("Step 499"));
+        assert!(text.contains("First line") && text.contains("last line"));
         assert!(text.chars().count() < 16_100 && text.contains("left out here"));
     }
     #[test]

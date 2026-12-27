@@ -290,6 +290,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
         },
         "chat.job" => chats.job(&chats.get(s("chat"))?, s("of"), s("do") == "stop").await,
         "chat.compact" => chats.compact(&chats.get(s("chat"))?).await.map(|_| Value::Null),
+        "chat.outline" => chats.outline(&chats.get(s("chat"))?).await,
         "chat.find" => chats.find(&chats.get(s("chat"))?, s("q")).await,
         "chat.stop" => chats.stop(&chats.get(s("chat"))?).await.map(|_| Value::Null),
         "chat.answer" => chats.answer(&chats.get(s("chat"))?, &v).await.map(|_| Value::Null),

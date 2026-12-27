@@ -170,7 +170,7 @@ export class Turn extends View {
     const l = letter(u.text);
     if (l) {
       // A task is what the thread is about; an answer the agent tells in its own words.
-      const key = `l-${u.id}`, open = p.open.has(key) !== ["task", "start", "handoff"].includes(l.kind), to = this.chat.chats.list.find(c => c.id === l.id);
+      const key = `l-${u.id}`, open = p.open.has(key) !== (l.next === undefined && ["task", "start", "handoff"].includes(l.kind)), to = this.chat.chats.list.find(c => c.id === l.id);
       return letterRow(t, p, u, l, { open, menu: this.messageMenu(p, u, l.text), width: this.chat.wide, motion: this.motion, go: url => this.chat.go(p, url), flip: () => this.unfold(p, key), visit: to ? () => store.goTo(to, this.chat.threads()) : null });
     }
     const key = `m-${u.id}`, long = u.text.length > 900 || u.text.split("\n").length > 14, open = p.open.has(key);
@@ -196,7 +196,7 @@ export class Turn extends View {
     return {
       selections, item: item.id, color: `${theme().accent}40`,
       open: (cx, code) => this.chat.threadMenu(cx, p, {
-        message, code, selection: selections.message(item.id),
+        message, code, through: item.id, selection: selections.message(item.id),
       }),
     };
   }
@@ -215,6 +215,10 @@ export class Turn extends View {
     const words = fresh ? { text: x.user.text, files: (x.user.files ?? []).map(f => f.path), instead: x.user.id } : { text: T("Go on from where you stopped"), files: [] };
     const next = other(p.agent), go = (cx, before) => { p.stick = true; cx.spawn(cx => this.chat.guard(cx, async () => { await before?.(); await this.chat.engine.call("chat.send", { chat: p.id, ...words }); })); };
     return trouble(t, p, i, last, { fresh, again: cx => go(cx),
+      handoff: () => {
+        const row = this.chat.threads().find(r => r.kind === "past" && r.chat === p.id && r.active);
+        if (row && !row.elsewhere) store.openHandoff({ ...row, limit: true });
+      },
       swap: next && { name: nameOf(next), run: cx => go(cx, () => this.chat.hire(p, next)) },
       terminal: () => store.start(p.state.project ?? p.cwd, loginOf(p.agent), p.cwd) });
   }
