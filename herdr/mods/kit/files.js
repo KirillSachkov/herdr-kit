@@ -271,6 +271,8 @@ export class Files {
     this.draft?.leave();
     d.source = !page && !isMarkdown(d.path); d.range = d.spot = this.hover = this.over = null;
     if (d.source && !d.editor) this.edit(d);
+    // When the focused editor disappears, shortcuts still belong to this file.
+    this.focus.focus();
     this.viewer.watch(d, this.form(d));
     if (isMarkdown(d.path)) store.setPreview(page);
   }
