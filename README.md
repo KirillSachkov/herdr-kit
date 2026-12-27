@@ -1,6 +1,44 @@
-# herdr-kit
+# Herdr Kit + Dot
 
 English · [Русский](README.ru.md)
+
+This fork of [KirillSachkov/herdr-kit](https://github.com/KirillSachkov/herdr-kit) adds a **pinned chat with your existing ChatGPT Dot** on macOS. Press **⌘0** to ask Dot a question, switch back to Codex or Kimi, and see when the reply arrives. Your coding agents keep their own threads and sessions.
+
+[Connect Dot](dot/README.md#before-installing) · [Email and file limits](dot/README.md#limits-and-private-data) · [Rollback and updates](dot/README.md#rollback-and-updates) · [Original Herdr Kit](#original-herdr-kit)
+
+![Dot reviewing customer feedback in Herdr Kit, with rates.txt ready to send](docs/images/dot-chat.png)
+
+*Demo conversation with fictional data. Dot reviews checkout feedback while the implementation stays in a separate coding thread.*
+
+## What this fork adds
+
+<img align="right" width="238" src="docs/images/dot-sidebar.png" alt="Custom yellow Dot avatar pinned above Search in the Russian interface">
+
+- **A permanent spot above Search.** Use the built-in icon or supply your own `avatar.png` during setup. **⌘1–9** still selects ordinary threads. **⌘⇧0** resets zoom in Kit.
+- **One conversation in Herdr.** Send a message with one optional UTF-8 `.txt` file up to 1 MiB. Read plain-text replies in the same pane.
+- **A local unread count.** The sidebar shows when you're waiting. A new reply adds a badge that clears when you open Dot in Herdr.
+
+<br clear="right">
+
+| Waiting for a reply | A reply arrives while Codex is open |
+| --- | --- |
+| [![Waiting indicator beside Dot and above the conversation](docs/images/dot-waiting.png)](docs/images/dot-waiting.png) | [![One unread reply above Search while a Codex thread is visible](docs/images/dot-unread.png)](docs/images/dot-unread.png) |
+
+### How messages travel
+
+This unofficial add-on uses [Dot’s email address](https://help.openai.com/en/articles/20001732-set-up-and-use-your-dots-email) and a single Gmail thread. Your Dot handles the request. Its instructions and skills stay in ChatGPT. Only capabilities available over email apply. For skills that use your Mac, keep ChatGPT open there.
+
+Herdr checks for mail while you wait. Replies appear in full after delivery, so the wait can be longer than in ChatGPT. The status shows whether Herdr is waiting for mail. **Open Dot** takes you to the Dots page in ChatGPT.
+
+### Getting started on macOS
+
+1. [Install Herdr Kit](#install) if you don't have it yet. The standard installer supplies the base layout only.
+2. Check that your Dot has an email address and that its owner's primary ChatGPT email is your Gmail account. The OAuth permissions allow **reading the entire mailbox and sending email**.
+3. Follow the [setup guide](dot/README.md#set-up) to configure Google OAuth, run `./dot/Install.command` and `./dot/Connect.command` from this fork, then press **⌘0** and select **Check mail**.
+
+> **Before updating Kit**, [roll back the add-on](dot/README.md#rollback-and-updates) with `./dot/Rollback.command`. Install it again after the update to check compatibility.
+
+## Original Herdr Kit
 
 [![Test](https://github.com/KirillSachkov/herdr-kit/actions/workflows/test.yml/badge.svg)](https://github.com/KirillSachkov/herdr-kit/actions/workflows/test.yml) [![Release](https://img.shields.io/github/v/release/KirillSachkov/herdr-kit)](https://github.com/KirillSachkov/herdr-kit/releases/latest) [![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
@@ -40,6 +78,8 @@ When an agent needs an answer, open the feed and reply in the same thread. One w
 
 ## Install
 
+These commands install the original Kit. For Dot on macOS, follow the [separate setup guide](dot/README.md#before-installing).
+
 You need the [Herdr desktop app](https://herdr.dev), opened at least once, on macOS with Apple Silicon, Linux or Windows, and at least one [agent](#agents) with your login.
 
 **With your agent.** Tell Claude Code, Codex or any other:
@@ -65,6 +105,7 @@ HTML files and videos are shown by the Chrome, Edge, Brave or Chromium you have,
 
 | | macOS | Linux, Windows |
 | --- | --- | --- |
+| Open Dot, reset zoom (with the add-on) | ⌘0, ⌘⇧0 | — |
 | New thread, find one | ⌘N, ⌘K | Ctrl+Shift+N, Ctrl+Shift+K |
 | Thread by its place; the neighbours | ⌘1 … ⌘9; ⌘⌥↓, ⌘⌥↑ | Ctrl+1 … Ctrl+9; Alt+↓, Alt+↑ |
 | Next thread that needs you | ⌘⇧U | Ctrl+Shift+A |
