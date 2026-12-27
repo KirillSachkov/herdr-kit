@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-27
+
 ### Добавлено
 
 - **HTML-файл открывается в браузере** по правому клику: на ссылке или файле в чате, в «Файлах» и в «Изменениях». То же меню копирует путь и показывает файл в папке. На ссылке на сайт оно открывает сайт или копирует адрес.
@@ -203,7 +205,8 @@
 
 Тексты окна – на русском.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.13.1...v0.14.0
 [0.13.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.13.0...v0.13.1
