@@ -6,6 +6,8 @@ An optional, unofficial macOS add-on. Open your existing ChatGPT Dot with **⌘0
 
 The adapter uses [Dot’s email channel](https://help.openai.com/en/articles/20001732-set-up-and-use-your-dots-email) and one Gmail conversation. Your Dot handles the task with the capabilities available to it by email. No model key, copied prompt or extra agent is involved. Delivery takes time. Status reflects mail delivery and waiting, with no live task trace or token streaming.
 
+[See the chat, waiting indicator and unread badge](../README.md)
+
 ## Before installing
 
 - Start with a working [Herdr Kit](../INSTALL.md) installation in the default macOS location, including `~/.local/bin/herdr-app`. The normal Kit installer does not install this add-on.
