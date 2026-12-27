@@ -21,7 +21,8 @@ const pixels = await call("clipboard");
 check(pixels.length === 1 && pixels[0] !== files[0] && existsSync(pixels[0]), "the image itself can be pasted", pixels);
 const saved = await call("save.copy", { path: picture, dir });
 check(saved.path !== files[0] && readFileSync(saved.path).equals(readFileSync(files[0])), "a copy keeps the original bytes", saved);
-await call("save.copy", { path: picture, dir: `${process.env.HOME}/work/shop`, name: "cover.png" });
+// The stand-in links to shot.png in its reply. Open that very file from search, too.
+await call("save.copy", { path: picture, dir: `${process.env.HOME}/work/shop`, name: "shot.png" });
 const { chat } = await call("chat.new", { agent: "claude", cwd: `${process.env.HOME}/work/shop`, title: "Pricing", mode: "full" });
 await call("chat.send", { chat, text: "Compare two pricing tiers", files: [picture] });
 for (let i = 0; i < 80 && !(i > 5 && now.get(chat) === "idle"); i++) await Bun.sleep(150);

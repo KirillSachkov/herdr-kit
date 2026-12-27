@@ -54,7 +54,7 @@ Press '^1'; Shot first
 Press '%{DOWN}'; Shot next
 Press '^+w'; Shot closed
 Press '^+e'; Shot files
-Press '^+o'; Press 'cover.png'; Press '{ENTER}'; Shot picture
+Press '^+o'; Press 'shot.png'; Press '{ENTER}'; Shot picture
 Set-Clipboard -Value 'before copying from the viewer'
 Press '^c'
 powershell.exe -NoProfile -STA -Command @'
