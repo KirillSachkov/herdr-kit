@@ -6,6 +6,12 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+## [0.24.2] - 2026-12-28
+
+### Fixed
+
+- **The same fixes as in 0.24.1,** which was never published: the chat recovers after Herdr stops it halfway, and a message goes only once when the link to the engine breaks.
+
 ## [0.24.1] - 2026-12-28
 
 ### Fixed
@@ -324,7 +330,8 @@ The first release. Tested with Herdr 0.1.21 on macOS (Apple Silicon) and Linux.
 
 The texts of the window are in Russian.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.24.1...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.24.2...HEAD
+[0.24.2]: https://github.com/KirillSachkov/herdr-kit/compare/v0.24.1...v0.24.2
 [0.24.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.24.0...v0.24.1
 [0.24.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.3...v0.24.0
 [0.23.3]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.2...v0.23.3

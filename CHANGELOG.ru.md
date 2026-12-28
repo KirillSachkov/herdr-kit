@@ -6,6 +6,12 @@
 
 ## [Unreleased]
 
+## [0.24.2] - 2026-12-28
+
+### Исправлено
+
+- **Те же исправления, что в 0.24.1,** которая так и не вышла: чат восстанавливается, когда Herdr прервал его на середине, а сообщение при обрыве связи с движком уходит только один раз.
+
 ## [0.24.1] - 2026-12-28
 
 ### Исправлено
@@ -324,7 +330,8 @@
 
 Тексты окна – на русском.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.24.1...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.24.2...HEAD
+[0.24.2]: https://github.com/KirillSachkov/herdr-kit/compare/v0.24.1...v0.24.2
 [0.24.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.24.0...v0.24.1
 [0.24.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.3...v0.24.0
 [0.23.3]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.2...v0.23.3
