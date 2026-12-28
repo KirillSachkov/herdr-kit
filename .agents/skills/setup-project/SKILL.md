@@ -82,7 +82,7 @@ Copy the names of checks from `gh pr checks <PR>`: a matrix job carries its valu
 
 ## 5. Try
 
-1. Run the check command. Break something it should catch, see it fail, undo, see it pass.
+1. Run the check command in a fresh worktree: ignored files of the primary checkout are missing there. Break something it should catch, see it fail, undo, see it pass.
 2. Start the program by `verify.md` and stop it the same way.
 3. PR delivery: `land.py check <a recent PR>` names the right needs for its files, and every name in `checks` is a job that ran there. No PRs yet → the gate is untried: say so, and check it on the first one.
 4. Start a fresh agent in the folder and ask, without letting it change anything: which steps and commands would it take for «Сделай …», «Сначала покажи …» and «Выпусти» on a real change of this project; which route each of three recent commits would take; what it may not do without the owner. A wrong or hesitant answer is mended in the text, then asked again. You cannot start one → answer from the written files alone and say so in the report.

@@ -7,4 +7,4 @@ Judge the finished change by the first status that fits. The project's settings 
 
 What a trial environment cannot show, such as a real payment, is not missing evidence: name it in the report. Neither is a verification the route does not ask for.
 
-A release, a real payment and a real mailing each need the owner's own command.
+A real payment and a real mailing each need the owner's own command. So does a release, unless the settings name a standing one.

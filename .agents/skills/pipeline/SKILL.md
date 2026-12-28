@@ -11,7 +11,7 @@ Other skills hold the craft of each step; this one holds their order. What this 
 
 | Words | Where the work ends |
 | --- | --- |
-| «Сделай …», the default | Delivered: on the main branch, CI green there |
+| «Сделай …», the default | Delivered: on the main branch, the checks green there |
 | «Сделай и выпусти», «выпусти» | Released, and checked where people use it. After «Сначала покажи» it includes «вливай» |
 | «Сначала покажи» | After the verification, on the small route after its one subagent, without the owner gate: [waiting for the owner](#waiting-for-the-owner) |
 | «Проверять не нужно» | As the words above say, without asking the owner to look. Every step still runs |
@@ -45,7 +45,7 @@ The settings name one of two ways of delivery. **PR**: read [pull-request.md](pu
 5. **Checks.** PR: push, open it, wait for green CI on the last commit. Main: run every check of the settings on the last commit.
 6. **Verify**, when the change reaches the running program. One subagent follows the project's verification skill, `verify-app` unless the settings name another, on the commit that passed step 5. Give it the Issue, the SHA and the folder, and touch nothing there until it returns. Your own account of the change stays with you.
 7. **Owner gate.** One subagent runs `owner-gate` with [the conditions](owner-gate.md) and those of the settings. "Decision required" → [wait for the owner](#waiting-for-the-owner).
-8. **Deliver.** PR: `land.py merge`. Main: merge the main branch into yours, repeat the checks if that brought commits, then fast-forward and push. Then see CI on the main branch turn green, its run appears some seconds after the push; a red one is fixed or reverted before anything else. A cancelled run was replaced by a newer commit's: follow that one.
+8. **Deliver.** PR: `land.py merge`. Main: merge the main branch into yours, or rebase when the settings say so, repeat the checks if that brought commits, then fast-forward and push. Then see CI on the main branch turn green, its run appears some seconds after the push; a red one is fixed or reverted before anything else. A cancelled run was replaced by a newer commit's: follow that one.
 9. **Release**, when the owner's words include it: [below](#release).
 10. **Finish.** Close the Issue with the result, unless the PR or the tracker's own rule does it; a task kept as a file is closed in the last commit before step 8. Clear what this task made, by the settings: its stands and processes, its `.evidence/`, worktree and branches; name what stays and why. Report: what works now, what was checked, where to look, what was not checked. A mistake that cost a round → `retro`: its candidates end the report, and the owner chooses which to build.
 
@@ -71,7 +71,7 @@ Always full, however small: money and prices; legal wording; sign-in, roles and 
 
 ## Release
 
-Needs the owner's word for this release. The settings hold the commands.
+Needs the owner's word for this release, or a standing one the settings name: then «Сделай» ends with it. The settings hold the commands.
 
 1. The release needs a commit of its own, such as a version and a changelog → put it into the task's change when the words include the release, otherwise deliver it first, on the documents route.
 2. Take the newest commit of the main branch that contains yours and has green CI. A release carries every commit since the last one: name them in the report.
