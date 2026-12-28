@@ -1,6 +1,6 @@
 ---
 name: pipeline
-description: "Carry a change of this project from the owner's words to a delivered or released result. Use for every assignment to build, fix, change, merge or release: «сделай», «исправь», «выпусти», «сначала покажи», «вливай», «реализуй» after a discussion, «составь спеку и выполни», and to resume such work."
+description: "Carry a change of this project's program, not of the content it holds, from the owner's words to a delivered or released result. Use for every assignment to build, fix, change, merge or release: «сделай», «исправь», «выпусти», «сначала покажи», «вливай», «реализуй» after a discussion, «составь спеку и выполни», and to resume such work."
 ---
 
 # Pipeline
@@ -64,7 +64,7 @@ Choose by the whole diff and name the route in the report. In doubt take the ful
 | Route | Change | Steps |
 | --- | --- | --- |
 | Documents | Text that people read | No Issue, no subagents: read the diff yourself, then steps 5, 8 and the clearing of 10 |
-| Small | One contained place, without a new business rule: look, wording, order, showing what the program already knows, a fix whose test shows the fault | One subagent after step 5 replaces steps 4, 6 and 7: it reads the diff, tries the changed place by the verification skill, returns the verdict with its pictures but without a report file, and names anything [the conditions](owner-gate.md) call "Decision required" |
+| Small | One contained place, without a new business rule: look, wording, order, showing what the program already knows, a fix whose test shows the fault, a pure revert | One subagent after step 5 replaces steps 4, 6 and 7: it reads the diff, tries the changed place by the verification skill, returns the verdict with its pictures but without a report file, and names anything [the conditions](owner-gate.md) call "Decision required" |
 | Full | Everything else | All |
 
 Always full, however small: money and prices; legal wording; sign-in, roles and who sees what; personal data; stored data and its migrations; contracts other programs rely on; mass messages; CI and the release scripts; agent instructions and skills. The settings may add to this list, say what a line of it means here, and draw "Small" narrower or wider.
