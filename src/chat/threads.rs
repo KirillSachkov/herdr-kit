@@ -171,10 +171,15 @@ impl Chat {
 /// `runs`: commands that go on there after the answer.
 fn report(m: &Meta, text: &str, runs: &[String]) -> String {
     let text = if text.is_empty() { "(no words)" } else { text };
-    let mut note = if m.end == "error" { format!("It broke off, so this is no whole answer. The user sees it too. Once the thread goes on, by the user or by `kit send {0} <text>`, its answer comes here by itself. A used-up limit comes back only with time: then do without it, or ask the user. `kit read {0}` shows what it did.", m.id) }
+    let mut note = if m.workspace.is_some() {
+        if m.end == "error" { "The child thread stopped before completing its answer. Its history remains available to the user in Threads.".into() }
+        else { "The answer to your workspace task. The user can open the original child thread in Threads.".into() }
+    } else if m.end == "error" { format!("It broke off, so this is no whole answer. The user sees it too. Once the thread goes on, by the user or by `kit send {0} <text>`, its answer comes here by itself. A used-up limit comes back only with time: then do without it, or ask the user. `kit read {0}` shows what it did.", m.id) }
         else { format!("The answer to your task. `kit read {0}` shows the thread, `kit send {0}` goes on with it, `kit close {0}` puts it away once you need no more of it.", m.id) };
     if !runs.is_empty() { note += &format!(" Still running there: {}. If its end wakes the agent, what it says then comes here too.", runs.join(", ").replace(['<', '>', '\n'], " ")); }
-    wrap("report", m, &m.end, &cut_end(text, REPORT, &format!("(cut here: `kit read {} --answer` has all of it)", m.id)), &note)
+    let cut = if m.workspace.is_some() { "(Answer shortened. Open the child thread in Threads for the complete text.)".into() }
+        else { format!("(cut here: `kit read {} --answer` has all of it)", m.id) };
+    wrap("report", m, &m.end, &cut_end(text, REPORT, &cut), &note)
 }
 fn is_report(q: &Value) -> bool { q["text"].as_str().is_some_and(|s| s.starts_with("<thread kind=\"report\"")) }
 
@@ -351,8 +356,11 @@ impl Chats {
                     else if branch { ("start", "Use only the supplied snapshot. Later messages and tasks belong to the original thread.".into()) }
                     else if handoff {
                         let of = if kids.is_empty() { String::new() } else { format!(" These threads work for you now, their answers come here by themselves: {}.", kids.iter().map(|k| self.row(k, None).replace(['<', '>', '\n'], " ")).collect::<Vec<_>>().join("; ")) };
-                        ("handoff", format!("You go on with the work of that thread. What is missing here, `kit read {}` has.{of}", b.id))
+                        let note = if workspace.is_some() { format!("Continue with the supplied context. Ask the user for any missing details.{of}") }
+                            else { format!("You go on with the work of that thread. What is missing here, `kit read {}` has.{of}", b.id) };
+                        ("handoff", note)
                     }
+                    else if workspace.is_some() { ("start", "Work independently on this task. The parent expects no reply.".into()) }
                     else { ("start", format!("The agent of that thread made this one for the user; it expects no answer. Its conversation: `kit read {}`.", b.id)) };
                 envelope(kind, b, "", text, &note, a["next"].as_str())
             }
@@ -795,6 +803,15 @@ mod tests {
         b.kit(Some(&p), json!({"do": "new", "handoff": true, "text": "Дальше"})).await.unwrap();
         let heir = b.made(&[&p, &c, &next]);
         assert_eq!((parent(&heir), parent(&c), parent(&next)), (None, Some(heir.id.clone()), Some(heir.id.clone())));
+    }
+    #[test]
+    fn workspace_reports_point_to_the_ui_and_never_unavailable_commands() {
+        for end in ["ok", "error"] {
+            let m = Meta { end:end.into(), workspace:Some(workspaces::Reference { id:"shop".into(), revision:1, excluded:vec![] }), ..Meta::default() };
+            let answer = report(&m, &"a".repeat(REPORT+500), &[]);
+            assert!(answer.contains("Answer shortened") && answer.contains("Threads"));
+            assert!(!answer.contains("`kit "));
+        }
     }
     #[tokio::test]
     async fn a_branch_ends_at_the_selected_message_even_if_the_source_moves_on() {
