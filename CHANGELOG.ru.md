@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [0.23.2] - 2026-12-28
+
 ### Изменено
 
 - **На телефоне** неудачные шаги больше не выводят счётчик ошибок и не краснеют. У самого шага осталась тихая пометка. Чтобы это увидеть, обнови сервер для телефона.
@@ -296,7 +298,8 @@
 
 Тексты окна – на русском.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.1...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.2...HEAD
+[0.23.2]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.1...v0.23.2
 [0.23.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.0...v0.23.1
 [0.23.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.22.2...v0.23.0
 [0.22.2]: https://github.com/KirillSachkov/herdr-kit/compare/v0.22.1...v0.22.2
