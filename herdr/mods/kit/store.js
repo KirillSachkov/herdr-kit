@@ -12,7 +12,8 @@ import { buildProjects, buildThreads, guestsOf, heir, LOOK, turned, UNREAD, used
 import { format } from "./code.js";
 import { mail, talk } from "./mail.js";
 import { leads, wrong } from "./talk.js";
-import { folderOf } from "./where.js";
+import { terminalTarget } from "./slots.js";
+import { draftKey, folderOf, inScope } from "./where.js";
 
 const PINNED_PROJECTS = "kit.pins.projects", PINNED_THREADS = "kit.pins.threads", ADDED = "kit.projects", HIDDEN = "kit.projects.gone", TOLD = "kit.projects.told", CHOSEN = "kit.project", LOOKED = "kit.look", FOCUS = "kit.focus", SHARE = "kit.share", ONE = "kit.one", FOLDS = "kit.folds", AGENT = "kit.agent", VISITS = "kit.visits";
 export const pinnedProjects = () => shared(PINNED_PROJECTS) ?? [];
@@ -162,6 +163,11 @@ export const threads = (sessions, folders, chats, every = false) =>
 // The centre: the open terminals, or a chat in their place. One chat view shows any of them.
 const OPENED = "kit.open", DRAFT = "kit.draft", TASTE = "kit.taste";
 /** What the chat view shows: { new: true }, or { chat?, session?, fork?, before?, agent, cwd, project, title }. */
+export const spaceRoot = ref => {
+  const chosen = shared("kit.workspace.root");
+  return chosen?.id === ref.id && chosen.revision === ref.revision ? chosen.root : null;
+};
+export const chooseRoot = (ref, root) => setShared("kit.workspace.root", { id: ref.id, revision: ref.revision, root });
 export const opened = () => shared(OPENED) ?? { new: true };
 export const chatShown = () => node("center")?.active === "chat";
 const centre = id => { if (node("center")?.active !== id) run("layout.select", { stack: "center", child: id }); };
@@ -180,16 +186,17 @@ export function backToChat(chats) {
   return there;
 }
 /** An empty chat; `d` sets what it starts with: { project, tree }. */
+export function editSpace(id) { openNew({ spaceEditor: id || "new" }); }
 export function openNew(d) {
   const project = d?.project ?? chosen();
-  setDraft({ ...(project !== draft().project ? { tree: null } : {}), project, ...d });
+  setDraft({ spaceEditor: null, ...(project !== draft().project ? { tree: null } : {}), project, ...d });
   if (project) choose(project);
   setShared(OPENED, { new: true, at: Date.now() });
   centre("chat");
 }
 /** Where a new chat goes; where.js reads it. */
 export const draft = () => shared(DRAFT) ?? { project: chosen(), tree: null };
-export const setDraft = d => setShared(DRAFT, { ...draft(), ...d });
+export const setDraft = d => setShared(DRAFT, { ...draft(), ...("project" in d ? { workspace: null } : {}), ...d });
 /** Model, effort and access last chosen for each agent. Nothing chosen: the agent's own settings. */
 export const taste = agent => shared(TASTE)?.[agent] ?? {};
 export const setTaste = (agent, t) => setShared(TASTE, { ...shared(TASTE), [agent]: { ...taste(agent), ...t } });
@@ -237,7 +244,7 @@ export const words = box("kit.words");
 
 
 export function openThread(r) {
-  if (r.kind === "past") return openChat({ chat: r.chat, session: r.session, agent: r.agent, cwd: r.cwd, project: r.project, title: r.title, order: r.order });
+  if (r.kind === "past") return openChat({ chat: r.chat, workspace: r.workspace, session: r.session, agent: r.agent, cwd: r.cwd, project: r.project, title: r.title, order: r.order });
   showTerminals();
   run("pane.focus", { pane: r.pane });
 }
@@ -375,9 +382,13 @@ export const tellHere = h => { if (JSON.stringify(h) !== JSON.stringify(shared("
 export const sideOf = root => shared(SIDE)?.[root] ?? null;
 export const setSide = (root, name) => { const { [root]: was, ...rest } = shared(SIDE) ?? {}; if ((was ?? null) !== name) setShared(SIDE, Object.fromEntries([...(name ? [[root, name]] : []), ...Object.entries(rest).slice(0, 49)])); };
 export const side = box("kit.side.ask");
-/** When one was last asked for. */
-export const sideAsked = () => shared("kit.side.ask")?.at ?? 0;
-export function askSide(fresh = false) { side.post({ fresh }); if (panelShown() !== "side") showPanel("side", true); }
+export const sideAsked = () => shared("kit.side.ask");
+export function sideTarget() {
+  const o = opened();
+  const w = chatShown() && (o.new ? draft().workspace : o.workspace ?? known().chats?.list.find(c => c.id === o.chat)?.workspace);
+  return terminalTarget(w, w ? spaceRoot(w) : here().folder);
+}
+export function askSide(fresh = false) { side.post({ fresh, target: sideTarget() }); if (panelShown() !== "side") showPanel("side", true); }
 /** The keyboard goes back to the thread. */
 export function backToThread() {
   if (chatShown()) return knowChat({ back: Date.now() });
@@ -420,19 +431,20 @@ export const edits = () => Object.values(shared(EDITS) ?? {});
 export const keepEdit = (full, v) => one(EDITS, full, v);
 /** A comment begun and left, one for a file: its target and `text`. */
 // No NUL between them: Herdr cuts a key there.
-const half = (root, path) => `${root}\n${path}`;
-export const halfOf = (root, path) => shared(HALVES)?.[half(root, path)] ?? null;
-export const keepHalf = (root, path, v) => one(HALVES, half(root, path), v);
+const half = (root, path, workspace) => (workspace ? draftKey({ workspace }) + "\n" : "") + root + "\n" + path;
+export const halfOf = (root, path, workspace) => shared(HALVES)?.[half(root, path, workspace)] ?? null;
+export const keepHalf = (root, path, v, workspace = v?.workspace) => one(HALVES, half(root, path, workspace), v);
 
-// Comments. One is waiting until it's sent; a sent one stays for a few days as a reminder.
+// Mutations retain the other scopes. Only the active one is visible in a view.
 const KEEP = 3 * 86_400_000;
-export const notes = () => shared(NOTES) ?? [];
+const allNotes = () => shared(NOTES) ?? [];
+export const notes = workspace => allNotes().filter(n => inScope(n, workspace));
 const setNotes = l => setShared(NOTES, l.filter(n => !n.sent || Date.now() - n.sent < KEEP));
-export const waiting = root => notes().filter(n => n.root === root && !n.sent);
-export const addNote = n => setNotes([...notes(), { ...n, id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}` }]);
-export const editNote = (id, text) => setNotes(notes().map(n => n.id === id ? { ...n, text, sent: undefined } : n));
-export const removeNote = id => setNotes(notes().filter(n => n.id !== id));
-export const markSent = list => { const ids = new Set(list.map(n => n.id)); setNotes(notes().map(n => ids.has(n.id) ? { ...n, sent: Date.now() } : n)); };
+export const waiting = (root, workspace) => notes(workspace).filter(n => n.root === root && !n.sent);
+export const addNote = n => setNotes([...allNotes(), { ...n, id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}` }]);
+export const editNote = (id, text) => setNotes(allNotes().map(n => n.id === id ? { ...n, text, sent: undefined } : n));
+export const removeNote = id => setNotes(allNotes().filter(n => n.id !== id));
+export const markSent = list => { const ids = new Set(list.map(n => n.id)); setNotes(allNotes().map(n => ids.has(n.id) ? { ...n, sent: Date.now() } : n)); };
 
 /** Comments go into the open thread's message field, not sent: the person may want to add a word. The bar pastes them: { pane }. */
 export const pastes = box("kit.paste", 3000);

@@ -31,7 +31,7 @@ import { Picker } from "./picker.js";
 import { FADE, GLIDE, MOVE, Motion, pill } from "./motion.js";
 import { changes, drop, output, Turn } from "./turn.js";
 import { icon, iconButton, line, linked, mark, pictures, relinked, shown, programIcon, spinner } from "./ui.js";
-import { folderOf, startOf, there, where } from "./where.js";
+import { draftKey, inScope, folderOf, resolveSpace, spaceDraft, visibleRoots, startOf, there, where } from "./where.js";
 import { going, tray } from "./work.js";
 
 const WIDTH = 736;
@@ -66,7 +66,7 @@ export class Chat {
     this.pages = new Map();
     this.motion = new Motion();
     this.menus = new Menus(this.motion, () => this.now?.composer.focus());
-    this.engine = new Engine(cx, ["chats", "catalog", "sessions"], (topic, d) => this.hear(topic, d));
+    this.engine = new Engine(cx, ["chats", "catalog", "sessions", "workspaces"], (topic, d) => this.hear(topic, d));
     this.folders = new Folders(this.engine);
     this.fresh = new Fresh(this);
     this.focus = store.keyboard.feed = cx.focus_handle();
@@ -100,8 +100,10 @@ export class Chat {
       paste: cx => this.paste(cx, p), escape: cx => this.escape(cx, p),
       // As the agent will read it: from the folder it works in.
       cwd: () => p.cwd,
+      workspace: () => p.id === "new" ? startOf(store.draft()).workspace : p.state?.workspace ?? p.workspace,
     });
-    const d = store.draftOf(id);
+    p.draftKey = id === "new" ? draftKey(store.draft()) : id;
+    const d = store.draftOf(p.draftKey);
     if (d) p.composer.put(d);
     this.pages.set(id, p);
     return p;
@@ -139,7 +141,7 @@ export class Chat {
         if (!id && !o.session && !o.fork) { waiting = false; return store.openNew(); }
         if (!id) {
           const known = o.session && this.chats.list.find(c => c.session === o.session);
-          const r = known ? { chat: known.id } : await this.engine.call("chat.new", { agent: o.agent, cwd: o.cwd, session: o.session, fork: o.fork, before: o.before, of: o.of, leg: o.leg, title: o.title, updated: 0, open: o.order });
+          const r = known ? { chat: known.id } : await this.engine.call("chat.new", { agent: o.agent, cwd: o.cwd, workspace: o.workspace, session: o.session, fork: o.fork, before: o.before, of: o.of, leg: o.leg, title: o.title, updated: 0, open: o.order });
           if (!mine()) return;
           id = r.chat;
           // What was written in it goes over to it.
@@ -148,12 +150,14 @@ export class Chat {
           store.knowChat({ chat: id });
         }
         const p = this.page(cx, id, o.agent, o.cwd);
+        p.workspace = o.workspace ?? this.chats.list.find(c => c.id === id)?.workspace;
+        if (!o.workspace && p.workspace) store.knowChat({ workspace: p.workspace });
         p.from = null;
         this.await(this.at === id ? null : id);
         if (p.stick) this.home(p);
         this.forget(p);
         const branch = this.branch(p);
-        await this.engine.call("chat.open", { chat: id, limit: PAGE, show: true });
+        await this.engine.call("chat.open", { chat: id, workspace: o.workspace, limit: PAGE, show: true });
         if (!mine()) return;
         waiting = false;
         if (this.next === id) await Promise.all([p.branch ? null : Promise.race([soon, branch]), this.drawn(cx, p, mine)]);
@@ -222,14 +226,14 @@ export class Chat {
   /** The panel beside the thread opens at once: what it shows first is read before, once the thread stands. */
   prepare(p) {
     this.cx.timer.after(AHEAD, async () => {
-      if (p !== this.now || window()?.visible === false) return;
+      if (p !== this.now || p.workspace || p.state?.workspace || window()?.visible === false) return;
       try {
         const { top } = await this.folders.find(p.cwd), root = top ? store.treeOf(top) : p.cwd;
         await Promise.all([top && ahead(this.engine, root), aheadTree(this.engine, root)]);
       } catch { /* The panel reads it itself and says what is wrong. */ }
     });
   }
-  branch(p) { return this.engine.call("git.trees", { root: p.cwd }).then(r => { p.branch = r.branch; }, () => {}); }
+  branch(p) { return this.engine.call("git.trees", { root: p.cwd, workspace: p.state?.workspace ?? p.workspace }).then(r => { p.branch = r.branch; }, () => {}); }
   forget(p) {
     this.pages.delete(p.id); this.pages.set(p.id, p);
     for (const [id, old] of this.pages) {
@@ -250,6 +254,7 @@ export class Chat {
   }
 
   hear(topic, d) {
+    if (topic === "workspaces") { this.fresh.workspaces = d; return this.at === "new" || Boolean(this.now?.state?.workspace); }
     // Lists of all threads come whenever any agent anywhere does something. On screen here is only whether this one is open elsewhere, and the names of projects.
     if (topic === "sessions") { const was = this.elsewhere(); this.sessions = d; this.folders.learn(d); return this.at === "new" || this.elsewhere() !== was; }
     else if (topic === "catalog") { this.catalog = this.picker.catalog = d ?? {}; this.learned?.clear(); }
@@ -262,7 +267,7 @@ export class Chat {
         if (unlinked(this.failed)) this.failed = null;
         // One the engine has forgotten is made again from what it was.
         if (this.at && this.at !== "new" && !this.chats.list.some(c => c.id === this.at)) this.want = null;
-        else if (this.now && this.at !== "new") this.engine.call("chat.open", { chat: this.at, limit: PAGE }).catch(e => { this.failed = e; });
+        else if (this.now && this.at !== "new") this.engine.call("chat.open", { chat: this.at, workspace: this.now.state?.workspace ?? this.now.workspace, limit: PAGE }).catch(e => { this.failed = e; });
       }
       return this.ofKids() || back || this.at === "new" && shown;
     } else if (topic.startsWith("chat:")) {
@@ -582,10 +587,10 @@ export class Chat {
 
   /** What is begun here outlives the app. */
   keep(cx, p) {
-    const n = p.kept = (p.kept ?? 0) + 1, save = () => { if (p.kept === n && !p.busy) store.keepDraft(p.id, p.edit ? null : p.composer.held); };
+    const n = p.kept = (p.kept ?? 0) + 1, save = () => { if (p.kept === n && !p.busy) store.keepDraft(p.draftKey, p.edit ? null : p.composer.held); };
     if (cx) cx.timer.after(400, save); else save();
   }
-  flush() { for (const p of this.pages.values()) if (!p.edit && !p.busy) store.keepDraft(p.id, p.composer.held); }
+  flush() { for (const p of this.pages.values()) if (!p.edit && !p.busy) store.keepDraft(p.draftKey, p.composer.held); }
   long(cx, p, text) { cx.spawn(cx => this.guard(cx, async () => { p.composer.attach(await this.engine.call("text", { text })); })); }
 
   // Work of the agent apart from its answer
@@ -697,7 +702,13 @@ export class Chat {
   /** The same, with the panel turned to it: it may be showing another checkout. */
   beside(p) { const top = this.top(p); store.setTree(top, top); return top; }
   /** Comments left in the files of this chat go with the message. */
-  notes(p, root) { return p.notes(store.notes(), [this.top(p), p.cwd, root]); }
+  noteSpace(p) { return p.id === "new" ? startOf(store.draft()).workspace : p.state?.workspace ?? p.workspace; }
+  notes(p, root) {
+    const ref = this.noteSpace(p);
+    if (ref && !resolveSpace(this.fresh.workspaces, ref)) return [];
+    if (p.id === "new" && p.draftKey !== draftKey(store.draft())) return [];
+    return p.notes(store.notes(ref), [this.top(p), p.cwd, root]);
+  }
 
   /** Words in the field answer the question of the thread's own agent. */
   replies(p) { return Boolean(p.state?.asks?.length) && !p.waits[0].of && !p.composer.files.length && !p.edit && !p.state.to; }
@@ -740,7 +751,7 @@ export class Chat {
             const copy = await this.engine.call("chat.new", { of: p.id, fork: s.session, agent: p.agent, cwd: p.cwd, title: question.slice(0, 60), mode: s.mode, model: s.model, effort: s.effort });
             await this.engine.call("chat.send", { chat: copy.chat, text: question, files: [] });
             if (this.now === p && store.chatShown()) { this.created = copy.chat; store.openChat(copy); }
-          } else if (instructions) await this.engine.call("chat.send", { chat: p.id, text: "/compact " + instructions, files: [], later: true });
+          } else if (instructions) await this.engine.call("chat.send", { chat: p.id, workspace: s.workspace ?? p.workspace, text: "/compact " + instructions, files: [], later: true });
           else if (title) await this.engine.call("chat.set", { chat: p.id, title });
           else {
             await this.engine.call("chat." + action, { chat: p.id });
@@ -763,9 +774,13 @@ export class Chat {
     if (!now && this.notes(p, root).length) {
       p.busy = true;
       cx.spawn(async cx => {
-        const old = this.notes(p, root), now = await Promise.race([asOfNow(this.engine, old), cx.sleep(1000).then(() => old)]);
+        const workspace = this.noteSpace(p), old = this.notes(p, root);
+        const now = await Promise.race([asOfNow(this.engine, old), cx.sleep(1000).then(() => workspace ? [] : old)]);
         p.busy = false;
-        this.send(cx, p, swift, root, now); cx.notify();
+        if (p !== this.now || !inScope({ workspace }, this.noteSpace(p)) || old.length !== now.length) {
+          this.failed = new Error(T("The workspace changed. Check your draft."));
+        } else this.send(cx, p, swift, root, now);
+        cx.notify();
       });
       return;
     }
@@ -803,8 +818,8 @@ export class Chat {
         if (shown) this.home(q);
         this.settle(q);
         cx.notify();
-        if (p !== q && shown) await this.engine.call("chat.open", { chat: q.id, limit: PAGE });
-        await this.engine.call("chat.send", { chat: q.id, text, files, ...(edit && !apart ? { instead: edit.id } : swift ? {} : { later: true }) });
+        if (p !== q && shown) await this.engine.call("chat.open", { chat: q.id, workspace: q.workspace, limit: PAGE });
+        await this.engine.call("chat.send", { chat: q.id, workspace: q.state?.workspace ?? q.workspace, text, files, ...(edit && !apart ? { instead: edit.id } : swift ? {} : { later: true }) });
         if (list.length) store.markSent(list);
         if (shown && this.now === q) q.composer.focus();
       } catch (e) {
@@ -825,26 +840,27 @@ export class Chat {
   async begin(cx, p, text, title, free) {
     let d = store.draft();
     const agent = store.lastAgent(), set = this.chosen(p);
+    if (p.draftKey !== draftKey(d)) throw new Error(T("The workspace changed. Check your draft."));
     if (!d.project) throw new Error(T("Choose a project##ask"));
     // The checkout chosen last time may be gone by now: then it's the project's own, as the row under the field says.
     if (d.tree && d.tree !== "new") d = there(d, await this.folders.trees(d.project));
     const r = await this.engine.call("chat.new", { agent, ...startOf(d), title, ...set }), q = this.page(cx, r.chat, agent, r.cwd);
     if (d.tree === "new") this.folders.forget(d.project);
     // The next one doesn't start in a new worktree by itself, nor in one that is gone.
-    if (store.draft().project === d.project && (d.tree === "new" || !d.tree)) store.setDraft({ tree: null, from: null });
-    q.ready = true; q.say(text); free();
+    if (draftKey(store.draft()) === draftKey(d) && store.draft().project === d.project && (d.tree === "new" || !d.tree)) store.setDraft({ tree: null, from: null });
+    q.workspace = r.workspace; q.ready = true; q.say(text); free();
     // The field has just let go of these words: they are there at once.
     q.fresh.clear();
     // Known already, as a rule: the row under the field has it from the first moment.
     const git = d.tree !== "new" && this.folders.checkouts(d.project);
     if (git) q.branch = where(d, git).branch;
     store.setFold(r.project, true);
-    if (this.at !== "new" || !store.chatShown()) return q;
+    if (this.at !== "new" || !store.chatShown() || draftKey(store.draft()) !== draftKey(d)) return q;
     // What was written while it was made goes on in it.
     if (p.composer.full) { q.composer.put(p.composer.held); p.composer.clear(); }
     // The field goes down from the middle to its place under the conversation.
     q.from = { at: Date.now(), rise: this.fresh.rise(this.height) };
-    store.openChat({ chat: r.chat, agent, cwd: r.cwd, project: r.project, title });
+    store.openChat({ chat: r.chat, agent, cwd: r.cwd, project: r.project, title, workspace: r.workspace });
     this.want = store.opened().at; this.await(null); this.at = r.chat;
     this.branch(q);
     return q;
@@ -871,6 +887,9 @@ export class Chat {
   }
   choose(cx, p, set) {
     if (set.model) this.picker.offer(cx, p.id === "new" ? p.agent : upNext(p.state) ?? p.agent, set.model);
+    if (p.id !== "new" && (p.state?.workspace ?? p.workspace) && ("mode" in set && set.mode !== p.state?.mode || "agent" in set && set.agent !== p.agent)) {
+      this.failed = new Error(T("Choose the mode and agent in a new workspace chat.")); cx.notify(); return;
+    }
     if (p.id === "new") { store.setTaste(p.agent, set); this.warm(cx, p); }
     else {
       const agent = upNext(p.state) ?? p.agent, { mode, ...own } = set;
@@ -883,6 +902,7 @@ export class Chat {
   }
   /** Another agent goes on with the chat from the next message on, as it was last set; the one of now: it stays. */
   hire(p, agent) {
+    if ((p.state?.workspace ?? p.workspace) && agent !== p.agent) throw new Error(T("Choose the mode and agent in a new workspace chat."));
     const had = p.state?.legs?.findLast(l => l.agent === agent && !l.theirs), { model = null, effort = null, speed = null } = had ?? store.taste(agent), to = agent === p.agent ? null : { agent, model, effort, speed };
     if (p.state) p.state = { ...p.state, to };
     return this.engine.call("chat.set", { chat: p.id, agent, ...(to ? { model, effort, speed } : {}) });
@@ -890,11 +910,12 @@ export class Chat {
   /** An agent with a program for each chat takes a moment to start: it does while the message is being written. */
   warm(cx, p) {
     const d = store.draft();
+    if (d.workspace) { this.warmed = null; return; }
     if (p.id !== "new" || p.agent === "codex" || !agentOf(p.agent).installed || d.tree === "new" || !d.project || !p.composer.full) return;
     const a = { agent: p.agent, cwd: folderOf(d), ...this.chosen(p) }, key = JSON.stringify(a);
     if (this.warmed?.key === key && Date.now() - this.warmed.at < 240_000) return;
     this.warmed = { key, at: Date.now() };
-    cx.spawn(async cx => { await cx.sleep(400); if (this.warmed.key === key) this.engine.call("chat.prepare", a).catch(() => {}); });
+    cx.spawn(async cx => { await cx.sleep(400); if (this.warmed?.key === key && !store.draft().workspace) this.engine.call("chat.prepare", a).catch(() => {}); });
   }
 
   places(p, path) { return path.startsWith("~/") ? [home() + path.slice(1)] : [...new Set([resolve(p.cwd, path), resolve(this.beside(p), path)])]; }
@@ -929,9 +950,30 @@ export class Chat {
       cx.spawn(async cx => { await cx.sleep(1); await this.guard(cx, () => this.turn(cx, o)); });
     }
     const p = this.now, say = this.said();
+    if (p?.id === "new" && !p.busy) {
+      const editor = store.draft().spaceEditor;
+      if (editor && !this.fresh.opening && (editor === "new" || this.fresh.workspaces.some(w => w.id === editor))) {
+        this.fresh.opening = true;
+        cx.spawn(async cx => {
+          await cx.sleep(1);
+          this.fresh.opening = false;
+          if (this.now !== p || store.draft().spaceEditor !== editor) return;
+          store.setDraft({ spaceEditor: null });
+          this.fresh.begin(this.fresh.workspaces.find(w => w.id === editor)); cx.notify();
+        });
+      }
+      const key = draftKey(store.draft());
+      if (p.draftKey !== key) {
+        store.keepDraft(p.draftKey, p.composer.held);
+        p.draftKey = key; p.composer.clear();
+        const held = store.draftOf(key);
+        if (held) p.composer.put(held);
+        this.failed = null;
+      }
+    }
     if (p && p.id === "new") { p.agent = store.lastAgent(); p.cwd = folderOf(store.draft()); this.warm(cx, p); if (agentOf(p.agent).acp && !agentOf(p.agent).models) this.picker.offer(cx, p.agent); }
     // "Send" beside the code is about all of them, also those taken off here before.
-    if (say && p) cx.spawn(async cx => { await cx.sleep(1); p.quiet(null); this.send(cx, p, false, say.root ?? null); });
+    if (say && p) cx.spawn(async cx => { await cx.sleep(1); if (p !== this.now || !inScope(say, this.noteSpace(p))) return; p.quiet(null); this.send(cx, p, false, say.root ?? null); });
     const w = this.words(() => Boolean(p));
     if (w) cx.spawn(async cx => { await cx.sleep(1); if (w.first) { p.composer.set(w.text + p.composer.held.text); p.composer.focus(); this.again(); } else this.say(p, w.text); cx.notify(); });
     const copySelection = cx => {
@@ -1030,7 +1072,12 @@ export class Chat {
 
   /** What the agent may do without asking. */
   pickMode(t, p) {
-    const agent = p.id === "new" ? p.agent : upNext(p.state) ?? p.agent, set = this.chosen(p).mode, modes = modesOf(agent), mode = modes.find(m => m.id === (set ?? this.catalog[agent]?.now?.mode)), name = mode?.name ?? (set && set !== "plan" ? T("Choose the access") : T("As configured"));
+    const workspace = p.id === "new" ? store.draft().workspace : p.state?.workspace ?? p.workspace;
+    const agent = p.id === "new" ? p.agent : upNext(p.state) ?? p.agent, set = this.chosen(p).mode;
+    const modes = workspace ? modesOf(agent).filter(m => ["edits", "plan"].includes(m.id))
+      .map(m => m.id === "edits" ? { ...m, about: T("Write in allowed folders. Requests for extra access are declined.") } : m) : modesOf(agent);
+    const mode = modes.find(m => m.id === (set ?? (workspace ? null : this.catalog[agent]?.now?.mode)));
+    const name = mode?.name ?? (workspace || set && set !== "plan" ? T("Choose the access") : T("As configured"));
     return this.menus.menu(t, "mode", [icon("shield", 13), ...(this.wide < 400 ? [] : [name])], { about: mode ? T`Access: ${name}` : set && set !== "plan" ? T`${nameOf(agent)} has no such access` : T("Access: as configured in the agent"), width: 300, anchor: p.id === "new" ? "top_right" : "bottom_right", items: () => modes.map(m => this.menus.item(t, `kit-mode-${m.id}`, m === mode, m.name, m.about, cx => this.choose(cx, p, { mode: m.id }))) });
   }
 
@@ -1162,6 +1209,13 @@ export class Chat {
   // Under the conversation: questions of the agent, the field, where it all happens
 
   dock(t, p) {
+    const ref = p.state?.workspace ?? p.workspace, space = resolveSpace(this.fresh.workspaces, ref);
+    if (ref && !space) {
+      const latest = this.fresh.workspaces.find(w => w.id === ref.id && !w.archived);
+      return this.column(h_flex().gap(8).px(10).py(12).items_center()
+        .child(div().flex_1().text_color(t.muted).child(T("Workspace changed. Start a new chat to use the current permissions.")))
+        .children(latest ? [action(t,"kit-space-restart",T("Continue in a new chat"),true,()=>store.openNew(spaceDraft(latest)))] : []));
+    }
     const waits = p.waits, x = waits[0], row = this.sessions.find(s => s.session && s.session === p.state?.session), away = row?.live && !p.state?.live && p.state?.status === "idle" ? row.live.app : null;
     return measured(this.column(v_flex().flex_none().pb(4).gap(8).children([
       this.motion.slot(`ask-${p.id}`, x && { ...x, asked: p.asked && { ...p.asked }, more: waits.length - 1 }, x => this.card(t, p, `${x.of?.id} ${x.ask.id} ${x.asked?.n}`, [x.of && this.whose(t, x), ...(x.asked ? this.question(t, p, x) : this.permission(t, p, x))]), 8),
@@ -1172,7 +1226,7 @@ export class Chat {
       tray(t, p, this.acts(p), this.motion),
       p.from && Date.now() - p.from.at < 1000 ? this.motion.enter("write", this.write(t, p), { rise: p.from.rise, fade: false, how: GLIDE }) : this.motion.box("write", this.write(t, p)),
       h_flex().h(28).mt(-4).pl(9).gap(12).items_center().text_size(12).text_color(t.dim)
-        .child(h_flex().min_w(0).gap(6).items_center().child(icon("folder", 12)).child(div().min_w(0).truncate().child(base(p.cwd))))
+        .child(h_flex().min_w(0).gap(6).items_center().child(icon("folder", 12)).child(div().min_w(0).truncate().child(space ? [space.name, base(p.cwd), visibleRoots(space,ref).length].join(" · ") : base(p.cwd))).tooltip(p.cwd))
         .children(p.branch ? [h_flex().min_w(0).gap(6).items_center().child(icon("git-branch", 12)).child(div().min_w(0).truncate().child(p.branch))] : [])
         .child(div().flex_1()).child(this.pickMode(t, p)),
     ].filter(Boolean))).id(`kit-dock-${p.id}`), ({ h }, cx) => { if (p.foot === h) return; p.foot = h; if (this.next === p.id) cx.notify(); });

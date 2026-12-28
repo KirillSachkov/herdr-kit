@@ -13,12 +13,13 @@ export function outgoing(text, notes) {
 
 /** Comments with the lines they are about as the files are now: code moves while they wait. */
 export async function asOfNow(engine, notes) {
-  const files = new Map();
+  const files = new Map(), denied = new Set(), workspace = notes[0]?.workspace;
   await Promise.all([...new Set(notes.filter(n => !n.old).map(n => fullOf(n.root, n.path)))].map(async path => {
-    const r = await engine.call("read", { path }).catch(() => null);
+    const r = await engine.call("read", { path, workspace }).catch(() => null);
+    if (!r && workspace) denied.add(path);
     if (r?.kind === "text") files.set(path, r.text.split("\n"));
   }));
-  return notes.map(n => { const lines = !n.old && files.get(fullOf(n.root, n.path)); return lines ? { ...n, ...locate(lines, n) } : n; });
+  return notes.filter(n => n.old || !denied.has(fullOf(n.root, n.path))).map(n => { const lines = !n.old && files.get(fullOf(n.root, n.path)); return lines ? { ...n, ...locate(lines, n) } : n; });
 }
 
 const keyOf = ({ ask, of }) => `${of?.id ?? ""} ${ask.id}`;

@@ -26,7 +26,7 @@ export class Draft {
     this.input.set_auto_grow(1, 8);
     // It goes to the agent on screen, in words of a message: a command that must stand first is of no use here. The field opens where the pointer is.
     const to = () => store.chatShown() ? store.opened() : {};
-    this.hints = new Hints(this.input, { engine, inner: true, y: window.mouse_position().y / zoom(), agent: () => to().agent ?? store.lastAgent(), cwd: () => to().cwd ?? target.root });
+    this.hints = new Hints(this.input, { engine, workspace: () => target.workspace, inner: true, y: window.mouse_position().y / zoom(), agent: () => to().agent ?? store.lastAgent(), cwd: () => to().cwd ?? target.root });
     this.input.on("change", (_e, cx) => { this.hints.look(cx); cx.notify(); });
     this.input.on("submit", (e, cx) => {
       if (e.shift) return;
@@ -84,7 +84,7 @@ export const bubble = (t, x, y, run) => h_flex().id("kit-bubble").absolute().lef
 
 /** "Send 3", or nothing while there's nothing to send. */
 export function sendButton(t, place) {
-  const n = store.waiting(place.root).length;
+  const n = store.waiting(place.root, place.workspace).length;
   if (!n) return null;
-  return action(t, "kit-send", T`Send ${n}`, true, () => store.chatShown() ? store.said.post({ root: place.root }) : store.openMenu({ send: { root: place.root, home: place.home, pane: place.pane } }));
+  return action(t, "kit-send", T`Send ${n}`, true, () => store.chatShown() ? store.said.post({ root: place.root, workspace: place.workspace }) : store.openMenu({ send: { root: place.root, home: place.home, pane: place.pane } }));
 }

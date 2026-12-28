@@ -163,6 +163,20 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
     }
     let look = || { let n = |k: &str| v[k].as_u64().unwrap_or(600).clamp(100, 4000) as u32; Look { w: n("width"), h: n("height"), dark: v["dark"] == true, scale: v["scale"].as_f64().unwrap_or(2.0).clamp(1.0, 4.0) } };
     let chats = &app.chats;
+    if matches!(s("op"), "git.changes" | "git.diffs" | "git.commit" | "git.trees")
+        && let Some(r) = crate::workspaces::reference(&v["workspace"])? {
+        let w = chats.workspaces.resolve(&r)?;
+        w.checkout(&root, v["files"].as_array().map_or(&[], Vec::as_slice))?;
+    }
+    if matches!(s("op"), "tree" | "read" | "view" | "find" | "grep")
+        && let Some(r) = crate::workspaces::reference(&v["workspace"])? {
+        let w = chats.workspaces.resolve(&r)?;
+        if matches!(s("op"), "read" | "view") { w.readable(Path::new(s("path")))?; }
+        else {
+            w.readable(&root)?;
+            for dir in list("dirs") { w.readable(&root.join(dir))?; }
+        }
+    }
     match s("op") {
         "session.idle" => Ok(json!(if chats.can_retire() { "idle" } else { "busy" })),
         "sub" => {
@@ -171,6 +185,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
             Ok(match s("topic") {
                 "sessions" => app.sessions.open(),
                 "projects" => app.projects.view(),
+                "workspaces" => chats.workspaces.view()?,
                 "chats" => chats.list(),
                 "catalog" => chats.catalog(),
                 t if t.starts_with("web:") => { app.web.tidy().await; app.web.snapshot(&t[4..]) }
@@ -228,7 +243,23 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
         }
         "write" => {
             let (p, t, e) = (PathBuf::from(s("path")), s("text").to_owned(), v["expected"].as_str().or(v["version"].as_str()).map(str::to_owned));
+            if let Some(r) = crate::workspaces::reference(&v["workspace"])? {
+                let all = app.chats.clone();
+                return off(move || all.workspaces.save(&r, &p, &t, e.as_deref())).await
+            }
             off(move || files::write(&p, &t, e.as_deref())).await
+        }
+        "workspaces.create" => chats.workspaces.create(&v),
+        "workspaces.update" => chats.revise(&v, false).await,
+        "workspaces.remove" => chats.revise(&v, true).await,
+        "workspaces.find" => {
+            let r = crate::workspaces::reference(&v["workspace"])?.context(crate::workspaces::stale())?;
+            let (all, q) = (app.chats.clone(), s("q").to_owned());
+            off(move || {
+                let result = all.workspaces.resolve(&r)?.find(&q);
+                all.workspaces.resolve(&r)?;
+                Ok(json!(result))
+            }).await
         }
         "projects.adopt" => app.projects.adopt(list("paths")).map(|_| Value::Null),
         "projects.set" => app.projects.set(s("path"), v["on"] == true).map(|_| Value::Null),
@@ -259,6 +290,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
         "chat.new" => {
             let mut v = v;
             if v["tree"] == "new" {
+                if !v["workspace"].is_null() { bail!(crate::workspaces::incompatible()) }
                 v["cwd"] = git::new_tree(Path::new(v["cwd"].as_str().context("cwd")?), &trees_dir(), v["title"].as_str().unwrap_or(""), v["from"].as_str()).await?.into();
             }
             let c = chats.create(&v)?;
@@ -269,10 +301,11 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
                 });
             }
             let m = c.lock().meta.clone();
-            Ok(json!({"chat": m.id, "title": m.title, "cwd": m.cwd, "project": m.project, "agent": m.agent}))
+            Ok(json!({"chat": m.id, "title": m.title, "cwd": m.cwd, "project": m.project, "agent": m.agent, "workspace": m.workspace}))
         }
         "chat.open" => {
             let c = chats.get(s("chat"))?;
+            c.check_workspace(&v)?;
             // Somebody went to it, not only had it on the screen after a reload.
             if v["show"] == true { chats.open_up(&c); }
             client.subscribe(&format!("chat:{}", c.id), true);
@@ -282,6 +315,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
         }
         "chat.send" => {
             let c = chats.get(s("chat"))?;
+            c.check_workspace(&v)?;
             if v["later"] == true { chats.later(&c, s("text"), &list("files")).await } else { chats.send(&c, s("text"), &list("files"), v["instead"].as_str()).await }.map(|_| Value::Null)
         }
         "chat.queue" => match s("do") {
@@ -316,6 +350,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
 async fn kit(app: &Arc<App>, v: &Value) -> Result<Value> {
     let s = |k: &str| v[k].as_str().unwrap_or("");
     let by = app.chats.get(s("chat")).ok().or_else(|| app.codex.owner(s("codex")));
+    if by.as_ref().is_some_and(|c| c.lock().meta.workspace.is_some()) { bail!(crate::workspaces::incompatible()) }
     if by.is_none() && !(s("chat").is_empty() && s("codex").is_empty()) { bail!("This agent has no thread in Herdr: only agents of its chats have a say here") }
     if s("do") == "find" {
         let l = app.sessions.find(&app.chats, &app.codex, s("text"), &[]).await?;

@@ -59,7 +59,7 @@ export class Transfer {
         // An agent in a terminal can have a session on disk without a Kit thread.
         const { chat } = row.chat ? row : await this.engine.call("chat.new", { agent: row.agent, session: row.session, cwd: row.cwd, title: row.title, open: false, mode: "ask" });
         const result = await this.engine.call("chat.transfer", {
-          chat, kind, agent, text, through: row.through, ...this.sets[agent], full: context === "full", worktree, preview,
+          chat, workspace: row.workspace, kind, agent, text, through: row.through, ...this.sets[agent], full: context === "full", worktree, preview,
         });
         if (preview) { cx.write_to_clipboard(result.text); store.say(T("Copied"), row.title, "info"); }
         else { store.goTo(result); store.dismiss(); return; }

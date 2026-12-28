@@ -2,8 +2,41 @@
 
 /** The folder of a draft; a new worktree isn't there yet, so it's the project. */
 export const folderOf = d => d.tree && d.tree !== "new" ? d.tree : d.project;
-/** The same for the engine. */
-export const startOf = d => ({ cwd: folderOf(d), ...(d.tree === "new" ? { tree: "new", from: d.from ?? undefined } : {}) });
+/** Keep the engine's order within equal ranks, without sorting its shared array. */
+export const sidebarSpaces = spaces => spaces.slice().sort((a, b) =>
+  Number(a.archived) - Number(b.archived) || Number(b.pinned) - Number(a.pinned));
+
+/** Chats arrive newest first. The engine mutates the list in place, so group per render. */
+export function chatsBySpace(chats) {
+  const groups = new Map();
+  for (const chat of chats) {
+    const id = chat.workspace?.id;
+    if (id == null) continue;
+    const group = groups.get(id);
+    if (group) group.push(chat);
+    else groups.set(id, [chat]);
+  }
+  return groups;
+}
+
+export const reference = w => w ? { id: w.id, revision: w.revision, ...(w.excluded?.length ? { excluded: w.excluded } : {}) } : undefined;
+export const single = r => ["file", "document"].includes(r.kind);
+export const visibleRoots = (w, ref = w) => w.resources.filter(r => r.access !== "disabled" && !ref?.excluded?.includes(r.id));
+export function toggleRoot(w, selected, id) {
+  if (id === w.primary || !visibleRoots(w).some(r => r.id === id)) return selected;
+  const hidden = new Set(selected.excluded ?? []);
+  if (!hidden.delete(id)) hidden.add(id);
+  return { ...selected, excluded: [...hidden].sort(), count: visibleRoots(w).length - hidden.size };
+}
+export const spaceDraft = w => ({
+  project: w.resources.find(r => r.id === w.primary)?.path, tree: null, from: null,
+  workspace: { ...reference(w), name: w.name, count: visibleRoots(w).length },
+});
+export const resolveSpace = (list, ref) => ref && list?.find(w => !w.archived && w.id === ref.id && w.revision === ref.revision);
+/** New chats in different workspaces never reuse one another’s unsent words. */
+export const draftKey = d => d.workspace ? `new:${d.workspace.id}:${d.workspace.revision}${d.workspace.excluded?.length ? ":" + d.workspace.excluded.join(",") : ""}` : "new";
+export const inScope = (item, workspace) => draftKey(item) === draftKey({workspace});
+export const startOf = d => ({ cwd: folderOf(d), ...(d.workspace ? { workspace: reference(d.workspace) } : {}), ...(d.tree === "new" ? { tree: "new", from: d.from ?? undefined } : {}) });
 
 /** The same draft, once its checkout isn't there any more: back in the project's own. `trees`: all there are now. */
 export const there = (d, trees) => d.tree && d.tree !== "new" && !trees.some(x => x.path === d.tree) ? { ...d, tree: null, from: null } : d;
@@ -23,4 +56,13 @@ export function where(d, { trees = [], branches = [] }) {
     stay: () => go(here),
     anew: () => ({ tree: "new", from: branch ?? null }),
   };
+}
+
+/** A saved pin may refer to a session retired by /clear. The engine must
+ *  identify it before a terminal can take over, even without an open chat. */
+export async function releaseForTerminal(engine, row) {
+  const { agent, session, cwd, title } = row;
+  if (!row.chat && !session) return null;
+  const chat = row.chat ?? (await engine.call("chat.new", { agent, session, cwd, title, updated: 0, open: false })).chat;
+  return (await engine.call("chat.release", { chat })).session;
 }

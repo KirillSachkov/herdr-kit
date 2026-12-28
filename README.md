@@ -10,6 +10,14 @@ English · [Русский](README.ru.md)
 
 The window speaks English and Russian. Runs on macOS, Linux and [Windows](docs/windows.md). You can also [use Herdr Kit on your phone](docs/mobile.md).
 
+## Workspaces in this fork
+
+The `feature/workspaces` branch builds on Kit 0.23.0. In one Codex thread you can edit an API and a bot in separate repositories while keeping the storefront read-only. Each repository keeps its own Git branch and index.
+
+- [Create a workspace](docs/workspaces.md) · [Set up Snow and pin Dot](docs/snow.md)
+- This preview was tested on macOS with Codex in **Edits** and **Plan**. Use ordinary projects for other agents and linked worktrees.
+- Existing threads cannot move into a workspace. Start a new thread after changing permissions. The previous transcript stays available.
+
 ## What it does
 
 - **A thread stays until you close it.** One list, newest on top, nothing moves by itself or gets archived behind your back. Only the mark changes: working, asks you, done, failed. Closed threads are found by search.
@@ -42,6 +50,8 @@ When an agent needs an answer, open the feed and reply in the same thread. One w
 [Set up your own VPS once](docs/mobile.md). Click the phone at the bottom of the sidebar, turn on **Mobile access** and scan the QR code. Check the six digits on both screens and approve on your computer. Each phone reconnects on its own. Use the same switch to disconnect everyone or revoke one phone in the list.
 
 ## Install
+
+> The commands below install the upstream release without Workspaces. For this branch, follow the [build and test guide](docs/workspaces.md).
 
 You need the [Herdr desktop app](https://herdr.dev), opened at least once, on macOS with Apple Silicon, Linux or Windows, and at least one [agent](#agents) with your login.
 

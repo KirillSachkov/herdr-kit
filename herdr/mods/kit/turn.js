@@ -5,7 +5,7 @@ import { h_flex, v_flex, Scrollbar } from "gpui-base";
 import { theme } from "herdr";
 import { action } from "./comments.js";
 import { chip } from "./composer.js";
-import { atHit, bubbleWidth, FEW, laid, PAD, recordHeight } from "./feed.js";
+import { atHit, bubbleWidth, failurePlace, FEW, laid, PAD, recordHeight } from "./feed.js";
 import { T, Tn } from "./lang.js";
 import { base, only } from "./model.js";
 import { FADE, Motion } from "./motion.js";
@@ -228,7 +228,7 @@ export class Turn extends View {
   fault(t, p, i) {
     const x = p.turns.at(-1), last = p.items.at(-1) === i, fresh = Boolean(x?.user) && !x.user.mid && x.rest.every(r => r.kind === "error");
     const words = fresh ? { text: x.user.text, files: (x.user.files ?? []).map(f => f.path), instead: x.user.id } : { text: T("Go on from where you stopped"), files: [] };
-    const next = other(p.agent), go = (cx, before) => { p.stick = true; cx.spawn(cx => this.chat.guard(cx, async () => { await before?.(); await this.chat.engine.call("chat.send", { chat: p.id, ...words }); })); };
+    const next = other(p.agent), go = (cx, before) => { p.stick = true; cx.spawn(cx => this.chat.guard(cx, async () => { await before?.(); await this.chat.engine.call("chat.send", { chat: p.id, workspace: p.state?.workspace ?? p.workspace, ...words }); })); };
     return trouble(t, p, i, last, { fresh, again: cx => go(cx),
       handoff: () => {
         const row = this.chat.threads().find(r => r.kind === "past" && r.chat === p.id && r.active);
@@ -237,13 +237,22 @@ export class Turn extends View {
       swap: next && { name: nameOf(next), run: cx => go(cx, () => this.chat.hire(p, next)) },
       terminal: () => store.start(p.state.project ?? p.cwd, loginOf(p.agent), p.cwd) });
   }
-  failures(t, p, key, { target, retried, failed }) {
+  failures(t, p, key, { target, retried, failed }, first = false) {
     if (!target) return [];
     const label = Tn(failed, "{} failure", "{} failures");
     return [h_flex().id(`kit-failure-${key}`).h(24).px(6).gap(4).rounded(6).items_center().flex_none()
       .text_size(12).text_color(retried ? t.muted : tone(t, "failed")).cursor_pointer().hover(s => s.bg(t.hover))
       .tooltip(T("Open failed step") + " · " + target.tool.title)
-      .on_click((_e, cx) => { p.open.add(target.id); this.chat.jump(this.chat.cx, p, target.id); cx.notify(); })
+      .on_click((_e, cx) => {
+        p.open.add(target.id);
+        if (first) {
+          // The failed step is right under the row being pressed. Keep its turn mounted.
+          this.chat.still(p, this.seat.key);
+          p.place = failurePlace(p.place, p.scroll.viewport_size().height);
+          p.open.add(key);
+        } else this.chat.jump(this.chat.cx, p, target.id);
+        cx.notify();
+      })
       .child(icon(retried ? "check" : "is-failed", 12)).child(retried ? T("Retry passed") : label).child(icon("chevron-right", 11))];
   }
   /** One steady line throughout the run. Expanded chunks share a single header. */
@@ -265,7 +274,7 @@ export class Turn extends View {
       .child(div().min_w(0).truncate().child(only(title)))
       .children(current ? [div().flex_none().text_size(12).text_color(t.dim).child(count)] : []);
     return v_flex().w_full().gap(1).children([
-      h_flex().w_full().items_center().child(toggle).children(open ? [] : this.failures(t, p, y.id, state)),
+      h_flex().w_full().items_center().child(toggle).children(open ? [] : this.failures(t, p, y.id, state, header[0] === state.target)),
       ...(open || y.expanded ? g.flatMap(step) : []),
     ]);
   }

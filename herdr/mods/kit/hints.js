@@ -46,18 +46,25 @@ export class Hints {
   look(cx) {
     const agent = this.host.agent(), w = wanted(this.ta.value(), this.ta.selected_range().start, agent);
     if (!w) return this.close();
-    const file = w.kind === "file", cwd = this.host.cwd(), key = agent + " " + (cwd ?? home());
+    const workspace = this.host.workspace?.(), scope = JSON.stringify(workspace);
+    const file = w.kind === "file", cwd = this.host.cwd(), key = JSON.stringify([agent, cwd ?? home(), workspace]);
     const had = !file && known().commands.get(key), fresh = had && Date.now() - had.at < FRESH;
     const match = list => suggestions(commandOptions(agent), list, w.q, w.first && !this.host.inner);
-    const files = file && this.list?.kind === "file" && this.list.start === w.start ? this.list.items : [];
-    const l = this.list = { ...w, agent, cwd, at: 0, items: file ? files : match(had?.list ?? []), waits: !file && !fresh };
+    const files = file && !workspace && this.list?.scope === scope && this.list?.kind === "file" && this.list.start === w.start ? this.list.items : [];
+    const l = this.list = { ...w, agent, cwd, scope, at: 0, items: file ? files : match(had?.list ?? []), waits: !file && !fresh };
     this.scroll.scroll_to_item(0);
     if (fresh) return;
     cx.spawn(async cx => {
       let all;
-      try { all = !file ? await this.commands(agent, cwd ?? home(), key) : cwd ? await this.host.engine.call("find", { root: cwd, q: w.q }) : []; }
+      try {
+        if (file && workspace) {
+          await cx.sleep(85);
+          if (this.list !== l || scope !== JSON.stringify(this.host.workspace?.())) return;
+          all = await this.host.engine.call("workspaces.find", { workspace, q: w.q });
+        } else all = !file ? await this.commands(agent, cwd ?? home(), key) : cwd ? await this.host.engine.call("find", { root: cwd, q: w.q }) : [];
+      }
       catch { l.fell = !file; if (file) all = []; }
-      if (this.list !== l) return;
+      if (this.list !== l || scope !== JSON.stringify(this.host.workspace?.())) return;
       l.waits = false;
       if (all) {
         const picked = l.items[l.at];
@@ -72,7 +79,7 @@ export class Hints {
     const l = this.list, x = l?.items[i];
     this.list = null;
     if (!x) return;
-    if (l.agent !== this.host.agent() || l.cwd !== this.host.cwd()) return this.look(cx);
+    if (l.scope !== JSON.stringify(this.host.workspace?.()) || l.agent !== this.host.agent() || l.cwd !== this.host.cwd()) return this.look(cx);
     const run = runOnPick(x, l.q, tab, l.end === this.ta.value().length);
     // In the middle of a text the space or the comma is there already.
     const apart = /^[\s,.;:!?)\]»”"]/.test(this.ta.value().slice(l.end)) ? "" : " ";
