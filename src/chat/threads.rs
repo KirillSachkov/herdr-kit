@@ -318,6 +318,12 @@ impl Chats {
         }
         let agent = s("agent").map(str::to_owned).or(b.as_ref().map(|b| b.agent.clone())).unwrap_or_else(|| "claude".into());
         self.agent(&agent)?;
+        let workspace = b.as_ref().and_then(|m| m.workspace.as_ref());
+        if let Some(r) = workspace {
+            let parent = b.as_ref().unwrap();
+            if agent != parent.agent || s("project").is_some() || a["worktree"] == true
+                || self.workspaces.resolve(r)?.cwd()? != parent.cwd { bail!(workspaces::incompatible()) }
+        }
         let mut cwd = match s("project") { Some(p) => resolve(p, known)?, None => b.as_ref().map(|b| b.cwd.clone()).or(s("cwd").map(str::to_owned)).context("Name the project")? };
         let first = plain(text).trim().lines().next().unwrap_or("").trim_start_matches(['#', ' ']).to_owned();
         let title = s("title").map(str::to_owned).or(b.as_ref().filter(|b| handoff && !b.title.is_empty()).map(|b| b.title.clone())).unwrap_or_else(|| tools::clip(&first, 60));
@@ -326,7 +332,7 @@ impl Chats {
         let same = b.as_ref().filter(|b| b.agent == agent);
         let mode = b.as_ref().and_then(|b| b.mode.clone().or_else(|| if same.is_some() { None } else { Some(self.catalog.read()[&b.agent]["now"]["mode"].as_str().unwrap_or("ask").to_owned()) }));
         let kids = by.filter(|_| handoff).map(|b| self.kids(&b.id)).unwrap_or_default();
-        let c = self.create(&json!({"agent": agent, "cwd": cwd, "title": title, "mode": mode, "model": s("model").or(same.and_then(|b| b.model.as_deref())), "effort": s("effort").or_else(|| if s("model").is_none() { same.and_then(|b| b.effort.as_deref()) } else { None }), "speed": s("speed")}))?;
+        let c = self.create(&json!({"agent": agent, "cwd": cwd, "workspace":workspace, "title": title, "mode": mode, "model": s("model").or(same.and_then(|b| b.model.as_deref())), "effort": s("effort").or_else(|| if s("model").is_none() { same.and_then(|b| b.effort.as_deref()) } else { None }), "speed": s("speed")}))?;
         let text = match &b {
             Some(b) => {
                 let (kind, note) = if child { ("task", "Your last message goes back to that thread by itself: put the whole result into it. What only the user can decide, ask the user here.".into()) }
@@ -386,8 +392,13 @@ impl Chats {
     /// The window can start the successor itself, even when the previous agent has no turns left.
     /// Keep a second send from changing the source between reading it and transferring its children.
     pub async fn transfer(&self, c: &Arc<Chat>, a: &Value, trees: &Path) -> Result<Value> {
-        if c.lock().meta.workspace.is_some() { bail!(workspaces::incompatible()) }
         let _one = c.op.lock().await;
+        c.check_workspace(a)?;
+        let source = c.lock().meta.clone();
+        if source.workspace.is_some() {
+            c.workspace(&source)?;
+            if a["agent"] != source.agent || a["worktree"] == true { bail!(workspaces::incompatible()) }
+        }
         let handoff = a["kind"] == "handoff";
         let branch = a["kind"] == "branch";
         let through = if branch { Some(a["through"].as_str().context("through")?) } else { None };
@@ -435,7 +446,10 @@ impl Chats {
 
     /// The button "Hand over": the agent writes the brief. One that broke off can't: then it's made of the last messages. Returns the new thread if it's already there.
     pub async fn hand_off(&self, c: &Arc<Chat>, agent: &str) -> Result<Option<String>> {
-        if c.lock().meta.workspace.is_some() { bail!(workspaces::incompatible()) }
+        if c.lock().meta.workspace.is_some() {
+            let result = self.transfer(c, &json!({"kind":"handoff","agent":agent}), Path::new("")).await?;
+            return Ok(result["id"].as_str().map(str::to_owned))
+        }
         self.agent(agent)?;
         self.load(c).await?;
         let (broke, brief) = {

@@ -162,6 +162,11 @@ export const threads = (sessions, folders, chats, every = false) =>
 // The centre: the open terminals, or a chat in their place. One chat view shows any of them.
 const OPENED = "kit.open", DRAFT = "kit.draft", TASTE = "kit.taste";
 /** What the chat view shows: { new: true }, or { chat?, session?, fork?, before?, agent, cwd, project, title }. */
+export const spaceRoot = ref => {
+  const chosen = shared("kit.workspace.root");
+  return chosen?.id === ref.id && chosen.revision === ref.revision ? chosen.root : null;
+};
+export const chooseRoot = (ref, root) => setShared("kit.workspace.root", { id: ref.id, revision: ref.revision, root });
 export const opened = () => shared(OPENED) ?? { new: true };
 export const chatShown = () => node("center")?.active === "chat";
 const centre = id => { if (node("center")?.active !== id) run("layout.select", { stack: "center", child: id }); };
@@ -180,9 +185,10 @@ export function backToChat(chats) {
   return there;
 }
 /** An empty chat; `d` sets what it starts with: { project, tree }. */
+export function editSpace(id) { openNew({ spaceEditor: id || "new" }); }
 export function openNew(d) {
   const project = d?.project ?? chosen();
-  setDraft({ ...(project !== draft().project ? { tree: null } : {}), project, ...d });
+  setDraft({ spaceEditor: null, ...(project !== draft().project ? { tree: null } : {}), project, ...d });
   if (project) choose(project);
   setShared(OPENED, { new: true, at: Date.now() });
   centre("chat");
@@ -237,7 +243,7 @@ export const words = box("kit.words");
 
 
 export function openThread(r) {
-  if (r.kind === "past") return openChat({ chat: r.chat, session: r.session, agent: r.agent, cwd: r.cwd, project: r.project, title: r.title, order: r.order });
+  if (r.kind === "past") return openChat({ chat: r.chat, workspace: r.workspace, session: r.session, agent: r.agent, cwd: r.cwd, project: r.project, title: r.title, order: r.order });
   showTerminals();
   run("pane.focus", { pane: r.pane });
 }

@@ -31,7 +31,7 @@ import { Picker } from "./picker.js";
 import { FADE, GLIDE, MOVE, Motion, pill } from "./motion.js";
 import { changes, drop, output, Turn } from "./turn.js";
 import { icon, iconButton, line, linked, mark, pictures, relinked, shown, programIcon, spinner } from "./ui.js";
-import { draftKey, folderOf, startOf, there, where } from "./where.js";
+import { draftKey, folderOf, resolveSpace, spaceDraft, visibleRoots, startOf, there, where } from "./where.js";
 import { going, tray } from "./work.js";
 
 const WIDTH = 736;
@@ -100,6 +100,7 @@ export class Chat {
       paste: cx => this.paste(cx, p), escape: cx => this.escape(cx, p),
       // As the agent will read it: from the folder it works in.
       cwd: () => p.cwd,
+      workspace: () => p.id === "new" ? startOf(store.draft()).workspace : p.state?.workspace ?? p.workspace,
     });
     p.draftKey = id === "new" ? draftKey(store.draft()) : id;
     const d = store.draftOf(p.draftKey);
@@ -149,6 +150,8 @@ export class Chat {
           store.knowChat({ chat: id });
         }
         const p = this.page(cx, id, o.agent, o.cwd);
+        p.workspace = o.workspace ?? this.chats.list.find(c => c.id === id)?.workspace;
+        if (!o.workspace && p.workspace) store.knowChat({ workspace: p.workspace });
         p.from = null;
         this.await(this.at === id ? null : id);
         if (p.stick) this.home(p);
@@ -264,7 +267,7 @@ export class Chat {
         if (unlinked(this.failed)) this.failed = null;
         // One the engine has forgotten is made again from what it was.
         if (this.at && this.at !== "new" && !this.chats.list.some(c => c.id === this.at)) this.want = null;
-        else if (this.now && this.at !== "new") this.engine.call("chat.open", { chat: this.at, limit: PAGE }).catch(e => { this.failed = e; });
+        else if (this.now && this.at !== "new") this.engine.call("chat.open", { chat: this.at, workspace: this.now.state?.workspace ?? this.now.workspace, limit: PAGE }).catch(e => { this.failed = e; });
       }
       return this.ofKids() || back || this.at === "new" && shown;
     } else if (topic.startsWith("chat:")) {
@@ -834,7 +837,7 @@ export class Chat {
     const r = await this.engine.call("chat.new", { agent, ...startOf(d), title, ...set }), q = this.page(cx, r.chat, agent, r.cwd);
     if (d.tree === "new") this.folders.forget(d.project);
     // The next one doesn't start in a new worktree by itself, nor in one that is gone.
-    if (store.draft().project === d.project && (d.tree === "new" || !d.tree)) store.setDraft({ tree: null, from: null });
+    if (draftKey(store.draft()) === draftKey(d) && store.draft().project === d.project && (d.tree === "new" || !d.tree)) store.setDraft({ tree: null, from: null });
     q.workspace = r.workspace; q.ready = true; q.say(text); free();
     // The field has just let go of these words: they are there at once.
     q.fresh.clear();
@@ -938,6 +941,17 @@ export class Chat {
     }
     const p = this.now, say = this.said();
     if (p?.id === "new" && !p.busy) {
+      const editor = store.draft().spaceEditor;
+      if (editor && !this.fresh.opening && (editor === "new" || this.fresh.workspaces.some(w => w.id === editor))) {
+        this.fresh.opening = true;
+        cx.spawn(async cx => {
+          await cx.sleep(1);
+          this.fresh.opening = false;
+          if (this.now !== p || store.draft().spaceEditor !== editor) return;
+          store.setDraft({ spaceEditor: null });
+          this.fresh.begin(this.fresh.workspaces.find(w => w.id === editor)); cx.notify();
+        });
+      }
       const key = draftKey(store.draft());
       if (p.draftKey !== key) {
         store.keepDraft(p.draftKey, p.composer.held);
@@ -1185,7 +1199,13 @@ export class Chat {
   // Under the conversation: questions of the agent, the field, where it all happens
 
   dock(t, p) {
-    const ref = p.state?.workspace, space = ref && this.fresh.workspaces.find(w => w.id === ref.id && w.revision === ref.revision);
+    const ref = p.state?.workspace ?? p.workspace, space = resolveSpace(this.fresh.workspaces, ref);
+    if (ref && !space) {
+      const latest = this.fresh.workspaces.find(w => w.id === ref.id && !w.archived);
+      return this.column(h_flex().gap(8).px(10).py(12).items_center()
+        .child(div().flex_1().text_color(t.muted).child(T("Workspace changed. Start a new chat to use the current permissions.")))
+        .children(latest ? [action(t,"kit-space-restart",T("Continue in a new chat"),true,()=>store.openNew(spaceDraft(latest)))] : []));
+    }
     const waits = p.waits, x = waits[0], row = this.sessions.find(s => s.session && s.session === p.state?.session), away = row?.live && !p.state?.live && p.state?.status === "idle" ? row.live.app : null;
     return measured(this.column(v_flex().flex_none().pb(4).gap(8).children([
       this.motion.slot(`ask-${p.id}`, x && { ...x, asked: p.asked && { ...p.asked }, more: waits.length - 1 }, x => this.card(t, p, `${x.of?.id} ${x.ask.id} ${x.asked?.n}`, [x.of && this.whose(t, x), ...(x.asked ? this.question(t, p, x) : this.permission(t, p, x))]), 8),
@@ -1196,7 +1216,7 @@ export class Chat {
       tray(t, p, this.acts(p), this.motion),
       p.from && Date.now() - p.from.at < 1000 ? this.motion.enter("write", this.write(t, p), { rise: p.from.rise, fade: false, how: GLIDE }) : this.motion.box("write", this.write(t, p)),
       h_flex().h(28).mt(-4).pl(9).gap(12).items_center().text_size(12).text_color(t.dim)
-        .child(h_flex().min_w(0).gap(6).items_center().child(icon("folder", 12)).child(div().min_w(0).truncate().child(space ? [space.name, base(p.cwd), space.resources.length].join(" · ") : base(p.cwd))).tooltip(p.cwd))
+        .child(h_flex().min_w(0).gap(6).items_center().child(icon("folder", 12)).child(div().min_w(0).truncate().child(space ? [space.name, base(p.cwd), visibleRoots(space,ref).length].join(" · ") : base(p.cwd))).tooltip(p.cwd))
         .children(p.branch ? [h_flex().min_w(0).gap(6).items_center().child(icon("git-branch", 12)).child(div().min_w(0).truncate().child(p.branch))] : [])
         .child(div().flex_1()).child(this.pickMode(t, p)),
     ].filter(Boolean))).id(`kit-dock-${p.id}`), ({ h }, cx) => { if (p.foot === h) return; p.foot = h; if (this.next === p.id) cx.notify(); });

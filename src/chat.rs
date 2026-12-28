@@ -535,7 +535,9 @@ impl Chats {
         if let Some(r) = workspaces::reference(&a["workspace"])? {
             self.wanted.fetch_add(1, Ordering::Relaxed);
             drop(self.spare.lock().unwrap().take());
-            self.workspaces.resolve(&r)?;
+            let w = self.workspaces.resolve(&r)?;
+            if a["cwd"] != w.cwd()? { bail!(workspaces::stale()) }
+            self.agent(a["agent"].as_str().unwrap_or(""))?.workspace(a["mode"].as_str())?;
             return Ok(())
         }
         let c = self.make(Self::meta(&json!({"agent": a["agent"], "cwd": a["cwd"], "model": a["model"], "effort": a["effort"], "speed": a["speed"], "mode": a["mode"]}))?)?;
@@ -630,6 +632,8 @@ impl Chats {
     }
     /// With `op` held. `waited`: the message's id in the queue, which it leaves only for the screen.
     async fn sending(&self, c: &Arc<Chat>, text: &str, files: &[String], waited: Option<&str>) -> Result<()> {
+        let meta = c.lock().meta.clone();
+        if meta.workspace.is_some() { c.workspace(&meta)?; }
         // What is on the screen has to be all that the agent knows.
         self.fill(c).await?;
         let undone = c.lock().undone.take();
@@ -825,6 +829,18 @@ impl Chats {
         if go { c.next(); }
         Ok(())
     }
+    /// A changed map is a new trust boundary. History stays in the original chat.
+    pub async fn revise(&self, v: &Value, remove: bool) -> Result<Value> {
+        let r = workspaces::reference(&v["workspace"])?.context(workspaces::stale())?;
+        let change = self.workspaces.begin(r.clone(), (!remove).then_some(v))?;
+        for c in self.each() {
+            if !c.lock().meta.workspace.as_ref().is_some_and(|x| x.id == r.id && x.revision == r.revision) { continue }
+            let _one = c.op.lock().await;
+            self.halt(&c).await?;
+            c.agent().retire(&c).await?;
+        }
+        change.commit()
+    }
     /// Lets go of the conversation, so that a terminal can go on with it. The chat stays known.
     pub async fn release(&self, c: &Arc<Chat>) -> Result<Value> {
         if c.lock().meta.workspace.is_some() {
@@ -938,7 +954,7 @@ mod tests {
         let b = bench();
         let c = b.all.make(Meta {
             id: "test".into(), agent: "codex".into(), cwd: "/shop".into(), mode: Some("edits".into()),
-            workspace: Some(Reference { id: "shop".into(), revision: 1 }), session: Some("there".into()),
+            workspace: Some(Reference { id: "shop".into(), revision: 1, excluded:vec![] }), session: Some("there".into()),
             ..Default::default()
         }).unwrap();
         assert!(b.all.release(&c).await.is_err());

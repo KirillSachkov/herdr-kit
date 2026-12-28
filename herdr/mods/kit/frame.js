@@ -219,7 +219,7 @@ export class Bar {
     const here = panes(), now = here.find(p => p.focused), on = now?.pane ?? null, was = this.pane, gone = Boolean(this.tab) && !here.some(p => p.tab === this.tab);
     this.pane = on; this.tab = now?.tab;
     if (gone && !store.chatShown() && store.backToChat(this.chats.list)) return;
-    if (!here.length) { if (!store.chatShown() && this.engine.ws) store.openNew(); }
+    if (!here.length) { if (!store.chatShown() && this.engine.ws) store.openNew(store.opened().new && store.draft().workspace ? store.draft() : undefined); }
     else if (store.chatShown() && was !== undefined && on && on !== was && (was === null || here.some(p => p.pane === was))) store.showTerminals();
   }
   /** The thread on screen, of the open ones; with the keyboard in the panel, the one that had it last. */

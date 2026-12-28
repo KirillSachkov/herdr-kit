@@ -64,14 +64,14 @@ class Where {
   look() {
     const p = this.place.look();
     if (p?.away) return p;
-    if (p) return { root: p.home, cwd: p.cwd };
+    if (p) return { ...p, root: p.home, cwd: p.cwd };
     return this.place.bare ? { root: home(), cwd: home() } : null;
   }
 }
 
 export class Side {
   constructor(cx) {
-    this.engine = new Engine(cx, [], () => {});
+    this.engine = new Engine(cx, ["workspaces"], () => {});
     this.where = new Where(this.engine);
     this.asks = store.side.reader();
   }
@@ -113,6 +113,12 @@ export class Side {
     return h_flex().id("kit-side").size_full().pl(8).pr(10).gap(4).items_center().text_size(12.5)
       // Below the tabs is the terminal.
       .on_mouse_down_out((e, cx) => { const p = e.local_position, b = e.bounds; known().typing = now && p && p.y > 0 && p.x > 0 && p.x < (b?.size?.width ?? b?.width ?? 1e6) ? now.name : null; cx.notify(); })
+      .children(at?.workspace ? [h_flex().id("kit-side-root").h(24).px(6).rounded(6).items_center().cursor_pointer().bg(t.hover)
+        .tooltip(at.cwd + " · " + T("Independent terminal. Click to switch folders."))
+        .child(at.selected.alias + " ›").on_click((_e,cx) => {
+          const dirs = at.resources.filter(r => ["folder","repository"].includes(r.kind));
+          store.chooseRoot(at.workspace, dirs[(dirs.indexOf(at.selected)+1)%dirs.length].id); cx.notify();
+        })] : [])
       .children(here.map(tab))
       .when(here.length > 0, el => el.child(iconButton(t, "kit-side-new", "plus", T("One more terminal"), () => store.askSide(true))))
       .child(div().flex_1());
@@ -121,7 +127,7 @@ export class Side {
 
 /** In place of a terminal, where there is none. */
 export class Bare {
-  constructor(cx) { this.engine = new Engine(cx, [], () => {}); this.where = new Where(this.engine); }
+  constructor(cx) { this.engine = new Engine(cx, ["workspaces"], () => {}); this.where = new Where(this.engine); }
   render(t) {
     const at = this.where.look();
     if (at?.away) return empty(t, T`The thread is on another machine. This opens a terminal for it: ${hint("terminal")}`);

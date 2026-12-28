@@ -37,7 +37,7 @@ export class Engine {
   }
   /** Lists only: what is said of one chat or folder is for who follows it. */
   heard(topic, d) {
-    if (["sessions", "catalog", "usage"].includes(topic)) keep(this.known.topics, topic, d);
+    if (["sessions", "catalog", "usage", "workspaces"].includes(topic)) keep(this.known.topics, topic, d);
     return this.on(topic, d);
   }
 

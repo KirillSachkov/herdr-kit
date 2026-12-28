@@ -1,4 +1,5 @@
 {
+  "This file cannot be saved with the current workspace permissions": "Права пространства не позволяют сохранить этот файл",
   "A terminal cannot continue this workspace chat with its current permissions": "Терминал не сможет продолжить этот тред пространства с текущими правами",
   "This workspace needs a new Codex chat in Edits or Plan mode without a new worktree": "Для этого пространства откройте новый чат Codex в режиме правок или плана без нового рабочего дерева",
   "Workspace changed or unavailable. Choose it again in a new chat. Previous messages are retained.": "Пространство изменилось или недоступно. Выберите его снова в новом чате. Прежняя переписка сохранена.",

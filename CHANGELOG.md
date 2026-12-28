@@ -6,7 +6,7 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
-- Try [workspaces](docs/workspaces.md) in a separate macOS test profile with Codex and up to three folders.
+- Test [workspaces](docs/workspaces.md) in an isolated macOS profile. Group repositories and documents, choose access per resource, search by alias and switch between Git diffs in Kit or Snow.
 - Build Snow from Kit 0.23.0 with an optional pinned Dot chat. Check an upgrade outside the installed profile.
 
 ## [0.23.0] - 2026-12-28

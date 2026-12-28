@@ -73,6 +73,8 @@ pub trait Agent: Send + Sync {
     /// Whether a session is still there, for a copy of it that hasn't begun.
     fn has(&self, session: &str) -> bool;
     fn stop_job<'a>(&'a self, c: &'a Arc<Chat>, job: &'a Value) -> Fut<'a>;
+    /// A workspace change must confirm release before the new revision can be published.
+    fn retire<'a>(&'a self, c: &'a Arc<Chat>) -> Fut<'a> { self.leave(c) }
     /// Lets go of the session, so that another program may take it.
     fn leave<'a>(&'a self, c: &'a Arc<Chat>) -> Fut<'a>;
     /// A name the agent gave the conversation itself.

@@ -120,7 +120,7 @@ export function buildThreads({ sessions, agents, terminals, panes, spaces, pins,
       rows.push({
         ...common, kind: "agent", key, id: p.pane, project: s?.project ?? project,
         title: name ?? (s?.title ? neat(s.title) : null) ?? telling(a?.title ?? p.title, p.program) ?? T("New thread"),
-        program: p.program, agent: s?.agent ?? p.program?.key, session: s?.session ?? null, chat: c?.id, cwd: s?.cwd ?? p.cwd, branch: s?.branch ?? null,
+        program: p.program, agent: s?.agent ?? p.program?.key, session: s?.session ?? null, chat: c?.id, ...(c?.workspace ? { workspace: c.workspace } : {}), cwd: s?.cwd ?? p.cwd, branch: s?.branch ?? null,
         status, at: a?.since ?? s?.updated ?? t?.created_ms ?? 0, order: c?.open || t?.created_ms || 0, parent: c?.parent ?? null,
       });
     } else if (!withAgent.has(p.tab) && !shells.has(p.tab)) {
@@ -141,7 +141,7 @@ export function buildThreads({ sessions, agents, terminals, panes, spaces, pins,
     // One that the person stopped has nothing to tell.
     const own = busy ? c.status : s.live?.busy && !driven ? "working" : c?.parent || gave.get(c?.id) > said - 120_000 ? "idle" : news(key, said && c.open ? { ok: "done", error: "failed" }[c.end] : null, said), status = own === "idle" && c?.going ? "waiting" : own;
     const r = {
-      kind: "past", key, id: s === c ? `chat:${c.id}` : key, line: said || busy ? c.line || null : null, going: c?.going ?? null, project: s.project, title: c?.named && only(c.title) || (s.title ? neat(s.title) : T("New thread")), agent: s.agent, session: s.session ?? null, chat: c?.id,
+      kind: "past", key, id: s === c ? `chat:${c.id}` : key, line: said || busy ? c.line || null : null, going: c?.going ?? null, project: s.project, title: c?.named && only(c.title) || (s.title ? neat(s.title) : T("New thread")), agent: s.agent, session: s.session ?? null, chat: c?.id, ...(c?.workspace ? { workspace: c.workspace } : {}),
       model: c?.model, effort: c?.effort, cwd: s.cwd, status, elsewhere: driven ? null : s.live?.app ?? null, branch: s.branch ?? null, at: Math.max(s.updated ?? 0, said), order: c?.open || 0, parent: c?.parent ?? null, had: c?.legs?.map(l => l.session) ?? [],
     };
     return { ...r, active: here(r) };

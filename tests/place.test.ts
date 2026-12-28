@@ -6,7 +6,7 @@ import { Folders } from "../herdr/mods/kit/folders.js";
 import { inTurn, mail, talk } from "../herdr/mods/kit/mail.js";
 import { target } from "../herdr/mods/kit/markdown.js";
 import { blockOf, left, next, pick, room, runs, sides, SLOTS } from "../herdr/mods/kit/slots.js";
-import { draftKey, folderOf, startOf, there, where } from "../herdr/mods/kit/where.js";
+import { reference, toggleRoot, spaceDraft, visibleRoots, resolveSpace, draftKey, folderOf, startOf, there, where } from "../herdr/mods/kit/where.js";
 
 // The link
 
@@ -231,4 +231,22 @@ test("one checkout keeps distinct workspace drafts and only sends the reference"
   expect(new Set([ordinary, a, b, changed].map(draftKey)).size).toBe(4);
   expect(startOf(a)).toEqual({ cwd: "/shop", workspace: { id: "a", revision: 1 } });
   expect(startOf(ordinary)).toEqual({ cwd: "/shop" });
+});
+
+test("workspace revisions keep panels, drafts and suggestions separate", () => {
+  const resources = [{ id:"main",path:"/shop",access:"write" }, {id:"old",path:"/hidden",access:"disabled"}, {id:"bot",path:"/bot",access:"read"}];
+  const first = {id:"space",revision:1,name:"Shop",primary:"main",resources};
+  const next = {...first,revision:2,primary:"bot"};
+  expect(spaceDraft(first).project).toBe("/shop");
+  expect(spaceDraft(first).workspace.count).toBe(2);
+  const a = spaceDraft(first), b = {...a,workspace:toggleRoot(first,a.workspace,"bot")};
+  expect(startOf(b).workspace?.excluded).toEqual(["bot"]);
+  expect(visibleRoots(first,b.workspace).map(r=>r.id)).toEqual(["main"]);
+  expect(draftKey(a)).not.toBe(draftKey(b));
+  expect(toggleRoot(first,b.workspace,"main")).toEqual(b.workspace);
+  expect(visibleRoots(first).map(r=>r.id)).toEqual(["main","bot"]);
+  expect(resolveSpace([next],reference(first))).toBeUndefined();
+  expect(resolveSpace([{...first,archived:true}],reference(first))).toBeUndefined();
+  expect(startOf(spaceDraft(next))).toEqual({workspace:{id:"space",revision:2},cwd:"/bot"});
+  expect(draftKey(spaceDraft(first))).not.toBe(draftKey(spaceDraft(next)));
 });

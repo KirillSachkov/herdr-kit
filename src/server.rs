@@ -163,6 +163,15 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
     }
     let look = || { let n = |k: &str| v[k].as_u64().unwrap_or(600).clamp(100, 4000) as u32; Look { w: n("width"), h: n("height"), dark: v["dark"] == true, scale: v["scale"].as_f64().unwrap_or(2.0).clamp(1.0, 4.0) } };
     let chats = &app.chats;
+    if matches!(s("op"), "tree" | "read" | "view" | "find" | "grep")
+        && let Some(r) = crate::workspaces::reference(&v["workspace"])? {
+        let w = chats.workspaces.resolve(&r)?;
+        if matches!(s("op"), "read" | "view") { w.readable(Path::new(s("path")))?; }
+        else {
+            w.readable(&root)?;
+            for dir in list("dirs") { w.readable(&root.join(dir))?; }
+        }
+    }
     match s("op") {
         "session.idle" => Ok(json!(if chats.can_retire() { "idle" } else { "busy" })),
         "sub" => {
@@ -229,9 +238,24 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
         }
         "write" => {
             let (p, t, e) = (PathBuf::from(s("path")), s("text").to_owned(), v["expected"].as_str().or(v["version"].as_str()).map(str::to_owned));
+            if let Some(r) = crate::workspaces::reference(&v["workspace"])? {
+                let all = app.chats.clone();
+                return off(move || all.workspaces.save(&r, &p, &t, e.as_deref())).await
+            }
             off(move || files::write(&p, &t, e.as_deref())).await
         }
         "workspaces.create" => chats.workspaces.create(&v),
+        "workspaces.update" => chats.revise(&v, false).await,
+        "workspaces.remove" => chats.revise(&v, true).await,
+        "workspaces.find" => {
+            let r = crate::workspaces::reference(&v["workspace"])?.context(crate::workspaces::stale())?;
+            let (all, q) = (app.chats.clone(), s("q").to_owned());
+            off(move || {
+                let result = all.workspaces.resolve(&r)?.find(&q);
+                all.workspaces.resolve(&r)?;
+                Ok(json!(result))
+            }).await
+        }
         "projects.adopt" => app.projects.adopt(list("paths")).map(|_| Value::Null),
         "projects.set" => app.projects.set(s("path"), v["on"] == true).map(|_| Value::Null),
         "git.trees" => git::checkouts(&root).await.context(said!("Couldn't read the branches")),

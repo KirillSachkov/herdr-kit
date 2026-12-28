@@ -11,7 +11,7 @@ import { Draft, noteCard, sendButton } from "./comments.js";
 import { build, chosen, folded, keyOf, names, ROOM } from "./diff.js";
 import { Motion } from "./motion.js";
 import { codeFont } from "./font.js";
-import { empty, kindColor, MARK, markColor, Place, Repo, Rows, treeName } from "./panel.js";
+import { empty, kindColor, MARK, markColor, rootsBar, Place, Repo, Rows, treeName } from "./panel.js";
 import { measured, pointer } from "./size.js";
 import * as store from "./store.js";
 import { wrong } from "./talk.js";
@@ -81,7 +81,7 @@ export class Changes {
     this.stamp = 0;
     this.view = new Rows(cx, "kit-diff", 80);
     this.names = new Rows(cx, "kit-changed", 80);
-    this.engine = new Engine(cx, [], topic => { this.repo.event(topic); });
+    this.engine = new Engine(cx, ["workspaces"], topic => { this.repo.event(topic); });
     this.place = new Place(this.engine);
     this.repo = new Repo(this.engine, "changes", () => this.fetch());
     this.scope = { id: "all" };
@@ -214,7 +214,7 @@ export class Changes {
     this.motion.begin(cx);
     const place = this.place.look();
     if (!place || place.away) return empty(t, place ? T("Changes of another machine aren't shown here") : this.engine.error ?? T("Open a thread to see its changes here"));
-    if (!place.git) return empty(t, T`${base(place.root)} isn't a git repository, there is nothing to compare the changes with`);
+    if (!place.git) return div().flex().flex_col().size_full().children(rootsBar(t,place)).child(empty(t, T`${base(place.root)} isn't a git repository, there is nothing to compare the changes with`));
     if (this.repo.follow(place)) { this.visit(place.root); this.stamp++; this.draft?.leave(); this.error = this.next = null; this.scope = { id: "all" }; }
     this.repo.wake();
     // The names may be known from the files beside; the diffs are asked for without waiting for them again.
@@ -249,6 +249,7 @@ export class Changes {
         if (this.pull) { store.setSplit(this.pull.h); this.pull = null; } else if (this.drag) this.drop(cx); else return;
         cx.notify();
       })
+      .children(rootsBar(t, place))
       .child(this.header(t, place, here ? data : null, here ? files : []))
       .children(!here ? [] : !files.length ? [empty(t, said)] : wide
         ? [h_flex().flex_1().min_h(0).w_full().items_stretch().border_t(1).border_color(t.border).child(diff())

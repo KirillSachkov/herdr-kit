@@ -228,7 +228,7 @@ export class Turn extends View {
   fault(t, p, i) {
     const x = p.turns.at(-1), last = p.items.at(-1) === i, fresh = Boolean(x?.user) && !x.user.mid && x.rest.every(r => r.kind === "error");
     const words = fresh ? { text: x.user.text, files: (x.user.files ?? []).map(f => f.path), instead: x.user.id } : { text: T("Go on from where you stopped"), files: [] };
-    const next = other(p.agent), go = (cx, before) => { p.stick = true; cx.spawn(cx => this.chat.guard(cx, async () => { await before?.(); await this.chat.engine.call("chat.send", { chat: p.id, ...words }); })); };
+    const next = other(p.agent), go = (cx, before) => { p.stick = true; cx.spawn(cx => this.chat.guard(cx, async () => { await before?.(); await this.chat.engine.call("chat.send", { chat: p.id, workspace: p.state?.workspace ?? p.workspace, ...words }); })); };
     return trouble(t, p, i, last, { fresh, again: cx => go(cx),
       handoff: () => {
         const row = this.chat.threads().find(r => r.kind === "past" && r.chat === p.id && r.active);

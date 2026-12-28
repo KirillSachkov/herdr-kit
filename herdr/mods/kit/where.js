@@ -2,9 +2,23 @@
 
 /** The folder of a draft; a new worktree isn't there yet, so it's the project. */
 export const folderOf = d => d.tree && d.tree !== "new" ? d.tree : d.project;
+export const reference = w => w ? { id: w.id, revision: w.revision, ...(w.excluded?.length ? { excluded: w.excluded } : {}) } : undefined;
+export const single = r => ["file", "document"].includes(r.kind);
+export const visibleRoots = (w, ref = w) => w.resources.filter(r => r.access !== "disabled" && !ref?.excluded?.includes(r.id));
+export function toggleRoot(w, selected, id) {
+  if (id === w.primary || !visibleRoots(w).some(r => r.id === id)) return selected;
+  const hidden = new Set(selected.excluded ?? []);
+  if (!hidden.delete(id)) hidden.add(id);
+  return { ...selected, excluded: [...hidden].sort(), count: visibleRoots(w).length - hidden.size };
+}
+export const spaceDraft = w => ({
+  project: w.resources.find(r => r.id === w.primary)?.path, tree: null, from: null,
+  workspace: { ...reference(w), name: w.name, count: visibleRoots(w).length },
+});
+export const resolveSpace = (list, ref) => ref && list?.find(w => !w.archived && w.id === ref.id && w.revision === ref.revision);
 /** New chats in different workspaces never reuse one another’s unsent words. */
-export const draftKey = d => d.workspace ? `new:${d.workspace.id}:${d.workspace.revision}` : "new";
-export const startOf = d => ({ cwd: folderOf(d), ...(d.workspace ? { workspace: { id: d.workspace.id, revision: d.workspace.revision } } : {}), ...(d.tree === "new" ? { tree: "new", from: d.from ?? undefined } : {}) });
+export const draftKey = d => d.workspace ? `new:${d.workspace.id}:${d.workspace.revision}${d.workspace.excluded?.length ? ":" + d.workspace.excluded.join(",") : ""}` : "new";
+export const startOf = d => ({ cwd: folderOf(d), ...(d.workspace ? { workspace: reference(d.workspace) } : {}), ...(d.tree === "new" ? { tree: "new", from: d.from ?? undefined } : {}) });
 
 /** The same draft, once its checkout isn't there any more: back in the project's own. `trees`: all there are now. */
 export const there = (d, trees) => d.tree && d.tree !== "new" && !trees.some(x => x.path === d.tree) ? { ...d, tree: null, from: null } : d;
