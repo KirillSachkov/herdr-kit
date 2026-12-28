@@ -6,6 +6,8 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+## [0.24.1] - 2026-12-28
+
 ### Fixed
 
 - **A message or an answer sent while the link to the engine broke** goes only once: the window asks the engine whether it has it. The words come back into the field only if it hasn't, or if the engine doesn't come back within a minute.
@@ -322,7 +324,8 @@ The first release. Tested with Herdr 0.1.21 on macOS (Apple Silicon) and Linux.
 
 The texts of the window are in Russian.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.24.0...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.24.1...HEAD
+[0.24.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.24.0...v0.24.1
 [0.24.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.3...v0.24.0
 [0.23.3]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.2...v0.23.3
 [0.23.2]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.1...v0.23.2
