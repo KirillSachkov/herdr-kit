@@ -10,6 +10,8 @@ English · [Русский](README.ru.md)
 
 The window speaks English and Russian. Runs on macOS, Linux and [Windows](docs/windows.md). You can also [use Herdr Kit on your phone](docs/mobile.md).
 
+[Snow and the optional Dot chat](docs/snow.md)
+
 ## What it does
 
 - **A thread stays until you close it.** One list, newest on top, nothing moves by itself or gets archived behind your back. Only the mark changes: working, asks you, done, failed. Closed threads are found by search.

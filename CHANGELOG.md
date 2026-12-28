@@ -6,6 +6,8 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+- Build Snow from Kit 0.23.0 with an optional pinned Dot chat. Check an upgrade outside the installed profile.
+
 ## [0.23.0] - 2026-12-28
 
 ### Added
