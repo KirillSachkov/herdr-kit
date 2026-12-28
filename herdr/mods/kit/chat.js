@@ -774,6 +774,7 @@ export class Chat {
       p.busy = true;
       // `given`: the engine may have it. `copy`: made for a question on the side.
       let given = false, copy = null;
+      const close = () => this.engine.call("chat.close", { chat: copy.chat }).catch(() => {});
       cx.spawn(cx => this.guard(cx, () => this.cuts.steps(async wait => {
         const give = asked => { given = true; return wait(asked); };
         try {
@@ -789,13 +790,14 @@ export class Chat {
           }
         } catch (e) {
           if (!c.text) c.set(text);
+          if (copy && !e.unsure) close();
           throw e;
         } finally { p.busy = false; this.keep(null, p); }
       }, () => {
         p.busy = false;
         if (given) return;
         if (!c.text) c.set(text);
-        if (copy) this.engine.call("chat.close", { chat: copy.chat }).catch(() => {});
+        if (copy) close();
       })));
     }
     this.keep(null, p);

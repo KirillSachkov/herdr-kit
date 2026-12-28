@@ -415,8 +415,11 @@ test("answers that didn't get there: the last question is asked again, those bef
   c.hear({ state: state("blocked", { asks: [ask("a")] }) });
   const x = c.waits[0], a = c.asked!;
   expect(c.reply(["yes"])).toBeNull();
-  expect(c.reply(["two"])).toEqual({ a0: ["yes"], a1: ["two"] });
+  a.on.add("Tests");
+  expect(c.reply(["Tests", "two"])).toEqual({ a0: ["yes"], a1: ["Tests", "two"] });
   c.unreply(x, a);
+  // What was ticked stays ticked.
+  expect([...c.asked!.on]).toEqual(["Tests"]);
   expect([c.asked!.n, c.asked!.question.id]).toEqual([1, "a1"]);
   expect(c.reply(["three"])).toEqual({ a0: ["yes"], a1: ["three"] });
 });

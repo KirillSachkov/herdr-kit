@@ -66,7 +66,11 @@ test("a message whose answer was lost is asked about by its mark, and only one t
   // One that takes long is waited for, and what it was refused for is told.
   let asked = 0, refuse = (_e: Error) => {};
   await expect(go(op => op === "chat.send" ? new Promise((_d, f) => { refuse = f; }) : new Promise(d => { asked++; refuse(new Error("Not sent")); d(false); }))).rejects.toThrow("Not sent");
-  expect(asked).toBe(1);
+  expect(asked).toBe(2);
+  // The engine takes up both at once: a first no may only mean that it hasn't got to the message yet.
+  n = 0;
+  await go(op => op === "chat.send" ? mute : Promise.resolve(n++ > 0));
+  expect(n).toBe(2);
   // The question itself may get lost: it is asked again.
   n = 0;
   await go(op => op === "chat.send" || !n++ ? mute : Promise.resolve(true));

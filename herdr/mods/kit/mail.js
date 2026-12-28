@@ -49,11 +49,13 @@ export async function once({ call, linked, rest, clock = Date.now }, op, args, l
   const pause = ms => rest(ms).then(() => null);
   // true, false, or null: nobody could tell. `odd`: how often the engine answered something else. The question may get lost, too.
   let odd = 0;
-  const has = async () => {
+  const ask = async () => {
     const done = linked() ? await Promise.race([call("chat.sent", { chat: args.chat, mark }).catch(e => { if (!unlinked(e.message)) odd++; return null; }), pause(SILENT)]) : null;
-    if (odd > 5) throw Object.assign(new Error(T("The link to the engine broke. Look in the thread whether this got through before you send it again")), { said: true });
+    if (odd > 5) throw Object.assign(new Error(T("The link to the engine broke. Look in the thread whether this got through before you send it again")), { said: true, unsure: true });
     return done;
   };
+  // The engine takes up what it is sent all at once: a no may come before it got to the thing itself, so it counts when it is said twice.
+  const has = async () => { const done = await ask(); if (done !== false) return done; await pause(500); return ask(); };
   let said;
   while (!(said = await Promise.race([first, pause(SILENT)]))) {
     const done = await has();
