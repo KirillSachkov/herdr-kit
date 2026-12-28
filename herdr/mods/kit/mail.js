@@ -37,20 +37,34 @@ export function inTurn(write, room = 4, clock = Date.now) {
   return send;
 }
 
-/** For what must not happen twice, such as a message: it goes with a mark of its own. When the link goes before the answer, the engine is asked by the mark whether that was done, as soon as the link is back. No word for `long`, or an engine that knows no marks: it counts as not done.
+/** After so many milliseconds without an answer the engine is asked whether it has the thing at all: a call that Herdr cut takes what it was sending with it. */
+const SILENT = 10_000;
+/** What to say when the engine is sure that it hasn't got it. */
+export const missed = () => Object.assign(new Error(T("The link to the engine broke, and this didn't get through. Send it again")), { said: true });
+/** For what must not happen twice, such as a message: it goes with a mark of its own. When the link goes before the answer, the engine is asked by the mark whether that was done, as soon as the link is back. No link for `long`: it counts as not done, and an engine too old to know marks leaves it to the person to look.
  *  `call(op, args)` asks the engine, `linked()`: whether the link is there, `rest(ms)` waits. */
 export async function once({ call, linked, rest, clock = Date.now }, op, args, long = 60_000) {
-  const mark = `${clock()}-${Math.random().toString(36).slice(2, 10)}`;
-  let gone;
-  try { return await call(op, { ...args, mark }); } catch (e) { if (e.message !== GONE) throw e; gone = e; }
-  for (const from = clock(); clock() - from < long; await rest(200)) {
-    if (!linked()) continue;
-    // null: the link went again.
-    const done = await call("chat.sent", { chat: args.chat, mark }).catch(e => unlinked(e.message) ? null : false);
+  const mark = `${clock()}-${Math.random().toString(36).slice(2, 10)}`, first = call(op, { ...args, mark }).then(data => ({ data }), error => ({ error }));
+  // true, false, or null: nobody could tell. `odd`: how often it answered something else.
+  let odd = 0;
+  const has = () => linked() ? call("chat.sent", { chat: args.chat, mark }).catch(e => { if (!unlinked(e.message)) odd++; return null; }) : null;
+  let said;
+  while (!(said = await Promise.race([first, rest(SILENT)]))) {
+    const done = await has();
     if (done) return;
-    if (done === false) throw Object.assign(new Error(T("The link to the engine broke, and this didn't get through. Send it again")), { said: true });
+    // Refused just now is another thing than never got there: its own words come first.
+    if (done === false) said = await Promise.race([first, rest(500)]) ?? { error: missed() };
+    if (said) break;
   }
-  throw gone;
+  if (!said.error) return said.data;
+  if (said.error.message !== GONE) throw said.error;
+  for (const from = clock(); clock() - from < long; await rest(200)) {
+    const done = await has();
+    if (done) return;
+    if (done === false) throw missed();
+    if (odd > 5) throw Object.assign(new Error(T("The link to the engine broke. Look in the thread whether this got through before you send it again")), { said: true });
+  }
+  throw said.error;
 }
 
 /** The list of projects between the window and the engine. The window shows a press at once and tells the engine after; what the engine says counts once it knows of every press.

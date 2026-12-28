@@ -39,7 +39,10 @@ test("a write nobody will ever hear of gives its place back", async () => {
 
 test("a message whose answer was lost is asked about by its mark, and only one the engine hasn't got comes back", async () => {
   let up = true, now = 0, sent: any[] = [], has = true;
-  const go = (answer: (op: string, args: any) => Promise<any>) => once({ call: (op, args) => { sent.push([op, args]); return answer(op, args); }, linked: () => up, rest: async ms => { now += ms; if (now >= 1000) up = true; }, clock: () => now }, "chat.send", { chat: "a", text: "go on" }, 5000);
+  const go = (answer: (op: string, args: any) => Promise<any>) => once({ call: (op, args) => { sent.push([op, args]); return answer(op, args); }, linked: () => up, rest, clock: () => now }, "chat.send", { chat: "a", text: "go on" }, 5000);
+  // The long wait for an answer ends only when a test says so.
+  let silent = false;
+  const rest = async (ms: number) => { if (ms >= 10_000 && !silent) return new Promise<void>(() => {}); now += ms; await Bun.sleep(0); if (now >= 1000) up = true; };
   const gone = () => { up = false; return Promise.reject(new Error(GONE)); };
   // It got there: nothing comes back. The question waits for the link, and is asked again when that goes again.
   let n = 0;
@@ -50,13 +53,23 @@ test("a message whose answer was lost is asked about by its mark, and only one t
   has = false; now = 0;
   await expect(go(op => op === "chat.send" ? gone() : Promise.resolve(has))).rejects.toThrow("didn't get through");
   now = 0;
-  await expect(go(op => op === "chat.send" ? gone() : Promise.reject(new Error("unknown")))).rejects.toThrow("didn't get through");
+  await expect(go(op => op === "chat.send" ? gone() : Promise.reject(new Error("unknown")))).rejects.toThrow("Look in the thread");
   // Refused, or never on its way: no question.
   sent = [];
   for (const why of ["The chat is busy", EARLY]) await expect(go(() => Promise.reject(new Error(why)))).rejects.toThrow(why);
   expect(sent.length).toBe(2);
+  // No answer at all, though the link is there: Herdr dropped the write, or the answer.
+  silent = true;
+  const mute = new Promise<any>(() => {});
+  await go(op => op === "chat.send" ? mute : Promise.resolve(true));
+  await expect(go(op => op === "chat.send" ? mute : Promise.resolve(false))).rejects.toThrow("didn't get through");
+  // One that takes long is waited for, and what it was refused for is told.
+  let asked = 0, refuse = (_e: Error) => {};
+  await expect(go(op => op === "chat.send" ? new Promise((_d, f) => { refuse = f; }) : new Promise(d => { asked++; refuse(new Error("Not sent")); d(false); }))).rejects.toThrow("Not sent");
+  expect(asked).toBe(1);
   // No link for good: the words come back all the same.
-  const never = once({ call: () => Promise.reject(new Error(GONE)), linked: () => false, rest: async ms => { now += ms; }, clock: () => now }, "chat.send", { chat: "a" });
+  silent = false;
+  const never = once({ call: () => Promise.reject(new Error(GONE)), linked: () => false, rest: async ms => { if (ms >= 10_000) return new Promise<void>(() => {}); now += ms; }, clock: () => now }, "chat.send", { chat: "a" });
   await expect(never).rejects.toThrow(GONE);
 });
 

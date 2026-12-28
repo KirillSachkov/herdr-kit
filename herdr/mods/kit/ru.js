@@ -758,6 +758,7 @@ export default {
   "{} action|{} actions": "{} действие|{} действия|{} действий",
   "The engine is restarting": "Движок перезапускается",
   "The link to the engine broke, and this didn't get through. Send it again": "Связь с движком оборвалась, и это до него не дошло. Отправь ещё раз",
+  "The link to the engine broke. Look in the thread whether this got through before you send it again": "Связь с движком оборвалась. Прежде чем отправлять ещё раз, посмотри в треде, не дошло ли это",
   "The engine isn't ready yet": "Движок ещё не готов",
   "in {} day|in {} days": "через {} день|через {} дня|через {} дней",
   "{} page|{} pages": "{} страница|{} страницы|{} страниц",

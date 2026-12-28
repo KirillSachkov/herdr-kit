@@ -197,6 +197,11 @@ export class Conversation {
     this.#begun.delete(keyOf(this.waits[0]));
     return a.answers;
   }
+  /** The answers didn't get to the one that asked: only the last question is asked again. `x`: who asks, `a`: its `asked`. */
+  unreply(x, a) {
+    const { [a.question.id]: _last, ...answers } = a.answers;
+    this.#begun.set(keyOf(x), Object.assign(a, { answers, n: a.n - 1 }));
+  }
 
   /** Comments that go with the next message: not sent, in the files of this chat, not taken off by the person. */
   notes(all, roots) {

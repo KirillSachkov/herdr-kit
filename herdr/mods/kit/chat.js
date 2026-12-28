@@ -15,6 +15,7 @@ import { aim, around, batch, blocks, edges, HEAD, inspected, markAt, opening, PA
 import { Folders } from "./folders.js";
 import { fontKey } from "./font.js";
 import { ahead } from "./changes.js";
+import { missed } from "./mail.js";
 import { aheadTree } from "./files.js";
 import { Fresh } from "./fresh.js";
 import { pressed, tip } from "./keys.js";
@@ -127,7 +128,8 @@ export class Chat {
     if (this.want !== at) return;
     if (this.tries?.at !== at) this.tries = { at, left: 4 };
     if (this.tries.left-- > 0) { this.want = null; return; }
-    if (!this.next) return;
+    // Not even on its way yet: what waits there is the page asked for before.
+    if (!this.next || this.nextOf !== at) { this.await(null); this.land(null); return; }
     this.land(this.next);
     this.engine.call("chat.open", { chat: this.at, limit: PAGE }).catch(e => { this.failed = e; });
   }
@@ -164,7 +166,7 @@ export class Chat {
         }
         const p = this.page(cx, id, o.agent, o.cwd);
         p.from = null;
-        this.await(this.at === id ? null : id);
+        this.await(this.at === id ? null : id); this.nextOf = o.at;
         if (p.stick) this.home(p);
         this.forget(p);
         const branch = this.branch(p);
@@ -768,23 +770,23 @@ export class Chat {
     else if (action === "diff") store.showPanel("changes", true);
     else {
       p.busy = true;
-      cx.spawn(cx => this.guard(cx, async () => {
+      cx.spawn(cx => this.guard(cx, () => this.cuts.steps(async wait => {
         try {
           if (question) {
-            const copy = await this.engine.call("chat.new", { of: p.id, fork: s.session, agent: p.agent, cwd: p.cwd, title: question.slice(0, 60), mode: s.mode, model: s.model, effort: s.effort });
-            await this.engine.once(cx, "chat.send", { chat: copy.chat, text: question, files: [] });
+            const copy = await wait(this.engine.call("chat.new", { of: p.id, fork: s.session, agent: p.agent, cwd: p.cwd, title: question.slice(0, 60), mode: s.mode, model: s.model, effort: s.effort }));
+            await wait(this.engine.once(cx, "chat.send", { chat: copy.chat, text: question, files: [] }));
             if (this.now === p && store.chatShown()) { this.created = copy.chat; store.openChat(copy); }
-          } else if (instructions) await this.engine.once(cx, "chat.send", { chat: p.id, text: "/compact " + instructions, files: [], later: true });
-          else if (title) await this.engine.call("chat.set", { chat: p.id, title });
+          } else if (instructions) await wait(this.engine.once(cx, "chat.send", { chat: p.id, text: "/compact " + instructions, files: [], later: true }));
+          else if (title) await wait(this.engine.call("chat.set", { chat: p.id, title }));
           else {
-            await this.engine.call("chat." + action, { chat: p.id });
-            if (action === "clear" && this.now === p) this.cuts.run(() => { this.home(p); this.settle(p); }, () => { p.busy = false; });
+            await wait(this.engine.call("chat." + action, { chat: p.id }));
+            if (action === "clear" && this.now === p) { this.home(p); this.settle(p); }
           }
         } catch (e) {
           if (!c.text) c.set(text);
           throw e;
         } finally { p.busy = false; this.keep(null, p); }
-      }));
+      }, () => { p.busy = false; })));
     }
     this.keep(null, p);
     cx.notify();
@@ -796,11 +798,11 @@ export class Chat {
     if (!now && root === undefined && p.composer.text.startsWith("/") && this.runCommand(cx, p)) return;
     if (!now && this.notes(p, root).length) {
       p.busy = true;
-      cx.spawn(async cx => {
-        const old = this.notes(p, root), now = await Promise.race([asOfNow(this.engine, old), cx.sleep(1000).then(() => old)]);
+      cx.spawn(cx => this.cuts.steps(async wait => {
+        const old = this.notes(p, root), now = await wait(Promise.race([asOfNow(this.engine, old), cx.sleep(1000).then(() => old)]));
         p.busy = false;
         this.send(cx, p, swift, root, now); cx.notify();
-      });
+      }, () => { p.busy = false; }));
       return;
     }
     const ask = p.state?.asks?.[0], edit = p.edit, beside = root !== undefined;
@@ -816,9 +818,11 @@ export class Chat {
     if (ask && p.waits[0].of) swift = false;
     // Words instead of a button: an answer to a question, or why not. An earlier message said anew is neither, nor are words for the agent that goes on.
     else if (!beside && this.replies(p)) {
-      p.composer.clear(); this.keep(null, p);
-      if (ask.kind === "question") this.reply(cx, p, [...p.asked.on, text], list, kept);
-      else this.answer(cx, p, { ask }, { choice: "deny", message: text }, list, kept);
+      this.cuts.run(() => {
+        p.composer.clear(); this.keep(null, p);
+        if (ask.kind === "question") this.reply(cx, p, [...p.asked.on, text], list, kept);
+        else this.answer(cx, p, { ask }, { choice: "deny", message: text }, list, kept);
+      }, () => p.composer.put(kept));
       return;
     }
     p.busy = true;
@@ -833,92 +837,102 @@ export class Chat {
       if (apart || stays) return;
       if (edit) { const was = to.composer.held; to.composer.set(kept.text); to.composer.files = kept.files; to.edit = { ...edit, was }; } else to.composer.put(kept);
     };
-    // `q`: the chat it goes to. A call was cut: nothing more would come of this message, so the field is free for the next.
-    const undo = q => {
-      const there = q && store.opened().chat === q.id;
-      back(there ? q : p);
-      if (q && q !== p) {
-        q.say(null);
-        if (this.at === q.id) this.want = null;
-        // Nobody has seen this one, and the next try makes another.
-        if (!there) this.engine.call("chat.close", { chat: q.id }).catch(() => {});
-      }
+    // Where it goes: the chat's `id`, and `q`, its page. `given`: the engine may have it, so the words aren't ours to put back.
+    const to = p.id === "new" ? { id: null, q: null } : { id: p.id, q: p };
+    let given = false;
+    // A call was cut, nothing more would come of this message: the field is free for the next.
+    let undo = () => {
+      undo = () => {};
+      const { id, q } = to, made = p.id === "new" && id, there = !made || store.opened().chat === id;
       p.busy = false;
+      if (made) {
+        q?.say(null);
+        // It is opened anew, though the list may not know it yet.
+        if (there) this.created = id;
+        if (this.at === id) this.want = null;
+        // Nobody has seen this one, and the next try makes another.
+        if (!there) { if (q?.composer.full) p.composer.put(q.composer.held); this.engine.call("chat.close", { chat: id }).catch(() => {}); }
+      }
+      if (!given) back(there && q ? q : p);
     };
     this.cuts.run(() => {
       if (!apart) { if (edit) this.unedit(null, p); else if (!stays) p.composer.clear(); }
       cx.notify();
-      cx.spawn(async cx => {
+      cx.spawn(cx => this.cuts.steps(async wait => {
         const link = this.engine.ws;
-        let q = p.id === "new" ? null : p;
         try {
-          if (!q) q = await this.begin(cx, p, text, title, free, undo);
-          const shown = this.now === q;
-          this.cuts.run(() => { if (shown) this.home(q); this.settle(q); cx.notify(); }, () => undo(q));
-          if (p !== q && shown) await this.engine.call("chat.open", { chat: q.id, limit: PAGE });
-          await this.engine.once(cx, "chat.send", { chat: q.id, text, files, ...(edit && !apart ? { instead: edit.id } : swift ? {} : { later: true }) });
+          if (!to.q) await this.begin(cx, p, text, title, free, to, wait);
+          const { q } = to, shown = this.now === q;
+          if (shown) this.home(q);
+          this.settle(q);
+          cx.notify();
+          if (p !== q && shown) {
+            // A link that comes back opens the page by itself; the message has to wait for it.
+            await wait(this.engine.call("chat.open", { chat: q.id, limit: PAGE }).catch(e => { if (!unlinked(e.message)) throw e; }));
+            for (let i = 0; i < 300 && !this.engine.ws; i++) await wait(cx.sleep(200));
+          }
+          given = true;
+          await wait(this.engine.once(cx, "chat.send", { chat: q.id, text, files, ...(edit && !apart ? { instead: edit.id } : swift ? {} : { later: true }) }));
           p.busy = false;
           if (list.length) store.markSent(list);
           if (shown && this.now === q) q.composer.focus();
         } catch (e) {
-          p.busy = false;
-          this.failed = e;
-          // An engine that ended before a new thread got anywhere has forgotten it: the words stay on the page for a new one.
-          const forgotten = q && q !== p && this.engine.ws !== link && !this.chats.list.some(c => c.id === q.id);
+          p.busy = given = false;
+          // An engine that ended before a new thread got anywhere has forgotten it: the words stay on the page for a new one. The list of the new link tells.
+          const { q } = to, forgotten = q && q !== p && this.link !== link && this.link === this.engine.ws && !this.chats.list.some(c => c.id === q.id);
+          this.failed = forgotten ? missed() : e;
           back(q && !forgotten ? q : p);
         }
+        const { q } = to;
         if (p.id === "new") q?.say(null);
         // Until now a message on its way was still a draft, in case the app went.
         for (const x of new Set([p, q ?? p])) this.keep(null, x);
         if (q && this.now === q) this.settle(q);
         cx.notify();
-      });
+      }, () => undo()));
     }, () => undo());
   }
-  /** Makes a chat for its first message and shows it, with the message in it already. A person who has gone elsewhere meanwhile stays there. */
-  async begin(cx, p, text, title, free, undo) {
+  /** Makes a chat for its first message and shows it, with the message in it already: `to` hears of it. A person who has gone elsewhere meanwhile stays there. */
+  async begin(cx, p, text, title, free, to, wait) {
     let d = store.draft();
     const agent = store.lastAgent(), set = this.chosen(p);
     if (!d.project) throw new Error(T("Choose a project##ask"));
     // The checkout chosen last time may be gone by now: then it's the project's own, as the row under the field says.
-    if (d.tree && d.tree !== "new") d = there(d, await this.folders.trees(d.project));
-    const r = await this.engine.call("chat.new", { agent, ...startOf(d), title, ...set });
-    let q = null;
-    return this.cuts.run(() => {
-      q = this.page(cx, r.chat, agent, r.cwd);
-      if (d.tree === "new") this.folders.forget(d.project);
-      // The next one doesn't start in a new worktree by itself, nor in one that is gone.
-      if (store.draft().project === d.project && (d.tree === "new" || !d.tree)) store.setDraft({ tree: null, from: null });
-      q.ready = true; q.say(text); free();
-      // The field has just let go of these words: they are there at once.
-      q.fresh.clear();
-      // Known already, as a rule: the row under the field has it from the first moment.
-      const git = d.tree !== "new" && this.folders.checkouts(d.project);
-      if (git) q.branch = where(d, git).branch;
-      store.setFold(r.project, true);
-      if (this.at !== "new" || !store.chatShown()) return q;
-      // What was written while it was made goes on in it.
-      if (p.composer.full) { q.composer.put(p.composer.held); p.composer.clear(); }
-      // The field goes down from the middle to its place under the conversation.
-      q.from = { at: Date.now(), rise: this.fresh.rise(this.height) };
-      store.openChat({ chat: r.chat, agent, cwd: r.cwd, project: r.project, title });
-      this.want = store.opened().at; this.await(null); this.at = r.chat;
-      this.branch(q);
-      return q;
-    }, () => undo(q));
+    if (d.tree && d.tree !== "new") d = there(d, await wait(this.folders.trees(d.project)));
+    const r = await wait(this.engine.call("chat.new", { agent, ...startOf(d), title, ...set }));
+    to.id = r.chat;
+    const q = to.q = this.page(cx, r.chat, agent, r.cwd);
+    if (d.tree === "new") this.folders.forget(d.project);
+    // The next one doesn't start in a new worktree by itself, nor in one that is gone.
+    if (store.draft().project === d.project && (d.tree === "new" || !d.tree)) store.setDraft({ tree: null, from: null });
+    q.ready = true; q.say(text); free();
+    // The field has just let go of these words: they are there at once.
+    q.fresh.clear();
+    // Known already, as a rule: the row under the field has it from the first moment.
+    const git = d.tree !== "new" && this.folders.checkouts(d.project);
+    if (git) q.branch = where(d, git).branch;
+    store.setFold(r.project, true);
+    if (this.at !== "new" || !store.chatShown()) return;
+    // What was written while it was made goes on in it.
+    if (p.composer.full) { q.composer.put(p.composer.held); p.composer.clear(); }
+    // The field goes down from the middle to its place under the conversation.
+    q.from = { at: Date.now(), rise: this.fresh.rise(this.height) };
+    store.openChat({ chat: r.chat, agent, cwd: r.cwd, project: r.project, title });
+    this.want = store.opened().at; this.await(null); this.at = r.chat;
+    this.branch(q);
   }
   /** `of`: the child that asks, if it isn't this thread; `list`: comments said with it; `kept`: what was in the field, to put back if it doesn't get there. */
-  answer(cx, p, { ask, of }, a, list = [], kept = null) {
+  answer(cx, p, { ask, of }, a, list = [], kept = null, undo = () => {}) {
     cx.spawn(cx => this.guard(cx, async () => {
       try { await this.engine.once(cx, "chat.answer", { chat: of?.id ?? p.id, ask: ask.id, ...a }); }
-      catch (e) { if (kept) p.composer.put(kept); throw e; }
+      catch (e) { undo(); if (kept) p.composer.put(kept); throw e; }
       if (list.length) store.markSent(list);
     }));
   }
   /** Goes to the next question, or sends the answers once all are there. */
   reply(cx, p, words, list = [], kept = null) {
-    const x = p.waits[0], notes = [...p.asked.notes, ...list], answers = p.reply(words, list);
-    if (answers) this.answer(cx, p, x, { choice: "allow", answers }, notes, kept);
+    const x = p.waits[0], a = p.asked, notes = [...a.notes, ...list], answers = p.reply(words, list);
+    if (answers) this.answer(cx, p, x, { choice: "allow", answers }, notes, kept, () => p.unreply(x, a));
     cx.notify();
   }
 

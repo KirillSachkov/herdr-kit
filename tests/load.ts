@@ -123,7 +123,7 @@ try {
 
   // The link goes while a message is on its way: the next one asks after it, and waits for its end.
   const lone = await Link.open(), nc = await start(lone, "hello"), other = await Link.open(); await until(8000, () => lone.st.status === "idle");
-  lone.call("chat.send", { chat: nc, text: "said once", files: [], mark: "s1" }).catch(() => {}); await sleep(5); lone.ws.close();
+  lone.call("chat.send", { chat: nc, text: "said once", files: [], mark: "s1" }).catch(() => {}); await other.call("chat.open", { chat: nc }); await until(4000, () => [...other.items.values()].some(i => i.text === "said once")); lone.ws.close();
   check(await other.call("chat.sent", { chat: nc, mark: "s1" }) === true, "a message whose sender lost the link is known by its mark");
 
   // Of the agents started ahead of time only the last one is kept.

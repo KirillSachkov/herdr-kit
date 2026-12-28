@@ -156,6 +156,15 @@ pub struct Chat {
     all: std::sync::Weak<Chats>,
 }
 
+/// A mark whose job goes on. It ends with the job however that ends, or whoever asks would wait for good.
+struct Doing<'a>(&'a Chat, &'a str);
+impl<'a> Doing<'a> {
+    fn new(c: &'a Chat, mark: &'a str) -> Self { c.lock().doing.push(mark.into()); Doing(c, mark) }
+}
+impl Drop for Doing<'_> {
+    fn drop(&mut self) { if let Ok(mut i) = self.0.inner.lock() { i.doing.retain(|m| m != self.1); } }
+}
+
 /// How many marks a chat remembers: a view asks about one within a minute.
 const MARKS: usize = 16;
 
@@ -587,17 +596,15 @@ impl Chats {
     /// Does what a view asked for under a mark of its own. A view whose link went before the answer asks by the mark whether that was done: `Chat::sent`.
     pub async fn once(&self, c: &Arc<Chat>, mark: &str, job: impl Future<Output = Result<()>>) -> Result<()> {
         if mark.is_empty() { return job.await }
-        c.lock().doing.push(mark.into());
+        let doing = Doing::new(c, mark);
         let done = job.await;
-        {
+        if done.is_ok() {
             let mut i = c.lock();
-            i.doing.retain(|m| m != mark);
-            if done.is_ok() {
-                i.meta.marks.push(mark.into());
-                let old = i.meta.marks.len().saturating_sub(MARKS);
-                i.meta.marks.drain(..old);
-            }
+            i.meta.marks.push(mark.into());
+            let old = i.meta.marks.len().saturating_sub(MARKS);
+            i.meta.marks.drain(..old);
         }
+        drop(doing);
         // The next engine is asked too.
         if done.is_ok() { self.save(); }
         done

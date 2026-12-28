@@ -410,6 +410,16 @@ test("answers belong to their question: the next one starts from its beginning",
   // It didn't get there: the same question can be answered again.
   expect(c.asked.n).toBe(0);
 });
+test("answers that didn't get there: the last question is asked again, those before it keep theirs", () => {
+  const c = new Conversation();
+  c.hear({ state: state("blocked", { asks: [ask("a")] }) });
+  const x = c.waits[0], a = c.asked!;
+  expect(c.reply(["yes"])).toBeNull();
+  expect(c.reply(["two"])).toEqual({ a0: ["yes"], a1: ["two"] });
+  c.unreply(x, a);
+  expect([c.asked!.n, c.asked!.question.id]).toEqual([1, "a1"]);
+  expect(c.reply(["three"])).toEqual({ a0: ["yes"], a1: ["three"] });
+});
 test("the question on screen stays till it's answered, a child's or the thread's own", () => {
   const c = new Conversation(), kid = { id: "kid", title: "Проверка" };
   c.hear({ state: state("working") });

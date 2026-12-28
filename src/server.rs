@@ -286,7 +286,8 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
             let job = async { if v["later"] == true { chats.later(&c, s("text"), &list("files")).await } else { chats.send(&c, s("text"), &list("files"), v["instead"].as_str()).await } };
             chats.once(&c, s("mark"), job).await.map(|_| Value::Null)
         }
-        "chat.sent" => Ok(chats.get(s("chat"))?.sent(s("mark")).await.into()),
+        // A chat that isn't here any more has nothing of it.
+        "chat.sent" => Ok(match chats.get(s("chat")) { Ok(c) => c.sent(s("mark")).await, Err(_) => false }.into()),
         "chat.queue" => match s("do") {
             "now" => chats.now(&chats.get(s("chat"))?, s("of")).await,
             _ => chats.queued(&chats.get(s("chat"))?, s("of"), false).await,
