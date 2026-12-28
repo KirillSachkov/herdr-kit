@@ -11,7 +11,7 @@ import { toggle as measure } from "./perf.js";
 import { measured, zoom } from "./size.js";
 import { all as sides, end as endSide, seen, typing } from "./side.js";
 import { left } from "./slots.js";
-import { folderOf } from "./where.js";
+import { folderOf, releaseForTerminal } from "./where.js";
 import * as store from "./store.js";
 import { flags, unlinked, wrong } from "./talk.js";
 import { nameOf, resumeOf, startOf } from "./agents.js";
@@ -137,7 +137,7 @@ export class Bar {
     terminal: async r => {
       // It may have begun to work since the menu was opened.
       if (["working", "blocked"].includes(this.chats.list.find(c => c.id === r.chat)?.status)) return store.say(T("The agent is still working"), T("Stop it, then the thread can go on in a terminal"));
-      const session = (r.chat ? (await this.engine.call("chat.release", { chat: r.chat })).session : null) ?? r.session;
+      const session = await releaseForTerminal(this.engine, r);
       await this.start(r.project, session ? resumeOf(r.agent, session) : startOf(r.agent), r.cwd);
     },
     /** The agent writes the brief and starts the new thread itself; for one that broke off the engine does. */

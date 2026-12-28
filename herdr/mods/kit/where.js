@@ -25,3 +25,12 @@ export function where(d, { trees = [], branches = [] }) {
     anew: () => ({ tree: "new", from: branch ?? null }),
   };
 }
+
+/** A saved pin may refer to a session retired by /clear. The engine must
+ *  identify it before a terminal can take over, even without an open chat. */
+export async function releaseForTerminal(engine, row) {
+  const { agent, session, cwd, title } = row;
+  if (!row.chat && !session) return null;
+  const chat = row.chat ?? (await engine.call("chat.new", { agent, session, cwd, title, updated: 0, open: false })).chat;
+  return (await engine.call("chat.release", { chat })).session;
+}
