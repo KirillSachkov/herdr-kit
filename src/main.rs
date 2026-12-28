@@ -26,6 +26,7 @@ mod office;
 mod proc;
 mod relay;
 mod projects;
+mod workspaces;
 mod server;
 mod sessions;
 mod setup;

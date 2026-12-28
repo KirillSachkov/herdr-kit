@@ -2,8 +2,9 @@
 
 /** The folder of a draft; a new worktree isn't there yet, so it's the project. */
 export const folderOf = d => d.tree && d.tree !== "new" ? d.tree : d.project;
-/** The same for the engine. */
-export const startOf = d => ({ cwd: folderOf(d), ...(d.tree === "new" ? { tree: "new", from: d.from ?? undefined } : {}) });
+/** New chats in different workspaces never reuse one another’s unsent words. */
+export const draftKey = d => d.workspace ? `new:${d.workspace.id}:${d.workspace.revision}` : "new";
+export const startOf = d => ({ cwd: folderOf(d), ...(d.workspace ? { workspace: { id: d.workspace.id, revision: d.workspace.revision } } : {}), ...(d.tree === "new" ? { tree: "new", from: d.from ?? undefined } : {}) });
 
 /** The same draft, once its checkout isn't there any more: back in the project's own. `trees`: all there are now. */
 export const there = (d, trees) => d.tree && d.tree !== "new" && !trees.some(x => x.path === d.tree) ? { ...d, tree: null, from: null } : d;

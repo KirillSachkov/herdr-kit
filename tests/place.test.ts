@@ -6,7 +6,7 @@ import { Folders } from "../herdr/mods/kit/folders.js";
 import { inTurn, mail, talk } from "../herdr/mods/kit/mail.js";
 import { target } from "../herdr/mods/kit/markdown.js";
 import { blockOf, left, next, pick, room, runs, sides, SLOTS } from "../herdr/mods/kit/slots.js";
-import { folderOf, startOf, there, where } from "../herdr/mods/kit/where.js";
+import { draftKey, folderOf, startOf, there, where } from "../herdr/mods/kit/where.js";
 
 // The link
 
@@ -221,4 +221,14 @@ test("with the last thread of a folder go its quiet terminals", () => {
 test("a terminal is started with the name its block in the layout waits for", () => {
   const l = runs(3, "/r", "/r/web");
   expect([blockOf(3), l[l.indexOf("--name") + 1], SLOTS]).toEqual(["side-3", "kit-side-3", 12]);
+});
+
+test("one checkout keeps distinct workspace drafts and only sends the reference", () => {
+  const ordinary = { project: "/shop", tree: null };
+  const a = { ...ordinary, workspace: { id: "a", revision: 1, name: "Shop", count: 3 } };
+  const b = { ...a, workspace: { id: "b", revision: 1 } };
+  const changed = { ...a, workspace: { id: "a", revision: 2 } };
+  expect(new Set([ordinary, a, b, changed].map(draftKey)).size).toBe(4);
+  expect(startOf(a)).toEqual({ cwd: "/shop", workspace: { id: "a", revision: 1 } });
+  expect(startOf(ordinary)).toEqual({ cwd: "/shop" });
 });

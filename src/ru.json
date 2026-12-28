@@ -1,4 +1,10 @@
 {
+  "This workspace needs a new Codex chat in Ask, Edits or Plan mode without a new worktree": "Для этого пространства откройте новый чат Codex в режиме запроса, правок или плана без нового рабочего дерева",
+  "Workspace changed or unavailable. Choose it again in a new chat. Previous messages are retained.": "Пространство изменилось или недоступно. Выберите его снова в новом чате. Прежняя переписка сохранена.",
+  "Enter a workspace name": "Введите название пространства",
+  "Give each resource a unique alias without spaces or slashes": "Дайте каждому ресурсу уникальный псевдоним без пробелов и косых черт",
+  "Choose separate folders. Nested workspace roots are unsupported.": "Выберите отдельные папки. Вложенные корни пространства пока не поддерживаются.",
+  "Codex did not confirm the workspace permissions. No message was sent.": "Codex не подтвердил права пространства. Сообщение не отправлено.",
   "Enter a file name without a path": "Введите имя файла без пути",
   "Couldn't get the video frame": "Не удалось получить кадр видео",
   "Couldn't copy the file": "Не удалось скопировать файл",

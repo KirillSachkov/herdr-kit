@@ -189,7 +189,7 @@ export function openNew(d) {
 }
 /** Where a new chat goes; where.js reads it. */
 export const draft = () => shared(DRAFT) ?? { project: chosen(), tree: null };
-export const setDraft = d => setShared(DRAFT, { ...draft(), ...d });
+export const setDraft = d => setShared(DRAFT, { ...draft(), ...("project" in d ? { workspace: null } : {}), ...d });
 /** Model, effort and access last chosen for each agent. Nothing chosen: the agent's own settings. */
 export const taste = agent => shared(TASTE)?.[agent] ?? {};
 export const setTaste = (agent, t) => setShared(TASTE, { ...shared(TASTE), [agent]: { ...taste(agent), ...t } });

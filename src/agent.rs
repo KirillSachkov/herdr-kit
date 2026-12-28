@@ -40,6 +40,8 @@ impl std::error::Error for NotNow {}
 /// Calls for one chat come one at a time, except `stop`, `answer` and `stop_job`: those reach a turn that goes on.
 /// What the agent says meanwhile goes to the chat's `Talk`.
 pub trait Agent: Send + Sync {
+    /// An adapter opts in only if it can enforce the resource map.
+    fn workspace(&self, _mode: Option<&str>) -> anyhow::Result<()> { Err(crate::workspaces::incompatible().into()) }
     /// Runs a program of its own for each chat: worth starting while the person still writes, and ending when nobody needs it.
     fn solo(&self) -> bool { false }
     /// To ask what it offers is to start a program the person may never use: done only when they choose it.

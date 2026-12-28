@@ -386,6 +386,7 @@ impl Chats {
     /// The window can start the successor itself, even when the previous agent has no turns left.
     /// Keep a second send from changing the source between reading it and transferring its children.
     pub async fn transfer(&self, c: &Arc<Chat>, a: &Value, trees: &Path) -> Result<Value> {
+        if c.lock().meta.workspace.is_some() { bail!(workspaces::incompatible()) }
         let _one = c.op.lock().await;
         let handoff = a["kind"] == "handoff";
         let branch = a["kind"] == "branch";
@@ -434,6 +435,7 @@ impl Chats {
 
     /// The button "Hand over": the agent writes the brief. One that broke off can't: then it's made of the last messages. Returns the new thread if it's already there.
     pub async fn hand_off(&self, c: &Arc<Chat>, agent: &str) -> Result<Option<String>> {
+        if c.lock().meta.workspace.is_some() { bail!(workspaces::incompatible()) }
         self.agent(agent)?;
         self.load(c).await?;
         let (broke, brief) = {

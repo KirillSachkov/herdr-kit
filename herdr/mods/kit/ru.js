@@ -1,5 +1,18 @@
 // Russian, by the English text in the code. Forms for 1, 2 and 5 are divided by "|"; "##" tells apart meanings that Russian says differently.
 export default {
+  "The workspace changed. Check your draft.": "Пространство изменилось. Проверьте черновик.",
+  "Choose the mode and agent in a new workspace chat.": "Выберите режим и агента в новом чате пространства.",
+  "Shared instructions": "Общие инструкции",
+  "Primary folder": "Основная папка",
+  "Additional folder": "Дополнительная папка",
+  "Alias": "Псевдоним",
+  "Workspace": "Пространство",
+  "New workspace…": "Новое пространство…",
+  "New workspace": "Новое пространство",
+  "The first folder is primary. Choose Codex and an explicit access mode before sending.": "Первая папка основная. До отправки выберите Codex и укажите режим доступа.",
+  "Read only": "Только чтение",
+  "Read and write": "Чтение и запись",
+  "Create workspace": "Создать пространство",
   "Run tests": "Запуск тестов",
   "Search files": "Поиск по файлам",
   "Check changes": "Проверка изменений",
