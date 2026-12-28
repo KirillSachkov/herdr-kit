@@ -9,15 +9,27 @@ import { base, near } from "./model.js";
 import * as store from "./store.js";
 import { unlinked, wrong } from "./talk.js";
 import { icon } from "./ui.js";
-import { folderOf } from "./where.js";
+import { folderOf, reference, resolveSpace, visibleRoots, single } from "./where.js";
 
 /** The folder of the thread on screen. */
 export class Place {
-  constructor(engine) { this.folders = new Folders(engine); }
+  constructor(engine) { this.engine = engine; this.folders = new Folders(engine); }
   look() {
     if (store.chatShown()) {
       const o = store.opened();
-      return this.in(o.new ? folderOf(store.draft()) : o.cwd, null);
+      const d = o.new ? store.draft() : o;
+      const ref = reference(d.workspace ?? (!o.new && this.engine.known.chats?.list.find(c => c.id === o.chat)?.workspace));
+      if (ref) {
+        this.bare = false; this.now = null;
+        const w = resolveSpace(this.engine.known.topics.get("workspaces"), ref);
+        if (!w) return null;
+        const resources = visibleRoots(w,ref), dirs = resources.filter(x => !single(x));
+        const selected = dirs.find(x => x.id === store.spaceRoot(ref)) ?? dirs.find(x => x.id === w.primary);
+        if (!selected) return null;
+        const cwd = selected.path;
+        return { workspace: ref, resources, selected, cwd, root: cwd, home: cwd, pane: null, git: selected.kind === "repository" };
+      }
+      return this.in(o.new ? folderOf(d) : o.cwd, null);
     }
     const space = spaces().find(s => s.active), tab = space?.tabs.find(t => t.active);
     if (space?.machine) return { away: true };
@@ -39,6 +51,18 @@ export class Place {
   }
 }
 
+/** All panels use the same selected checkout. A document opens as a file, never as its parent folder. */
+export function rootsBar(t, place, files = false) {
+  if (!place?.workspace) return [];
+  const items = place.resources.filter(r => files || !single(r));
+  return [h_flex().id("kit-resource-roots").w_full().h(32).flex_none().items_center().px(7).gap(4).overflow_scroll()
+    .children(items.map(r => h_flex().id("kit-root-" + r.id).h(24).flex_none().px(7).rounded(6).gap(4).items_center().cursor_pointer().text_size(12)
+      .when(r.id === place.selected.id, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
+      .tooltip(r.path + " · " + (r.access === "write" ? T("Read and write") : T("Read only")))
+      .child((r.access === "read" ? "◦ " : "") + r.alias)
+      .on_click((_e,cx) => { if (single(r)) store.openFile(place.root,r.path); else store.chooseRoot(place.workspace,r.id); cx.notify(); })))];
+}
+
 /** Changed files of one checkout, followed live. */
 export class Repo {
   /** `part`: whose tab of the panel it feeds. While that isn't on screen nothing is read. */
@@ -46,7 +70,9 @@ export class Repo {
   get away() { return window()?.visible === false || store.panelShown() !== this.part; }
   get topic() { return `${this.git ? "repo" : "dir"}:${this.root}`; }
   follow(place) {
-    if (place.root === this.root && place.git === this.git) return false;
+    const same = JSON.stringify(this.workspace) === JSON.stringify(place.workspace);
+    if (same && place.root === this.root && place.git === this.git) return false;
+    this.workspace = place.workspace;
     if (this.root) this.engine.leave(this.topic);
     this.root = place.root; this.home = place.home; this.git = place.git;
     this.data = this.engine.known.repos.get(this.root) ?? null; this.error = null; this.late = false; this.since = Date.now();
@@ -63,16 +89,16 @@ export class Repo {
   async load() {
     if (this.busy || this.away) { this.late = true; return; }
     this.busy = true; this.late = false;
-    const { root } = this;
+    const { root, workspace } = this;
     try {
-      const data = await this.engine.call("git.changes", { root });
-      if (root === this.root) {
+      const data = await this.engine.call("git.changes", { root, workspace });
+      if (root === this.root && workspace === this.workspace) {
         this.data = data; this.error = null;
         keep(this.engine.known.repos, root, data);
         this.moved?.(data);
       }
     } catch (e) {
-      if (root === this.root) {
+      if (root === this.root && workspace === this.workspace) {
         this.error = wrong(e, T("Couldn't read the changes")).text;
         // The checkout was removed: back to the thread's own.
         if (root !== this.home && !unlinked(this.error)) store.setTree(this.home, this.home);
@@ -150,7 +176,7 @@ export class Rows {
 
 /** The checkout on screen; a choice when the repository has several. */
 export function treeName(t, repo, place, short) {
-  const list = repo.data?.trees ?? [], many = list.length > 1;
+  const list = repo.data?.trees ?? [], many = !place.workspace && list.length > 1;
   return h_flex().id("kit-tree-name").h(24).min_w(0).gap(6).px(6).ml(-6).items_center().rounded(6)
     .when(many, el => el.cursor_pointer().hover(s => s.bg(t.hover)).tooltip(T("Choose a worktree"))
       .on_click(() => store.openMenu({ trees: { list, root: place.root, home: place.home } })))

@@ -6,10 +6,92 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+- Group sidebar chats in one pass and sort workspaces when the list changes.
+- Open a failed first command directly under its group without losing the live reply.
+- Keep the Open button available when switching folders immediately after opening the terminal panel.
+- Test [workspaces](docs/workspaces.md) in an isolated macOS profile. Group repositories and documents, choose access per resource, search by alias and switch between Git diffs in Kit or Snow.
+- Build Snow from Kit 0.23.0 with an optional pinned Dot chat. Check an upgrade outside the installed profile.
+
+## [0.23.0] - 2026-12-28
+
 ### Added
 
-- [Herdr Snow](README.md#herdr-snow) adds a separate layout with optional pixel snowfall in Kit and Dot chats.
-- Optional [personal Dot chat](dot/README.md) for macOS with Gmail delivery, unread counts and adaptive polling.
+- **Agent steps** share one row. Click a failure to inspect the command. The summary also shows when a retry succeeded.
+- **Command output** scrolls separately. Copy the command or its saved output independently.
+
+### Fixed
+
+- **Long chats** reuse history measurements as the reply streams. Selecting text or opening a step pauses following. Returning to a recent thread keeps your reading position.
+
+## [0.22.2] - 2026-12-28
+
+### Fixed
+
+- **Chat** no longer flickers or jumps as commands and subagents report progress during a long reply.
+
+## [0.22.1] - 2026-12-28
+
+### Fixed
+
+- **Opening a chat** no longer shifts the conversation several times as collapsed agent steps load.
+
+## [0.22.0] - 2026-12-27
+
+### Added
+
+- **Commands in chat** – type `/` to compact context, start over, change models or open a copy. The list also includes all commands and skills the agent offers for the project. Codex distinguishes `/compact` from a skill named `$compact`.
+
+## [0.21.2] - 2026-12-27
+
+### Fixed
+
+- **Claude’s context meter** follows the working window shown by `/context`, even when the model can hold more.
+- **Switching back to an agent** keeps its default model setting unless you picked a model yourself.
+
+## [0.21.1] - 2026-12-27
+
+### Fixed
+
+- **Reading position on desktop** stays put when a question or earlier paragraphs load above an answer already in view, even on a slow connection.
+
+## [0.21.0] - 2026-12-27
+
+### Added
+
+- **Continuous chat history** on desktop and phone. Scroll through long answers and expanded steps. Search and the message rail take you to the matching part of the chat.
+- **New messages** takes you back to the live answer. You can read earlier messages while the agent writes and return to your place after switching between recent threads.
+- **Page Up, Page Down, Home and End** move through a chat when the message field is empty.
+
+## [0.20.0] - 2026-12-27
+
+### Added
+
+- **Message rail** on the right. Hover to preview prompts and replies, scroll through them and click to jump. Search your messages with ⌘⇧H or Ctrl+Shift+H.
+- **Continue from a message** via right-click or the rail. Handoff also lets you choose a model. The new session gets a short brief and a link to a snapshot of the conversation.
+
+## [0.19.1] - 2026-12-27
+
+### Added
+
+- **File actions** in chat, Files and Changes. Open in a chosen app or browser, show the original in its folder, copy a file, an image, a path or text, and save a copy to Downloads or a folder of your choice. Existing files are kept.
+- **Pictures and PDF pages** support zoom, panning and copying. Browse chat pictures with the arrow keys. Right-click a video to copy or save a frame with `ffmpeg`.
+
+### Fixed
+
+- Local HTML keeps input and scroll position across source view, panel resizes and visits to other files. Reload when you choose. Links inside the page have their own menus and keep queries and anchors. Hidden pages pause their players and timers.
+- Large or minified source files open without syntax highlighting to avoid blocking the window.
+
+## [0.18.0] - 2026-12-27
+
+### Added
+
+- **Mobile image viewer.** Double-tap or pinch to zoom, drag to pan and tap the percentage to fit. Copy the picture or share the original where the browser supports it. Update the [service on your VPS](docs/mobile.md).
+
+## [0.17.0] - 2026-12-27
+
+### Added
+
+- **Images on your phone**. Preview pictures in chat or tap the gallery button at the top of a thread to swipe through them and save originals. Update Kit on your computer and the [service on your VPS](docs/mobile.md).
 
 ## [0.16.0] - 2026-12-27
 
@@ -210,7 +292,18 @@ The first release. Tested with Herdr 0.1.21 on macOS (Apple Silicon) and Linux.
 
 The texts of the window are in Russian.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.22.2...v0.23.0
+[0.22.2]: https://github.com/KirillSachkov/herdr-kit/compare/v0.22.1...v0.22.2
+[0.22.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.22.0...v0.22.1
+[0.22.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.21.2...v0.22.0
+[0.21.2]: https://github.com/KirillSachkov/herdr-kit/compare/v0.21.1...v0.21.2
+[0.21.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.21.0...v0.21.1
+[0.21.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.20.0...v0.21.0
+[0.20.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.19.1...v0.20.0
+[0.19.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.18.0...v0.19.1
+[0.18.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.17.0...v0.18.0
+[0.17.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.13.1...v0.14.0

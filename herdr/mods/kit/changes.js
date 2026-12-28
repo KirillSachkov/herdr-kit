@@ -11,11 +11,12 @@ import { Draft, noteCard, sendButton } from "./comments.js";
 import { build, chosen, folded, keyOf, names, ROOM } from "./diff.js";
 import { Motion } from "./motion.js";
 import { codeFont } from "./font.js";
-import { empty, kindColor, MARK, markColor, Place, Repo, Rows, treeName } from "./panel.js";
+import { empty, kindColor, MARK, markColor, rootsBar, Place, Repo, Rows, treeName } from "./panel.js";
 import { measured, pointer } from "./size.js";
 import * as store from "./store.js";
 import { wrong } from "./talk.js";
-import { icon, iconButton, pictures, shot, shown } from "./ui.js";
+import { menuFor, thumbnail } from "./file-tools.js";
+import { icon, iconButton, pictures, shown } from "./ui.js";
 
 /** From this width the files stand beside the diff, not over it. */
 export const WIDE = 760, SIDE = 270;
@@ -40,11 +41,11 @@ function sectionsOf(d) {
   return [{ id: "work", title: T("Not committed"), files: inOrder(d.work) }, { id: "branch", title: own ? T("Committed, not pushed") : T("Commits of the branch"), files: inOrder(d.done) }].filter(s => s.files.length);
 }
 /** Puts into `diffs` those that are open in the list and new or moved on; false when there were none. `on`: the file on show. */
-async function fill(engine, root, all, diffs, folds, on) {
+async function fill(engine, root, all, diffs, folds, on, workspace) {
   const c = chosen(all, on), open = c && keyOf(c.s.id, c.f);
   let n = 0;
   const want = all.map(s => ({ id: s.id, files: s.files.filter(f => { const key = keyOf(s.id, f); return (!folded(folds, key, f, n++) || key === open) && diffs.get(key)?.v !== f.v; }) })).filter(s => s.files.length);
-  const got = await Promise.all(want.map(s => engine.call("git.diffs", { root, scope: s.id, files: s.files.map(f => ({ path: f.path, m: f.m })) })));
+  const got = await Promise.all(want.map(s => engine.call("git.diffs", { root, workspace, scope: s.id, files: s.files.map(f => ({ path: f.path, m: f.m })) })));
   want.forEach((s, i) => {
     for (const f of s.files) {
       const d = got[i][f.path];
@@ -80,7 +81,7 @@ export class Changes {
     this.stamp = 0;
     this.view = new Rows(cx, "kit-diff", 80);
     this.names = new Rows(cx, "kit-changed", 80);
-    this.engine = new Engine(cx, [], topic => { this.repo.event(topic); });
+    this.engine = new Engine(cx, ["workspaces"], topic => { this.repo.event(topic); });
     this.place = new Place(this.engine);
     this.repo = new Repo(this.engine, "changes", () => this.fetch());
     this.scope = { id: "all" };
@@ -120,7 +121,7 @@ export class Changes {
     this.stamp++;
     if (scope.id === "all" || scope.id === "work") return this.fetch();
     const mine = this.scope;
-    this.engine.call("git.commit", { root: this.repo.root, commit: scope.id }).then(files => { mine.files = files; }, e => { mine.error = wrong(e, T("Couldn't read the commit")).text; })
+    this.engine.call("git.commit", { root: this.repo.root, workspace: this.repo.workspace, commit: scope.id }).then(files => { mine.files = files; }, e => { mine.error = wrong(e, T("Couldn't read the commit")).text; })
       .then(() => { this.stamp++; if (this.scope === mine) this.fetch(); });
   }
   /** Shows a file's diff from its top. */
@@ -155,7 +156,7 @@ export class Changes {
       const known = new Set(all.flatMap(s => s.files.map(f => keyOf(s.id, f))));
       for (const key of diffs.keys()) if (!known.has(key)) diffs.delete(key);
       try {
-        if (!await fill(this.engine, root, all, diffs, this.folds, this.next ?? this.active)) return;
+        if (!await fill(this.engine, root, all, diffs, this.folds, this.next ?? this.active, this.repo.workspace)) return;
         this.error = null;
       } catch (e) { this.error = wrong(e, T("Couldn't read the changes")).text; }
       this.stamp++;
@@ -165,9 +166,9 @@ export class Changes {
 
   /** What the list of diffs draws, kept between redraws: a hover changes none of it. */
   items(cols, line, room) {
-    const key = [this.repo.data, store.tree(), store.all(), this.active, this.draft, this.draft?.height(room - ROOM.side), this.stamp, cols, line, room, pictures(), JSON.stringify(store.notes())];
+    const key = [this.repo.data, store.tree(), store.all(), this.active, this.draft, this.draft?.height(room - ROOM.side), this.stamp, cols, line, room, pictures(), JSON.stringify(store.notes(this.repo.workspace))];
     if (!this.kept || key.some((x, i) => x !== this.kept.key[i])) this.kept = { key, items: build({
-      sections: this.sections(), diffs: this.diffs, folds: this.folds, notes: store.notes().filter(n => n.root === this.repo.root), all: store.all(), active: this.active, error: this.error, cols, line, room, pic: f => this.pic(f),
+      sections: this.sections(), diffs: this.diffs, folds: this.folds, notes: store.notes(this.repo.workspace).filter(n => n.root === this.repo.root), all: store.all(), active: this.active, error: this.error, cols, line, room, pic: f => this.pic(f),
       draft: this.draft && { at: this.draftAt, target: this.draft.target, height: this.draft.height(room - ROOM.side) },
     }) };
     return this.kept.items;
@@ -196,15 +197,15 @@ export class Changes {
   write(cx, key, target, back = false) {
     this.draft?.leave();
     this.draftAt = key;
-    this.draft = new Draft(cx, this.engine, target, left => { this.draft = null; if (!left) this.focus.focus(); }, back);
+    this.draft = new Draft(cx, this.engine, { ...target, workspace: this.repo.workspace }, left => { this.draft = null; if (!left) this.focus.focus(); }, back);
   }
   /** A comment begun before comes back with the diff it was written under. */
   resume(cx) {
     if (this.draft || this.repo.away || !this.repo.data) return;
-    const c = chosen(this.sections(), this.active), h = c && store.halfOf(this.repo.root, c.f.path), key = c && keyOf(c.s.id, c.f);
+    const c = chosen(this.sections(), this.active), h = c && store.halfOf(this.repo.root, c.f.path, this.repo.workspace), key = c && keyOf(c.s.id, c.f);
     if (!h || !this.diffs.get(key)?.rows.some(r => h.old ? r.k === "-" && r.o === h.b : r.k !== "-" && r.n === h.b)) return;
     this.write(cx, key, h, true);
-    store.keepHalf(this.repo.root, c.f.path, null);
+    store.keepHalf(this.repo.root, c.f.path, null, this.repo.workspace);
     cx.notify();
   }
   flush() { this.draft?.leave(); }
@@ -213,7 +214,7 @@ export class Changes {
     this.motion.begin(cx);
     const place = this.place.look();
     if (!place || place.away) return empty(t, place ? T("Changes of another machine aren't shown here") : this.engine.error ?? T("Open a thread to see its changes here"));
-    if (!place.git) return empty(t, T`${base(place.root)} isn't a git repository, there is nothing to compare the changes with`);
+    if (!place.git) return div().flex().flex_col().size_full().children(rootsBar(t,place)).child(empty(t, T`${base(place.root)} isn't a git repository, there is nothing to compare the changes with`));
     if (this.repo.follow(place)) { this.visit(place.root); this.stamp++; this.draft?.leave(); this.error = this.next = null; this.scope = { id: "all" }; }
     this.repo.wake();
     // The names may be known from the files beside; the diffs are asked for without waiting for them again.
@@ -248,6 +249,7 @@ export class Changes {
         if (this.pull) { store.setSplit(this.pull.h); this.pull = null; } else if (this.drag) this.drop(cx); else return;
         cx.notify();
       })
+      .children(rootsBar(t, place))
       .child(this.header(t, place, here ? data : null, here ? files : []))
       .children(!here ? [] : !files.length ? [empty(t, said)] : wide
         ? [h_flex().flex_1().min_h(0).w_full().items_stretch().border_t(1).border_color(t.border).child(diff())
@@ -285,12 +287,12 @@ export class Changes {
     if (x.k === "dir") return row.on_click((_e, cx) => { const k = `${x.id}:${x.path}`; if (!this.closed.delete(k)) this.closed.add(k); cx.notify(); })
       .child(icon(x.open ? "chevron-down" : "chevron-right", 12).text_color(t.dim)).child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(x.name));
     const { f } = x, key = keyOf(x.id, f), color = markColor(t, f.m), on = this.on === key;
-    const count = store.notes().filter(n => n.root === this.repo.root && n.path === f.path && !n.sent).length;
+    const count = store.notes(this.repo.workspace).filter(n => n.root === this.repo.root && n.path === f.path && !n.sent).length;
     return row.when(Boolean(on), el => el.bg(t.selected)).tooltip(`${MARK[f.m] ?? f.m}: ${f.path}`)
       .drag_paths([`${this.repo.root}/${f.path}`])
       .on_hover((over, cx) => { if (over) this.under = key; else if (this.under === key) this.under = null; else return; this.names.settled(cx); })
       .on_click((e, cx) => { if (e.click_count === 2 && f.m !== "D") this.openFile(f, key); else cx.spawn(cx => this.go(cx, x.id, f)); cx.notify(); })
-      .on_mouse_down("right", () => store.openMenu({ file: { path: `${this.repo.root}/${f.path}`, gone: f.m === "D" } }))
+      .on_mouse_down("right", menuFor(this.file(f)))
       .child(icon("file-text", 14).text_color(color))
       .child(h_flex().flex_1().min_w(0).gap(8).child(div().min_w(0).truncate().text_color(t.foreground).child(x.name))
         .when(Boolean(x.about), el => el.child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(x.about))))
@@ -302,6 +304,7 @@ export class Changes {
         div().w(11).flex_none().text_size(12).text_right().font_medium().text_color(color).child(f.m === "?" ? "A" : f.m),
       ].filter(Boolean));
   }
+  file(f) { return { path: `${this.repo.root}/${f.path}`, root: this.repo.root, gone: f.m === "D", from: "changes" }; }
   openFile(f, key) {
     const r = this.diffs.get(key)?.rows?.find(r => r.k === "+");
     store.openFile(this.repo.root, f.path, { from: "changes", ...(r && r.n > 1 ? { a: r.n } : {}) });
@@ -315,7 +318,7 @@ export class Changes {
     if (x.k === "say") return div().h(x.h).px(14).pt(10).text_size(12.5).text_color(t.dim).child(x.text);
     if (x.k === "pic") {
       const p = this.pic(x.f);
-      return h_flex().h(x.h).w_full().px(14).py(12).items_start().children(p ? [shot(t, `kit-pic-${i}`, p, (this.geom?.[2] ?? 500) - 28, x.h - 24, () => this.openFile(x.f, ""))] : [div().text_size(12.5).text_color(t.dim).child(T("Loading…"))]);
+      return h_flex().h(x.h).w_full().px(14).py(12).items_start().children(p ? [thumbnail(t, `kit-pic-${i}`, p, (this.geom?.[2] ?? 500) - 28, x.h - 24, () => this.openFile(x.f, ""), this.file(x.f))] : [div().text_size(12.5).text_color(t.dim).child(T("Loading…"))]);
     }
     if (x.k === "gap") return h_flex().h(x.h).w_full().pl(at.gutter).items_center().text_size(11.5).text_color(t.dim).child(div().min_w(0).truncate().child(x.text ? `⋯ ${x.text}` : "⋯"));
     if (x.k === "draft") return div().h(x.h).w_full().px(14).py(5).child(this.draft ? this.motion.enter("draft", this.draft.render(t, (this.geom?.[2] ?? 500) - 28)) : "");
@@ -328,6 +331,7 @@ export class Changes {
   head(t, { f, key, folded, count }, i) {
     const name = base(f.path);
     return h_flex().id(`diff-${key}`).h(ROOM.head).w_full().pl(10).pr(10).gap(7).items_center().border_t(i ? 1 : 0).border_color(t.border).cursor_pointer().hover(s => s.bg(t.hover))
+      .on_mouse_down("right", menuFor(this.file(f)))
       .on_click((_e, cx) => { this.folds.set(key, !folded); this.stamp++; this.fetch(); cx.notify(); })
       .child(icon(folded ? "chevron-right" : "chevron-down", 12).text_color(t.dim))
       .child(h_flex().flex_1().min_w(0).gap(8).child(div().min_w(0).truncate().font_medium().child(name)).child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(f.path.slice(0, -name.length - 1))))

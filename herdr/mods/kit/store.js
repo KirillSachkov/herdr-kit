@@ -1,13 +1,19 @@
 import { nativeWindows, slash } from "./platform.js";
 // Pins, the chosen project and the way from a click to an open thread.
-import { closeOverlay, openOverlay, agents, exec, home, layout, notify, panes, pickFolder, props, run, setShared, settings, shared, spaces, terminals, window } from "herdr";
+import { closeOverlay, openOverlay, agents, home, layout, notify, panes, pickFolder, props, run, setShared, shared, spaces, terminals } from "herdr";
+import { launch, revealed } from "./openers.js";
+import { keep, known } from "./known.js";
+import { imageName } from "./actions.js";
+export { on } from "./openers.js";
+export { revealed };
 import { ready } from "./agents.js";
 import { lang, T } from "./lang.js";
 import { buildProjects, buildThreads, guestsOf, heir, LOOK, turned, UNREAD, usedOf } from "./model.js";
 import { format } from "./code.js";
 import { mail, talk } from "./mail.js";
-import { leads } from "./talk.js";
-import { folderOf } from "./where.js";
+import { leads, wrong } from "./talk.js";
+import { terminalTarget } from "./slots.js";
+import { draftKey, folderOf, inScope } from "./where.js";
 
 const PINNED_PROJECTS = "kit.pins.projects", PINNED_THREADS = "kit.pins.threads", ADDED = "kit.projects", HIDDEN = "kit.projects.gone", TOLD = "kit.projects.told", CHOSEN = "kit.project", LOOKED = "kit.look", FOCUS = "kit.focus", SHARE = "kit.share", ONE = "kit.one", FOLDS = "kit.folds", AGENT = "kit.agent", VISITS = "kit.visits";
 export const pinnedProjects = () => shared(PINNED_PROJECTS) ?? [];
@@ -157,6 +163,11 @@ export const threads = (sessions, folders, chats, every = false) =>
 // The centre: the open terminals, or a chat in their place. One chat view shows any of them.
 const OPENED = "kit.open", DRAFT = "kit.draft", TASTE = "kit.taste";
 /** What the chat view shows: { new: true }, or { chat?, session?, fork?, before?, agent, cwd, project, title }. */
+export const spaceRoot = ref => {
+  const chosen = shared("kit.workspace.root");
+  return chosen?.id === ref.id && chosen.revision === ref.revision ? chosen.root : null;
+};
+export const chooseRoot = (ref, root) => setShared("kit.workspace.root", { id: ref.id, revision: ref.revision, root });
 export const opened = () => shared(OPENED) ?? { new: true };
 export const chatShown = () => node("center")?.active === "chat";
 const centre = id => { if (node("center")?.active !== id) run("layout.select", { stack: "center", child: id }); };
@@ -175,16 +186,17 @@ export function backToChat(chats) {
   return there;
 }
 /** An empty chat; `d` sets what it starts with: { project, tree }. */
+export function editSpace(id) { openNew({ spaceEditor: id || "new" }); }
 export function openNew(d) {
   const project = d?.project ?? chosen();
-  setDraft({ ...(project !== draft().project ? { tree: null } : {}), project, ...d });
+  setDraft({ spaceEditor: null, ...(project !== draft().project ? { tree: null } : {}), project, ...d });
   if (project) choose(project);
   setShared(OPENED, { new: true, at: Date.now() });
   centre("chat");
 }
 /** Where a new chat goes; where.js reads it. */
 export const draft = () => shared(DRAFT) ?? { project: chosen(), tree: null };
-export const setDraft = d => setShared(DRAFT, { ...draft(), ...d });
+export const setDraft = d => setShared(DRAFT, { ...draft(), ...("project" in d ? { workspace: null } : {}), ...d });
 /** Model, effort and access last chosen for each agent. Nothing chosen: the agent's own settings. */
 export const taste = agent => shared(TASTE)?.[agent] ?? {};
 export const setTaste = (agent, t) => setShared(TASTE, { ...shared(TASTE), [agent]: { ...taste(agent), ...t } });
@@ -232,7 +244,7 @@ export const words = box("kit.words");
 
 
 export function openThread(r) {
-  if (r.kind === "past") return openChat({ chat: r.chat, session: r.session, agent: r.agent, cwd: r.cwd, project: r.project, title: r.title, order: r.order });
+  if (r.kind === "past") return openChat({ chat: r.chat, workspace: r.workspace, session: r.session, agent: r.agent, cwd: r.cwd, project: r.project, title: r.title, order: r.order });
   showTerminals();
   run("pane.focus", { pane: r.pane });
 }
@@ -263,6 +275,7 @@ export const openMobile = () => open({ kind: "dialog", width: 436, height: 514, 
 export const openUpdates = () => open({ kind: "dialog", width: 540, height: 442, props: { view: "updates" } });
 export const openSearch = () => open({ kind: "dialog", width: 560, height: 440, props: { view: "search" } });
 export const openKeys = () => open({ kind: "dialog", width: 720, height: 560, props: { view: "keys" } });
+export const openSave = file => open({ kind: "dialog", width: 470, height: 214, props: { view: "save", file } });
 export const openRename = row => open({ kind: "dialog", width: 420, height: 60, props: { view: "rename", row } });
 /** `tall`: the room below the button; there is more to choose from than a low window can show. */
 export const openLook = tall => open({ kind: "popup", width: 336, props: { view: "look", tall } });
@@ -335,24 +348,32 @@ export function openFile(root, path, more = {}) {
   files.post({ root, path, ...more });
   showPanel("files", true);
 }
-/** To the program the system has for it: a site to the person's own browser. */
-export const outside = what => { if (what) (nativeWindows ? exec("explorer.exe", [what]) : on().wsl ? sh('case "$1" in *://*|mailto:*) rundll32.exe url.dll,FileProtocolHandler "$1" ;; *) explorer.exe "$(wslpath -w "$1")" ;; esac', what) : exec(on().mac ? "open" : "xdg-open", [what])).catch(() => {}); };
-/** Herdr on Windows runs what we start inside its Linux, `wsl`; the programs of Windows can be called from there. */
-export const on = () => ({ mac: window()?.platform === "macos", wsl: Boolean(settings()?.wsl) });
-const sh = (script, ...args) => exec("sh", ["-c", script, "sh", ...args]);
-/** A file in the program that shows folders, and what that is called. */
-export const reveal = path => { (nativeWindows ? exec("explorer.exe", ["/select,", path.replaceAll("/", "\\")]) : on().mac ? exec("open", ["-R", path]) : on().wsl ? sh('explorer.exe "/select,$(wslpath -w "$1")"', path) : sh('xdg-open "$(dirname "$1")"', path)).catch(() => {}); };
-export const revealed = () => on().mac ? T("Show in Finder") : nativeWindows || on().wsl ? T("Show in Explorer") : T("Show in the file manager");
+export const outside = target => launch(target).catch(e => say(T("Couldn't open it"), wrong(e).why));
+let download = 0;
+/** A toast can outlive a file or a change of thread. Bind it to this exact saved copy. */
+export function copySaved(path) {
+  const recent = known().downloads ??= new Map();
+  const id = `saved-${Date.now()}-${++download}`;
+  keep(recent, id, path);
+  notify({ title: T("Copy saved") + " · " + revealed(), body: path, level: "success", action: { name: `kit.${id}` } });
+}
+export function showSaved(id) {
+  const path = known().downloads?.get(id);
+  if (path) outside({ path, reveal: true });
+}
+export const fileMenu = (file, more = {}) => openMenu({ file, ...more }, 268);
+export const fileAction = (id, file, app) => please("asset", { id, file, app });
 /** Files an agent refers to open here, sites and what belongs to other programs, such as a letter, outside. */
 export function openLink(url) {
   const to = leads(url), out = to?.page ?? to?.out;
-  if (out) outside(out); else if (to) openFile(null, to.path, to.line ? { a: to.line } : {});
+  if (out) outside({ url: out }); else if (to) openFile(null, to.path, { a: to.line, suffix: to.suffix });
 }
 /** The menu of a link or of a file in the chat. `paths`: where the file may be, the first that is there counts; `url`: what isn't a file. */
-export async function linkMenu(engine, { paths, url }) {
-  if (!paths) return openMenu({ link: url });
-  const there = await engine.call("exists", { paths }).catch(() => []), n = paths.findIndex((_, i) => there[i]);
-  openMenu({ file: { path: paths[Math.max(0, n)], gone: n < 0 } });
+export async function linkMenu(engine, { paths, url, ...more }) {
+  if (!paths) return openMenu({ link: url, selected: more.selected }, 248);
+  const there = await engine.call("exists", { paths }, true).catch(() => []), n = paths.findIndex((_, i) => there[i]);
+  const path = paths[Math.max(0, n)];
+  fileMenu({ path, suggested: imageName(path, more.resource), gone: n < 0, dir: there[n] === "dir", ...more });
 }
 // The terminals of the panel, see side.js: which one each folder shows, and a request to open one there, { fresh } for one more.
 const SIDE = "kit.side";
@@ -361,9 +382,13 @@ export const tellHere = h => { if (JSON.stringify(h) !== JSON.stringify(shared("
 export const sideOf = root => shared(SIDE)?.[root] ?? null;
 export const setSide = (root, name) => { const { [root]: was, ...rest } = shared(SIDE) ?? {}; if ((was ?? null) !== name) setShared(SIDE, Object.fromEntries([...(name ? [[root, name]] : []), ...Object.entries(rest).slice(0, 49)])); };
 export const side = box("kit.side.ask");
-/** When one was last asked for. */
-export const sideAsked = () => shared("kit.side.ask")?.at ?? 0;
-export function askSide(fresh = false) { side.post({ fresh }); if (panelShown() !== "side") showPanel("side", true); }
+export const sideAsked = () => shared("kit.side.ask");
+export function sideTarget() {
+  const o = opened();
+  const w = chatShown() && (o.new ? draft().workspace : o.workspace ?? known().chats?.list.find(c => c.id === o.chat)?.workspace);
+  return terminalTarget(w, w ? spaceRoot(w) : here().folder);
+}
+export function askSide(fresh = false) { side.post({ fresh, target: sideTarget() }); if (panelShown() !== "side") showPanel("side", true); }
 /** The keyboard goes back to the thread. */
 export function backToThread() {
   if (chatShown()) return knowChat({ back: Date.now() });
@@ -406,19 +431,20 @@ export const edits = () => Object.values(shared(EDITS) ?? {});
 export const keepEdit = (full, v) => one(EDITS, full, v);
 /** A comment begun and left, one for a file: its target and `text`. */
 // No NUL between them: Herdr cuts a key there.
-const half = (root, path) => `${root}\n${path}`;
-export const halfOf = (root, path) => shared(HALVES)?.[half(root, path)] ?? null;
-export const keepHalf = (root, path, v) => one(HALVES, half(root, path), v);
+const half = (root, path, workspace) => (workspace ? draftKey({ workspace }) + "\n" : "") + root + "\n" + path;
+export const halfOf = (root, path, workspace) => shared(HALVES)?.[half(root, path, workspace)] ?? null;
+export const keepHalf = (root, path, v, workspace = v?.workspace) => one(HALVES, half(root, path, workspace), v);
 
-// Comments. One is waiting until it's sent; a sent one stays for a few days as a reminder.
+// Mutations retain the other scopes. Only the active one is visible in a view.
 const KEEP = 3 * 86_400_000;
-export const notes = () => shared(NOTES) ?? [];
+const allNotes = () => shared(NOTES) ?? [];
+export const notes = workspace => allNotes().filter(n => inScope(n, workspace));
 const setNotes = l => setShared(NOTES, l.filter(n => !n.sent || Date.now() - n.sent < KEEP));
-export const waiting = root => notes().filter(n => n.root === root && !n.sent);
-export const addNote = n => setNotes([...notes(), { ...n, id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}` }]);
-export const editNote = (id, text) => setNotes(notes().map(n => n.id === id ? { ...n, text, sent: undefined } : n));
-export const removeNote = id => setNotes(notes().filter(n => n.id !== id));
-export const markSent = list => { const ids = new Set(list.map(n => n.id)); setNotes(notes().map(n => ids.has(n.id) ? { ...n, sent: Date.now() } : n)); };
+export const waiting = (root, workspace) => notes(workspace).filter(n => n.root === root && !n.sent);
+export const addNote = n => setNotes([...allNotes(), { ...n, id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}` }]);
+export const editNote = (id, text) => setNotes(allNotes().map(n => n.id === id ? { ...n, text, sent: undefined } : n));
+export const removeNote = id => setNotes(allNotes().filter(n => n.id !== id));
+export const markSent = list => { const ids = new Set(list.map(n => n.id)); setNotes(allNotes().map(n => ids.has(n.id) ? { ...n, sent: Date.now() } : n)); };
 
 /** Comments go into the open thread's message field, not sent: the person may want to add a word. The bar pastes them: { pane }. */
 export const pastes = box("kit.paste", 3000);

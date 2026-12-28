@@ -122,19 +122,19 @@ impl Chats {
         let Some(to) = was.to.clone() else { return Ok(()) };
         let (old, next) = (c.agent(), self.agent(&to.agent)?);
         old.leave(c).await?;
-        c.with(Talk::gone);
+        // A resolved model (possibly with a context suffix) is not a choice to replay on resume.
+        c.with(|t| { t.gone(); t.model = None; });
         {
             let mut i = c.lock();
             let (now, last) = (i.meta.legs.len(), i.talk.items().iter().rev().find(|i| i["kind"] == "user").map(leg_of));
             // A message that never got to the agent isn't a word said to it.
-            let said = !i.meta.new_here() && (last == Some(now) || last.is_none() && now == 0 && !i.talk.items().is_empty());
-            let actual = i.talk.model.take();
+            let said = !i.meta.new_here() && (last == Some(now) || last.is_none() && now == 0 && i.talk.items().iter().any(|item| item["id"] != "cleared"));
             let m = &mut i.meta;
             // The same access as before. Nothing chosen means the settings of each agent, and those of the next may allow more.
             m.mode = m.mode.take().or_else(|| self.catalog.read()[&m.agent]["now"]["mode"].as_str().map(str::to_owned)).or(Some("ask".into()));
             if said {
                 let (session, theirs, until) = match m.session.take() { Some(s) => (s, false, undone), None => (m.fork.take().unwrap_or_default(), true, undone.or(m.before.take())) };
-                m.legs.push(Leg { agent: m.agent.clone(), session, model: m.model.take().or(actual), effort: m.effort.take(), speed: m.speed.take(), since: m.since.take(), until, theirs });
+                m.legs.push(Leg { agent: m.agent.clone(), session, model: m.model.take(), effort: m.effort.take(), speed: m.speed.take(), since: m.since.take(), until, theirs });
             } else if undone.is_some() && let Some(l) = m.legs.iter_mut().rev().find(|l| Some(&l.session) == m.session.as_ref()) { l.until = undone; }
             // What was undone is still in its session: it would remember it.
             let undone: HashSet<String> = m.legs.iter().filter(|l| l.until.is_some()).map(|l| l.session.clone()).collect();
@@ -222,7 +222,7 @@ fn excerpt(m: &Meta, items: &[Value], plan: &[Value], back: bool) -> String {
 
 /// The task list and a bounded conversation, also used to start a separate thread.
 pub(super) fn history_text(m: &Meta, items: &[Value], plan: &[Value], back: bool, budget: usize) -> (String, String) {
-    struct Piece { who: String, text: String, user: bool }
+    struct Piece { who: String, text: String, user: bool, prose: bool }
     let who = |leg: usize| m.legs.get(leg).map_or(&m.agent, |l| &l.agent);
     let turn = items.iter().rposition(|i| i["kind"] == "user").unwrap_or(0);
     let (mut leg, mut left) = (0, PRINTED);
@@ -239,16 +239,22 @@ pub(super) fn history_text(m: &Meta, items: &[Value], plan: &[Value], back: bool
     for (n, i) in items.iter().enumerate() {
         if i["kind"] == "user" { leg = leg_of(i); }
         let Some((user, s)) = threads::line(i) else { continue };
-        let mut text = tools::clip(&s, ONE.min(budget / 4));
+        let limit = ONE.min(budget / 4);
+        let mut text = if s.chars().count() > limit {
+            let half = (limit.saturating_sub(24) / 2).max(1);
+            let tail = s.char_indices().rev().nth(half - 1).unwrap().0;
+            format!("{}\n[… middle omitted …]\n{}", tools::clip(&s, half), &s[tail..])
+        } else { s };
         if let Some(d) = i["tool"]["detail"].as_str().map(str::trim).filter(|d| !d.is_empty() && !d.contains('\n') && !text.contains(d)) { text += &format!(" ({})", tools::clip(d, 200)); }
         if let Some(p) = prints.get(&n) { text += &format!("\n```\n{p}\n```"); }
-        l.push(Piece { who: if user { "User".into() } else { format!("Agent ({})", who(leg)) }, text, user });
+        l.push(Piece { who: if user { "User".into() } else { format!("Agent ({})", who(leg)) }, text, user, prose: i["kind"] == "text" });
     }
     let size = |p: &Piece| p.text.chars().count() + 24;
     let first = if back { None } else { l.iter().position(|p| p.user) };
     // A long run of commands can otherwise crowd out the request they were for.
     let latest = l.iter().rposition(|p| p.user);
-    let keep = |n| Some(n) == first || Some(n) == latest;
+    let reply = l.iter().rposition(|p| p.prose);
+    let keep = |n| Some(n) == first || Some(n) == latest || Some(n) == reply;
     let mut room = budget;
     for n in 0..l.len() { if keep(n) { room = room.saturating_sub(size(&l[n])); } }
     let mut from = l.len();
@@ -269,7 +275,7 @@ pub(super) fn history_text(m: &Meta, items: &[Value], plan: &[Value], back: bool
     for (n, piece) in l.iter().enumerate() {
         if n < from && !keep(n) { skipped += 1; continue }
         if skipped > 0 {
-            add(&Piece { who: "…".into(), text: format!("({skipped} steps are left out here)"), user: false });
+            add(&Piece { who: "…".into(), text: format!("({skipped} steps are left out here)"), user: false, prose: false });
             skipped = 0;
         }
         add(piece);
@@ -329,6 +335,19 @@ mod tests {
         again.load(&c).await.unwrap();
         assert_eq!(told(&c), all);
         assert_eq!(again.sessions().len(), 2);
+    }
+    #[tokio::test]
+    async fn a_default_model_is_still_the_agents_choice_after_a_switch() {
+        let b = two();
+        let c = b.chat();
+        b.turn(&c, "one").await;
+        c.with(|t| t.model = Some("large[1m]".into()));
+        b.choose(&c, "codex");
+        b.turn(&c, "two").await;
+        b.all.set(&c, &json!({"agent": "claude"})).unwrap();
+        assert_eq!(meta(&c).to.unwrap().model, None);
+        b.turn(&c, "three").await;
+        assert_eq!(meta(&c).model, None);
     }
     #[tokio::test]
     async fn one_that_comes_back_works_as_it_did_here() {
@@ -461,10 +480,11 @@ mod tests {
     }
     #[test]
     fn a_short_brief_keeps_the_latest_request_even_after_many_steps() {
-        let mut items = vec![json!({"kind":"user", "text":"Build the shop"}), json!({"kind":"user", "text":"Check the cart"})];
+        let mut items = vec![json!({"kind":"user", "text":"Build the shop"}), json!({"kind":"user", "text":"Check the cart"}), json!({"kind":"text","text":format!("First line {} last line", "a".repeat(9000))})];
         for n in 0..500 { items.push(json!({"kind":"tool", "tool":{"title":format!("Step {n}"), "out":"x".repeat(2000)}})); }
         let (_, text) = history_text(&Meta::default(), &items, &[], false, 16_000);
         assert!(text.contains("Build the shop") && text.contains("Check the cart") && text.contains("Step 499"));
+        assert!(text.contains("First line") && text.contains("last line"));
         assert!(text.chars().count() < 16_100 && text.contains("left out here"));
     }
     #[test]

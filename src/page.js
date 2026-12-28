@@ -8,6 +8,12 @@
 
   // Its name, also one that changes: the browser tells only of the first.
   if (top === self) {
+    // The first animation callback still runs before the document's first paint.
+    // Never start the screencast on the blank target that precedes the file.
+    if (location.protocol === "file:") {
+      const next = requestAnimationFrame.bind(window);
+      next(() => next(() => tell({ painted: true })));
+    }
     let was = "";
     const name = () => { if (document.title !== was) tell({ title: was = document.title }); };
     addEventListener("DOMContentLoaded", () => { name(); new MutationObserver(name).observe(document.head ?? document, { subtree: true, childList: true, characterData: true }); });
@@ -36,16 +42,79 @@
     if (now !== cursor) tell({ cursor: cursor = now });
   }, { capture: true, passive: true });
 
-  // Links that lead out of the file are for the panel, and so are windows it would open.
+  // Anchors on this page keep normal browser behaviour. All other destinations go through the panel.
+  const presented = new WeakMap();
+  const link = e => e.composedPath().find(x => x instanceof HTMLAnchorElement && x.href);
+  const external = u => u && !/^(?:blob|data|about|javascript|chrome|view-source):/i.test(u);
   addEventListener("click", e => {
-    const a = e.composedPath().find(x => x instanceof HTMLAnchorElement && x.href);
-    if (!a || e.button || e.defaultPrevented) return;
-    const url = a.href, here = url.split("#")[0] === location.href.split("#")[0];
-    if (here || /^(blob|data|about|javascript):/i.test(url)) return;
+    const a = link(e);
+    if (!a || e.button || e.defaultPrevented || !external(a.href)) return;
+    const url = a.href;
+    if ((e.ctrlKey || e.metaKey || e.shiftKey) && e.isTrusted) {
+      e.preventDefault();
+      return tell({ menu: { url } });
+    }
+    if (a.hasAttribute("download") && url.startsWith("file:")) {
+      e.preventDefault();
+      tell({ download: url, suggested: a.download });
+      return;
+    }
+    if (url.split("#")[0] === location.href.split("#")[0]) return;
     e.preventDefault();
     tell({ link: url });
   });
-  window.open = url => { if (url) tell({ link: new URL(url, location.href).href }); return null; };
+  addEventListener("auxclick", e => {
+    const url = link(e)?.href;
+    if (e.isTrusted && !e.defaultPrevented && e.button === 1 && external(url)) { e.preventDefault(); tell({ menu: { url } }); }
+  });
+  addEventListener("contextmenu", async e => {
+    if (!e.isTrusted || e.defaultPrevented) return;
+    e.preventDefault();
+    const href = link(e)?.href, url = external(href) ? href : undefined;
+    const media = e.composedPath().find(x => x instanceof HTMLImageElement || x instanceof HTMLMediaElement);
+    const src = media?.currentSrc || media?.src;
+    if (src?.startsWith("file:")) {
+      const frame = media instanceof HTMLVideoElement && media.videoWidth && Number.isFinite(media.currentTime) ? presented.get(media) ?? media.currentTime : undefined;
+      return tell({ menu: { url: src, link: url, frame } });
+    }
+    if (src && media instanceof HTMLImageElement) {
+      // A loaded image, including a blob with no path. Never fetch the URL a second time.
+      const resource = /^https?:/i.test(src) ? src : undefined;
+      try {
+        let data;
+        if (/^data:image\/(?:png|jpeg|webp|gif|bmp|avif);base64,/i.test(src)) data = src.slice(src.indexOf(",") + 1);
+        else if (src.startsWith("blob:")) {
+          const blob = await (await fetch(src)).blob();
+          if (blob.size <= 24 * 1024 * 1024 && /^image\/(?:png|jpeg|webp|gif|bmp|avif)$/i.test(blob.type)) {
+            const reader = new FileReader();
+            data = await new Promise((ok, no) => { reader.onload = () => ok(reader.result.split(",")[1]); reader.onerror = no; reader.readAsDataURL(blob); });
+          }
+        }
+        if (!data && !resource && media.naturalWidth * media.naturalHeight <= 16_000_000) {
+          const c = document.createElement("canvas");
+          c.width = media.naturalWidth; c.height = media.naturalHeight;
+          c.getContext("2d").drawImage(media, 0, 0);
+          data = c.toDataURL("image/png").split(",")[1];
+        }
+        if (resource || data && data.length <= 32 * 1024 * 1024) return tell({ picture: { data, resource, link: url } });
+      } catch {}
+      return tell({ unavailable: true });
+    }
+    const selected = String(getSelection()).trim();
+    tell({ menu: { url: url || (external(src) ? src : undefined), selected: selected || undefined } });
+  });
+  window.open = url => { if (url) { const dest = new URL(url, location.href).href; if (external(dest)) tell({ link: dest }); } return null; };
+  // Send only the player area, not the empty part of the panel above and below it.
+  addEventListener("loadedmetadata", ({ target }) => {
+    if (!(target instanceof HTMLVideoElement && target.videoWidth && target.videoHeight)) return;
+    if (target.dataset.kit !== undefined) tell({ movie: [target.videoWidth, target.videoHeight] });
+    // currentTime can be between frames, or past the last frame at the end of playback.
+    const shown = (_now, info) => {
+      presented.set(target, info.mediaTime);
+      target.requestVideoFrameCallback(shown);
+    };
+    target.requestVideoFrameCallback?.(shown);
+  }, true);
   // A video this browser can't play.
   addEventListener("error", e => { if (e.target?.dataset?.kit !== undefined) tell({ failed: true }); }, true);
 

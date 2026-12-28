@@ -9,6 +9,16 @@ export function linesOf(text, { start, end }) {
   return { a, b: b > a && text[end - 1] === "\n" ? b - 1 : b };
 }
 
+/** A bare cursor or a selection across lines quotes whole lines, otherwise just the selected words.
+ * Only copy the range being quoted, even when a very long file is redrawn. */
+export function quoteOf(text, range) {
+  const { start, end } = range, at = linesOf(text, range);
+  if (at.a === at.b && end > start) return { ...at, quote: text.slice(start, end).replace(/\n$/, "") };
+  const from = start ? text.lastIndexOf("\n", start - 1) + 1 : 0;
+  const to = end > start && text[end - 1] === "\n" ? end - 1 : text.indexOf("\n", end);
+  return { ...at, quote: text.slice(from, to < 0 ? undefined : to) };
+}
+
 /** Offsets of whole lines a…b, for putting a selection there. */
 export function spanOf(text, a, b) {
   let at = 0, start = 0;
@@ -58,6 +68,17 @@ export function format(notes, home) {
 
 const EXT = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", cjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html", zsh: "sh", bash: "sh", yml: "yaml", markdown: "md" };
 export const langOf = path => { const e = path.includes(".") ? path.split(".").pop().toLowerCase() : "txt"; return EXT[e] ?? e; };
+// Syntax highlighting in the native editor traverses the whole buffer on scroll.
+// Plain mode keeps editing, folding, line numbers and selections even for large or minified files.
+export function editorLanguage(path, text) {
+  if (text.length > 256 * 1024) return "plain";
+  for (let from = 0; from + 16384 <= text.length;) {
+    const end = text.indexOf("\n", from);
+    if (end < 0 || end - from >= 16384) return "plain";
+    from = end + 1;
+  }
+  return langOf(path);
+}
 export const isMarkdown = path => langOf(path) === "md";
 
 const HASH = new Set(["py", "sh", "yaml", "rb", "txt", "conf"]), PLAIN = new Set(["md", "txt", "lock", "csv", "log"]);

@@ -1,3 +1,4 @@
+import { releaseForTerminal } from "../herdr/mods/kit/where.js";
 import { expect, test } from "bun:test";
 import { feedMenu, transfers, captionMode, ago, heir, step, badges, busy, buildProjects, checkouts, buildThreads, limitsOf, nextReset, weekOf, matches, folderRows, guestsOf, near, sessionOf, unfolded, neat, only, whereOf, base, sections, turned, usedOf, hueOf, lively, LOOK, LOOKS, lookId, loudest, nextUp, saying, tally, UNREAD } from "../herdr/mods/kit/model.js";
 const id = (n: number) => `0000000${n}-0000-4000-8000-000000000000`;
@@ -301,4 +302,27 @@ test("a handoff needs a quiet source, tasks can start during a turn but never be
   for (const change of [{ blank: true }, { parent: "p", status: "blocked" }, { elsewhere: "cli" }, { kind: "shell" }, { kind: "agent", session: null }]) expect(transfers({ ...r, ...change })).toEqual([]);
   for (const key of ["kit-1", "s1", "s0"]) expect(matches(r, key)).toBe(true);
   expect(matches(r, "s2")).toBe(false);
+});
+
+test("resuming a pinned session always asks the engine, including after clear", async () => {
+  const old = session(9, { agent: "codex" });
+  const row = build({ pins: [old] }).find((x: any) => x.session === old.session);
+  expect(row.chat).toBeUndefined();
+  const events: string[] = [];
+  const engine = { call: async (op: string, args: any) => {
+    events.push(op);
+    if (op === "chat.new") {
+      expect(args.open).toBe(false);
+      expect(args.session).toBe(old.session);
+      return { chat: "original" };
+    }
+    expect(args.chat).toBe("original");
+    throw Error("workspace");
+  } };
+  await expect(releaseForTerminal(engine, row)).rejects.toThrow("workspace");
+  expect(events).toEqual(["chat.new", "chat.release"]);
+  await expect(releaseForTerminal({ call: async () => { throw Error("retired"); } }, row)).rejects.toThrow("retired");
+  const ok = { call: async (op: string) => op === "chat.new" ? { chat: "original" } : { session: "allowed" } };
+  expect(await releaseForTerminal(ok, row)).toBe("allowed");
+  expect(await releaseForTerminal(ok, { ...row, chat: "original" })).toBe("allowed");
 });

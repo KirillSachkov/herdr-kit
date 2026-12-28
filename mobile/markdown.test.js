@@ -17,3 +17,12 @@ test("only web links can open and replies cannot embed active content",()=>{
   assert.doesNotMatch(html,/<img|href="(?:javascript:|\/)/);
   assert.match(html,/href="https:\/\/shop.example" target="_blank" rel="noopener noreferrer"/);
 });
+
+test("local pictures and links need a matching handle and never embed arbitrary URLs",()=>{
+  const text="![shop](<front page.png>) [view](front%20page.png) ![file](unknown.jpg) ![web](https://shop.example/logo.png)";
+  const html=md.render(text,{pictures:[{link:"front page.png",key:"card"}]});
+  assert.match(html,/data-picture="card"/);
+  assert.match(html,/data-local="card"/);
+  assert.doesNotMatch(html,/<img|unknown.jpg|src=/);
+  assert.doesNotMatch(md.render(text),/data-picture|data-local/);
+});

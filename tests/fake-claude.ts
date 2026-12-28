@@ -80,7 +80,7 @@ async function turn({ content, uuid }: any) {
   const text = brief ? "handing over" : whole.startsWith("The agent of that thread broke off") ? "taking over" : whole.replace(/^<thread [^>]*>\n/, "").replace(/\n<note>.*<\/note>\n<\/thread>$/, "").replace(/^\$ .*\n?/gm, "").trim() || "command", has = (w: string) => text.includes(w) || Boolean(PLAIN[w] && text.includes(PLAIN[w]));
   if (text === "/clear") { session = crypto.randomUUID(); file = `${dir}/${session}.jsonl`; parent = null; out({ type: "conversation_reset" }); }
   else keep({ type: "user", uuid, message: { role: "user", content } });
-  out({ type: "system", subtype: "init", session_id: session, model: "claude-opus-5-6[1m]" });
+  out({ type: "system", subtype: "init", session_id: session, model: "claude-opus-5-6", claude_code_version: "2.1.358" });
   let bad = false;
   await sleep(200);
   const story = Object.entries(STORY).find(([w]) => text.includes(w))?.[1];
@@ -88,7 +88,7 @@ async function turn({ content, uuid }: any) {
   if (brief) run.push(`printf '# Goal\\n\\nGet the login fixed.\\n\\n## Left\\n\\n- run the tests' | ${brief}`);
   for (const command of run) { const p = Bun.spawn(["sh", "-c", command], { cwd, stderr: "pipe" }), [o, e] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]); await tool("Bash", { command, description: "" }, o + e, 100, await p.exited !== 0); if (/ (read|threads|find) /.test(`${command} `) || await p.exited) await say(o + e); }
   if (has("retry")) for (let i = 1; i < 4 && !stop; i++) { out({ type: "system", subtype: "api_retry", attempt: i, max_retries: 10, retry_delay_ms: 3000, error_status: 529 }); await sleep(3000); }
-  if (has("squeeze")) { out({ type: "system", subtype: "status", status: "compacting" }); await sleep(3000); out({ type: "system", subtype: "compact_boundary", compact_metadata: { pre_tokens: 182_000, post_tokens: 21_000 } }); }
+  if (has("squeeze") || text.startsWith("/compact")) { out({ type: "system", subtype: "status", status: "compacting" }); await sleep(3000); out({ type: "system", subtype: "compact_boundary", compact_metadata: { pre_tokens: 182_000, post_tokens: 21_000 } }); }
   if (has("agent")) { await say("I'll split the check between two helpers."); await Promise.all([helper("Check the login", 9), helper("Find outdated pages in the project docs", 5)]); }
   if (has("beside")) helper("Compare the changelogs", 60, true);
   if (has("back")) await dev();
@@ -142,16 +142,16 @@ async function turn({ content, uuid }: any) {
   else if (has("wake")) await say("## What I found\n\nThis is the whole answer, and it has to stay in sight.\n\n- The form loses the token\n- The link lives for an hour\n\nShall I fix it?", 12, "end_turn");
   else if (has("table")) await say("## Comparison\n\n| Tier | Setup | Price per month |\n|---|---|---|\n| Starter | a few minutes | $9 |\n| Team | about an hour | $29 |\n\nTo preview the page:\n\n```sh\nnpm run dev -- --port 3000\n```\n\nThe prices live in [src/app.js](src/app.js:2), the reference is [example](https://example.com).\n\n- Starter covers one project\n- Team adds **shared** threads\n\n> Start with Starter, upgrading takes one click.");
   else if (has("long")) await say(Array.from({ length: 40 }, (_, i) => `Paragraph ${i + 1}. ${["This is a long answer to check scrolling and how the feed stays at the end while the text grows.", "Every next one differs from the previous in words and length.", "Signing in checks the password, then the age of the link, and then opens the home page, where the list updates with no extra requests to the server and no delay.", "Briefly about the tests.", "Next it is worth looking at payments: two buttons, one check and an email that goes out once the money has arrived."][i * 7 % 5]}`).join("\n\n"), 6);
-  else if (!stop && text !== "/clear") await say(`Done. Got: "${text.split("\n")[0].slice(0, 80)}", images attached: ${content.filter(b => b.type === "image").length}.`);
-  out({ type: "result", ...speed(), is_error: bad, result: bad ? "API Error: 529 overloaded" : "", terminal_reason: stop ? "aborted" : "completed", modelUsage: { x: { contextWindow: 200000 } } });
+  else if (!stop && text !== "/clear" && !text.startsWith("/compact")) await say(`Done. Got: "${text.split("\n")[0].slice(0, 80)}", images attached: ${content.filter(b => b.type === "image").length}.`);
+  out({ type: "result", ...speed(), is_error: bad, result: bad ? "API Error: 529 overloaded" : "", terminal_reason: stop ? "aborted" : "completed", modelUsage: { "claude-opus-5-6": { contextWindow: 1000000 } } });
   if (has("wake") && !stop) {
     // A background task has come back: the agent goes on with no message of the person.
     state("idle"); await sleep(1500);
     keep({ type: "user", message: { role: "user", content: "<task-notification>\n<status>completed</status>\n</task-notification>" } });
-    out({ type: "system", subtype: "init", session_id: session, model: "claude-opus-5-6[1m]" }); await sleep(800);
+    out({ type: "system", subtype: "init", session_id: session, model: "claude-opus-5-6", claude_code_version: "2.1.358" }); await sleep(800);
     await tool("Bash", { command: "cat result.txt", description: "Read the result" }, "60 of 60");
     await say("The check in the background is over: 60 of 60.", 12, "end_turn");
-    out({ type: "result", is_error: false, result: "", terminal_reason: "completed", modelUsage: { x: { contextWindow: 200000 } } });
+    out({ type: "result", is_error: false, result: "", terminal_reason: "completed", modelUsage: { "claude-opus-5-6": { contextWindow: 1000000 } } });
   }
   busy = false;
   if (queue.length) turn(queue.shift()); else state("idle");
@@ -164,6 +164,7 @@ for await (const l of console) {
   if (v.type === "control_request" && v.request.subtype === "initialize") out({ type: "control_response", response: { subtype: "success", request_id: v.request_id, response: {
     models: [model("default", "Default (recommended)"), model("opus", "Opus 5.6"), model("fable", "Fable 5.2"), model("sonnet", "Sonnet 5.6"), model("haiku", "Haiku 5.5"), model("claude-opus-5-5", "Opus 5.5"), model("claude-sonnet-5-5", "Sonnet 5.5"), model("claude-opus-5", "Opus 5")],
     commands: [["review", "Review the changes"], ["code-review", "Two-axis code review"], ["compact", "Compact the context"], ["init", "Create CLAUDE.md"], ["research", "Research a question"]].map(([name, description]) => ({ name, description, ...(["compact", "init"].includes(name) ? { builtin: true } : {}) })) } } });
+  else if (v.type === "control_request" && v.request.subtype === "get_context_usage" && v.request.detail === "summary") out({ type: "control_response", response: { subtype: "success", request_id: v.request_id, response: { rawMaxTokens: 1000000, autoWindowAhead: 400000 } } });
   else if (v.type === "control_request" && v.request.subtype === "stop_task") { tasks.get(v.request.task_id)?.(); out({ type: "control_response", response: { subtype: "success", request_id: v.request_id } }); }
   else if (v.type === "control_request" && v.request.subtype !== "interrupt") { if (!stiff && "fastMode" in (v.request.settings ?? {})) fast = v.request.settings.fastMode; out({ type: "control_response", response: stiff ? { subtype: "error", request_id: v.request_id, error: "not now" } : { subtype: "success", request_id: v.request_id } }); }
   else if (v.type === "control_request") { stop = true; if (v.request.cancel_queued) for (const m of queue.splice(0)) life(m.uuid, "cancelled"); for (const f of waiting.values()) f({ behavior: "deny", message: "stop" }); waiting.clear(); out({ type: "control_response", response: { subtype: "success", request_id: v.request_id } }); }

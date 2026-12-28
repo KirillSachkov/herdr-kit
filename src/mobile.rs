@@ -282,6 +282,7 @@ fn worker(s: &Value) -> Result<Child> {
         source!("mobile/secure.js"),
         source!("mobile/channel.js"),
         source!("mobile/bridge.js"),
+        source!("mobile/pictures.js"),
         source!("mobile/desktop.js"),
         source!("mobile/limits.js"),
         source!("herdr/mods/kit/choice.js"),

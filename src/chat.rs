@@ -2,8 +2,10 @@
 use crate::{acp, agent::{Agent, Message, Past}, attach, catalog::Catalog, claude, history::{self, now}, hub::{Client, Hub}, talk::{Talk, problem}, tools};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
+use crate::workspaces::{self, Reference, Workspace, Workspaces};
 use serde_json::{Value, json};
 mod legs;
+mod outline;
 mod threads;
 pub use legs::{Leg, Next};
 pub use threads::plain;
@@ -15,6 +17,8 @@ pub struct Meta {
     pub agent: String,
     pub cwd: String,
     pub project: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<Reference>,
     #[serde(default)]
     pub session: Option<String>,
     /// The session this one began as a copy of.
@@ -89,6 +93,12 @@ pub struct Meta {
     queue: Vec<Value>,
 }
 impl Meta {
+    /// Keep the previous sessions searchable, without resuming any of them on a later agent switch.
+    pub fn retire(&mut self, old: Option<String>) {
+        (self.fork, self.before, self.since) = (None, None, None);
+        let legs = std::mem::take(&mut self.legs).into_iter().filter(|l| !l.theirs).map(|l| l.session);
+        self.past.extend(legs.chain(old));
+    }
     /// The error its last turn ended with: no file of an agent has it. None once a terminal went on after it.
     fn broke(&self, items: &[Value]) -> Option<Value> {
         let mut asked = items.iter().rev().filter(|i| i["kind"] == "user" && i["mid"] != true).map(|i| i["id"].as_str());
@@ -111,6 +121,8 @@ pub struct Inner {
     loaded: bool,
     /// The agent has more of it than is here: a session too big to keep.
     cut: bool,
+    /// Replaced when a reload changes the boundary with the journal.
+    history: Arc<()>,
     used: Instant,
     /// How much of it a view asked for last.
     limit: usize,
@@ -148,6 +160,32 @@ impl Chat {
     }
     fn agent(&self) -> Arc<dyn Agent> { self.agent.read().unwrap().clone() }
     fn drive(&self, a: Arc<dyn Agent>) { *self.agent.write().unwrap() = a; }
+    pub fn check_workspace(&self, a: &Value) -> Result<()> {
+        if a.get("workspace").is_some() && workspaces::reference(&a["workspace"])? != self.lock().meta.workspace {
+            bail!(workspaces::stale())
+        }
+        Ok(())
+    }
+    pub fn workspace(&self, m: &Meta) -> Result<Option<Workspace>> {
+        let Some(r) = &m.workspace else { return Ok(None) };
+        let w = self.all.upgrade().context(workspaces::stale())?.workspaces.resolve(r)?;
+        if m.cwd != w.cwd()? || m.to.is_some() || m.fork.is_some() || !m.legs.is_empty() { bail!(workspaces::stale()) }
+        self.agent().workspace(m.mode.as_deref())?;
+        Ok(Some(w))
+    }
+    // Also check before rewinding a turn or parking a message. Local images
+    // are read by the adapter itself, outside its tool sandbox.
+    fn check_message(&self, files: &[String]) -> Result<()> {
+        let m = {
+            let i = self.lock();
+            if i.meta.workspace.is_none() { return Ok(()) }
+            i.meta.clone()
+        };
+        if let Some(w) = self.workspace(&m)? {
+            for path in files { w.readable(std::path::Path::new(path))?; }
+        }
+        Ok(())
+    }
     fn topic(&self) -> String { format!("chat:{}", self.id) }
 
     /// The only way to change a conversation: views, the list and the disk hear of it from here.
@@ -222,7 +260,7 @@ impl Chat {
     fn state(&self, i: &Inner) -> Value {
         static REV: std::sync::LazyLock<AtomicU64> = std::sync::LazyLock::new(|| AtomicU64::new(now() * 1000));
         let (m, mut v) = (&i.meta, i.talk.state());
-        for (k, x) in [("id", json!(m.id)), ("agent", json!(m.agent)), ("cwd", json!(m.cwd)), ("project", json!(m.project)), ("session", json!(m.session)), ("title", json!(m.title)), ("model", json!(m.model)), ("effort", json!(m.effort)), ("speed", json!(m.speed)), ("mode", json!(m.mode)),
+        for (k, x) in [("id", json!(m.id)), ("agent", json!(m.agent)), ("cwd", json!(m.cwd)), ("project", json!(m.project)), ("workspace", json!(m.workspace)), ("session", json!(m.session)), ("title", json!(m.title)), ("model", json!(m.model)), ("effort", json!(m.effort)), ("speed", json!(m.speed)), ("mode", json!(m.mode)),
             ("updated", json!(m.updated)), ("named", json!(m.named)), ("open", json!(m.open)), ("closed", json!(m.closed)), ("parent", json!(m.parent)), ("from", json!(m.from)), ("handoff", json!(m.handoff)), ("owes", json!(m.owes)), ("fork", json!(m.fork.is_some())), ("to", json!(m.to)), ("root", m.legs.iter().find(|l| !l.theirs).map(|l| format!("{}:{}", l.agent, l.session)).into()), ("legs", m.legs.iter().map(|l| json!({"agent": l.agent, "session": l.session, "theirs": l.theirs, "model": l.model, "effort": l.effort, "speed": l.speed})).collect()), ("live", json!(self.agent().live(self))), ("end", json!(m.end)), ("line", if i.talk.idle() { json!(m.line) } else { json!(i.talk.line()) }), ("rev", json!(REV.fetch_add(1, Ordering::Relaxed)))] { v[k] = x; }
         v
     }
@@ -236,7 +274,7 @@ impl Chat {
         let from = (early.len() + i.talk.items().len()).saturating_sub(i.limit);
         let items: Vec<&Value> = early.iter().chain(i.talk.items()).skip(from).collect();
         // How many there are on the disk alone nobody has counted yet: at least one.
-        json!({"snapshot": {"state": self.state(i), "items": items, "older": from + (i.cut && early.is_empty()) as usize}})
+        json!({"snapshot": {"state": self.state(i), "items": items, "older": from + (i.cut && early.is_empty()) as usize, "paged": true}})
     }
     /// A title the agent made up: the person's own stays.
     pub fn name(&self, title: &str) {
@@ -271,11 +309,14 @@ fn some_id() -> String {
 }
 
 pub struct Chats {
+    pub workspaces: Workspaces,
     hub: Arc<Hub>,
     file: PathBuf,
     map: Mutex<HashMap<String, Arc<Chat>>>,
     agents: Vec<(&'static str, Arc<dyn Agent>)>,
     catalog: Arc<Catalog>,
+    /// One bounded read-ahead buffer shared by all history readers.
+    history: Mutex<Option<Arc<outline::History>>>,
     /// An agent started while the first message is being written, and what it was started with.
     spare: Mutex<Option<(String, Arc<Chat>)>>,
     /// Which of them is wanted: they may be ready in another order.
@@ -299,7 +340,7 @@ impl Chats {
             }
             l
         }).unwrap_or_default();
-        let all = Arc::new_cyclic(|me| Self { hub, file, map: Mutex::default(), agents, catalog, spare: Mutex::default(), wanted: AtomicU64::new(0), asked: AtomicBool::new(false), news: Mutex::default(), saving: Mutex::new(false), me: me.clone() });
+        let all = Arc::new_cyclic(|me| Self { workspaces: Workspaces::new(dir.join("workspaces.json"), hub.clone()), hub, file, map: Mutex::default(), agents, catalog, history: Mutex::default(), spare: Mutex::default(), wanted: AtomicU64::new(0), asked: AtomicBool::new(false), news: Mutex::default(), saving: Mutex::new(false), me: me.clone() });
         for mut m in metas {
             if m.made == 0 { m.made = now(); }
             if let Some(from) = m.copy() {
@@ -308,7 +349,7 @@ impl Chats {
                 // Its draft is kept by its id, for as long as there is something to copy.
                 if now().saturating_sub(m.made) > COPY || !all.agent(&m.agent).is_ok_and(|a| a.has(from)) { continue }
             // Opened and never spoken in: there is no session behind it, only a name.
-            } else if m.end.is_empty() && m.legs.is_empty() && m.agent == "claude" && m.session.as_deref().and_then(history::claude_file).is_none() { continue }
+            } else if m.end.is_empty() && m.legs.is_empty() && m.past.is_empty() && m.agent == "claude" && m.session.as_deref().and_then(history::claude_file).is_none() { continue }
             // The daemon went in the middle of a turn: the person has to know that nobody finished it.
             if m.end == "working" { (m.end, m.line) = ("error".into(), tr!("Interrupted: the engine restarted").into()); }
             if let Err(e) = all.make(m).map(|c| all.insert(c)) { eprintln!("chats.json: {e}"); }
@@ -328,6 +369,7 @@ impl Chats {
     /// An agent nobody has used for a while gives its memory back, and so does the conversation: both are on disk.
     /// However many chats were opened, only the last few keep an agent ready.
     fn rest(&self, after: Duration) {
+        self.history.lock().unwrap().take_if(|h| h.expired());
         let mut idle: Vec<_> = self.each().into_iter().filter_map(|c| { let i = c.lock(); let used = i.used; let q = i.talk.quiet(); drop(i); q.then_some((used, c)) }).collect();
         idle.sort_by_key(|(used, _)| std::cmp::Reverse(*used));
         let mut ready = 0;
@@ -344,7 +386,7 @@ impl Chats {
                 }
             } else if old && !self.hub.watched(&c.topic()) {
                 let mut i = c.lock();
-                if i.loaded && (i.meta.session.is_some() || !i.meta.legs.is_empty()) { i.talk.load(vec![], vec![]); i.loaded = false; }
+                if i.loaded && (i.meta.session.is_some() || !i.meta.legs.is_empty()) { i.talk.load(vec![], vec![]); i.loaded = false; i.history = Arc::new(()); }
             }
         }
     }
@@ -360,9 +402,10 @@ impl Chats {
         talk.queue = meta.queue.clone();
         // One that is new has no past to read.
         let loaded = meta.session.is_none() && meta.fork.is_none() && meta.legs.is_empty();
+        if loaded && !meta.past.is_empty() { talk.load(vec![cleared()], vec![]); }
         Ok(Arc::new(Chat {
             id: meta.id.clone(), agent: RwLock::new(self.agent(&meta.agent)?), claude: Default::default(), acp: Default::default(), op: Default::default(), hub: self.hub.clone(), all: self.me.clone(),
-            inner: Mutex::new(Inner { talk, meta, loaded, cut: false, used: Instant::now(), limit: 200, told: None, undone: None, scheduled: false }),
+            inner: Mutex::new(Inner { talk, meta, loaded, cut: false, history: Arc::new(()), used: Instant::now(), limit: 200, told: None, undone: None, scheduled: false }),
         }))
     }
     fn each(&self) -> Vec<Arc<Chat>> {
@@ -413,7 +456,7 @@ impl Chats {
         // The last to write has the newest. What ends because the daemon does was cut off: that's already written.
         let over = self.saving.lock().unwrap();
         if *over { return }
-        let metas: Vec<Meta> = self.each().iter().map(|c| { let i = c.lock(); Meta { queue: i.talk.owed(), ..i.meta.clone() } }).filter(|m| m.session.is_some() || m.fork.is_some() || !m.legs.is_empty()).collect();
+        let metas: Vec<Meta> = self.each().iter().map(|c| { let i = c.lock(); Meta { queue: i.talk.owed(), ..i.meta.clone() } }).filter(|m| m.session.is_some() || m.fork.is_some() || !m.legs.is_empty() || !m.past.is_empty()).collect();
         if let Err(e) = serde_json::to_string_pretty(&metas).map_err(Into::into).and_then(|s| crate::cache::write_down(&self.file, s)) {
             eprintln!("save chats: {e}");
         }
@@ -445,15 +488,33 @@ impl Chats {
 
     /// A new chat, or the one that already has `session`. It joins the open threads unless `open` is false; a number there is its place among them.
     pub fn create(&self, a: &Value) -> Result<Arc<Chat>> {
+        let workspace = workspaces::reference(&a["workspace"])?;
         let session = a["session"].as_str().filter(|s| !s.is_empty());
         if let Some(c) = session.and_then(|s| self.each().into_iter().find(|c| { let m = &c.lock().meta; m.session.as_deref() == Some(s) || m.legs.iter().any(|l| !l.theirs && l.session == s) })) {
+            c.check_workspace(a)?;
             if a["open"] != false { self.open_up(&c); }
             return Ok(c);
         }
+        if session.is_some_and(|s| self.each().iter().any(|c| {
+            let i = c.lock();
+            i.meta.workspace.is_some() && i.meta.past.iter().any(|x| x == s)
+        })) { bail!(workspaces::incompatible()) }
         let mut meta = Self::meta(a)?;
+        if let Some(r) = workspace {
+            if session.is_some() || meta.fork.is_some() || a["of"].is_string() || a["tree"].is_string() { bail!(workspaces::incompatible()) }
+            let w = self.workspaces.resolve(&r)?;
+            if meta.cwd != w.cwd()? { bail!(workspaces::stale()) }
+            self.agent(&meta.agent)?.workspace(meta.mode.as_deref())?;
+            meta.workspace = Some(r);
+        }
+        if let Some(fork) = meta.fork.as_deref()
+            && self.each().iter().any(|c| { let i = c.lock(); i.meta.workspace.is_some() && (i.meta.session.as_deref() == Some(fork) || i.meta.past.iter().any(|x| x == fork)) }) {
+            bail!(workspaces::incompatible())
+        }
         // A copy of a chat that more than one agent had: `leg` says whose part it ends in.
         if let Some(of) = a["of"].as_str().and_then(|id| self.get(id).ok()) {
             let of = of.lock().meta.clone();
+            if of.workspace.is_some() { bail!(workspaces::incompatible()) }
             if !of.legs.is_empty() && let Some(c) = of.copied(a["leg"].as_u64().map_or(of.legs.len(), |n| n as usize), meta.before.take()) {
                 meta = Meta { id: meta.id, project: meta.project, cwd: meta.cwd, title: meta.title, made: meta.made, open: meta.open, updated: meta.updated, ..c };
             }
@@ -480,10 +541,18 @@ impl Chats {
     }
     /// A started agent fits another chat only if everything it was started with is the same.
     fn key(m: &Meta) -> String {
-        json!([m.agent, m.cwd, m.model, m.effort, m.speed, m.mode, m.session, m.fork, m.before]).to_string()
+        json!([m.agent, m.cwd, m.workspace, m.model, m.effort, m.speed, m.mode, m.session, m.fork, m.before]).to_string()
     }
     /// The person began to write: an agent of its own takes a second or two to start, so it starts now.
     pub async fn prepare(&self, a: &Value) -> Result<()> {
+        if let Some(r) = workspaces::reference(&a["workspace"])? {
+            self.wanted.fetch_add(1, Ordering::Relaxed);
+            drop(self.spare.lock().unwrap().take());
+            let w = self.workspaces.resolve(&r)?;
+            if a["cwd"] != w.cwd()? { bail!(workspaces::stale()) }
+            self.agent(a["agent"].as_str().unwrap_or(""))?.workspace(a["mode"].as_str())?;
+            return Ok(())
+        }
         let c = self.make(Self::meta(&json!({"agent": a["agent"], "cwd": a["cwd"], "model": a["model"], "effort": a["effort"], "speed": a["speed"], "mode": a["mode"]}))?)?;
         let key = Self::key(&c.lock().meta);
         if !c.agent().solo() || self.spare.lock().unwrap().as_ref().is_some_and(|(k, c)| *k == key && c.agent().live(c)) { return Ok(()) }
@@ -491,9 +560,12 @@ impl Chats {
         // Nobody will want the last one: it ends here.
         drop(self.spare.lock().unwrap().take());
         self.ready(&c).await?;
-        if self.wanted.load(Ordering::Relaxed) != n { return Ok(()) }
         let last = Arc::downgrade(&c);
-        *self.spare.lock().unwrap() = Some((key, c));
+        {
+            let mut spare = self.spare.lock().unwrap();
+            if self.wanted.load(Ordering::Relaxed) != n { return Ok(()) }
+            *spare = Some((key, c));
+        }
         let me = self.me.clone();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_secs(300)).await;
@@ -521,7 +593,7 @@ impl Chats {
             i.talk.load(past.items, past.plan);
             if let Some(e) = i.meta.broke(i.talk.items()) { i.talk.put(e); }
         }
-        (i.loaded, i.cut) = (true, past.cut);
+        (i.loaded, i.cut, i.history) = (true, past.cut, Arc::new(()));
         self.hub.renew(&c.topic(), c.snapshot(&i, &[]));
         Ok(())
     }
@@ -530,15 +602,20 @@ impl Chats {
         let early = if more { self.early(c).await.unwrap_or_else(|e| { eprintln!("{e:#}"); vec![] }) } else { vec![] };
         c.show(client, limit, &early);
     }
-    /// What was said before the part that is here. Read each time: it's too big to keep.
+    /// What was said before the part that is here. Only history paging
+    /// caches a small interval of this journal.
     async fn early(&self, c: &Arc<Chat>) -> Result<Vec<Value>> {
         let (mut p, meta) = (Past { items: c.agent().whole(c).await?, ..Past::default() }, c.lock().meta.clone());
         self.join(&meta, &mut p, true).await;
-        let mut all = p.items;
-        let i = c.lock();
-        let n = i.talk.items().first().and_then(|f| all.iter().position(|x| x["id"] == f["id"])).unwrap_or(0);
-        all.truncate(n);
-        Ok(all)
+        // Finding the boundary and dropping large tool outputs must not
+        // hold the conversation lock while the agent is writing.
+        let first = c.lock().talk.items().first().map(|f| f["id"].clone());
+        Ok(tokio::task::spawn_blocking(move || {
+            let mut all = p.items;
+            let n = first.and_then(|id| all.iter().position(|x| x["id"] == id)).unwrap_or(0);
+            all.truncate(n);
+            all
+        }).await?)
     }
     /// Starts the agent ahead of the first message, so it answers sooner.
     pub async fn warm(&self, c: &Arc<Chat>) -> Result<()> {
@@ -555,9 +632,10 @@ impl Chats {
     pub async fn send(&self, c: &Arc<Chat>, text: &str, files: &[String], instead: Option<&str>) -> Result<()> {
         if text.trim().is_empty() && files.is_empty() { return Ok(()) }
         self.open()?;
+        c.check_message(files)?;
         if text.trim() == COMPACT && instead.is_none() && c.with(|t| t.wait(waiting(COMPACT))) { self.save(); return Ok(()) }
         let _one = c.op.lock().await;
-        if let Some(id) = instead { self.rewind(c, id).await?; }
+        if let Some(id) = instead { c.check_message(files)?; self.rewind(c, id).await?; }
         // It's for the next agent, and the one before isn't through.
         else if c.engaged() {
             c.with(|t| t.park(json!({"id": uuid::Uuid::new_v4().to_string(), "text": text, "files": files})));
@@ -568,6 +646,7 @@ impl Chats {
     }
     /// With `op` held. `waited`: the message's id in the queue, which it leaves only for the screen.
     async fn sending(&self, c: &Arc<Chat>, text: &str, files: &[String], waited: Option<&str>) -> Result<()> {
+        c.check_message(files)?;
         // What is on the screen has to be all that the agent knows.
         self.fill(c).await?;
         let undone = c.lock().undone.take();
@@ -640,11 +719,37 @@ impl Chats {
         self.hub.renew(&c.topic(), c.snapshot(&i, &[]));
         Ok(())
     }
+    /// A clean session in the same row. Never interrupt a job or carry a pending message across the boundary.
+    pub async fn clear(&self, c: &Arc<Chat>) -> Result<()> {
+        self.open()?;
+        let _one = c.op.lock().await;
+        {
+            let i = c.lock();
+            if !i.talk.quiet() || !i.talk.owed().is_empty() { bail!(said!("Finish pending work and empty the queue before clearing the conversation")) }
+            if i.meta.session.is_none() && i.meta.fork.is_none() && i.meta.legs.is_empty() { bail!(said!("The chat is still empty")) }
+        }
+        c.agent().leave(c).await?;
+        {
+            let mut i = c.lock();
+            let m = &mut i.meta;
+            let old = m.session.take();
+            m.retire(old);
+            m.end.clear();
+            m.line.clear();
+            m.asked = None;
+            m.updated = now();
+            (i.loaded, i.cut, i.history, i.undone) = (true, false, Arc::new(()), None);
+        }
+        c.with(|t| { t.gone(); t.model = None; t.anew(cleared()); });
+        self.save();
+        Ok(())
+    }
     /// After the turn that goes on: an agent told to do it now would drop its work.
     pub async fn compact(&self, c: &Arc<Chat>) -> Result<()> { self.later(c, COMPACT, &[]).await }
     /// The message waits for the end of the turn, or goes now if there's none.
     pub async fn later(&self, c: &Arc<Chat>, text: &str, files: &[String]) -> Result<()> {
         self.open()?;
+        c.check_message(files)?;
         if c.with(|t| t.wait(json!({"id": uuid::Uuid::new_v4().to_string(), "text": text, "files": files}))) {
             // It's accepted once nothing can lose it.
             self.save();
@@ -709,6 +814,8 @@ impl Chats {
         {
             let mut i = c.lock();
             let v = |k: &str| a.get(k).map(|v| v.as_str().filter(|s| !s.is_empty()).map(str::to_owned));
+            if i.meta.workspace.is_some() && (v("agent").is_some_and(|x| x.as_ref() != Some(&i.meta.agent))
+                || v("mode").is_some_and(|x| x != i.meta.mode)) { bail!(workspaces::incompatible()) }
             if let Some(Some(t)) = v("title") { (i.meta.title, i.meta.named) = (t, true); }
             // Another agent takes over with the next message; until then nothing of the one of now changes.
             if let Some(Some(agent)) = v("agent").filter(|a| a.as_ref() != Some(&i.meta.agent)) {
@@ -736,8 +843,23 @@ impl Chats {
         if go { c.next(); }
         Ok(())
     }
+    /// A changed map is a new trust boundary. History stays in the original chat.
+    pub async fn revise(&self, v: &Value, remove: bool) -> Result<Value> {
+        let r = workspaces::reference(&v["workspace"])?.context(workspaces::stale())?;
+        let change = self.workspaces.begin(r.clone(), (!remove).then_some(v))?;
+        for c in self.each() {
+            if !c.lock().meta.workspace.as_ref().is_some_and(|x| x.id == r.id && x.revision == r.revision) { continue }
+            let _one = c.op.lock().await;
+            self.halt(&c).await?;
+            c.agent().retire(&c).await?;
+        }
+        change.commit()
+    }
     /// Lets go of the conversation, so that a terminal can go on with it. The chat stays known.
     pub async fn release(&self, c: &Arc<Chat>) -> Result<Value> {
+        if c.lock().meta.workspace.is_some() {
+            bail!(said!("A terminal cannot continue this workspace chat with its current permissions"))
+        }
         let _one = c.op.lock().await;
         if !c.lock().talk.idle() { let _ = c.agent().stop(c).await; }
         c.agent().leave(c).await?;
@@ -785,7 +907,7 @@ mod tests {
     #[derive(Default)]
     pub(super) struct Script { pub said: Mutex<Vec<(String, bool)>>, pub broken: AtomicBool, pub live: Mutex<HashSet<String>>, left: AtomicU64, slow: AtomicU64,
         /// What is on the disk, and how much of it is too far from the end.
-        pub disk: Mutex<Vec<Value>>, far: AtomicU64,
+        pub disk: Mutex<Vec<Value>>, far: AtomicU64, reads: AtomicU64,
         /// The same for each session, once it `writes`; and what came in front of each message.
         pub files: Mutex<HashMap<String, Vec<Value>>>, pub writes: AtomicBool, pub before: Mutex<Vec<Option<String>>> }
     impl Agent for Script {
@@ -824,7 +946,10 @@ mod tests {
             let far = self.far.load(Ordering::Relaxed) as usize;
             Box::pin(async move { Ok((!loaded).then(|| Past { items: self.disk.lock().unwrap()[far..].to_vec(), plan: vec![], cut: far > 0 })) })
         }
-        fn whole<'a>(&'a self, _: &'a Arc<Chat>) -> Fut<'a, Vec<Value>> { Box::pin(async { Ok(self.disk.lock().unwrap().clone()) }) }
+        fn whole<'a>(&'a self, _: &'a Arc<Chat>) -> Fut<'a, Vec<Value>> {
+            self.reads.fetch_add(1, Ordering::Relaxed);
+            Box::pin(async { Ok(self.disk.lock().unwrap().clone()) })
+        }
         fn kept<'a>(&'a self, c: &'a Arc<Chat>) -> Fut<'a, bool> { Box::pin(async { Ok(c.lock().meta.session.is_some() && !self.disk.lock().unwrap().is_empty()) }) }
         fn has(&self, session: &str) -> bool { session == "there" || self.files.lock().unwrap().contains_key(session) }
         fn stop_job<'a>(&'a self, _: &'a Arc<Chat>, _: &'a Value) -> Fut<'a> { Box::pin(async { Ok(()) }) }
@@ -837,6 +962,18 @@ mod tests {
         let (dir, hub, agent, other) = (tempfile::tempdir().unwrap(), Arc::new(Hub::default()), Arc::new(Script::default()), Arc::new(Script::default()));
         let catalog = Catalog::new(hub.clone(), dir.path().join("catalog.json"), vec![]);
         Bench { all: Chats::new(hub.clone(), dir.path().into(), catalog, vec![("claude", agent.clone()), ("codex", other.clone())]), agent, other, hub, _dir: dir }
+    }
+    #[tokio::test]
+    async fn releasing_a_workspace_never_detaches_its_agent() {
+        let b = bench();
+        let c = b.all.make(Meta {
+            id: "test".into(), agent: "codex".into(), cwd: "/shop".into(), mode: Some("edits".into()),
+            workspace: Some(Reference { id: "shop".into(), revision: 1, excluded:vec![] }), session: Some("there".into()),
+            ..Default::default()
+        }).unwrap();
+        assert!(b.all.release(&c).await.is_err());
+        assert_eq!(b.other.left.load(Ordering::Relaxed), 0);
+        assert_eq!(c.lock().meta.session.as_deref(), Some("there"));
     }
     impl Bench {
         pub fn chat(&self) -> Arc<Chat> { self.all.create(&json!({"agent": "claude", "cwd": "/"})).unwrap() }
@@ -944,6 +1081,77 @@ mod tests {
         b.all.prepare(&ask("high")).await.unwrap();
         slow.await.unwrap().unwrap();
         assert_eq!(b.all.spare.lock().unwrap().as_ref().unwrap().1.lock().meta.effort.as_deref(), Some("high"));
+    }
+    #[tokio::test]
+    async fn history_cache_moves_in_either_direction_and_is_scoped_to_one_loaded_thread() {
+        let b = bench();
+        let data = old(6010);
+        *b.agent.disk.lock().unwrap() = data.clone();
+        b.agent.far.store(6000, Ordering::Relaxed);
+        let create = || b.all.create(&json!({"agent":"claude","cwd":"/","session":"there"})).unwrap();
+        let c = create();
+        b.all.load(&c).await.unwrap();
+        for start in (0..6000).step_by(200) {
+            let req = if start == 0 { json!({"first":true,"limit":200}) }
+                else { json!({"after":format!("o{}", start-1),"limit":200}) };
+            let page = b.all.history(&c, &req).await.unwrap();
+            assert_eq!(page["items"].as_array().unwrap(), &data[start..start + 200]);
+            assert_eq!(page["newer"], data.len() - start - 200);
+        }
+        let reads = b.agent.reads.load(Ordering::Relaxed);
+        assert!(reads > 1 && reads < 10);
+        let x = b.all.history(&c, &json!({"before":"o1000","limit":200})).await.unwrap();
+        assert_eq!(x["items"].as_array().unwrap(), &data[800..1000]);
+        b.agent.disk.lock().unwrap()[999]["text"] = json!("shop");
+        let other = b.all.create(&json!({"agent":"claude","cwd":"/","session":"site"})).unwrap();
+        b.all.load(&other).await.unwrap();
+        let y = b.all.history(&other, &json!({"before":"o1000","limit":200})).await.unwrap();
+        assert_eq!(y["items"][199]["text"], "shop");
+    }
+    #[tokio::test]
+    async fn history_pages_cross_the_disk_boundary_once_and_never_renew_the_live_feed() {
+        let b = bench();
+        let original = old(2640);
+        *b.agent.disk.lock().unwrap() = original.clone();
+        b.agent.far.store(437, Ordering::Relaxed);
+        let c = b.all.create(&json!({"agent":"claude","cwd":"/","session":"there"})).unwrap();
+        b.all.load(&c).await.unwrap();
+        let v = b.hub.add(1);
+        b.all.show(&c, &v, 3).await;
+        let mut end = original.len() - 3;
+        let before = format!("o{end}");
+        let first = b.all.history(&c, &json!({"before":before,"limit":usize::MAX})).await.unwrap();
+        c.with(|t| t.note("text", "new"));
+        assert_eq!(b.all.history(&c, &json!({"before":before,"limit":usize::MAX})).await.unwrap(), first);
+        assert_eq!(first["items"].as_array().unwrap().len(), 199);
+        while end > 0 {
+            let before = format!("o{end}");
+            let page = b.all.history(&c, &json!({"before":before,"limit":120})).await.unwrap();
+            let batch = page["items"].as_array().unwrap();
+            assert!(!batch.is_empty() && batch.len() <= 120);
+            assert_eq!(page["before"], before);
+            assert_eq!(batch, &original[end - batch.len()..end]);
+            end -= batch.len();
+            assert_eq!(page["older"] == 0, end == 0);
+        }
+        assert_eq!(b.agent.reads.load(Ordering::Relaxed), 1);
+        assert_eq!(b.all.history(&c, &json!({"before":"o0","limit":10})).await.unwrap()["items"], json!([]));
+        assert_eq!(b.all.history(&c, &json!({"before":"o1","limit":0})).await.unwrap()["items"], json!([original[0]]));
+        assert!(b.all.history(&c, &json!({"before":"gone"})).await.is_err());
+        let start = b.all.history(&c, &json!({"first":true})).await.unwrap();
+        assert_eq!(start["older"], 0);
+        assert_eq!(start["items"].as_array().unwrap(), &original[..120]);
+        let around = b.all.history(&c, &json!({"around":"o450","limit":200})).await.unwrap();
+        assert_eq!(around["items"].as_array().unwrap(), &original[400..600]);
+        assert_eq!(around["newer"], original.len() + 1 - 600);
+        let crossing = b.all.history(&c, &json!({"after":"o421","limit":60})).await.unwrap();
+        assert_eq!(crossing["items"].as_array().unwrap(), &original[422..482]);
+        let last = b.all.history(&c, &json!({"after":"o2639","limit":60})).await.unwrap();
+        assert_eq!(last["items"].as_array().unwrap().len(), 1);
+        assert_eq!(last["newer"], 0);
+        let i = c.lock();
+        assert_eq!((i.limit, i.talk.items().len()), (3, original.len() - 437 + 1));
+        assert_eq!(c.snapshot(&i, &[])["snapshot"]["paged"], true);
     }
     #[tokio::test]
     async fn a_part_too_far_from_the_end_is_found_and_shown_and_not_kept() {
@@ -1075,6 +1283,28 @@ mod tests {
         let again = b.again();
         let c = again.get(&c.id).unwrap();
         assert_eq!(c.lock().talk.queue.iter().map(|q| q["text"].as_str().unwrap().to_owned()).collect::<Vec<_>>(), ["не успел"]);
+    }
+    #[tokio::test]
+    async fn clearing_preserves_the_saved_thread_and_leaves_no_context_after_restart() {
+        let b = bench();
+        let c = b.chat();
+        b.all.send(&c, "previous", &[], None).await.unwrap();
+        c.with(|t| { t.done(None); t.park(waiting("later")); });
+        assert!(b.all.clear(&c).await.is_err());
+        let id = c.lock().talk.queue[0]["id"].as_str().unwrap().to_owned();
+        c.with(|t| { t.unqueue(&id); t.ctx = Some((500, 1000)); });
+        let old = c.lock().meta.session.clone().unwrap();
+        b.all.clear(&c).await.unwrap();
+        assert_eq!(c.lock().talk.ctx, None);
+        let again = b.again();
+        let c = again.get(&c.id).unwrap();
+        assert_eq!(c.lock().talk.items(), &[cleared()]);
+        assert_eq!(c.lock().meta.past, [old]);
+        assert!(c.lock().meta.session.is_none());
+        again.set(&c, &json!({"agent": "codex"})).unwrap();
+        again.send(&c, "next", &[], None).await.unwrap();
+        assert!(c.lock().meta.legs.is_empty());
+        assert_eq!(*b.other.before.lock().unwrap(), [None]);
     }
     #[tokio::test]
     async fn making_it_shorter_waits_for_the_end_of_the_turn() {

@@ -9,6 +9,7 @@
   <button id="back" hidden data-icon="back"></button>
   <span id="brand" data-icon="logo"></span>
   <div><strong id="title">Herdr Kit</strong><small id="status"></small></div>
+  <button id="photos" hidden data-icon="photos"></button>
   <button id="create" hidden data-icon="new"></button>
   <button id="settings" data-icon="settings"></button>
 </header>
@@ -32,7 +33,12 @@
   <div class="tools"><div class="field"><span data-icon="search"></span><input type="search" id="search"></div><button id="start" data-icon="plus"></button></div>
   <div id="tabs"></div>
 </div>
-<main hidden><button id="more" hidden></button><article></article></main>
+<main hidden>
+  <div id="earlier" hidden><span role="status"></span><button id="retry" hidden></button></div>
+  <div id="above"></div><article></article><div id="below"></div>
+  <div id="later" hidden><span role="status"></span><button id="retryLater" hidden></button></div>
+</main>
+<div id="jump" hidden><button id="latest" type="button"></button></div>
 <footer hidden>
   <div id="ask"></div>
   <form id="compose"><div id="file"></div><textarea rows="1" maxlength="120000"></textarea>
@@ -48,5 +54,25 @@
   <video muted playsinline></video>
   <p role="status"></p>
   <button type="button"></button>
+</dialog>
+<dialog id="gallery" aria-labelledby="gallery-title">
+  <div class="heading"><h2 id="gallery-title"></h2><button data-icon="close"></button></div>
+  <div class="grid"></div>
+</dialog>
+<dialog id="photo" aria-labelledby="photo-title">
+  <div class="heading">
+    <button data-icon="close" autofocus></button>
+    <div><strong id="photo-title"></strong><small id="position" aria-live="polite"></small></div>
+    <button data-icon="copy" hidden></button>
+    <a download data-icon="download" hidden></a>
+    <button data-icon="share" hidden></button>
+  </div>
+  <div class="stage"></div>
+  <output hidden></output>
+  <div class="bar">
+    <button data-icon="back"></button>
+    <div><button data-icon="minus"></button><button id="fit"></button><button data-icon="plus"></button></div>
+    <button data-icon="next"></button>
+  </div>
 </dialog>
 </body></html>

@@ -70,7 +70,16 @@ if (!only) {
   await ask("open a chat of 4000 steps", "chat.open", { chat: chats[1], limit: 60 }); await ask("open a small chat", "chat.open", { chat: chats[5], limit: 60 });
   await ask("find a file", "find", { root: `${home}/work/shop`, q: "lo" }); await ask("commands", "commands", { agent: "claude", cwd: `${home}/work/shop` }); await ask("branches", "git.trees", { root: `${home}/work/shop` });
 }
-const go = async (id: string) => { const l = (await call("sub", { topic: "chats" })).filter((c: any) => c.open).sort((x: any, y: any) => y.open - x.open); key(`ctrl+${l.findIndex((c: any) => c.id === id) + 1}`); await sleep(1200); };
+const go = async (id: string) => {
+  const list = (await call("sub", { topic: "chats" })).filter((c: any) => c.open).sort((x: any, y: any) => y.open - x.open);
+  const position = list.findIndex((c: any) => c.id === id) + 1;
+  if (!position) throw Error("The measured thread is closed");
+  // The numbered scroll fixtures can push a measured thread past the
+  // nine shortcuts. xdotool takes "10" as a raw keycode and opens #1.
+  key(`ctrl+${Math.min(position, 9)}`);
+  for (let n = 9; n < position; n++) { await sleep(220); key("alt+Down"); }
+  await sleep(1200);
+};
 const wheel = async (n: number, b: number) => { for (let i = 0; i < n; i++) { sh(`xdotool click ${b}`); await sleep(40); } }, storm = (id: string, s = 5) => call("chat.send", { chat: id, text: `storm ${s}`, files: [] });
 const closed = async () => { key("ctrl+shift+e"); await sleep(400); key("ctrl+shift+e"); await sleep(700); };
 at(700, 400); key("ctrl+1"); await sleep(1000);
@@ -79,8 +88,18 @@ await measure("switching, 4 a second", async () => { for (let i = 0; i < 20; i++
 await measure("the switch key held down", async () => { sh("xdotool keydown alt; for i in $(seq 90); do xdotool key Down; sleep 0.02; done; xdotool keyup alt"); await sleep(500); });
 await measure("a new thread and back", async () => { for (let i = 0; i < 5; i++) { key("ctrl+shift+n"); await sleep(400); key("ctrl+3"); await sleep(400); } });
 await measure("menus and windows", async () => { for (let i = 0; i < 4; i++) { key("ctrl+shift+slash"); await sleep(300); key("Escape"); await sleep(200); at(120, 130); sh("xdotool click 3"); await sleep(300); key("Escape"); await sleep(200); } at(700, 400); });
-await measure("scrolling the huge one", async () => { await wheel(45, 4); await wheel(15, 5); }, () => go(chats[1]));
+await measure("scrolling the huge one", async () => { await wheel(45, 4); await wheel(15, 5); }, async () => {
+  await go(chats[1]);
+  // Selecting the same chat preserves its position. Compare the same
+  // stretch each time, including on versions that don't handle End.
+  if (times > 1) { sh("xdotool click --repeat 55 --delay 8 5"); await sleep(600); }
+});
 await measure("typing in the huge one", async () => { key("ctrl+l"); type("the quick brown fox jumps over the lazy dog and runs away from it", 45); key("ctrl+a"); key("BackSpace"); }, () => go(chats[1]));
+// Keep moving through earlier pages, including their first layout.
+await measure("continuous history", async () => {
+  sh("xdotool click --repeat 220 --delay 27 4");
+  sh("xdotool click --repeat 40 --delay 27 5");
+}, () => go(chats[1]));
 await measure("an agent that talks on screen", async () => { await storm(live); await sleep(5000); }, () => go(live));
 await measure("three at work behind", async () => { for (const id of [live, chats[8], chats[9]]) await storm(id); await sleep(5000); }, () => go(chats[5]));
 await measure("work in the background", async () => { await call("chat.send", { chat: live, text: "back beside", files: [] }); await sleep(5000); await call("chat.stop", { chat: live }).catch(() => {}); }, () => go(live));

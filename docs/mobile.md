@@ -93,11 +93,17 @@ The feed shows questions, connected computers and running tasks. Tap a computer 
 
 Use **Projects** to browse folders across computers, **Threads** for all open chats and **Activity** for work in progress, questions and failures. Search matches computer, project, agent, title and latest reply. The plus button next to search starts a thread in an existing folder with its agent and model. Start the first chat on each computer in Herdr.
 
+Scroll up to read older messages. The phone loads the next page automatically and keeps your place as the agent writes. Tap the down arrow or **New messages** to follow the reply. Until the page reloads, the phone remembers where you stopped in up to eight recent threads, including across a brief disconnect. Update the VPS and the connector on each computer for continuous history.
+
 In a thread, expand work steps, copy a reply, answer questions or stop the agent. Tap the model name below the message field to search the current agent’s models on that computer. Select a model for the next message. This changes the same thread on the desktop. If another agent is due to take over, the list belongs to that agent. Some agents choose their own model and provide no list.
 
 The same menu shows **Effort** and **Speed** when the model offers them. Tap a level to apply it to this thread on both devices. A lightning bolt marks accelerated replies. They may use up limits sooner or cost extra credits. Choose **Standard** to switch back. Update the connector on each computer to see these options.
 
 To attach a file, tap the plus in the message field, choose one file up to 25 MB and add a message. The percentage shows how much the computer has received. A complete upload is saved under `pasted` in the Kit state folder. If the connection drops, check the thread before sending again. A retry starts the upload from the beginning. Update the VPS and the connector on each computer to use these features.
+
+Tap **Images** at the top of a thread to see the newest pictures first. Older pictures load as you scroll down the gallery. Tap a thumbnail there or in the chat, swipe to browse and tap **Save** for the original. The computer sends attachments, pictures from steps and local files linked in agent replies. Supported formats are PNG, JPEG, GIF, WebP and AVIF up to 25 MB. Deleted files and disconnected drives are unavailable. Web images stay links.
+
+Double-tap a detail or pinch to zoom. Drag to pan the enlarged picture. Tap the percentage to fit the picture again, then swipe to browse in chat or gallery order. The arrow and zoom buttons also work without gestures. Download the original from the toolbar. Copy and system sharing appear when the browser supports them.
 
 Agent replies show Markdown headings, lists, quotes, links, tables and code. Swipe sideways inside a wide table or code block to see the rest. Copy keeps the original Markdown.
 

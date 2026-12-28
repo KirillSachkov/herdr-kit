@@ -51,7 +51,7 @@ export function letterRow(t, p, u, l, { open, menu, width, flip, visit, go, moti
       .child(programIcon(t, l, 14)).child(div().flex_none().text_color(l.says === T("Broke off") ? t.blocked : t.dim).child(l.says))
       .child(div().id(`kit-letter-to-${u.id}`).flex_none().max_w(Math.round(width * 0.45)).truncate().child(only(l.title) || T("New thread"))
         .when(Boolean(visit), el => el.hover(s => s.text_color(t.accent)).tooltip(T("Open this thread")).on_click((_e, cx) => { cx.stop_propagation(); visit(); })))
-      .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.dim).child(open ? "" : opening(l.text)))
+      .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.dim).child(open ? "" : l.next === undefined ? opening(l.text) : l.next || T("Context")))
       .child(icon(open ? "chevron-down" : "chevron-right", 12).text_color(t.dim)),
     motion.fold(`l-${u.id}`, open, () => div().w_full().px(12).pt(9).pb(12).border_t(1).border_color(t.border).child(prose(t, `kit-letter-text-${u.id}`, l.text, go, width - 26, null, { menu }))),
   ].filter(Boolean));
@@ -120,5 +120,5 @@ export function trouble(t, p, i, last, act) {
   const button = (id, label, run) => h_flex().id(id).h(27).px(11).flex_none().items_center().rounded(8).bg(t.hover).cursor_pointer().text_size(12.5).hover(s => s.bg(t.selected)).on_click((_e, cx) => { run(cx); cx.notify(); }).child(label);
   return h_flex().w_full().pl(13).pr(8).py(7).gap(10).items_center().rounded(11).border_1().border_color(t.border).font_family(face())
     .child(mark(t, "failed")).child(div().flex_1().min_w(0).py(4).line_height("19px").child(`${i.text}${when && !/[.!?]$/.test(i.text) ? "." : ""}${when}`))
-    .children(!last || !idle ? [] : [...(act.swap ? [button("kit-swap", T`Continue with ${act.swap.name}`, act.swap.run)] : []), i.why === "login" ? button("kit-login", T("Log in"), act.terminal) : button("kit-again", act.fresh ? T("Try again") : T("Continue"), act.again)]);
+    .children(!last || !idle ? [] : [...(i.why === "limit" ? [iconButton(t, "kit-limit-handoff", "handoff", T("Continue in a new session"), () => act.handoff())] : []), ...(act.swap ? [button("kit-swap", T`Continue with ${act.swap.name}`, act.swap.run)] : []), i.why === "login" ? button("kit-login", T("Log in"), act.terminal) : button("kit-again", act.fresh ? T("Try again") : T("Continue"), act.again)]);
 }

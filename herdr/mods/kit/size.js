@@ -10,5 +10,7 @@ export const inside = e => e.local_position && { x: e.local_position.x / zoom(),
 
 /** A text tells of a press on its link by any button, but not by which. The window hears a release before the text does: `hearRight` goes on the root of a view, `byRight` is asked where a link leads. */
 let right = 0;
-export const hearRight = el => el.on_window_mouse_up("right", () => { right = Date.now(); });
+export const hearRight = el => el.on_window_mouse_up("right", () => { right = Date.now(); })
+  .on_window_mouse_up("middle", () => { right = Date.now(); })
+  .on_window_mouse_up("left", e => { right = e.modifiers.platform || e.modifiers.control || e.modifiers.shift ? Date.now() : 0; });
 export const byRight = () => Date.now() - right < 50;

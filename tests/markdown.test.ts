@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { cited, blocks, definitions, table, linkPaths, placedLinks, paths, pictures, spaceUnder } from "../herdr/mods/kit/markdown.js";
+import { cited, blocks, definitions, table, linkPaths, placedLinks, literalPath, paths, pictures, spaceUnder } from "../herdr/mods/kit/markdown.js";
 
 const text = `---
 title: x
@@ -58,7 +58,8 @@ test("table cells know where they stand in the source", () => {
   expect(table("a | b\n--- | ---\n1 | 2").rows.map(r => r.map(c => c.text))).toEqual([["a", "b"], ["1", "2"]]);
 });
 test("a source Codex names is a link", () => {
-  expect(cited('Готово :codex-file-citation{path="/a b/speed.csv" purpose="source"}.')).toBe("Готово [speed.csv](</a b/speed.csv>).");
+  expect(cited('Готово :codex-file-citation{path="/a b/speed.csv" purpose="source"}.')).toBe("Готово [speed.csv](</a%20b/speed.csv>).");
+  expect(cited(':codex-file-citation{path="/shop/Cover #2.png"}')).toBe("[Cover #2.png](</shop/Cover%20%232.png>)");
   expect(cited("просто текст")).toBe("просто текст");
 });
 
@@ -73,7 +74,7 @@ test("pictures are taken out of the words around them", () => {
   expect(src.slice((l[3] as any).start)).toBe("и `![код](x.png)` слова");
   expect(pictures("- ![a](x%20(1).svg)")).toEqual([{ pic: "x (1).svg", alt: "a" }]);
   expect(pictures('<p align="center"><img src="logo.png" alt="Знак" width="120"></p>')).toEqual([{ pic: "logo.png", alt: "Знак", wide: 120 }]);
-  expect(pictures("[![знак](file:///r/s.svg?raw=1)](https://a.b)")).toEqual([{ pic: "/r/s.svg", alt: "знак" }]);
+  expect(pictures("[![знак](file:///r/s.svg?raw=1)](https://a.b)")).toEqual([{ pic: "/r/s.svg", alt: "знак", link: "https://a.b" }]);
   expect([pictures("![x](https://a.b/c.png)"), pictures("просто"), pictures("![x](clip.mp4)"), pictures("`![x](a.png)`")]).toEqual([null, null, null, null]);
 });
 
@@ -81,6 +82,13 @@ test("a path written as code becomes a link once the file is there", () => {
   const src = "Готово: `docs/a.md:12-20`, `~/out/b.pdf`, `npm test`, `x = 1`, `nope.md` и [`c.js`](c.js).";
   expect(paths(src)).toEqual(["docs/a.md:12-20", "~/out/b.pdf", "nope.md"]);
   expect(linkPaths(src, s => s.startsWith("nope") ? null : `/r/100%/${s.replace(/:.*|^~\//g, "")}`)).toBe("Готово: [`docs/a.md:12-20`](</r/100%25/docs/a.md:12>), [`~/out/b.pdf`](</r/100%25/out/b.pdf>), `npm test`, `x = 1`, `nope.md` и [`c.js`](c.js).");
+  for (const [source, link] of [["localhost:4321/intro?x=3#end", "http://localhost:4321/intro?x=3#end"], ["file:///shop/page.html#here", "file:///shop/page.html#here"], ["cursor://file/shop/view.rs:42", "cursor://file/shop/view.rs:42"]]) {
+    expect(linkPaths("`" + source + "`", () => null)).toBe("[`" + source + "`](<" + link + ">)");
+  }
+  expect(linkPaths("`javascript:alert(1)`", () => null)).toBe("`javascript:alert(1)`");
+  const photos = "`Cover #2 (final).png` `C:\\Shop\\100% off.jpg` `docs/review #1.md:8-9`";
+  expect(paths(photos)).toEqual(["Cover #2 (final).png", "C:\\Shop\\100% off.jpg", "docs/review #1.md:8-9"]);
+  expect(linkPaths(photos, s => literalPath(s).replaceAll("\\", "/"))).toBe("[`Cover #2 (final).png`](<Cover%20%232%20(final).png>) [`C:\\Shop\\100% off.jpg`](<C:/Shop/100%25%20off.jpg>) [`docs/review #1.md:8-9`](<docs/review%20%231.md:8>)");
   expect(paths("`https://a.b/c` `--flag` `..` `/` `v1.2.3` `a.b.c` `/tmp/x`")).toEqual(["a.b.c", "/tmp/x"]);
 });
 

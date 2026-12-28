@@ -38,6 +38,7 @@ try {
   await call("sub", { topic: "chats" });
   const boss = (await call("chat.new", { agent: "claude", cwd, title: "Lead", mode: "edits" })).chat, mine = (await call("chat.new", { agent: "claude", cwd: other, title: "Mine" })).chat;
   await tell(mine, "hello");
+  check(await until(() => of(mine)?.ctx?.[1] === 400000), "Claude reports its automatic window separately from model capacity");
 
   await tell(boss, "$ kit new --report --title 'Login check' 'Check the login'");
   const child = chats.find(c => c.parent === boss);
@@ -91,6 +92,7 @@ try {
   check(of(both).agent === "codex" && !of(both).to && of(both).mode === "edits" && (await last()).includes('Got: "here we start"'), "it goes on in the same chat and knows what was said", await last());
   check(of(both).root === key && of(both).title === "Two of us" && !(await items(both)).some(i => i.kind === "user" && i.text.includes("<earlier")), "one thread by the same name, without a trace of the retelling", of(both).root);
   await call("chat.set", { chat: both, agent: "claude" }); await tell(both, "you again");
+  check(!of(both).model, "returning keeps the agent's default model");
   check(of(both).agent === "claude" && of(both).session === key.slice(7) && (await items(both)).filter(i => i.kind === "user").map(i => i.leg ?? 0).join() === "0,1,2", "the first one comes back to its own session", of(both).session);
   await tell(both, "limit"); await call("chat.set", { chat: both, agent: "codex" }); await tell(both, "carry on for it");
   check((await last()).includes("Codex here"), "after a limit the other one goes on", await last());
@@ -122,6 +124,20 @@ try {
   const sent = (await items(fresh.id))[0].text;
   check(sent.includes(prompt.text.trim()) && sent.includes(`kit read ${quick} --all`) && sent.includes("Review the header"), "the chosen brief arrived");
   check(await until(() => of(task.id)?.parent === fresh.id) && (await items(quick)).length === before && of(quick).open, "the successor gets children and no message is sent to the source");
+
+  const { chat } = await call("chat.new", { agent: "codex", cwd, mode: "edits" });
+  await call("chat.send", { chat, text: "hello" });
+  await call("chat.clear", { chat }).then(() => check(false, "clear waited"), e => check(e.message.includes("pending work"), "clear refuses to interrupt a turn"));
+  await call("chat.compact", { chat });
+  check(await until(() => of(chat)?.ctx?.[0] === 3000 && of(chat)?.status === "idle"), "Codex compacts after the answer");
+  const compacted = await items(chat), old = of(chat).session;
+  check(compacted.at(-1)?.kind === "note" && compacted.filter(i => i.kind === "user").length === 1, "compaction is a native call, never a prompt");
+  await call("chat.clear", { chat });
+  check((await items(chat)).map(i => i.id).join() === "cleared", "the thread starts over");
+  await tell(chat, "again");
+  check(of(chat).session !== old && of(chat).mode === "edits" && (await items(chat)).filter(i => i.kind === "user").length === 1, "new session in the same thread, same permissions");
+  const past = await call("chat.new", { agent: "codex", cwd, session: old });
+  check(past.chat !== chat && (await items(past.chat))[0].text === "hello", "the old session still opens");
 
   const alone = Bun.spawnSync([join(state, "agent/bin/kit"), "threads"], { env }).stdout.toString(); check(alone.includes("Lead"), "a person may call it too");
   const lost = Bun.spawnSync([join(state, "agent/bin/kit"), "new", "x"], { env: { ...env, HERDR_KIT_CHAT: "gone" } }); check(lost.exitCode === 1 && lost.stderr.toString().includes("no thread in Herdr"), "a stranger may not");

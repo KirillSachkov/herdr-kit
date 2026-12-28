@@ -1,9 +1,13 @@
 // An HTML file or a video that lives in the panel. The engine's browser draws it, unseen; here its pictures follow one another, and the mouse and the keys go to it.
 import { div, image, View } from "gpui-kit";
 import { h_flex, Input, InputState, v_flex } from "gpui-base";
-import { appHome, pickFiles, theme, window } from "herdr";
+import { appHome, pickFiles, window } from "herdr";
+import { fileOf } from "./actions.js";
 import { action } from "./comments.js";
+import { menuFor } from "./file-tools.js";
+import { pressed } from "./keys.js";
 import { T } from "./lang.js";
+import { locationOf, playerBox, put, samePage, Sizing } from "./preview.js";
 import { empty } from "./panel.js";
 import { inside, zoom } from "./size.js";
 import * as store from "./store.js";
@@ -16,17 +20,9 @@ const STILL = 90;
 const BITS = m => (m.alt ? 1 : 0) | (m.control ? 2 : 0) | (m.platform ? 4 : 0) | (m.shift ? 8 : 0);
 const CURSORS = new Set(["pointer", "text", "grab", "grabbing", "crosshair", "move", "not-allowed", "no-drop", "copy", "alias", "context-menu", "vertical-text", "col-resize", "row-resize", "ew-resize", "ns-resize", "nwse-resize", "nesw-resize", "e-resize", "w-resize", "n-resize", "s-resize"]);
 
-/** Dots of a picture to a point: two for a good screen, and more in a window that is zoomed. */
-const sharp = () => Math.min(4, Math.max(1, Math.round(zoom() * 20) / 10));
-
-/** Puts one more gesture behind those that wait: of moves only the last counts, turns of the wheel add up. */
-export function put(line, e) {
-  const was = line.at(-1);
-  if (was?.t === "move" && e.t === "move") line[line.length - 1] = e;
-  else if (was?.t === "wheel" && e.t === "wheel" && was.mods === e.mods) line[line.length - 1] = { ...e, dx: was.dx + e.dx, dy: was.dy + e.dy };
-  else line.push(e);
-  return line;
-}
+// The scale belongs to the browser process. A change of window zoom must never restart it.
+const SCALE = 2;
+let serial = 0;
 
 /** Only the picture: it changes up to forty times a second, and nothing around it has to be drawn again. Without `update`, like a turn. */
 class Picture extends View {
@@ -48,34 +44,44 @@ class Picture extends View {
 }
 
 export class Live {
-  /** `tab`: its name in the engine. `go(url)`: what a press on a link does. */
-  constructor(cx, engine, tab, { go }) {
-    Object.assign(this, { cx, engine, tab, go });
-    this.topic = `web:${tab}`; this.frames = []; this.line = []; this.state = null; this.error = null;
+  constructor(cx, engine, go) {
+    Object.assign(this, { cx, engine, go, frames: [], line: [], sizing: new Sizing() });
     this.focus = cx.focus_handle();
     this.view = cx.new(Picture, { live: this });
+  }
+  use(doc) {
+    if (samePage(this.doc, doc)) { this.doc = doc; return; }
+    this.close();
+    const tab = `file-${Date.now()}-${++serial}`;
+    Object.assign(this, { doc, tab, topic: `web:${tab}` });
   }
 
   /** What the engine tells of it. Whether the part around the picture has something new to draw. */
   hear(d) {
-    if (!d) return false;
-    // The first one takes the place of the waiting.
-    const first = Boolean(d.frame) && !this.frames.length;
+    if (!d || !this.on) return false;
+    // A changed viewport also resizes the player around the picture. Other frames draw on their own.
+    const last = this.frames.at(-1);
+    const layout = d.frame && (d.frame.w !== last?.w || d.frame.h !== last?.h);
     if (d.frame) this.frame(d.frame);
     if (d.cursor) { this.cursor = d.cursor; this.draw(); }
     if (d.copied) this.cx.write_to_clipboard(d.copied);
-    if (d.link) this.go(d.link);
-    if (d.file) store.openFile(null, d.file);
+    if (d.link) this.go(this.doc, d.link, { menu: false });
+    if (d.menu) this.go(this.doc, d.menu.url, { menu: true, ...d.menu });
+    if (d.unavailable) store.say(T("Couldn't get the image"));
+    if (d.download) this.go(this.doc, d.download, { download: true, suggested: d.suggested });
+    if (d.downloadFailed) store.say(T("Download failed"));
+    if (d.file) store.copySaved(d.file);
     if (d.choose) this.choose(d.choose.many);
     if (d.failed) { this.failed = true; return true; }
-    if (d.state === undefined) return first;
+    if (d.state === undefined) return Boolean(layout);
     const was = this.state;
     this.state = d.state;
     // The browser ended or was put to rest: whoever looks gets the page again. Not at once a second time.
     if (!d.state && was) { this.frames = []; this.asked = null; if (Date.now() - (this.began ?? 0) < 3000) this.error = T("The browser has closed"); }
     const ask = d.state?.dialog;
     if (!ask) this.field = null; else if (ask.kind === "prompt" && !was?.dialog) { this.field = InputState.new({ value: ask.value ?? "" }); this.field.on("submit", (_e, cx) => { this.reply(true); cx.notify(); }); this.field.focus(); }
-    return true;
+    const resized = d.state?.movie?.[0] !== was?.movie?.[0] || d.state?.movie?.[1] !== was?.movie?.[1];
+    return layout || resized || !d.state && Boolean(was) || was?.error !== d.state?.error || Boolean(ask || was?.dialog);
   }
   frame(f) {
     if (this.frames.at(-1)?.name === f.name) return;
@@ -84,70 +90,89 @@ export class Live {
   }
   draw() { this.view.set_props({ live: this }); }
 
-  /** Called at every drawing that shows it. `url`: the path of the file; `version`: another one loads it anew. */
-  show(url, version, w, h, night) {
+  /** A change of size, theme or file timestamp never navigates the page. */
+  show(url, suffix, w, h, night) {
     if (!this.engine.ws || w < 50 || h < 50) return;
     if (!this.on) { this.on = true; this.engine.follow(this.topic); }
-    const want = `${url}\n${version}`, look = { width: Math.round(w), height: Math.round(h), dark: night, scale: sharp() }, size = JSON.stringify(look);
-    // The window was zoomed: only a browser started anew draws as sharply as it takes now.
-    if (this.asked === want && this.sharp !== look.scale) this.asked = null;
+    const box = playerBox(this.doc.kind, this.state?.movie, w, h);
+    const want = locationOf(url, suffix), look = { width: Math.round(box.w), height: Math.round(box.h), dark: night, scale: SCALE };
     if (this.asked !== want) {
       if (this.error && this.tried === want) return;
-      const again = this.url === url && Boolean(this.asked);
+      const tab = this.tab;
       if (this.url !== url) this.frames = [];
-      Object.assign(this, { asked: want, tried: want, sharp: look.scale, url, size, began: Date.now(), error: null, failed: false });
-      this.engine.call("web.open", { tab: this.tab, url, ...look, dir: `${appHome()}/cache/kit`, again }, true)
-        // The old link took the question with it.
-        .catch(e => { if (this.asked !== want) return; if (unlinked(e.message)) this.asked = null; else this.error = wrong(e, T("Couldn't open the page")).text; this.redraw(); });
-    } else if (this.size !== size && !this.sizing) {
-      // The panel is being pulled: a page set anew at every step would only stutter.
-      this.sizing = true;
-      this.cx.timer.after(STILL, cx => { this.sizing = false; this.size = size; this.call("web.size", look); cx.notify(); });
+      this.sizing.reset(look);
+      Object.assign(this, { asked: want, tried: want, url, version: this.doc.version, began: Date.now(), error: null, failed: false });
+      this.engine.call("web.open", { tab, url, suffix, ...look, dir: `${appHome()}/cache/kit` }, true)
+        .then(() => {
+          if (this.tab !== tab) return this.engine.call("web.close", { tab }, true);
+          if (!this.on) this.act("pause");
+        })
+        .catch(e => { if (this.tab !== tab || this.asked !== want) return; if (unlinked(e.message)) this.asked = null; else this.error = wrong(e, T("Couldn't open the page")).text; this.redraw(); });
+    } else {
+      this.sizing.set(look, run => this.cx.timer.after(STILL, run), size => this.call("web.size", size));
     }
   }
   /** Nobody looks any more. `quiet`: what sounds there falls silent. */
   hide(quiet) {
     if (!this.on) return;
-    this.on = false; this.held = null;
+    this.on = false; this.held = null; this.sizing.reset();
     if (quiet) this.act("pause");
     this.engine.leave(this.topic);
   }
-  close() { this.hide(); this.call("web.close"); Object.assign(this, { asked: null, url: null, state: null, frames: [], error: null, failed: false }); }
+  /** A closed editor may hold megabytes of source. Retain just the page and its path. */
+  park() {
+    this.hide(true);
+    if (!this.asked || this.error || this.failed || this.state?.dialog) this.close();
+    else this.doc = { full: this.doc.full };
+  }
+  close() {
+    if (!this.doc) return;
+    this.hide();
+    if (this.asked) this.call("web.close");
+    Object.assign(this, { tab: null, topic: null, doc: null, asked: null, tried: null, url: null, state: null, field: null, cursor: null, frames: [], error: null, failed: false, line: [], busy: false });
+  }
   /** Whether what was asked for is on screen, or why not is known. */
-  get ready() { return this.frames.length > 0 || Boolean(this.error || this.state?.error || this.failed); }
+  get ready() { return this.frames.length > 0 || Boolean(this.error || this.state?.error || this.state?.dialog || this.failed); }
   get redraw() { return () => this.cx.notify(); }
   call(op, args = {}) { return this.engine.call(op, { tab: this.tab, ...args }, true).catch(() => {}); }
   act(what, args) { return this.call("web.do", { do: what, ...args }); }
-  retry() { if (this.error) Object.assign(this, { error: null, tried: null, asked: null }); else this.act("reload"); }
+  retry() { this.version = this.doc.version; if (this.error) Object.assign(this, { error: null, tried: null, asked: null }); else this.act("reload"); }
 
   /** One question at a time keeps them in their order; what comes meanwhile goes together. */
   send(e) {
     put(this.line, e);
-    if (this.busy) return;
+    this.flush();
+  }
+  flush() {
+    if (this.busy || !this.line.length) return;
     this.busy = true;
-    const l = this.line;
+    const l = this.line, tab = this.tab;
     this.line = [];
-    this.call("web.input", { l }).then(() => { this.busy = false; const e = this.line.pop(); if (e) this.send(e); });
+    this.call("web.input", { l }).then(() => { if (tab === this.tab) { this.busy = false; this.flush(); } });
   }
   key(e, cx) {
     if (this.state?.dialog) { if (["enter", "escape"].includes(e.key)) { this.reply(e.key === "enter"); this.redraw(); } return true; }
     const main = window()?.platform === "macos" ? e.modifiers.platform : e.modifiers.control;
+    if (pressed(e, "copy") && ["audio", "video"].includes(this.doc.kind)) { store.fileAction("file", { path: this.doc.full }); return true; }
     if (main && !e.modifiers.alt && e.key === "v") { const text = cx.read_from_clipboard(); if (text) this.act("paste", { text }); return true; }
-    if (main && e.key === "r") { this.act("reload"); return true; }
+    if (pressed(e, "reload")) { this.retry(); this.redraw(); return true; }
     // Option writes a sign of its own; to the page it isn't a chord.
     const sign = e.key_char && e.key.length === 1 && !main;
     this.send({ t: "key", key: e.key, char: main ? null : e.key_char ?? null, mods: BITS(e.modifiers) & (sign ? ~1 : ~0) });
     return true;
   }
   reply(accept) { this.act("dialog", { accept, text: this.field?.value() ?? "" }); this.field = null; this.focus.focus(); }
-  choose(many) { pickFiles({ prompt: T("Choose"), multiple: many }).then(paths => { if (paths?.length) this.act("files", { paths }); }).catch(() => {}); }
+  choose(many) { const tab = this.tab; pickFiles({ prompt: T("Choose"), multiple: many }).then(paths => { if (this.tab === tab && paths?.length) this.act("files", { paths }); }).catch(() => {}); }
 
   /** The picture and what stands over it, in a box of this size. */
-  render(t, w, h, { url }) {
+  render(t, w, h, { url, still }) {
     const why = this.error ?? this.state?.error, ask = this.state?.dialog;
-    return div().w(w).h(h).flex_none().relative().overflow_hidden().children([
-      !why && this.view,
-      why && v_flex().absolute().inset_0().child(empty(t, why)).child(h_flex().px(14).gap(6).child(action(t, "kit-live-again", T("Try again"), true, () => this.retry())).child(action(t, "kit-live-out", T("Open in the browser"), false, () => store.outside(url)))),
+    const frame = this.frames.at(-1), media = frame && ["video", "audio"].includes(this.doc.kind);
+    return div().id("kit-live-area").w(w).h(h).flex_none().relative().overflow_hidden()
+      .when(Boolean(media), el => el.on_mouse_down("right", menuFor(fileOf(this.doc)))).children([
+      !why && still && image(`cache/kit/${still.name}`).absolute().top(0).left(0).w(still.w).h(still.h),
+      !why && frame && (media ? div().absolute().left(Math.round((w - frame.w) / 2)).top(Math.round((h - frame.h) / 2)).w(frame.w).h(frame.h).child(this.view) : this.view),
+      why && v_flex().absolute().inset_0().child(empty(t, why)).child(h_flex().px(14).gap(6).child(action(t, "kit-live-again", T("Try again"), true, () => this.retry())).child(action(t, "kit-live-out", T("Open in the browser"), false, () => store.outside({ path: url, browser: true, suffix: this.doc.suffix })))),
       ask && h_flex().absolute().inset_0().items_start().justify_center().pt(48).bg("#00000055").on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_key_down((e, cx) => { if (e.key === "escape") { this.reply(false); cx.stop_propagation(); cx.notify(); } }).child(this.ask(t, ask, w)),
     ].filter(Boolean));

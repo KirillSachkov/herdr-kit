@@ -163,6 +163,20 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
     }
     let look = || { let n = |k: &str| v[k].as_u64().unwrap_or(600).clamp(100, 4000) as u32; Look { w: n("width"), h: n("height"), dark: v["dark"] == true, scale: v["scale"].as_f64().unwrap_or(2.0).clamp(1.0, 4.0) } };
     let chats = &app.chats;
+    if matches!(s("op"), "git.changes" | "git.diffs" | "git.commit" | "git.trees")
+        && let Some(r) = crate::workspaces::reference(&v["workspace"])? {
+        let w = chats.workspaces.resolve(&r)?;
+        w.checkout(&root, v["files"].as_array().map_or(&[], Vec::as_slice))?;
+    }
+    if matches!(s("op"), "tree" | "read" | "view" | "find" | "grep")
+        && let Some(r) = crate::workspaces::reference(&v["workspace"])? {
+        let w = chats.workspaces.resolve(&r)?;
+        if matches!(s("op"), "read" | "view") { w.readable(Path::new(s("path")))?; }
+        else {
+            w.readable(&root)?;
+            for dir in list("dirs") { w.readable(&root.join(dir))?; }
+        }
+    }
     match s("op") {
         "session.idle" => Ok(json!(if chats.can_retire() { "idle" } else { "busy" })),
         "sub" => {
@@ -171,6 +185,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
             Ok(match s("topic") {
                 "sessions" => app.sessions.open(),
                 "projects" => app.projects.view(),
+                "workspaces" => chats.workspaces.view()?,
                 "chats" => chats.list(),
                 "catalog" => chats.catalog(),
                 t if t.starts_with("web:") => { app.web.tidy().await; app.web.snapshot(&t[4..]) }
@@ -207,11 +222,15 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
             let turn = FEW.acquire().await?;
             off(move || { let _turn = turn; view::leaf(&p, n, w, &d) }).await.context(said!("Couldn't draw the page"))
         }
-        "web.open" => app.web.open(s("tab"), s("url"), look(), Path::new(s("dir")), v["again"] == true).await,
+        "web.open" => app.web.open(s("tab"), s("url"), s("suffix"), look(), Path::new(s("dir")), v["again"] == true).await,
         "web.size" => { app.web.size(s("tab"), look()).await; Ok(Value::Null) }
         "web.input" => { app.web.input(s("tab"), v["l"].as_array().map_or(&[][..], |l| l)).await; Ok(Value::Null) }
         "web.do" => app.web.act(s("tab"), s("do"), &v).await,
         "web.close" => { app.web.close(s("tab")).await; Ok(Value::Null) }
+        "video.frame" => {
+            let frame = view::frame(Path::new(s("path")), v["at"].as_f64().unwrap_or(-1.0)).await?;
+            Ok(json!({"path": frame}))
+        }
         "play" => view::play(Path::new(s("path"))).await,
         "hush" => { view::hush(); Ok(Value::Null) }
         "picture" => { let (p, d) = (view::familiar(Path::new(s("path"))).await?, PathBuf::from(s("dir"))); off(move || files::picture(&p, &d)).await.context(said!("Couldn't show the picture")) }
@@ -224,7 +243,23 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
         }
         "write" => {
             let (p, t, e) = (PathBuf::from(s("path")), s("text").to_owned(), v["expected"].as_str().or(v["version"].as_str()).map(str::to_owned));
+            if let Some(r) = crate::workspaces::reference(&v["workspace"])? {
+                let all = app.chats.clone();
+                return off(move || all.workspaces.save(&r, &p, &t, e.as_deref())).await
+            }
             off(move || files::write(&p, &t, e.as_deref())).await
+        }
+        "workspaces.create" => chats.workspaces.create(&v),
+        "workspaces.update" => chats.revise(&v, false).await,
+        "workspaces.remove" => chats.revise(&v, true).await,
+        "workspaces.find" => {
+            let r = crate::workspaces::reference(&v["workspace"])?.context(crate::workspaces::stale())?;
+            let (all, q) = (app.chats.clone(), s("q").to_owned());
+            off(move || {
+                let result = all.workspaces.resolve(&r)?.find(&q);
+                all.workspaces.resolve(&r)?;
+                Ok(json!(result))
+            }).await
         }
         "projects.adopt" => app.projects.adopt(list("paths")).map(|_| Value::Null),
         "projects.set" => app.projects.set(s("path"), v["on"] == true).map(|_| Value::Null),
@@ -232,6 +267,17 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
         "git.new_tree" => Ok(json!({"path": git::new_tree(&root, &trees_dir(), s("title"), v["from"].as_str()).await?})),
         "text" => attach::text(s("text")).context(said!("Couldn't save the pasted text")),
         "clipboard" => attach::clipboard(s("board")).await.context(said!("Couldn't read the clipboard")),
+        "copy" => {
+            crate::export::copy(Path::new(s("path")), v["image"] == true, s("board")).await.context(said!("Couldn't copy the file"))?;
+            Ok(Value::Null)
+        }
+        "save.copy" => {
+            let path = PathBuf::from(s("path"));
+            let dir = v["dir"].as_str().map(PathBuf::from);
+            let name = v["name"].as_str().map(str::to_owned);
+            let saved = off(move || crate::export::save(&path, dir.as_deref(), name.as_deref())).await.context(said!("Couldn't save a copy"))?;
+            Ok(json!({"path": saved}))
+        }
         "commands" => chats.commands(s("agent"), s("cwd")).await.context(said!("Couldn't get the agent's commands")),
         "catalog" => Ok(chats.catalog()),
         "catalog.look" => chats.look(s("agent"), v["model"].as_str()).await.map(|_| Value::Null),
@@ -244,6 +290,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
         "chat.new" => {
             let mut v = v;
             if v["tree"] == "new" {
+                if !v["workspace"].is_null() { bail!(crate::workspaces::incompatible()) }
                 v["cwd"] = git::new_tree(Path::new(v["cwd"].as_str().context("cwd")?), &trees_dir(), v["title"].as_str().unwrap_or(""), v["from"].as_str()).await?.into();
             }
             let c = chats.create(&v)?;
@@ -254,10 +301,11 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
                 });
             }
             let m = c.lock().meta.clone();
-            Ok(json!({"chat": m.id, "title": m.title, "cwd": m.cwd, "project": m.project, "agent": m.agent}))
+            Ok(json!({"chat": m.id, "title": m.title, "cwd": m.cwd, "project": m.project, "agent": m.agent, "workspace": m.workspace}))
         }
         "chat.open" => {
             let c = chats.get(s("chat"))?;
+            c.check_workspace(&v)?;
             // Somebody went to it, not only had it on the screen after a reload.
             if v["show"] == true { chats.open_up(&c); }
             client.subscribe(&format!("chat:{}", c.id), true);
@@ -267,6 +315,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
         }
         "chat.send" => {
             let c = chats.get(s("chat"))?;
+            c.check_workspace(&v)?;
             if v["later"] == true { chats.later(&c, s("text"), &list("files")).await } else { chats.send(&c, s("text"), &list("files"), v["instead"].as_str()).await }.map(|_| Value::Null)
         }
         "chat.queue" => match s("do") {
@@ -274,7 +323,10 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
             _ => chats.queued(&chats.get(s("chat"))?, s("of"), false).await,
         },
         "chat.job" => chats.job(&chats.get(s("chat"))?, s("of"), s("do") == "stop").await,
+        "chat.clear" => chats.clear(&chats.get(s("chat"))?).await.map(|_| Value::Null),
         "chat.compact" => chats.compact(&chats.get(s("chat"))?).await.map(|_| Value::Null),
+        "chat.history" => chats.history(&chats.get(s("chat"))?, &v).await,
+        "chat.outline" => chats.outline(&chats.get(s("chat"))?).await,
         "chat.find" => chats.find(&chats.get(s("chat"))?, s("q")).await,
         "chat.stop" => chats.stop(&chats.get(s("chat"))?).await.map(|_| Value::Null),
         "chat.answer" => chats.answer(&chats.get(s("chat"))?, &v).await.map(|_| Value::Null),
@@ -298,6 +350,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
 async fn kit(app: &Arc<App>, v: &Value) -> Result<Value> {
     let s = |k: &str| v[k].as_str().unwrap_or("");
     let by = app.chats.get(s("chat")).ok().or_else(|| app.codex.owner(s("codex")));
+    if by.as_ref().is_some_and(|c| c.lock().meta.workspace.is_some()) { bail!(crate::workspaces::incompatible()) }
     if by.is_none() && !(s("chat").is_empty() && s("codex").is_empty()) { bail!("This agent has no thread in Herdr: only agents of its chats have a say here") }
     if s("do") == "find" {
         let l = app.sessions.find(&app.chats, &app.codex, s("text"), &[]).await?;

@@ -28,5 +28,5 @@ export default {
     },
     "mod:kit": { "ctrl-w": "kit.close", "ctrl-shift-w": "kit.close", "ctrl-n": "kit.new", "ctrl-k": "kit.search", "ctrl-p": "kit.file", "ctrl-t": "kit.terminal", "ctrl-j": "kit.side", "ctrl-b": "kit.sidebar", "ctrl-l": "kit.write" }
   },
-  "local": { "copy": "secondary-c", "find": "secondary-f", "save": "secondary-s", "comment": "secondary-shift-m", "now": "secondary-enter" }
+  "local": { "pageup": "pageup", "pagedown": "pagedown", "first": "home", "last": "end", "prompts": "secondary-shift-h", "copy": "secondary-c", "reload": "secondary-r", "find": "secondary-f", "save": "secondary-s", "comment": "secondary-shift-m", "now": "secondary-enter" }
 };

@@ -1,6 +1,6 @@
 import { absolute, slash } from "./platform.js";
 // A conversation as turns, and what a chat says about agents: no drawing here, tests/talk.test.ts runs it.
-import { nameOf } from "./agents.js";
+import { commandOptions, nameOf } from "./agents.js";
 import { T, Tn } from "./lang.js";
 
 export const ms = ts => typeof ts === "string" ? Date.parse(ts) || 0 : ts ?? 0;
@@ -39,23 +39,26 @@ export const left = t => t > 0 ? ago(t + 999) : null;
  * A turn that ended without an answer keeps everything in `steps` and shows it.
  * An agent may go on by itself after it has answered: a background task came back, a hook sent it on. That is a turn with no message, or the answer would be taken for a step.
  */
-export function turns(items, working = false) {
-  const out = [];
-  let t = null;
-  const open = (user, id = user?.id ?? "start") => { out.push(t = { id, user, rest: [] }); };
-  const goOn = () => { const end = t?.rest.find(x => x.over); if (end) open(null, `on-${end.id}`); };
-  for (const i of items) {
+export function turns(items, working = false, start = 0, out = []) {
+  const kept = out.length;
+  let t = null, end = null;
+  const open = (user, id = user?.id ?? "start") => { end = null; out.push(t = { id, user, rest: [] }); };
+  const goOn = () => { if (end) open(null, `on-${end.id}`); };
+  for (let j = start; j < items.length; j++) {
+    const i = items[j];
     if (i.tool?.quiet) continue;
     if (i.kind === "user") open(i);
     else {
       if (!t) open(null);
       else if (["text", "think", "tool"].includes(i.kind)) goOn();
       t.rest.push(i);
+      if (i.over) end ??= i;
     }
   }
   // At work again, with nothing to show yet: the answer before is final all the same.
   if (working) goOn();
-  out.forEach((t, n) => {
+  for (let n = kept; n < out.length; n++) {
+    const t = out[n];
     // Whose part of the chat it is, by its number, and the part before when another agent begins here.
     const was = out[n - 1]?.leg;
     t.leg = t.user ? t.user.leg ?? 0 : was ?? 0;
@@ -76,7 +79,7 @@ export function turns(items, working = false) {
     t.files = t.live ? [] : changed(t.rest);
     // A picture the agent made is a result, not a step on the way.
     t.pics = t.steps.flatMap(i => i.tool?.icon === "image" ? i.tool.pics ?? [] : []);
-  });
+  }
   return out;
 }
 
@@ -102,14 +105,33 @@ export function stuck(state, now = Date.now()) {
 export const isAgent = i => i.kind === "tool" && Boolean(i.tool.sub);
 /** What a tool call has for the person to read: a plan. */
 const toRead = i => i.kind === "tool" && i.tool.md;
+// Turn item arrays are immutable. Reuse earlier runs when only the last
+// paragraph grows, including a long tool group just before that paragraph.
+const grouped = new WeakMap();
+export function streamingText(x, item) {
+  const last = x?.rest.at(-1);
+  if (!x?.live || !last || last.kind !== "text" || item?.kind !== "text" || last.id !== item.id || item.over || last.over) return null;
+  const rest = x.rest.slice(), at = ms(item.end ?? item.ts);
+  rest[rest.length - 1] = item;
+  const rows = grouped.get(x.rest);
+  if (rows) {
+    const next = rows.slice();
+    next[next.length - 1] = { id: item.id, item };
+    grouped.set(rest, next);
+  }
+  return { ...x, rest, answer: rest, at, ms: x.since ? Math.max(0, at - x.since) : 0 };
+}
+
 /** Neighbouring actions become one group; words, notes, errors, plans and sub-agents stand on their own. */
 export function parts(items) {
+  if (grouped.has(items)) return grouped.get(items);
   const out = [];
   for (const i of items) {
     if (i.kind !== "tool" && i.kind !== "think" || isAgent(i) || toRead(i)) out.push({ id: i.id, item: i });
     else if (out.at(-1)?.group) out.at(-1).group.push(i);
     else out.push({ id: `g-${i.id}`, group: [i] });
   }
+  grouped.set(items, out);
   return out;
 }
 
@@ -121,6 +143,51 @@ export function summary(items) {
   const s = [n.edit && Tn(n.edit, "{} edit", "{} edits"), n.terminal && Tn(n.terminal, "{} command", "{} commands"), n.file && Tn(n.file, "{} file read", "{} files read"), found && Tn(found, "{} search", "{} searches"),
     n.agent && Tn(n.agent, "{} subagent", "{} subagents"), rest && Tn(rest, "{} action", "{} actions")].filter(Boolean);
   return s.length ? s.join(", ") : T("Thinking");
+}
+
+/** Keep a supplied description. Only name commands whose purpose is clear
+ *  from the first words. The exact saved text stays in the disclosure. */
+export function stepTitle(i) {
+  if (i.kind === "think") return T("Thinking");
+  const x = i.tool, cmd = x.detail || x.title;
+  if (x.icon !== "terminal" || !cmd) return x.title;
+  if (x.title && x.title !== cmd.split("\n", 1)[0] && !(x.title.endsWith("…") && cmd.startsWith(x.title.slice(0, -1)))) return x.title;
+  if (/[;&|`$<>\n]/.test(cmd)) return x.title;
+  const name = cmd.trim().split(/\s+/).slice(0, 3).join(" ");
+  if (/^(?:(?:npm|bun|pnpm|yarn|cargo|go) (?:run )?test|pytest)(?: |$)/.test(name)) return T("Run tests");
+  if (/^(?:rg|grep) /.test(name)) return T("Search files");
+  if (/^git (?:diff|status)(?: |$)/.test(name)) return T("Check changes");
+  if (/^git log(?: |$)/.test(name)) return T("Read commit history");
+  if (/^(?:npm|bun|pnpm|yarn|cargo) (?:run )?build(?: |$)/.test(name)) return T("Build project");
+  return x.title;
+}
+
+/** Report failed calls even after a successful retry. Identical saved
+ *  commands are evidence of a retry, not proof the issue is resolved. */
+export function activity(items) {
+  let failed = 0, target, running, retried = true;
+  const passed = new Set();
+  for (let j = items.length - 1; j >= 0; j--) {
+    const i = items[j], x = i.tool;
+    if (!x) continue;
+    if (x.st === "run" && !x.back) running ??= i;
+    const cmd = x.icon === "terminal" && x.detail && !x.detail.endsWith("…") && x.detail;
+    if (x.st === "ok" && cmd) passed.add(cmd);
+    if (x.st !== "error") continue;
+    failed++;
+    if (!cmd || !passed.has(cmd)) {
+      if (retried) target = i;
+      retried = false;
+    }
+    target ??= i;
+  }
+  return { failed, target, running, retried: failed > 0 && retried };
+}
+
+const runs = new WeakMap();
+export function runInfo(items) {
+  if (!runs.has(items)) runs.set(items, { ...activity(items), label: summary(items) });
+  return runs.get(items);
 }
 
 /** What goes on in the background, in a few words: "1 subagent · 2 commands" */
@@ -151,15 +218,13 @@ export function wanted(text, cursor, agent) {
   const start = head.length - m[3].length - 1;
   if (m[2] === "@") return { kind: "file", q: m[3], start, end: cursor };
   // A path isn't a command.
-  if (m[3].includes("/") || m[2] === "$" && agent !== "codex") return null;
-  return { kind: "command", q: m[3], start, end: cursor, first: !head.slice(0, start).trim() };
+  if (m[3].includes("/") || m[2] === "$" && !commandOptions(agent).dollar) return null;
+  return { kind: "command", q: m[3], start, end: cursor, first: m[2] === "/" && !head.slice(0, start).trim() };
 }
-/** The commands to choose from. `first`: at the start of a message; elsewhere the agent reads a skill, but not a command of its own. */
-export const offered = (list, q, first) => pick(first ? list : list.filter(x => !x.first), q);
 /** Names that start with it, then ones with a word that does, then the rest that have it. */
 export function pick(list, q, max = 40) {
   q = q.toLowerCase();
-  const score = n => n.startsWith(q) ? 0 : n.split(/[-:_ ]/).some(w => w.startsWith(q)) ? 1 : n.includes(q) ? 2 : 9;
+  const score = n => n === q ? -1 : n.startsWith(q) ? 0 : n.split(/[-:_ ]/).some(w => w.startsWith(q)) ? 1 : n.includes(q) ? 2 : 9;
   return list.map((x, i) => ({ x, i, s: score(x.name.toLowerCase()) })).filter(x => x.s < 9).sort((a, b) => a.s - b.s || a.i - b.i).slice(0, max).map(x => x.x);
 }
 
@@ -213,11 +278,13 @@ export function resolve(dir, path) {
 /** Files are known by their folder's root and the path in it; one from elsewhere, by its whole path. */
 export const fullOf = (root, path) => absolute(path) ? path : `${root}/${path}`;
 export const within = (root, full) => full.startsWith(`${root}/`) ? full.slice(root.length + 1) : full;
+const decode = s => { try { return decodeURIComponent(s); } catch { return s; } };
 const EDITORS = /^(?:vscode|vscode-insiders|vscodium|cursor|windsurf|zed|antigravity|trae|kiro):\/\/file\/?(\/.*)$/i;
 /** What the person's browser shows as a page. */
 export const isPage = path => /\.x?html?$/i.test(path);
 /** Where a link leads, whoever wrote it: { page } to a site, { path, line } to a file of this disk, { out } to another program, a letter for example; null: nowhere. */
 export function leads(url) {
+  if (typeof url !== "string" || /[\u0000-\u001f\u007f]/.test(url)) return null;
   const s = url.trim();
   if (/^https?:\/\//i.test(s)) return { page: s };
   if (/^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)?(?:[/?#]|$)/i.test(s)) return { page: `http://${s}` };
@@ -225,15 +292,18 @@ export function leads(url) {
   // A link made for an editor is a link to the file.
   const file = EDITORS.exec(s)?.[1] ?? /^(?:idea|webstorm|pycharm|txmt|subl|mvim):\/\/open\/?\?(.*)$/i.exec(s)?.[1];
   if (absolute(file)) return place(file);
-  if (file) { const q = k => decodeURIComponent(new RegExp(`(?:^|&)(?:${k})=([^&]*)`).exec(file)?.[1] ?? ""), p = q("file|url"); return p ? { ...place(p), ...(q("line") ? { line: Number(q("line")) || null } : {}) } : null; }
-  if (/^(?!file:)[a-z][a-z+.-]*:(?!\d+(?:[:-]\d+)?$)/i.test(s)) return /^(?:javascript|data|about|blob|chrome|view-source):/i.test(s) ? null : { out: s };
+  if (file) { const q = k => decode(new RegExp(`(?:^|&)(?:${k})=([^&]*)`).exec(file)?.[1] ?? ""), p = q("file|url"); return p ? { ...place(p), ...(q("line") ? { line: Number(q("line")) || null } : {}) } : null; }
+  if (!absolute(s) && /^(?!file:)[a-z][a-z\d+.-]*:(?!\d+(?:[:-]\d+)?$)/i.test(s)) return /^(?:javascript|vbscript|data|about|blob|chrome(?:-extension)?|view-source|devtools):/i.test(s) ? null : { out: s };
+  if (/^file:\/\//i.test(s) && !/^file:\/\/(?:localhost)?\//i.test(s)) return null;
   const to = place(s);
   return to.path ? to : null;
 }
 /** "/a/b.js:12", "b.js#L12-L20", "b.md#part" → { path, line } */
 export function place(url) {
-  let s = url.replace(/^file:\/\/(?:localhost)?/, "").replace(/#(?!L\d)[^#/]*$/, "");
-  try { s = decodeURIComponent(s); } catch {}
-  const m = /^(.*?)(?:#L(\d+)(?:-L?\d+)?|:(\d+)(?:[:-]\d+)?)?$/.exec(s);
-  return { path: m[1], line: Number(m[2] ?? m[3]) || null };
+  const s = url.replace(/^file:\/\/(?:localhost)?(?=\/)/i, "").replace(/^file:(?=\/)/i, "");
+  const at = s.search(/[?#]/), suffix = at < 0 ? "" : s.slice(at);
+  const raw = at < 0 ? s : s.slice(0, at), m = /:(\d+)(?:[:-]\d+)?$/.exec(raw);
+  const path = decode(m ? raw.slice(0, m.index) : raw).replace(/^\/(?=[A-Za-z]:[\\/])/, "");
+  const line = Number(/^#L(\d+)(?:-L?\d+)?$/i.exec(suffix)?.[1] ?? m?.[1]) || null;
+  return { path: path.includes("\0") ? "" : path, line, ...(suffix && !line && isPage(path) ? { suffix } : {}) };
 }

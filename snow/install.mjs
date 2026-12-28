@@ -14,6 +14,34 @@ const command = s => typeof s === "string" ? s.replace(/^kit\./, "ice.") : s;
 const remap = map => Object.fromEntries(Object.entries(map).map(([key,value]) => [key,
   value?.command ? {...value, command:command(value.command)} : command(value)]));
 
+export function validateSnow(tree,keys) {
+  const map = new Map();
+  function visit(node) {
+    if (node.id) {
+      assert.ok(!map.has(node.id),"Duplicate block: "+node.id);
+      map.set(node.id,node);
+    }
+    node.children?.forEach(visit);
+  }
+  visit(tree);
+  const dot = [...map.values()].some(n=>n.content?.mod==="snow-dot" || ["dot-pin","dot-view","dot-chat"].includes(n.id));
+  if (dot) {
+    const child = (parent,id) => map.get(parent)?.children?.some(n=>n.id===id);
+    const view = (id,kind) => map.get(id)?.content?.mod==="snow-dot" && map.get(id).content.props?.view===kind;
+    assert.ok(child("sidebar","dot-pin") && child("center","dot-chat") && child("dot-chat","dot-view")
+      && map.get("center").type==="stack" && view("dot-pin","pin") && view("dot-view","chat"),"Incomplete Dot layout");
+  }
+  assert.ok(keys["layout:snow"] && keys["mod:ice"],"Missing Snow shortcuts");
+  for (const section of ["layout:snow","mod:ice"]) {
+    for (const [key,value] of Object.entries(keys[section])) {
+      const command = value?.command ?? value;
+      assert.ok(dot || command!=="ice.personal-dot","Dot shortcut without a Dot pane: "+key);
+      assert.ok(typeof command!=="string" || !command.startsWith("kit."),"Kit shortcut in "+section+": "+key);
+    }
+  }
+  return {nodes:map,dot};
+}
+
 export function prepare(layout, keys, ru) {
   assert.ok(keys["layout:kit"], "Install Herdr Kit first");
   assert.ok(!("layout:snow" in keys || "mod:ice" in keys), "Snow shortcuts already exist");
@@ -40,6 +68,7 @@ export function prepare(layout, keys, ru) {
   };
   keys["layout:snow"] = remap(keys["layout:kit"]);
   keys["mod:ice"] = remap(keys["mod:kit"] ?? {});
+  assert.equal(validateSnow(layout,keys).dot,dot,"Inconsistent Dot layout");
   return dot;
 }
 
@@ -61,7 +90,8 @@ function customize(ice) {
   patch(ice,"motion.js",['let still = false;', 'let still = false;\nexport const reducedMotion = () => still;']);
   // Keep shared state under kit.*. Only commands and bindings address the copy.
   patch(ice,"frame.js",['run("kit.paste")','run("ice.paste")']);
-  patch(ice,"store.js",['run("kit.', 'run("ice.'],['openOverlay({ mod: "kit"', 'openOverlay({ mod: "ice"']);
+  patch(ice,"store.js",['action: { name: `kit.', 'action: { name: `ice.'],
+    ['run("kit.', 'run("ice.'],['openOverlay({ mod: "kit"', 'openOverlay({ mod: "ice"']);
   patch(ice,"main.js",['run(`kit.', 'run(`ice.']);
   patch(ice,"model.js",['x.mod !== "kit"', 'x.mod !== "ice"']);
   patch(ice,"ui.js",['OURS.has(name) ? "kit"', 'OURS.has(name) ? "ice"']);
@@ -74,9 +104,27 @@ function customizeDot(dir) {
     ['import * as fs', 'import { Snow } from "./snow.js";\nimport * as fs'],
     ['this.pin = props()', 'this.snow = new Snow();\n    this.pin = props()'],
     ['run("kit.personal-dot")', 'run("ice.personal-dot")'],
+    ['mods/kit/', 'mods/ice/'],
     ['mods/herdr-dot/avatar.png','mods/snow-dot/avatar.png'],
     ['return v_flex().size_full().items_center().px(24).py(16).text_color(t.foreground)',
      'return v_flex().size_full().items_center().px(24).py(16).text_color(t.foreground).relative()\n      .child(this.snow.draw(cx))']);
+}
+
+function buildMod(app,dir,from,to,modify) {
+  fs.cpSync(join(app,"mods",from),dir,{recursive:true,filter:path=>{
+    assert.ok(!fs.lstatSync(path).isSymbolicLink(), "Linked mod files are unsupported");
+    return !path.endsWith("/jsconfig.json") && !path.endsWith("/gpui-kit.d.ts");
+  }});
+  fs.copyFileSync(join(source,"snow.js"),join(dir,"snow.js"));
+  modify(dir);
+  const meta = JSON.parse(read(join(dir,"mod.json")));
+  delete meta.palette;
+  if (to === "snow-dot") meta.palette = [{title:"Dot · Herdr Snow",command:"ice.personal-dot",group:"Herdr Snow"}];
+  fs.writeFileSync(join(dir,"mod.json"), json(meta));
+}
+
+export function buildIce(app,dir) {
+  buildMod(app,dir,"kit","ice",customize);
 }
 
 export function install(app, check) {
@@ -84,6 +132,7 @@ export function install(app, check) {
   const layout = JSON.parse(read(join(app,"layouts/kit.json")));
   const ru = /locale\s*=\s*"ru"/.test(read(join(app,"mods/kit/locale.js")));
   const dot = prepare(layout, keys, ru);
+  assert.equal(read(join(app,"mods/kit/frame.js")).includes('c === "personal-dot"'),dot,"Dot and Kit layouts disagree");
   const mods = [["kit","ice",customize]];
   if (dot) mods.push(["herdr-dot","snow-dot",customizeDot]);
   const assets = ["themes/snow.json","layouts/snow.svg", ...[0,1,2].map(i=>"backgrounds/snow-"+i+".svg")];
@@ -100,16 +149,7 @@ export function install(app, check) {
     }
     for (const [from,to,modify] of mods) {
       const dir = join(stage,"mods",to);
-      fs.cpSync(join(app,"mods",from),dir,{recursive:true,filter:path=>{
-        assert.ok(!fs.lstatSync(path).isSymbolicLink(), "Linked mod files are unsupported");
-        return !path.endsWith("/jsconfig.json") && !path.endsWith("/gpui-kit.d.ts");
-      }});
-      fs.copyFileSync(join(source,"snow.js"),join(dir,"snow.js"));
-      modify(dir);
-      const meta = JSON.parse(read(join(dir,"mod.json")));
-      delete meta.palette;
-      if (to === "snow-dot") meta.palette = [{title:"Dot · Herdr Snow",command:"ice.personal-dot",group:"Herdr Snow"}];
-      fs.writeFileSync(join(dir,"mod.json"), json(meta));
+      buildMod(app,dir,from,to,modify);
       check(dir);
     }
     fs.writeFileSync(join(stage,"layouts/snow.json"),json(layout));

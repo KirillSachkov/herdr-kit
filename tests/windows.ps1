@@ -19,6 +19,9 @@ $said = Linux install $kit
 Check ($said -match "Herdr doesn't work with this Linux yet") 'before Herdr knows the Linux the setup says so' $said
 New-Item -ItemType Directory -Force $home_ | Out-Null
 "{`"wsl`":`"$linux`"}" | Set-Content "$home_\settings.json"
+# The first-run dialog stays above every shot even after Esc. Start this clean
+# profile as if its welcome had been dismissed with the close button.
+if (-not (Test-Path "$home_\shared.json")) { '{"frame.welcomed":"skipped"}' | Set-Content "$home_\shared.json" }
 Start-Process $app
 for ($i = 0; $i -lt 60 -and -not (Test-Path "$home_\layouts\main.json"); $i++) { Start-Sleep 1 }
 Start-Sleep 5
@@ -28,6 +31,7 @@ Check ($said -match 'is installed') 'the kit is installed' $said
 Start-Sleep 6
 $status = & $app status | Out-String | ConvertFrom-Json
 Check ($status.layout -eq 'kit' -and -not $status.errors) 'the window shows it without errors' ($status | ConvertTo-Json -Depth 4)
+Check ($status.overlays -notcontains 'frame-welcome') 'the window is visible in the screenshots'
 $keys = Get-Content "$home_\keys.json" -Raw | ConvertFrom-Json
 Check ($keys.'layout:kit'.'ctrl-1' -eq 'kit.go-1' -and -not $keys.'layout:kit'.'cmd-1') 'with the keys of Windows'
 
@@ -50,8 +54,26 @@ Press '^1'; Shot first
 Press '%{DOWN}'; Shot next
 Press '^+w'; Shot closed
 Press '^+e'; Shot files
+Press '^+o'; Press 'shot.png'; Press '{ENTER}'; Shot picture
+Set-Clipboard -Value 'before copying from the viewer'
+Press '^c'
+powershell.exe -NoProfile -STA -Command @'
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+for ($i = 0; $i -lt 25; $i++) {
+    $p = [Windows.Forms.Clipboard]::GetImage()
+    if ($p) {
+        if ($p.Width -eq 320 -and $p.Height -eq 200) { exit 0 }
+        exit 1
+    }
+    Start-Sleep -Milliseconds 200
+}
+exit 1
+'@
+Check (-not $LASTEXITCODE) 'Ctrl+C in the viewer copies the full-size image'
 wsl -d $linux -u root -- /root/.local/bin/herdr-kitd lang ru
 Start-Sleep 4; Shot russian
+$status = & $app status | Out-String | ConvertFrom-Json
+Check ($status.layout -eq 'kit' -and -not $status.errors) 'the viewer has no errors' ($status | ConvertTo-Json -Depth 4)
 
 Stop-Process -Name herdr-app
 Start-Sleep 30

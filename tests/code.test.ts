@@ -1,5 +1,22 @@
 import { expect, test } from "bun:test";
-import { breaks, format, linesOf, locate, locateInDiff, paint, spanOf, startsFolded, untab, wrap, layers } from "../herdr/mods/kit/code.js";
+import { breaks, editorLanguage, format, linesOf, quoteOf, locate, locateInDiff, paint, spanOf, startsFolded, untab, wrap, layers } from "../herdr/mods/kit/code.js";
+
+test("large or minified files stay editable without expensive syntax layout", () => {
+  expect(editorLanguage("src/app.ts", "const total = 4;")).not.toBe("plain");
+  expect(editorLanguage("src/app.ts", "const total = 4;\n".repeat(18000))).toBe("plain");
+  expect(editorLanguage("shop.html", "<html>\n" + "x".repeat(16384))).toBe("plain");
+  expect(editorLanguage("shop.html", "abc\n".repeat(5000))).toBe("html");
+});
+test("a comment quotes just the words selected, or the whole lines around them", () => {
+  const where = (start: number, end = start) => quoteOf("one\ntwo\nthree\n", { start, end });
+  expect(where(0)).toEqual({ a: 1, b: 1, quote: "one" });
+  expect(where(4)).toEqual({ a: 2, b: 2, quote: "two" });
+  expect(where(5, 7)).toEqual({ a: 2, b: 2, quote: "wo" });
+  expect(where(5, 8)).toEqual({ a: 2, b: 2, quote: "wo" });
+  expect(where(1, 8)).toEqual({ a: 1, b: 2, quote: "one\ntwo" });
+  expect(where(5, 9)).toEqual({ a: 2, b: 3, quote: "two\nthree" });
+  expect(where(14)).toEqual({ a: 4, b: 4, quote: "" });
+});
 
 const text = "one\ntwo\nthree\nfour";
 test("a selection becomes whole lines and back", () => {

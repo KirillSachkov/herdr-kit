@@ -8,7 +8,7 @@ import { guests } from "./store.js";
 
 export const mac = () => window()?.platform === "macos";
 const MAC = { ctrl: "⌃", alt: "⌥", shift: "⇧", cmd: "⌘" }, OTHER = { ctrl: "Ctrl", alt: "Alt", shift: "Shift", cmd: "Super" };
-const NAMES = { up: "↑", down: "↓", left: "←", right: "→", enter: "↵", escape: "Esc", tab: "Tab", pageup: "PgUp", pagedown: "PgDn", space: "Space" };
+const NAMES = { home: "Home", end: "End", up: "↑", down: "↓", left: "←", right: "→", enter: "↵", escape: "Esc", tab: "Tab", pageup: "PgUp", pagedown: "PgDn", space: "Space" };
 /** "ctrl-shift--" → { mods: ["ctrl", "shift"], key: "-" } */
 function parse(stroke, onMac) {
   const at = stroke.endsWith("-") ? stroke.length - 1 : stroke.lastIndexOf("-") + 1, mods = stroke.slice(0, at).split("-").filter(Boolean);
@@ -67,8 +67,8 @@ export function sheet() {
   return [
     { title: T("Threads"), rows: [[T("Thread by its place in the list"), first && last ? [`${first} … ${last}`] : []], [T("Next one down"), both("below", "down")], [T("Next one up"), both("above", "up")], row(T("Next one that needs you"), "next"), row(T("Find a thread or project"), "search"),
       row(T("New thread"), "new"), row(T("Close the thread or what is over it"), "end-tab"), row(T("Close the thread at once"), "archive"), row(T("Bring back the last closed one"), "reopen"), row(T("Rename"), "rename")] },
-    { title: T("Message"), rows: [[T("Send"), [label("enter")]], [T("New line"), [label("shift-enter")]], row(T("Send now, in the middle of the work"), "now"), [T("Stop the agent"), [label("escape")]], row(T("Go to the message field"), "write"), row(T("Find in the chat"), "find")] },
-    { title: T("Window"), rows: [row(T("Files"), "files"), row(T("Changes"), "changes"), row(T("Terminal beside the thread"), "side"), row(T("Find a file or text"), "file"), row(T("Save the file"), "save"), row(T("Comment on the lines"), "comment"), row(T("Sidebar"), "sidebar"), ...guests().map(g => row(g.title, `tab-${g.id}`))] },
+    { title: T("Message"), rows: [[T("Send"), [label("enter")]], [T("New line"), [label("shift-enter")]], row(T("Send now, in the middle of the work"), "now"), [T("Stop the agent"), [label("escape")]], row(T("Go to the message field"), "write"), row(T("Find in the chat"), "find"), row(T("Find your messages"), "prompts"), [T("Scroll a page"), both("pageup", "pagedown")], [T("First and last messages"), both("first", "last")]] },
+    { title: T("Window"), rows: [row(T("Files"), "files"), row(T("Changes"), "changes"), row(T("Terminal beside the thread"), "side"), row(T("Find a file or text"), "file"), row(T("Save the file"), "save"), row(T("Reload preview"), "reload"), row(T("Comment on the lines"), "comment"), row(T("Sidebar"), "sidebar"), ...guests().map(g => row(g.title, `tab-${g.id}`))] },
     { title: T("Terminals"), rows: [row(T("New terminal"), "terminal"), row(T("Split to the right"), "split-right"), row(T("Split down"), "split-down")] },
   ].map(p => ({ ...p, rows: p.rows.filter(([, k]) => k.length) })).filter(p => p.rows.length);
 }

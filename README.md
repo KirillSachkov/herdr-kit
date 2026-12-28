@@ -1,65 +1,6 @@
-# Herdr Kit + Dot
+# Herdr Kit + Workspaces, Snow & Dot
 
 English · [Русский](README.ru.md)
-
-This fork of [KirillSachkov/herdr-kit](https://github.com/KirillSachkov/herdr-kit) adds a **pinned chat with your existing ChatGPT Dot** on macOS. Press **⌘0** to ask Dot a question, switch back to Codex or Kimi, and see when the reply arrives. Your coding agents keep their own threads and sessions.
-
-[Herdr Snow](#herdr-snow) · [Connect Dot](dot/README.md#before-installing) · [Email and file limits](dot/README.md#limits-and-private-data) · [Rollback and updates](dot/README.md#rollback-and-updates) · [Original Herdr Kit](#original-herdr-kit)
-
-![Dot reviewing customer feedback in Herdr Kit, with rates.txt ready to send](docs/images/dot-chat.png)
-
-*Demo conversation with fictional data. Dot reviews checkout feedback while the implementation stays in a separate coding thread.*
-
-## Herdr Snow
-
-Three layers of pixel snow drift behind chat messages. Small flakes fall more slowly than large ones. The sidebar and terminal stay clear.
-
-| Agent chat | Pinned Dot |
-| --- | --- |
-| [![Store hours in a chat with snow](docs/images/snow-chat.png)](docs/images/snow-chat.png) | [![Pickup reminder in Dot with snow](docs/images/snow-dot.png)](docs/images/snow-dot.png) |
-
-*Herdr screenshots with a fictional conversation. Click either image for the full size.*
-
-On macOS, start with Herdr Kit 0.16.0, Node.js 22+ and `herdr-app` on your PATH. Dot is optional. To include it in the snowy layout, install the [Dot add-on](dot/README.md) first. From the root of this branch, run
-
-```sh
-node snow/install.mjs
-herdr-app do layout.switch '{"name":"snow"}'
-```
-
-Turn off **Settings → Look → Herdr Snow → Pixel snow** to keep the palette without motion. To return to the original layout, select **Kit** or run `herdr-app do layout.switch '{"name":"kit"}'`.
-
-Snow copies the installed mods and adds shortcuts for those copies. Kit updates do not propagate to them automatically. Before rolling back Dot, switch to Kit and restore the original `keys.json` from `~/.config/herdr-app/.snow-keys-before`. Save any later shortcut edits first. The installer refuses to overwrite an existing installation.
-
-## What this fork adds
-
-<img align="right" width="238" src="docs/images/dot-sidebar.png" alt="Custom yellow Dot avatar pinned above Search in the Russian interface">
-
-- **A permanent spot above Search.** Use the built-in icon or supply your own `avatar.png` during setup. **⌘1–9** still selects ordinary threads. **⌘⇧0** resets zoom in Kit.
-- **One conversation in Herdr.** Send a message with one optional UTF-8 `.txt` file up to 1 MiB. Read plain-text replies in the same pane.
-- **A local unread count.** The sidebar shows when you're waiting. A new reply adds a badge that clears when you open Dot in Herdr.
-
-<br clear="right">
-
-| Waiting for a reply | A reply arrives while Codex is open |
-| --- | --- |
-| [![Waiting indicator beside Dot and above the conversation](docs/images/dot-waiting.png)](docs/images/dot-waiting.png) | [![One unread reply above Search while a Codex thread is visible](docs/images/dot-unread.png)](docs/images/dot-unread.png) |
-
-### How messages travel
-
-This unofficial add-on uses [Dot’s email address](https://help.openai.com/en/articles/20001732-set-up-and-use-your-dots-email) and a single Gmail thread. Your Dot handles the request. Its instructions and skills stay in ChatGPT. Only capabilities available over email apply. For skills that use your Mac, keep ChatGPT open there.
-
-Herdr checks for mail while you wait. Replies appear in full after delivery, so the wait can be longer than in ChatGPT. The status shows whether Herdr is waiting for mail. **Open Dot** takes you to the Dots page in ChatGPT.
-
-### Getting started on macOS
-
-1. [Install Herdr Kit](#install) if you don't have it yet. The standard installer supplies the base layout only.
-2. Check that your Dot has an email address and that its owner's primary ChatGPT email is your Gmail account. The OAuth permissions allow **reading the entire mailbox and sending email**.
-3. Follow the [setup guide](dot/README.md#set-up) to configure Google OAuth, run `./dot/Install.command` and `./dot/Connect.command` from this fork, then press **⌘0** and select **Check mail**.
-
-> **Before updating Kit**, [roll back the add-on](dot/README.md#rollback-and-updates) with `./dot/Rollback.command`. Install it again after the update to check compatibility.
-
-## Original Herdr Kit
 
 [![Test](https://github.com/KirillSachkov/herdr-kit/actions/workflows/test.yml/badge.svg)](https://github.com/KirillSachkov/herdr-kit/actions/workflows/test.yml) [![Release](https://img.shields.io/github/v/release/KirillSachkov/herdr-kit)](https://github.com/KirillSachkov/herdr-kit/releases/latest) [![MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
@@ -69,17 +10,36 @@ Herdr checks for mail while you wait. Replies appear in full after delivery, so 
 
 The window speaks English and Russian. Runs on macOS, Linux and [Windows](docs/windows.md). You can also [use Herdr Kit on your phone](docs/mobile.md).
 
+## Workspaces in this fork
+
+The `main` branch builds on Kit 0.23.0. In one Codex thread you can edit an API and a bot in separate repositories while keeping the storefront read-only. Each repository keeps its own Git branch and index.
+
+- [Create a workspace](docs/workspaces.md) · [Set up Snow and pin Dot](docs/snow.md)
+- This preview was tested on macOS with Codex in **Edits** and **Plan**. Use ordinary projects for other agents and linked worktrees.
+- Existing threads cannot move into a workspace. Start a new thread after changing permissions. The previous transcript stays available.
+
+## Snow and pinned Dot
+
+Press **⌘0** to open [your Dot chat](dot/README.md). The add-on uses Gmail and shows an unread count. Snow also works on its own. These examples show version 0.16.0.
+
+| Snow chat | Pinned Dot |
+|---|---|
+| ![Snow](docs/images/snow-chat.png) | ![Dot](docs/images/snow-dot.png) |
+
 ## What it does
 
 - **A thread stays until you close it.** One list, newest on top, nothing moves by itself or gets archived behind your back. Only the mark changes: working, asks you, done, failed. Closed threads are found by search.
 - **One chat for every agent.** Attachments, steps, questions, a queue, copies from any message, plan limits. The session is the same as in the terminal, and you can go on there.
 - **Switch the agent or the model in the middle of a chat.** The next message goes to the one you picked, and it knows what was said before. One that comes back goes on with its own session. Out of Claude? One button continues with Codex.
 - **Agents hand out work.** Ask in plain words: “let Codex check this”. A child thread appears under yours, and its answer comes back by itself.
+- **Continuous chat history.** Scroll up through long sessions and expanded steps. While the agent writes, the conversation stays where you left it. Click **New messages** to catch up.
+- **Commands in one line.** Expand the summary to see each step. Click a failure to go straight to its output. Copy the command and its output separately.
 - **Everything from the keyboard.** ⌘1 … ⌘9 and ⌘⌥↓ move between threads, ⌘W closes one and shows its neighbour, ⌘/ lists the rest. Linux and Windows have a set of their own that leaves the terminal alone.
 - **A plain terminal.** ⌘T opens one where you are, the button at the top left in any project or folder. It stands in the list beside the threads. ⌘J opens one to the right of the conversation, in the folder of the thread; there can be several, and they go on when the panel is closed.
 - **Handoff.** The agent writes a short brief and a fresh one goes on from it, even when the first has hit its limit.
 - **Files and changes** with comments that go to the agent.
 - **Any file an agent makes opens on the right**, wherever it lies: Markdown with pictures and diagrams, live HTML pages, PDF, images, CSV and Excel with sorting, Word, PowerPoint, notebooks, SQLite, archives, audio, video. A path in an answer or in the terminal is a link.
+- **File actions** in chat and in the panel let you choose an app or browser, reveal the original, copy the file or picture and save a copy. [Open, zoom, copy and save](docs/guide.md#files-and-changes).
 - **What an agent starts with `open`, `code` or `cursor` opens here too**, when it is a file. Sites and localhost open in your own browser.
 - **Drawings in answers:** charts, sliders with formulas, diagrams, tables.
 
@@ -99,7 +59,7 @@ When an agent needs an answer, open the feed and reply in the same thread. One w
 
 ## Install
 
-These commands install the original Kit. For Dot on macOS, follow the [separate setup guide](dot/README.md#before-installing).
+> The commands below install the upstream release without Workspaces. For this branch, follow the [build and test guide](docs/workspaces.md).
 
 You need the [Herdr desktop app](https://herdr.dev), opened at least once, on macOS with Apple Silicon, Linux or Windows, and at least one [agent](#agents) with your login.
 
@@ -118,7 +78,7 @@ herdr-app do layout.switch --name kit    # back: --name main
 
 The script is [short](install.sh): it downloads the [release](https://github.com/KirillSachkov/herdr-kit/releases/latest), compares its checksum and puts it in place. The same line updates. In Kit, click ↑ by Settings for [update channels and rollback](INSTALL.md#kit-updates). Tested with Herdr 0.1.21. [From the source](CONTRIBUTING.md#building) it also builds on Intel Macs.
 
-HTML files and videos are shown by the Chrome, Edge, Brave or Chromium you have, in a profile of its own; some sound and rare videos need `ffmpeg`. Old Word files, RTF and Apple's own formats open on macOS only.
+HTML files and media use your installed Chrome, Edge, Brave or Chromium in a separate profile. Saving a video frame and playing some formats require `ffmpeg`. On Linux the file and image clipboard uses `wl-clipboard` or `xclip`. Old Word files, RTF and Apple's own formats open on macOS only.
 
 ## Use
 
@@ -126,7 +86,6 @@ HTML files and videos are shown by the Chrome, Edge, Brave or Chromium you have,
 
 | | macOS | Linux, Windows |
 | --- | --- | --- |
-| Open Dot, reset zoom (with the add-on) | ⌘0, ⌘⇧0 | — |
 | New thread, find one | ⌘N, ⌘K | Ctrl+Shift+N, Ctrl+Shift+K |
 | Thread by its place; the neighbours | ⌘1 … ⌘9; ⌘⌥↓, ⌘⌥↑ | Ctrl+1 … Ctrl+9; Alt+↓, Alt+↑ |
 | Next thread that needs you | ⌘⇧U | Ctrl+Shift+A |

@@ -5,7 +5,12 @@ const ws = new WebSocket(`ws://127.0.0.1:${a.port}`), wait = new Map<number, (v:
 await new Promise(r => { ws.onopen = r; }); ws.send(JSON.stringify({ token: a.token }));
 ws.onmessage = m => { ws.send('{"ack":1}'); for (const v of JSON.parse(m.data as string)) { if (v.ev === "chats" && v.data.one) busy.set(v.data.one.id, v.data.one.status); else wait.get(v.id)?.(v); } };
 const call = async (op: string, o = {}) => { const id = ++n, v = await new Promise<any>(r => { wait.set(id, r); ws.send(JSON.stringify({ id, op, ...o })); }); if (!v.ok) throw new Error(`${op}: ${v.error}`); return v.data; };
-await call("sub", { topic: "chats" });
+const chats = await call("sub", { topic: "chats" });
+if (process.argv[2] === "--scroll") {
+  const { scroll } = await import("./scroll.ts");
+  await scroll(call, chats);
+  process.exit(0);
+}
 const thread = async (project: string, title: string, text: string, wanted = "idle") => {
   const { chat } = await call("chat.new", { agent: "claude", cwd: `${home}/work/${project}`, title, mode: "full" });
   await call("chat.set", { chat, title });

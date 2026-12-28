@@ -198,7 +198,7 @@ impl Claude {
         let p = Proc::start(cmd, move |v, reply| {
             if is_hello(&v) { known.learn(&m.cwd, &v); return }
             let Some(c) = chat.upgrade() else { return };
-            if v["type"] == "control_response" { return answered(&c, &v["response"]) }
+            if v["type"] == "control_response" && !m.context_reply(&v["response"]) { return answered(&c, &v["response"]) }
             if v["type"] == "system" && v["subtype"] == "init" { follow(&c, v["session_id"].as_str()); }
             if v["type"] == "control_request" { m.chosen = c.lock().meta.mode.clone(); }
             c.with(|t| m.on(t, &v, reply));
@@ -242,10 +242,7 @@ fn follow(c: &Arc<Chat>, session: Option<&str>) {
         let mut i = c.lock();
         if i.meta.session.as_deref() == Some(new) { return }
         let old = i.meta.session.replace(new.into()).filter(|s| history::claude_file(s).is_some());
-        (i.meta.fork, i.meta.before, i.meta.since) = (None, None, None);
-        // What other agents had before is of the conversation that was cleared.
-        let legs = std::mem::take(&mut i.meta.legs).into_iter().filter(|l| !l.theirs).map(|l| l.session);
-        i.meta.past.extend(legs.chain(old));
+        i.meta.retire(old);
     }
     c.with(|t| t.anew(cleared()));
 }
@@ -476,6 +473,10 @@ fn reply(ask: &Value, a: &Value) -> Value {
 #[derive(Default)]
 struct Mapper {
     cwd: String,
+    /// Older CLIs ignore detail=summary and make token-counting API calls.
+    summary: bool,
+    /// Only the latest turn may update the meter. Keep its model capacity as a fallback on error.
+    context: Option<(String, Option<u64>)>,
     msg: String,
     streamed: std::collections::HashSet<String>,
     blocks: HashMap<u64, (String, &'static str)>,
@@ -497,6 +498,23 @@ fn thousands(v: &Value) -> Option<u64> {
     v.as_u64().map(|n| n.div_ceil(1000))
 }
 impl Mapper {
+    fn context_reply(&self, r: &Value) -> bool {
+        self.context.as_ref().is_some_and(|(id, _)| r["request_id"] == id.as_str())
+    }
+    fn context_window(&mut self, t: &mut Talk, usage: &Value, reply: &dyn Fn(Value)) {
+        let Some((used, _)) = t.ctx else { return };
+        // A helper's context window can be larger than the main model's.
+        let own = t.model.as_deref().and_then(|id| usage.get(id).or_else(|| usage.get(id.trim_end_matches("[1m]"))))
+            .or_else(|| usage.as_object().filter(|m| m.len() == 1 && t.model.is_none())?.values().next());
+        let capacity = own.and_then(|m| m["contextWindow"].as_u64()).filter(|n| *n > 0);
+        if self.summary {
+            let id = uuid::Uuid::new_v4().to_string();
+            reply(json!({"type": "control_request", "request_id": id, "request": {"subtype": "get_context_usage", "detail": "summary"}}));
+            self.context = Some((id, capacity));
+        } else if let Some(window) = capacity {
+            t.ctx = Some((used, window));
+        }
+    }
     /// Full access: nothing needs leave. Still asked is what only the person knows, a question or a plan to accept,
     /// and what they told the CLI to ask about: a rule, a hook, messages to other machines (`isolatePeerMachines`).
     fn free(&self, r: &Value) -> bool {
@@ -512,6 +530,18 @@ impl Mapper {
         let sub = sub.as_deref();
         if let Some(m) = v["permissionMode"].as_str().filter(|_| v["type"] == "system") { self.mode = m.into(); }
         match v["type"].as_str().unwrap_or("") {
+            "control_response" if self.context_reply(&v["response"]) => {
+                let fallback = self.context.take().and_then(|(_, capacity)| capacity);
+                let u = &v["response"]["response"];
+                // On the first reply /context already shows the next automatic window.
+                let window = ["autoWindowAhead", "rawMaxTokens", "maxTokens"].into_iter()
+                    .find_map(|k| u[k].as_u64().filter(|n| *n > 0)).or(fallback);
+                if let (Some((used, _)), Some(window)) = (t.ctx, window) {
+                    let used = u["totalTokens"].as_u64().filter(|n| *n > 0).unwrap_or(used);
+                    t.ctx = Some((used, window));
+                    t.changed();
+                }
+            }
             "stream_event" if sub.is_none() => self.stream(t, &v["event"]),
             "assistant" => self.assistant(t, v, sub),
             "user" if sub.is_none() => {
@@ -533,6 +563,9 @@ impl Mapper {
             "control_cancel_request" => { t.unask(v["request_id"].as_str().unwrap_or("")); }
             "system" => match v["subtype"].as_str().unwrap_or("") {
                 "init" => {
+                    self.context = None;
+                    self.summary = v["claude_code_version"].as_str().is_some_and(|s| !crate::acp::known::older(s, "2.1.257"));
+                    if t.model.as_deref() != v["model"].as_str() { t.ctx = None; }
                     t.model = v["model"].as_str().map(str::to_owned);
                     for m in v["mcp_servers"].as_array().into_iter().flatten().filter(|m| m["status"] == "failed") {
                         t.note_once(&tr!("The MCP server {0} didn't start: the agent doesn't have its tools", m["name"].as_str().unwrap_or("?")));
@@ -556,6 +589,7 @@ impl Mapper {
                     t.doing(json!({"k": "retry", "n": v["attempt"], "max": v["max_retries"], "until": history::now() + v["retry_delay_ms"].as_u64().unwrap_or(0), "why": why}));
                 }
                 "model_refusal_fallback" if v["scope"] != "local" => {
+                    t.ctx = None;
                     t.model = v["fallback_model"].as_str().map(str::to_owned);
                     t.note("note", &tr!("The model has changed: {0} → {1}", v["original_model"].as_str().unwrap_or(""), v["fallback_model"].as_str().unwrap_or("")));
                 }
@@ -567,11 +601,7 @@ impl Mapper {
             "result" => {
                 self.ended = false;
                 if let Some(why) = slow(v) { t.note_once(&why); }
-                // A helper of another kind may have a larger one.
-                let own = t.model.as_deref().and_then(|m| v["modelUsage"][m]["contextWindow"].as_u64());
-                if let Some(w) = own.or_else(|| v["modelUsage"].as_object().and_then(|m| m.values().filter_map(|u| u["contextWindow"].as_u64()).max())) {
-                    t.ctx = t.ctx.map(|x| (x.0, w));
-                }
+                self.context_window(t, &v["modelUsage"], reply);
                 let stopped = v["terminal_reason"].as_str().is_some_and(|r| r.starts_with("aborted"));
                 let bad = v["is_error"] == true && !stopped;
                 let text = v["result"].as_str().filter(|s| !s.is_empty()).map(str::to_owned).or_else(|| v["errors"][0].as_str().map(str::to_owned));
@@ -748,6 +778,36 @@ mod tests {
         assert_eq!(of(Some("edits"), None, None), (Some("edits".into()), "edits".into()));
         assert_eq!(always(&json!([{"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": "git push:*"}], "behavior": "allow", "destination": "localSettings"}])).unwrap(), "Always: Bash(git push:*) – in this project");
         assert_eq!(always(&json!([])), None);
+    }
+    #[test]
+    fn context_follows_the_session_even_when_the_model_holds_more() {
+        let (mut t, mut m) = begun();
+        let init = sys("init", json!({"model": "main", "claude_code_version": "2.1.358"}));
+        let end = json!({"type": "result", "modelUsage": {"main": {"contextWindow": 1000000}}});
+        let answer = |q: &Value, data: Value| json!({"type": "control_response", "response": {"request_id": q["request_id"], "response": data}});
+        hear(&mut t, &mut m, &[init.clone()]);
+        t.ctx = Some((50000, 0));
+        let q = hear(&mut t, &mut m, &[end.clone()]).remove(0);
+        assert!(t.idle());
+        assert_eq!(q["request"], json!({"subtype": "get_context_usage", "detail": "summary"}));
+        hear(&mut t, &mut m, &[answer(&q, json!({"totalTokens": 50100, "autoWindowAhead": 400000, "rawMaxTokens": 1000000}))]);
+        assert_eq!(t.ctx, Some((50100, 400000)));
+        let q = hear(&mut t, &mut m, &[init.clone(), end.clone()]).remove(0);
+        hear(&mut t, &mut m, &[answer(&q, json!({"rawMaxTokens": 325000, "maxTokens": 300000}))]);
+        assert_eq!(t.ctx, Some((50100, 325000)));
+        let q = hear(&mut t, &mut m, &[init, end]).remove(0);
+        hear(&mut t, &mut m, &[sys("init", json!({"model": "other"}))]);
+        assert!(!m.context_reply(&answer(&q, Value::Null)["response"]));
+        assert_eq!(t.ctx, None);
+    }
+    #[test]
+    fn older_claude_uses_only_the_main_model_without_a_counting_request() {
+        let (mut t, mut m) = begun();
+        hear(&mut t, &mut m, &[sys("init", json!({"model": "main[1m]", "claude_code_version": "2.1.256"}))]);
+        t.ctx = Some((100, 0));
+        let end = json!({"type": "result", "modelUsage": {"main": {"contextWindow": 200000}, "helper": {"contextWindow": 1000000}}});
+        assert!(hear(&mut t, &mut m, &[end]).is_empty());
+        assert_eq!(t.ctx, Some((100, 200000)));
     }
     #[test]
     fn words_come_once_whether_streamed_or_whole() {

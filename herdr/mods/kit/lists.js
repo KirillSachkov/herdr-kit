@@ -1,6 +1,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { checking, run, setAgentOrder, window } from "herdr";
+import { chatsBySpace, sidebarSpaces, spaceDraft } from "./where.js";
 import { Chats } from "./chats.js";
 import { Engine } from "./engine.js";
 import { Folders } from "./folders.js";
@@ -42,7 +43,8 @@ export class Sidebar {
     this.sessions = [];
     this.chats = new Chats(["line"]);
     if (checking()) this.chats.hear(SAMPLE); else store.startVisits();
-    this.engine = new Engine(cx, ["sessions", "chats"], (topic, d) => { if (topic === "chats") return this.chats.hear(d).shown; this.sessions = d; this.folders.learn(d); });
+    this.spaces = [];
+    this.engine = new Engine(cx, ["sessions", "chats", "workspaces"], (topic, d) => { if (topic === "workspaces") { this.spaces = sidebarSpaces(d); return true; } if (topic === "chats") return this.chats.hear(d).shown; this.sessions = d; this.folders.learn(d); });
     this.folders = new Folders(this.engine);
     this.hovered = null;
     this.motion = new Motion();
@@ -231,6 +233,34 @@ export class Sidebar {
       .child(div().flex_1()).children(more);
   }
   adder(t) { return iconButton(t, "kit-add-project", "folder-plus", T("Add a project"), (_e, cx) => this.add(cx), 13); }
+  spaceRows(t) {
+    const folds = store.folds(), open = !folds.spaces;
+    const rows = [this.head(t, "spaces", T("Workspaces"), this.spaces.filter(w => !w.archived).length,
+      { open, flip: () => store.setFold("spaces", open) },
+      [iconButton(t, "kit-create-space", "plus", T("New workspace"), () => store.editSpace(), 14)])];
+    if (!open || !this.spaces.length) return rows;
+    const groups = chatsBySpace(this.chats.list), active = store.opened().chat;
+    for (const w of this.spaces) {
+      const key = "workspace-" + w.id, expanded = Boolean(folds[key]);
+      const chats = groups.get(w.id) ?? [];
+      const tint = ({ green:t.done, blue:t.accent, red:t.danger, grey:t.muted })[w.color.toLowerCase()] ?? t.accent;
+      const press = (id, run) => h_flex().id(key+id).h(27).min_w(0).items_center().gap(5).px(6).rounded(6)
+        .cursor_pointer().hover(s => s.bg(t.hover)).on_click((_e,cx) => { run(); cx.notify(); });
+      rows.push(h_flex().w_full().items_center().gap(3)
+        .child(press("-more", () => store.setFold(key,!expanded)).flex_1().tooltip(w.description || w.name)
+          .child(icon(expanded ? "chevron-down" : "chevron-right",11).text_color(t.muted))
+          .child(div().text_color(tint).child(w.icon.slice(0,3) || (w.pinned ? "★" : "◆")))
+          .child(div().min_w(0).truncate().child((w.archived ? T("Archived") + " · " : "") + w.name))
+          .child(div().text_color(t.dim).text_size(11).child(String(chats.length))))
+        .children(w.archived ? [] : [iconButton(t,key+"-new","plus",T("New thread"),()=>store.openNew(spaceDraft(w)),12)])
+        .child(press("-edit", () => store.editSpace(w.id)).child("…").tooltip(T("Workspace settings"))));
+      if (expanded) for (const c of chats)
+        rows.push(press("-chat-"+c.id, () => store.goTo(c)).pl(26)
+          .when(active === c.id, el => el.bg(t.selected))
+          .child(div().truncate().child(c.title || T("New thread"))));
+    }
+    return rows;
+  }
   /** Projects above the threads; a press leaves only the threads of one. */
   projectPart(t, list) {
     const open = !store.folds().projects, some = this.allProjects || this.look.mine || this.look.list === "split" ? list : list.filter((p, i) => i < SOME || p.pinned || p.path === this.only);
@@ -284,7 +314,7 @@ export class Sidebar {
     setAgentOrder([...new Set([...order.filter(r => r.kind === "agent"), ...agents])].map(r => r.terminal));
     const none = !all.length && !list.length ? [this.note(t, this.engine.error ?? (ready ? T("Nothing here yet. Start a new thread") : T("Loading…")))] : null;
     const tree = () => [this.head(t, "projects", T("Projects"), list.length, null, [this.adder(t)]), ...this.projectRows(t, all, list, now)];
-    const rows = none ?? (L.list === "projects" ? tree() : [...(L.list === "both" ? this.projectPart(t, list) : []), ...this.threadRows(t, parts, now)]);
+    const rows = [...this.spaceRows(t), ...(none ?? (L.list === "projects" ? tree() : [...(L.list === "both" ? this.projectPart(t, list) : []), ...this.threadRows(t, parts, now)]))];
     const area = (id, kids, bar = "hover") => v_flex().id(`kit-${id}`).min_h(0).w_full().px(8).pb(8).overflow_y_scrollbar().mode(bar).track_scroll(this.scrolls[id]).children(kids);
     // A row that moved away from under a still pointer never hears that it left.
     const box = measured(v_flex().id("kit-list").size_full().min_h(0).on_hover((over, cx) => { if (over || this.hovered === null) return; this.hovered = null; cx.notify(); }), s => { this.high = s.h; }).text_size(this.z(13)).child(this.top(t));
