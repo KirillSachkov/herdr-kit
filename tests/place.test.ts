@@ -6,7 +6,7 @@ import { Folders } from "../herdr/mods/kit/folders.js";
 import { inTurn, mail, talk } from "../herdr/mods/kit/mail.js";
 import { target } from "../herdr/mods/kit/markdown.js";
 import { blockOf, left, next, pick, room, runs, sides, SLOTS } from "../herdr/mods/kit/slots.js";
-import { reference, toggleRoot, spaceDraft, visibleRoots, resolveSpace, draftKey, folderOf, startOf, there, where } from "../herdr/mods/kit/where.js";
+import { inScope, reference, toggleRoot, spaceDraft, visibleRoots, resolveSpace, draftKey, folderOf, startOf, there, where } from "../herdr/mods/kit/where.js";
 
 // The link
 
@@ -249,4 +249,15 @@ test("workspace revisions keep panels, drafts and suggestions separate", () => {
   expect(resolveSpace([{...first,archived:true}],reference(first))).toBeUndefined();
   expect(startOf(spaceDraft(next))).toEqual({workspace:{id:"space",revision:2},cwd:"/bot"});
   expect(draftKey(spaceDraft(first))).not.toBe(draftKey(spaceDraft(next)));
+});
+
+test("comments and unsent edits belong to one revision and resource selection", () => {
+  const workspace = { id: "shop", revision: 1, excluded: ["docs"] };
+  const note = { root: "/backend", workspace };
+  expect(inScope(note, workspace)).toBe(true);
+  for (const other of [undefined, {...workspace, id:"another"}, {...workspace, revision:2}, {...workspace, excluded:[]}]) {
+    expect(inScope(note, other)).toBe(false);
+  }
+  expect(inScope({ root: "/backend" }, undefined)).toBe(true);
+  expect(inScope({ root: "/backend" }, workspace)).toBe(false);
 });

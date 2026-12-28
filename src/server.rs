@@ -163,6 +163,11 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
     }
     let look = || { let n = |k: &str| v[k].as_u64().unwrap_or(600).clamp(100, 4000) as u32; Look { w: n("width"), h: n("height"), dark: v["dark"] == true, scale: v["scale"].as_f64().unwrap_or(2.0).clamp(1.0, 4.0) } };
     let chats = &app.chats;
+    if matches!(s("op"), "git.changes" | "git.diffs" | "git.commit" | "git.trees")
+        && let Some(r) = crate::workspaces::reference(&v["workspace"])? {
+        let w = chats.workspaces.resolve(&r)?;
+        w.checkout(&root, v["files"].as_array().map_or(&[], Vec::as_slice))?;
+    }
     if matches!(s("op"), "tree" | "read" | "view" | "find" | "grep")
         && let Some(r) = crate::workspaces::reference(&v["workspace"])? {
         let w = chats.workspaces.resolve(&r)?;

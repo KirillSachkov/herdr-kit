@@ -198,6 +198,18 @@ impl Workspace {
             && if r.path.is_file() { full == r.path } else { full.starts_with(&r.path) }), stale());
         Ok(())
     }
+    pub fn checkout(&self, root: &std::path::Path, files: &[Value]) -> Result<()> {
+        ensure!(self.resources.iter().any(|r| r.path == root && r.kind == Kind::Repository
+            && r.access != Access::Disabled), stale());
+        // Tracked deletions have no file to canonicalize. Untracked diffs read
+        // a live file with git --no-index, so check their target as well.
+        for f in files {
+            let path = std::path::Path::new(f["path"].as_str().context(stale())?);
+            ensure!(!path.as_os_str().is_empty() && path.components().all(|c| matches!(c, std::path::Component::Normal(_))), stale());
+            if f["m"] == "?" { self.readable(&root.join(path))?; }
+        }
+        Ok(())
+    }
     /// One result per resource in each round, so a large checkout cannot hide its neighbours.
     pub fn find(&self, q: &str) -> Vec<String> {
         let prefix = q.split_once('/').filter(|(name, _)| self.resources.iter().any(|r| r.alias == *name));
@@ -336,6 +348,7 @@ mod tests {
         for (alias, access) in [("shop","write"),("site","read"),("old","disabled")] {
             let root = home.path().join(alias);
             fs::create_dir(&root).unwrap();
+            fs::create_dir(root.join(".git")).unwrap();
             fs::write(root.join("shared.txt"),"old").unwrap();
             rows.push(json!({"path":root,"access":access,"alias":alias}));
         }
@@ -350,6 +363,12 @@ mod tests {
         assert_eq!(w.find("site/sh"),["site/shared.txt"]);
         assert!(w.find("old/").is_empty());
         assert_eq!(w.find("guide"),["guide"]);
+        let shop = &w.resources[0].path;
+        assert!(w.checkout(shop, &[json!({"path":"gone","m":"D"})]).is_ok());
+        assert!(w.checkout(shop, &[json!({"path":"../old/shared.txt","m":"?"})]).is_err());
+        assert!(w.checkout(&w.resources[1].path, &[json!({"path":"shared.txt","m":"?"})]).is_ok());
+        assert!(w.checkout(&w.resources[2].path, &[]).is_err());
+        assert!(w.readable(&w.resources[2].path.join("shared.txt")).is_err());
         let without = Reference{excluded:vec![w.resources[1].id.clone()], ..key.clone()};
         assert_eq!(all.resolve(&without).unwrap().find("shared"), ["shop/shared.txt"]);
         assert!(all.begin(without,None).is_err());

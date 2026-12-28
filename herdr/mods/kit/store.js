@@ -12,7 +12,7 @@ import { buildProjects, buildThreads, guestsOf, heir, LOOK, turned, UNREAD, used
 import { format } from "./code.js";
 import { mail, talk } from "./mail.js";
 import { leads, wrong } from "./talk.js";
-import { folderOf } from "./where.js";
+import { draftKey, folderOf, inScope } from "./where.js";
 
 const PINNED_PROJECTS = "kit.pins.projects", PINNED_THREADS = "kit.pins.threads", ADDED = "kit.projects", HIDDEN = "kit.projects.gone", TOLD = "kit.projects.told", CHOSEN = "kit.project", LOOKED = "kit.look", FOCUS = "kit.focus", SHARE = "kit.share", ONE = "kit.one", FOLDS = "kit.folds", AGENT = "kit.agent", VISITS = "kit.visits";
 export const pinnedProjects = () => shared(PINNED_PROJECTS) ?? [];
@@ -426,19 +426,20 @@ export const edits = () => Object.values(shared(EDITS) ?? {});
 export const keepEdit = (full, v) => one(EDITS, full, v);
 /** A comment begun and left, one for a file: its target and `text`. */
 // No NUL between them: Herdr cuts a key there.
-const half = (root, path) => `${root}\n${path}`;
-export const halfOf = (root, path) => shared(HALVES)?.[half(root, path)] ?? null;
-export const keepHalf = (root, path, v) => one(HALVES, half(root, path), v);
+const half = (root, path, workspace) => (workspace ? draftKey({ workspace }) + "\n" : "") + root + "\n" + path;
+export const halfOf = (root, path, workspace) => shared(HALVES)?.[half(root, path, workspace)] ?? null;
+export const keepHalf = (root, path, v, workspace = v?.workspace) => one(HALVES, half(root, path, workspace), v);
 
-// Comments. One is waiting until it's sent; a sent one stays for a few days as a reminder.
+// Mutations retain the other scopes. Only the active one is visible in a view.
 const KEEP = 3 * 86_400_000;
-export const notes = () => shared(NOTES) ?? [];
+const allNotes = () => shared(NOTES) ?? [];
+export const notes = workspace => allNotes().filter(n => inScope(n, workspace));
 const setNotes = l => setShared(NOTES, l.filter(n => !n.sent || Date.now() - n.sent < KEEP));
-export const waiting = root => notes().filter(n => n.root === root && !n.sent);
-export const addNote = n => setNotes([...notes(), { ...n, id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}` }]);
-export const editNote = (id, text) => setNotes(notes().map(n => n.id === id ? { ...n, text, sent: undefined } : n));
-export const removeNote = id => setNotes(notes().filter(n => n.id !== id));
-export const markSent = list => { const ids = new Set(list.map(n => n.id)); setNotes(notes().map(n => ids.has(n.id) ? { ...n, sent: Date.now() } : n)); };
+export const waiting = (root, workspace) => notes(workspace).filter(n => n.root === root && !n.sent);
+export const addNote = n => setNotes([...allNotes(), { ...n, id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}` }]);
+export const editNote = (id, text) => setNotes(allNotes().map(n => n.id === id ? { ...n, text, sent: undefined } : n));
+export const removeNote = id => setNotes(allNotes().filter(n => n.id !== id));
+export const markSent = list => { const ids = new Set(list.map(n => n.id)); setNotes(allNotes().map(n => ids.has(n.id) ? { ...n, sent: Date.now() } : n)); };
 
 /** Comments go into the open thread's message field, not sent: the person may want to add a word. The bar pastes them: { pane }. */
 export const pastes = box("kit.paste", 3000);

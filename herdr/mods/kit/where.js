@@ -18,6 +18,7 @@ export const spaceDraft = w => ({
 export const resolveSpace = (list, ref) => ref && list?.find(w => !w.archived && w.id === ref.id && w.revision === ref.revision);
 /** New chats in different workspaces never reuse one another’s unsent words. */
 export const draftKey = d => d.workspace ? `new:${d.workspace.id}:${d.workspace.revision}${d.workspace.excluded?.length ? ":" + d.workspace.excluded.join(",") : ""}` : "new";
+export const inScope = (item, workspace) => draftKey(item) === draftKey({workspace});
 export const startOf = d => ({ cwd: folderOf(d), ...(d.workspace ? { workspace: reference(d.workspace) } : {}), ...(d.tree === "new" ? { tree: "new", from: d.from ?? undefined } : {}) });
 
 /** The same draft, once its checkout isn't there any more: back in the project's own. `trees`: all there are now. */

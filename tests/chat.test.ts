@@ -612,3 +612,12 @@ test("streaming text reuses a long run and its failure summary until the run cha
   c.hear({ item: text("end", { over: true }) });
   expect(c.turns[0].steps).toHaveLength(5000);
 });
+
+test("a denied workspace comment never falls back to its original quotation", async () => {
+  const workspace = { id: "shop", revision: 3 };
+  const calls: any[] = [];
+  const engine = { call: async (_: string, data: any) => { calls.push(data); throw Error("unavailable"); } };
+  const note = { id: "x", root: "/backend", path: "/guide.md", quote: "private", workspace };
+  expect(await asOfNow(engine, [note])).toEqual([]);
+  expect(calls).toEqual([{ path: "/guide.md", workspace }]);
+});

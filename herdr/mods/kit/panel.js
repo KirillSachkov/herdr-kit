@@ -70,7 +70,9 @@ export class Repo {
   get away() { return window()?.visible === false || store.panelShown() !== this.part; }
   get topic() { return `${this.git ? "repo" : "dir"}:${this.root}`; }
   follow(place) {
-    if (place.root === this.root && place.git === this.git) return false;
+    const same = JSON.stringify(this.workspace) === JSON.stringify(place.workspace);
+    if (same && place.root === this.root && place.git === this.git) return false;
+    this.workspace = place.workspace;
     if (this.root) this.engine.leave(this.topic);
     this.root = place.root; this.home = place.home; this.git = place.git;
     this.data = this.engine.known.repos.get(this.root) ?? null; this.error = null; this.late = false; this.since = Date.now();
@@ -87,16 +89,16 @@ export class Repo {
   async load() {
     if (this.busy || this.away) { this.late = true; return; }
     this.busy = true; this.late = false;
-    const { root } = this;
+    const { root, workspace } = this;
     try {
-      const data = await this.engine.call("git.changes", { root });
-      if (root === this.root) {
+      const data = await this.engine.call("git.changes", { root, workspace });
+      if (root === this.root && workspace === this.workspace) {
         this.data = data; this.error = null;
         keep(this.engine.known.repos, root, data);
         this.moved?.(data);
       }
     } catch (e) {
-      if (root === this.root) {
+      if (root === this.root && workspace === this.workspace) {
         this.error = wrong(e, T("Couldn't read the changes")).text;
         // The checkout was removed: back to the thread's own.
         if (root !== this.home && !unlinked(this.error)) store.setTree(this.home, this.home);

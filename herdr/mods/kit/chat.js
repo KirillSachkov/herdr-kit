@@ -31,7 +31,7 @@ import { Picker } from "./picker.js";
 import { FADE, GLIDE, MOVE, Motion, pill } from "./motion.js";
 import { changes, drop, output, Turn } from "./turn.js";
 import { icon, iconButton, line, linked, mark, pictures, relinked, shown, programIcon, spinner } from "./ui.js";
-import { draftKey, folderOf, resolveSpace, spaceDraft, visibleRoots, startOf, there, where } from "./where.js";
+import { draftKey, inScope, folderOf, resolveSpace, spaceDraft, visibleRoots, startOf, there, where } from "./where.js";
 import { going, tray } from "./work.js";
 
 const WIDTH = 736;
@@ -226,14 +226,14 @@ export class Chat {
   /** The panel beside the thread opens at once: what it shows first is read before, once the thread stands. */
   prepare(p) {
     this.cx.timer.after(AHEAD, async () => {
-      if (p !== this.now || window()?.visible === false) return;
+      if (p !== this.now || p.workspace || p.state?.workspace || window()?.visible === false) return;
       try {
         const { top } = await this.folders.find(p.cwd), root = top ? store.treeOf(top) : p.cwd;
         await Promise.all([top && ahead(this.engine, root), aheadTree(this.engine, root)]);
       } catch { /* The panel reads it itself and says what is wrong. */ }
     });
   }
-  branch(p) { return this.engine.call("git.trees", { root: p.cwd }).then(r => { p.branch = r.branch; }, () => {}); }
+  branch(p) { return this.engine.call("git.trees", { root: p.cwd, workspace: p.state?.workspace ?? p.workspace }).then(r => { p.branch = r.branch; }, () => {}); }
   forget(p) {
     this.pages.delete(p.id); this.pages.set(p.id, p);
     for (const [id, old] of this.pages) {
@@ -702,7 +702,13 @@ export class Chat {
   /** The same, with the panel turned to it: it may be showing another checkout. */
   beside(p) { const top = this.top(p); store.setTree(top, top); return top; }
   /** Comments left in the files of this chat go with the message. */
-  notes(p, root) { return p.notes(store.notes(), [this.top(p), p.cwd, root]); }
+  noteSpace(p) { return p.id === "new" ? startOf(store.draft()).workspace : p.state?.workspace ?? p.workspace; }
+  notes(p, root) {
+    const ref = this.noteSpace(p);
+    if (ref && !resolveSpace(this.fresh.workspaces, ref)) return [];
+    if (p.id === "new" && p.draftKey !== draftKey(store.draft())) return [];
+    return p.notes(store.notes(ref), [this.top(p), p.cwd, root]);
+  }
 
   /** Words in the field answer the question of the thread's own agent. */
   replies(p) { return Boolean(p.state?.asks?.length) && !p.waits[0].of && !p.composer.files.length && !p.edit && !p.state.to; }
@@ -745,7 +751,7 @@ export class Chat {
             const copy = await this.engine.call("chat.new", { of: p.id, fork: s.session, agent: p.agent, cwd: p.cwd, title: question.slice(0, 60), mode: s.mode, model: s.model, effort: s.effort });
             await this.engine.call("chat.send", { chat: copy.chat, text: question, files: [] });
             if (this.now === p && store.chatShown()) { this.created = copy.chat; store.openChat(copy); }
-          } else if (instructions) await this.engine.call("chat.send", { chat: p.id, text: "/compact " + instructions, files: [], later: true });
+          } else if (instructions) await this.engine.call("chat.send", { chat: p.id, workspace: s.workspace ?? p.workspace, text: "/compact " + instructions, files: [], later: true });
           else if (title) await this.engine.call("chat.set", { chat: p.id, title });
           else {
             await this.engine.call("chat." + action, { chat: p.id });
@@ -768,9 +774,13 @@ export class Chat {
     if (!now && this.notes(p, root).length) {
       p.busy = true;
       cx.spawn(async cx => {
-        const old = this.notes(p, root), now = await Promise.race([asOfNow(this.engine, old), cx.sleep(1000).then(() => old)]);
+        const workspace = this.noteSpace(p), old = this.notes(p, root);
+        const now = await Promise.race([asOfNow(this.engine, old), cx.sleep(1000).then(() => workspace ? [] : old)]);
         p.busy = false;
-        this.send(cx, p, swift, root, now); cx.notify();
+        if (p !== this.now || !inScope({ workspace }, this.noteSpace(p)) || old.length !== now.length) {
+          this.failed = new Error(T("The workspace changed. Check your draft."));
+        } else this.send(cx, p, swift, root, now);
+        cx.notify();
       });
       return;
     }
@@ -963,7 +973,7 @@ export class Chat {
     }
     if (p && p.id === "new") { p.agent = store.lastAgent(); p.cwd = folderOf(store.draft()); this.warm(cx, p); if (agentOf(p.agent).acp && !agentOf(p.agent).models) this.picker.offer(cx, p.agent); }
     // "Send" beside the code is about all of them, also those taken off here before.
-    if (say && p) cx.spawn(async cx => { await cx.sleep(1); p.quiet(null); this.send(cx, p, false, say.root ?? null); });
+    if (say && p) cx.spawn(async cx => { await cx.sleep(1); if (p !== this.now || !inScope(say, this.noteSpace(p))) return; p.quiet(null); this.send(cx, p, false, say.root ?? null); });
     const w = this.words(() => Boolean(p));
     if (w) cx.spawn(async cx => { await cx.sleep(1); if (w.first) { p.composer.set(w.text + p.composer.held.text); p.composer.focus(); this.again(); } else this.say(p, w.text); cx.notify(); });
     const copySelection = cx => {

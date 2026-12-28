@@ -173,6 +173,19 @@ impl Chat {
         self.agent().workspace(m.mode.as_deref())?;
         Ok(Some(w))
     }
+    // Also check before rewinding a turn or parking a message. Local images
+    // are read by the adapter itself, outside its tool sandbox.
+    fn check_message(&self, files: &[String]) -> Result<()> {
+        let m = {
+            let i = self.lock();
+            if i.meta.workspace.is_none() { return Ok(()) }
+            i.meta.clone()
+        };
+        if let Some(w) = self.workspace(&m)? {
+            for path in files { w.readable(std::path::Path::new(path))?; }
+        }
+        Ok(())
+    }
     fn topic(&self) -> String { format!("chat:{}", self.id) }
 
     /// The only way to change a conversation: views, the list and the disk hear of it from here.
@@ -619,9 +632,10 @@ impl Chats {
     pub async fn send(&self, c: &Arc<Chat>, text: &str, files: &[String], instead: Option<&str>) -> Result<()> {
         if text.trim().is_empty() && files.is_empty() { return Ok(()) }
         self.open()?;
+        c.check_message(files)?;
         if text.trim() == COMPACT && instead.is_none() && c.with(|t| t.wait(waiting(COMPACT))) { self.save(); return Ok(()) }
         let _one = c.op.lock().await;
-        if let Some(id) = instead { self.rewind(c, id).await?; }
+        if let Some(id) = instead { c.check_message(files)?; self.rewind(c, id).await?; }
         // It's for the next agent, and the one before isn't through.
         else if c.engaged() {
             c.with(|t| t.park(json!({"id": uuid::Uuid::new_v4().to_string(), "text": text, "files": files})));
@@ -632,8 +646,7 @@ impl Chats {
     }
     /// With `op` held. `waited`: the message's id in the queue, which it leaves only for the screen.
     async fn sending(&self, c: &Arc<Chat>, text: &str, files: &[String], waited: Option<&str>) -> Result<()> {
-        let meta = c.lock().meta.clone();
-        if meta.workspace.is_some() { c.workspace(&meta)?; }
+        c.check_message(files)?;
         // What is on the screen has to be all that the agent knows.
         self.fill(c).await?;
         let undone = c.lock().undone.take();
@@ -736,6 +749,7 @@ impl Chats {
     /// The message waits for the end of the turn, or goes now if there's none.
     pub async fn later(&self, c: &Arc<Chat>, text: &str, files: &[String]) -> Result<()> {
         self.open()?;
+        c.check_message(files)?;
         if c.with(|t| t.wait(json!({"id": uuid::Uuid::new_v4().to_string(), "text": text, "files": files}))) {
             // It's accepted once nothing can lose it.
             self.save();

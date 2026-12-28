@@ -1,3 +1,4 @@
+import { inScope } from "./where.js";
 import { absolute } from "./platform.js";
 // Files of the thread on screen: a tree with search, and in its place the open file.
 import { div } from "gpui-kit";
@@ -215,7 +216,7 @@ export class Files {
     const first = d.kind === "loading", left = first && !d.readOnly ? store.editOf(d.editKey) : null;
     try { r = await this.engine.call("read", { workspace: d.scope, path: d.full, ...(first || d.gone ? {} : { have: d.version }) }, true); }
     catch (e) {
-      if (unlinked(e.message)) return false;
+      if (this.docs.get(d.full) !== d || unlinked(e.message)) return false;
       const news = !d.gone;
       d.gone = true;
       // Edits outlive the file: they can still be put back on the disk.
@@ -250,15 +251,15 @@ export class Files {
   /** Written down as it's typed, a moment later. */
   keep(cx, d) {
     const n = d.kept = (d.kept ?? 0) + 1;
-    cx.timer.after(700, () => { if (d.kept === n) this.jot(d); });
+    cx.timer.after(700, () => { if (d.kept === n && this.docs.get(d.full) === d) this.jot(d); });
   }
-  jot(d) { store.keepEdit(d.editKey, d.dirty ? { root: d.root, path: d.path, text: d.text, version: d.version } : null); }
+  jot(d) { store.keepEdit(d.editKey, d.dirty ? { workspace: d.scope, root: d.root, path: d.path, text: d.text, version: d.version } : null); }
   flush() { this.draft?.leave(); for (const d of this.docs.values()) if (d.kind === "text" && d.dirty) this.jot(d); }
   /** A comment begun here before comes back with its file. */
   resume(cx, d) {
     if (d?.kind !== "text" || this.draft || store.panelShown() !== "files" || window()?.visible === false) return;
-    const h = store.halfOf(d.root, d.path);
-    if (h && !h.old) { this.write(cx, d, h, true); store.keepHalf(d.root, d.path, null); cx.notify(); }
+    const h = store.halfOf(d.root, d.path, d.scope);
+    if (h && !h.old) { this.write(cx, d, h, true); store.keepHalf(d.root, d.path, null, d.scope); cx.notify(); }
   }
   edit(d) {
     const t = theme(), f = codeFont();
@@ -377,7 +378,7 @@ export class Files {
     const text = !target.id && !this.draft?.target.id && this.draft?.input.value().trim();
     if (text) this.draft.close(); else this.draft?.leave();
     this.cards = false;
-    this.draft = new Draft(cx, this.engine, text ? { ...target, text } : target, left => { this.draft = null; d.range = d.spot = null; if (!left) this.focus.focus(); }, back);
+    this.draft = new Draft(cx, this.engine, { ...target, workspace: d.scope, ...(text ? { text } : {}) }, left => { this.draft = null; d.range = d.spot = null; if (!left) this.focus.focus(); }, back);
   }
   /** A Markdown page, drawn from its text and commented on. */
   reading(d) { return d.kind === "text" && isMarkdown(d.path) && !d.source && store.preview(); }
@@ -441,7 +442,7 @@ export class Files {
   browser(t, place) {
     const marks = new Map((this.repo.data?.work ?? []).map(f => [f.path, f.m])), dirs = new Set();
     for (const p of marks.keys()) for (let d = parent(p); d; d = parent(d)) dirs.add(d);
-    const unsaved = new Set([...[...this.docs.values()].filter(d => d.dirty), ...store.edits().filter(e => !this.docs.has(fullOf(e.root, e.path)))].filter(d => d.root === this.root).map(d => d.path));
+    const unsaved = new Set([...[...this.docs.values()].filter(d => d.dirty), ...store.edits().filter(e => inScope(e, place.workspace) && !this.docs.has(fullOf(e.root, e.path)))].filter(d => d.root === this.root).map(d => d.path));
     const rows = this.rows = this.query && this.found
       ? [...this.found.names.map(path => ({ path, name: base(path), about: parent(path) })), ...this.found.text.map(([path, line, text]) => ({ path, line, text }))]
       : this.tree();
@@ -483,7 +484,7 @@ export class Files {
   }
 
   file(t, cx, d, place, wide) {
-    const all = store.notes().filter(n => n.root === d.root && n.path === d.path && !n.old), text = d.kind === "text";
+    const all = store.notes(d.scope).filter(n => n.root === d.root && n.path === d.path && !n.old), text = d.kind === "text";
     if (text && (d.placed?.text !== d.text || d.placed.all !== JSON.stringify(all))) {
       const lines = all.length ? d.text.split("\n") : [];
       d.placed = { text: d.text, all: JSON.stringify(all), list: all.map(n => ({ n, at: locate(lines, n) })).sort((x, y) => x.at.a - y.at.a) };

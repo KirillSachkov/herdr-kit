@@ -20,8 +20,36 @@ struct Link {
     proc: Proc,
     next: AtomicU64,
     waiting: Arc<Waiting>,
+    // An unsubscribe reply can arrive before the writer has gone away.
+    retiring: Mutex<std::collections::HashSet<String>>,
 }
 impl Link {
+    async fn loaded(&self, session: &str) -> Result<bool> {
+        let mut cursor = Value::Null;
+        for _ in 0..128 {
+            let page = self.call("thread/loaded/list", json!({"limit":100,"cursor":cursor})).await?;
+            for v in page["data"].as_array().context(crate::workspaces::stale())? {
+                if v.as_str().context(crate::workspaces::stale())? == session { return Ok(true) }
+            }
+            if page["nextCursor"].is_null() { return Ok(false) }
+            let next = page["nextCursor"].as_str().filter(|s| !s.is_empty()).context(crate::workspaces::stale())?;
+            if cursor == next { bail!(crate::workspaces::stale()) }
+            cursor = json!(next);
+        }
+        bail!(crate::workspaces::stale())
+    }
+
+    async fn confirm_unloaded(&self, session: &str) -> Result<()> {
+        for _ in 0..if cfg!(test) { 2 } else { 50 } {
+            if !self.loaded(session).await? {
+                self.retiring.lock().unwrap().remove(session);
+                return Ok(())
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        bail!(crate::workspaces::stale())
+    }
+
     async fn call(&self, method: &str, params: Value) -> Result<Value> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
@@ -201,7 +229,7 @@ impl Codex {
             if !words.is_empty() { eprintln!("codex: {words}"); }
             if let Some(me) = last.upgrade().filter(|me| me.now.lock().unwrap().as_ref().is_none_or(|l| l.proc.pid() == pid)) { me.fell(); }
         })?;
-        let l = Arc::new(Link { proc, next: AtomicU64::new(1), waiting });
+        let l = Arc::new(Link { proc, next: AtomicU64::new(1), waiting, retiring: Mutex::default() });
         let hello = l.call("initialize", json!({"clientInfo": {"name": "herdr-kit", "title": "Herdr Kit", "version": env!("CARGO_PKG_VERSION")}, "capabilities": {"experimentalApi": true}}));
         if let Err(e) = tokio::time::timeout(Duration::from_secs(10), hello).await.unwrap_or_else(|_| Err(anyhow!(said!("Codex doesn't answer")))) {
             *self.failed.lock().unwrap() = Some(std::time::Instant::now());
@@ -319,6 +347,7 @@ impl Agent for Codex {
             let params = |mut p: Value| { if let Some(w) = &profile { w.apply(&mut p); } p };
             let known = |s: &str| self.threads.lock().unwrap().insert(s.to_owned(), Arc::downgrade(c));
             if let Some(s) = &m.session {
+                if l.retiring.lock().unwrap().contains(s) { l.confirm_unloaded(s).await?; }
                 if self.drives(s) { return Ok(()) }
                 match l.call("thread/resume", params(json!({"threadId": s, "cwd": m.cwd, "excludeTurns": true, "config": config()}))).await {
                     Ok(r) => { if let Some(w) = &profile { w.verify(&r, &m.cwd)?; } known(s); if let Some(m) = r["model"].as_str() { c.with(|t| t.model = Some(m.to_owned())); } return Ok(()) }
@@ -480,26 +509,23 @@ impl Agent for Codex {
     fn retire<'a>(&'a self, c: &'a Arc<Chat>) -> Fut<'a> {
         Box::pin(async move {
             let Some(s) = c.lock().meta.session.clone() else { return Ok(()) };
-            if !self.drives(&s) { return Ok(()) }
-            let l = self.up()?;
+            let Ok(l) = self.up() else { return Ok(()) };
+            if l.retiring.lock().unwrap().contains(&s) { return l.confirm_unloaded(&s).await }
+            if !self.drives(&s) && !l.loaded(&s).await? { return Ok(()) }
             l.call("thread/backgroundTerminals/clean", json!({"threadId": s})).await?;
-            let left = l.call("thread/unsubscribe", json!({"threadId": s})).await?;
+            // A timeout or cancellation must not let the next edit skip verification.
+            l.retiring.lock().unwrap().insert(s.clone());
             self.threads.lock().unwrap().remove(&s);
+            let left = l.call("thread/unsubscribe", json!({"threadId": s})).await?;
             if !matches!(left["status"].as_str(), Some("notLoaded" | "unsubscribed" | "notSubscribed")) {
                 bail!(crate::workspaces::stale())
             }
-            for _ in 0..50 {
-                let loaded = l.call("thread/loaded/list", json!({"limit":100})).await?;
-                if loaded["nextCursor"].is_null() && loaded["data"].as_array().is_some_and(|ids| !ids.iter().any(|v| *v == s)) {
-                    return Ok(())
-                }
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-            bail!(crate::workspaces::stale())
+            l.confirm_unloaded(&s).await
         })
     }
     fn leave<'a>(&'a self, c: &'a Arc<Chat>) -> Fut<'a> {
         Box::pin(async move {
+            if c.lock().meta.workspace.is_some() { return self.retire(c).await }
             let Some(s) = c.lock().meta.session.clone() else { return Ok(()) };
             let kids: Vec<(String, String)> = { let mut k = self.kids.lock().unwrap(); let own = k.iter().filter(|(_, k)| Arc::ptr_eq(&k.0, c)).filter_map(|(id, k)| Some((id.clone(), k.1.turn.clone()?))).collect(); k.retain(|_, k| !Arc::ptr_eq(&k.0, c)); own };
             if self.threads.lock().unwrap().remove(&s).is_none() { return Ok(()) }
@@ -913,11 +939,25 @@ mod tests {
         let catalog = Catalog::new(hub.clone(), d.path().join("c"), vec![]);
         let codex = Codex::new(catalog.clone());
         let mut cmd = Command::new("sh");
+        if deaf == "retiring" {
+            cmd.args(["-c", r#"while read -r l; do
+                echo "$l" >> "$0"
+                id=${l#*\"id\":}
+                case "$l" in
+                    *thread/unsubscribe*) r='{"status":"unsubscribed"}' ;;
+                    *thread/loaded/list*second*|*second*thread/loaded/list*) if [ -f "$0.free" ]; then r='{"data":[]}'; else r='{"data":["th"]}'; fi ;;
+                    *thread/loaded/list*) r='{"data":["other"],"nextCursor":"second"}' ;;
+                    *) r='{}' ;;
+                esac
+                printf '{"id":%s,"result":%s}\n' "${id%%[,\}]*}" "$r"
+            done"#]).arg(d.path().join("log"));
+        } else {
         cmd.args(["-c", r#"while read -r l; do echo "$l" >> "$0"; case "$l" in *"$1"*) ;; *) id=${l#*\"id\":}; echo "{\"id\":${id%%[,\}]*},\"result\":{\"data\":[],\"turn\":{\"id\":\"new\"}}}";; esac; done"#]).arg(d.path().join("log")).arg(deaf);
+        }
         let waiting = Arc::new(Waiting::default());
         let w = waiting.clone();
         let proc = Proc::start(cmd, move |v, _| if let Some(tx) = v["id"].as_u64().and_then(|id| w.lock().unwrap().remove(&id)) { let _ = tx.send(Ok(v["result"].clone())); }, |_, _| {}).unwrap();
-        *codex.now.lock().unwrap() = Some(Arc::new(Link { proc, next: AtomicU64::new(1), waiting }));
+        *codex.now.lock().unwrap() = Some(Arc::new(Link { proc, next: AtomicU64::new(1), waiting, retiring: Mutex::default() }));
         let all = crate::chat::Chats::new(hub, d.path().into(), catalog, vec![("codex", codex.clone())]);
         let c = all.create(&json!({"agent": "codex", "cwd": "/", "session": "th"})).unwrap();
         codex.threads.lock().unwrap().insert("th".into(), Arc::downgrade(&c));
@@ -940,6 +980,16 @@ mod tests {
         codex.send(&c, Message { id: "a", text: "x", files: &[], mid: false, before: None }).await.unwrap();
         assert_eq!((asked(&d), c.lock().talk.idle()), (vec!["turn/start".to_owned()], true));
         assert!(!c.lock().talk.items().last().unwrap()["text"].as_str().unwrap().contains("Not sent"));
+    }
+    #[tokio::test]
+    async fn workspace_retirement_checks_every_page_and_survives_failed_retries() {
+        let (codex, c, d) = server("retiring");
+        for _ in 0..2 { assert!(codex.retire(&c).await.is_err()); }
+        assert!(codex.up().unwrap().retiring.lock().unwrap().contains("th"));
+        std::fs::write(d.path().join("log.free"), "").unwrap();
+        codex.retire(&c).await.unwrap();
+        assert!(!codex.up().unwrap().retiring.lock().unwrap().contains("th"));
+        assert_eq!(asked(&d).iter().filter(|x| *x == "thread/unsubscribe").count(), 1);
     }
     #[tokio::test]
     async fn a_thread_let_go_of_leaves_nothing_at_work() {
