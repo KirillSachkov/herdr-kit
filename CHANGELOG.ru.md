@@ -6,6 +6,13 @@
 
 ## [Unreleased]
 
+## [0.23.3] - 2026-12-28
+
+### Исправлено
+
+- **Чат на занятом компьютере** больше не застревает на «This view could not be re-rendered». Если Herdr прервал чат посреди работы, недостающие сообщения появятся сами.
+- **Связь с движком** после такого обрыва тоже восстанавливается: раньше чат мог замолчать до перезапуска Herdr.
+
 ## [0.23.2] - 2026-12-28
 
 ### Изменено
@@ -298,7 +305,8 @@
 
 Тексты окна – на русском.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.2...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.3...HEAD
+[0.23.3]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.2...v0.23.3
 [0.23.2]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.1...v0.23.2
 [0.23.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.0...v0.23.1
 [0.23.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.22.2...v0.23.0

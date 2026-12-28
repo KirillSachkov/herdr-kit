@@ -6,6 +6,13 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+## [0.23.3] - 2026-12-28
+
+### Fixed
+
+- **A chat on a busy computer** no longer gets stuck on “This view could not be re-rendered”. If Herdr stops the chat halfway through its work, the missing messages come back by themselves.
+- **The link to the engine** comes back after such a stop as well: before, the chat could stay silent until Herdr was restarted.
+
 ## [0.23.2] - 2026-12-28
 
 ### Changed
@@ -298,7 +305,8 @@ The first release. Tested with Herdr 0.1.21 on macOS (Apple Silicon) and Linux.
 
 The texts of the window are in Russian.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.2...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.3...HEAD
+[0.23.3]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.2...v0.23.3
 [0.23.2]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.1...v0.23.2
 [0.23.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.0...v0.23.1
 [0.23.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.22.2...v0.23.0
