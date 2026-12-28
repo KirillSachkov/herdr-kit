@@ -827,6 +827,9 @@ impl Chats {
     }
     /// Lets go of the conversation, so that a terminal can go on with it. The chat stays known.
     pub async fn release(&self, c: &Arc<Chat>) -> Result<Value> {
+        if c.lock().meta.workspace.is_some() {
+            bail!(said!("A terminal cannot continue this workspace chat with its current permissions"))
+        }
         let _one = c.op.lock().await;
         if !c.lock().talk.idle() { let _ = c.agent().stop(c).await; }
         c.agent().leave(c).await?;
@@ -929,6 +932,18 @@ mod tests {
         let (dir, hub, agent, other) = (tempfile::tempdir().unwrap(), Arc::new(Hub::default()), Arc::new(Script::default()), Arc::new(Script::default()));
         let catalog = Catalog::new(hub.clone(), dir.path().join("catalog.json"), vec![]);
         Bench { all: Chats::new(hub.clone(), dir.path().into(), catalog, vec![("claude", agent.clone()), ("codex", other.clone())]), agent, other, hub, _dir: dir }
+    }
+    #[tokio::test]
+    async fn releasing_a_workspace_never_detaches_its_agent() {
+        let b = bench();
+        let c = b.all.make(Meta {
+            id: "test".into(), agent: "codex".into(), cwd: "/shop".into(), mode: Some("edits".into()),
+            workspace: Some(Reference { id: "shop".into(), revision: 1 }), session: Some("there".into()),
+            ..Default::default()
+        }).unwrap();
+        assert!(b.all.release(&c).await.is_err());
+        assert_eq!(b.other.left.load(Ordering::Relaxed), 0);
+        assert_eq!(c.lock().meta.session.as_deref(), Some("there"));
     }
     impl Bench {
         pub fn chat(&self) -> Arc<Chat> { self.all.create(&json!({"agent": "claude", "cwd": "/"})).unwrap() }

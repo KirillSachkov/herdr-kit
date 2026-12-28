@@ -56,7 +56,7 @@ pub struct Workspaces { file: PathBuf, hub: Arc<Hub>, lock: Mutex<()> }
 fn id() -> String { Uuid::new_v4().to_string() }
 
 pub fn incompatible() -> crate::lang::Said {
-    said!("This workspace needs a new Codex chat in Ask, Edits or Plan mode without a new worktree")
+    said!("This workspace needs a new Codex chat in Edits or Plan mode without a new worktree")
 }
 
 pub fn stale() -> crate::lang::Said {

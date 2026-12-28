@@ -874,7 +874,7 @@ export class Chat {
   }
   choose(cx, p, set) {
     if (set.model) this.picker.offer(cx, p.id === "new" ? p.agent : upNext(p.state) ?? p.agent, set.model);
-    if (p.id !== "new" && p.state?.workspace && ("mode" in set && set.mode !== p.state.mode || "agent" in set && set.agent !== p.agent)) {
+    if (p.id !== "new" && (p.state?.workspace ?? p.workspace) && ("mode" in set && set.mode !== p.state?.mode || "agent" in set && set.agent !== p.agent)) {
       this.failed = new Error(T("Choose the mode and agent in a new workspace chat.")); cx.notify(); return;
     }
     if (p.id === "new") { store.setTaste(p.agent, set); this.warm(cx, p); }
@@ -889,6 +889,7 @@ export class Chat {
   }
   /** Another agent goes on with the chat from the next message on, as it was last set; the one of now: it stays. */
   hire(p, agent) {
+    if ((p.state?.workspace ?? p.workspace) && agent !== p.agent) throw new Error(T("Choose the mode and agent in a new workspace chat."));
     const had = p.state?.legs?.findLast(l => l.agent === agent && !l.theirs), { model = null, effort = null, speed = null } = had ?? store.taste(agent), to = agent === p.agent ? null : { agent, model, effort, speed };
     if (p.state) p.state = { ...p.state, to };
     return this.engine.call("chat.set", { chat: p.id, agent, ...(to ? { model, effort, speed } : {}) });
@@ -1047,7 +1048,12 @@ export class Chat {
 
   /** What the agent may do without asking. */
   pickMode(t, p) {
-    const agent = p.id === "new" ? p.agent : upNext(p.state) ?? p.agent, set = this.chosen(p).mode, modes = modesOf(agent), mode = modes.find(m => m.id === (set ?? this.catalog[agent]?.now?.mode)), name = mode?.name ?? (set && set !== "plan" ? T("Choose the access") : T("As configured"));
+    const workspace = p.id === "new" ? store.draft().workspace : p.state?.workspace ?? p.workspace;
+    const agent = p.id === "new" ? p.agent : upNext(p.state) ?? p.agent, set = this.chosen(p).mode;
+    const modes = workspace ? modesOf(agent).filter(m => ["edits", "plan"].includes(m.id))
+      .map(m => m.id === "edits" ? { ...m, about: T("Write in allowed folders. Requests for extra access are declined.") } : m) : modesOf(agent);
+    const mode = modes.find(m => m.id === (set ?? (workspace ? null : this.catalog[agent]?.now?.mode)));
+    const name = mode?.name ?? (workspace || set && set !== "plan" ? T("Choose the access") : T("As configured"));
     return this.menus.menu(t, "mode", [icon("shield", 13), ...(this.wide < 400 ? [] : [name])], { about: mode ? T`Access: ${name}` : set && set !== "plan" ? T`${nameOf(agent)} has no such access` : T("Access: as configured in the agent"), width: 300, anchor: p.id === "new" ? "top_right" : "bottom_right", items: () => modes.map(m => this.menus.item(t, `kit-mode-${m.id}`, m === mode, m.name, m.about, cx => this.choose(cx, p, { mode: m.id }))) });
   }
 

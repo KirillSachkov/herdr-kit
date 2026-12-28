@@ -297,7 +297,7 @@ impl Codex {
 
 impl Agent for Codex {
     fn workspace(&self, mode: Option<&str>) -> Result<()> {
-        if !cfg!(target_os = "macos") || !matches!(mode, Some("ask" | "edits" | "plan")) { bail!(crate::workspaces::incompatible()) }
+        if !cfg!(target_os = "macos") || !matches!(mode, Some("edits" | "plan")) { bail!(crate::workspaces::incompatible()) }
         Ok(())
     }
 
@@ -836,6 +836,18 @@ mod tests {
         assert_eq!(ids(&q), "deny");
         assert!(refused(&json!({"message": "x", "data": {"codexErrorInfo": {"activeTurnNotSteerable": {"turnKind": "compact"}}}})).is::<NotNow>() && !refused(&json!({"message": "x"})).is::<NotNow>());
     }
+    #[test]
+    fn workspace_modes_cannot_skip_the_sandbox_or_promise_unavailable_approvals() {
+        let d = tempfile::tempdir().unwrap();
+        let codex = Codex::new(Catalog::new(Arc::default(), d.path().join("catalog"), vec![]));
+        for mode in [None, Some("ask"), Some("full"), Some("other")] {
+            assert!(codex.workspace(mode).is_err());
+        }
+        for mode in [Some("edits"), Some("plan")] {
+            assert_eq!(codex.workspace(mode).is_ok(), cfg!(target_os = "macos"));
+        }
+    }
+
     #[test]
     fn the_workspace_profile_must_be_confirmed_before_sending() {
         let mut w = Profile { name: "shop".into(), approval: "on-request", filesystem: json!({}),

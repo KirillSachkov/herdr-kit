@@ -1,5 +1,6 @@
 // Russian, by the English text in the code. Forms for 1, 2 and 5 are divided by "|"; "##" tells apart meanings that Russian says differently.
 export default {
+  "Write in allowed folders. Requests for extra access are declined.": "Запись в разрешённых папках. Запросы дополнительных прав отклоняются.",
   "The workspace changed. Check your draft.": "Пространство изменилось. Проверьте черновик.",
   "Choose the mode and agent in a new workspace chat.": "Выберите режим и агента в новом чате пространства.",
   "Shared instructions": "Общие инструкции",

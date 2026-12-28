@@ -1,5 +1,6 @@
 {
-  "This workspace needs a new Codex chat in Ask, Edits or Plan mode without a new worktree": "Для этого пространства откройте новый чат Codex в режиме запроса, правок или плана без нового рабочего дерева",
+  "A terminal cannot continue this workspace chat with its current permissions": "Терминал не сможет продолжить этот тред пространства с текущими правами",
+  "This workspace needs a new Codex chat in Edits or Plan mode without a new worktree": "Для этого пространства откройте новый чат Codex в режиме правок или плана без нового рабочего дерева",
   "Workspace changed or unavailable. Choose it again in a new chat. Previous messages are retained.": "Пространство изменилось или недоступно. Выберите его снова в новом чате. Прежняя переписка сохранена.",
   "Enter a workspace name": "Введите название пространства",
   "Give each resource a unique alias without spaces or slashes": "Дайте каждому ресурсу уникальный псевдоним без пробелов и косых черт",
