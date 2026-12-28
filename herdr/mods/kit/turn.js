@@ -11,6 +11,7 @@ import { base, only } from "./model.js";
 import { FADE, Motion } from "./motion.js";
 import { codeFont, fontKey } from "./font.js";
 import { prose } from "./prose.js";
+import { letGo } from "./seats.js";
 import { Selections } from "./selection.js";
 import { measured, zoom } from "./size.js";
 import * as store from "./store.js";
@@ -42,14 +43,14 @@ export function changes(t, rows, max = 60) {
 /** Lets go of a turn and of what it drew. */
 export function drop(seat) {
   seat.over = true;
-  for (const v of seat.visuals?.values() ?? []) { v.hold.free?.(); v.view.release(); }
-  seat.view.release();
+  for (const v of seat.visuals?.values() ?? []) { v.hold.free?.(); letGo(v.view); }
+  letGo(seat.view);
 }
 
 /** Its place in the feed, kept by the chat: { chat, p } and what `plan` said of it. It changes there, then `set_props` draws it anew.
- *  No `update` here: for a view that has one Herdr first walks everything it can reach, and from here that is every chat there is. */
+ *  `visuals` comes last: by it `born` knows the view is there. No `update` here: for a view that has one Herdr first walks everything it can reach, and from here that is every chat there is. */
 export class Turn extends View {
-  init({ seat }) { this.seat = seat; this.chat = seat.chat; seat.visuals = new Map(); this.drawing = new Set(); this.motion = seat.motion = new Motion(); this.tall = new Map(); }
+  init({ seat }) { this.seat = seat; this.chat = seat.chat; this.drawing = new Set(); this.motion = seat.motion = new Motion(); this.tall = new Map(); seat.visuals = new Map(); }
   render(cx) {
     const seat = this.seat, { p, x, last, next, side } = seat, meter = this.chat.engine.meter, room = `${this.chat.wide} ${zoom()} ${fontKey()}`;
     if (this.room !== room) { this.room = room; this.tall.clear(); }

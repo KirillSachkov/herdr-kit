@@ -27,6 +27,7 @@ import * as store from "./store.js";
 import { agentOf, commandOptions, here, modesOf, nameOf } from "./agents.js";
 import { EFFORTS, handover, letter, leads, parts, resolve, unlinked, upNext, within, wrong } from "./talk.js";
 import { Rail } from "./rail.js";
+import { again, born, sweep, tell } from "./seats.js";
 import { Picker } from "./picker.js";
 import { FADE, GLIDE, MOVE, Motion, pill } from "./motion.js";
 import { changes, drop, output, Turn } from "./turn.js";
@@ -181,7 +182,7 @@ export class Chat {
     const s = p.scroll, fillUntil = Date.now() + PATIENCE;
     let until = fillUntil, last = p.layout;
     this.settle(p); cx.notify();
-    const made = s => s.near === "-" || s.h !== undefined && !s.waits && ![...s.visuals.values()].some(v => v.hold.waits?.());
+    const made = s => s.near === "-" || born(s) && s.h !== undefined && !s.waits && ![...s.visuals.values()].some(v => v.hold.waits?.());
     while (Date.now() < until) {
       await cx.sleep(4);
       if (!mine() || this.next !== p.id) return;
@@ -287,7 +288,7 @@ export class Chat {
         p.open.add(keep);
         (p.inspected ??= new Set()).add(keep);
       }
-      if (done && !p.open.has(done)) p.seats.get(done)?.motion.flip(done);
+      if (done && !p.open.has(done)) p.seats.get(done)?.motion?.flip(done);
       if (d.state) p.ticks++;
       if (d.item && !first && !p.stick && (p.past || p.tail && last?.id === d.item.id)) return Boolean(news);
       if (p.stick) p.scroll.scroll_to_item(END);
@@ -336,9 +337,11 @@ export class Chat {
   settle(p) {
     for (const s of p.gone.splice(0)) drop(s);
     this.watched(p);
+    // Views asked for in a call that was cut short never came: they are asked for again, a few at a time, so that this call ends in time.
+    p.lost = sweep(p.seats) ? (p.lost ?? 0) + 1 : 0;
     const { older, body } = this.plan(p), on = new Set(), all = [...older, ...body].filter(w => w.near !== "-"), none = all.filter(w => !p.seats.has(w.key));
     // A page nobody sees yet is made over several frames, and the one on screen goes on moving.
-    const now = this.next === p.id ? portion(none) : new Set(none);
+    const now = this.next === p.id || p.lost ? portion(none) : new Set(none);
     p.whole = now.size === none.length;
     let moved = false;
     for (const w of all) {
@@ -347,7 +350,7 @@ export class Chat {
       if (s) s.index = w.index;
       if (!s && !now.has(w)) moved = true;
       else if (!s) { const seat = { chat: this, p, h: p.heights.get(w.key), ...w }; seat.view = this.cx.new(Turn, { seat }); p.seats.set(w.key, seat); moved = true; }
-      else if (!same(s, w)) { Object.assign(s, w); s.view.set_props({ seat: s }); }
+      else if (!same(s, w)) { Object.assign(s, w); if (!tell(p.seats, s)) moved = true; }
     }
     // Still in the last drawing: let go of after the next one.
     for (const [key, s] of p.seats) if (!on.has(key)) { p.seats.delete(key); p.gone.push(s); moved = true; }
@@ -526,6 +529,8 @@ export class Chat {
     if (this.stale) { this.stale = false; cx.notify(); }
     const p = this.now;
     if (!p || window()?.visible === false || !store.chatShown()) return;
+    // The call that lost a view may have been cut short before it asked for a drawing.
+    if (!this.late && [...p.seats.values()].some(x => !born(x))) cx.notify();
     // The clocks of what is going on, once a second.
     if (Date.now() - (this.tick ?? 0) > 1000 && (p.working || p.state?.jobs?.length)) { this.tick = Date.now(); p.ticks++; this.settle(p); if (p.state.jobs?.length) cx.notify(); }
     if (this.menus.now === "jobs" && !p.state?.jobs?.some(j => j.back)) { this.menus.close(); cx.notify(); }
@@ -1082,7 +1087,7 @@ export class Chat {
     if (p.id === this.next) p.layout = { foot: p.foot };
     const { more, older: before, body: rest } = this.plan(p), all = p.reading.turns, seen = p.seats, wants = [...before, ...rest].filter(w => w.near !== "-");
     // Something a turn shows has changed with a press here: its view learns it right after this drawing.
-    if (!this.late && wants.some(w => !seen.has(w.key) || !same(seen.get(w.key), w))) { this.late = true; this.cx.spawn(async cx => { await cx.sleep(1); this.late = false; if ((this.now === p || this.next === p.id) && this.settle(p)) cx.notify(); }); }
+    if (!this.late && wants.some(w => !born(seen.get(w.key)) || !same(seen.get(w.key), w))) { this.late = true; this.cx.spawn(async cx => { await cx.sleep(again(p.lost)); this.late = false; if ((this.now === p || this.next === p.id) && this.settle(p)) cx.notify(); }); }
     // Hundreds of measured turns outside the viewport take one spacer on
     // either side. Native layout sees just the nearby interactive views.
     const part = (list, end = false) => {
@@ -1092,7 +1097,7 @@ export class Chat {
       for (const w of list) {
         const seat = seen.get(w.key);
         if (w.skip !== null) h += w.skip;
-        else if (seat) { flush(); out.push(seat.view); }
+        else if (born(seat)) { flush(); out.push(seat.view); }
         else if (p.heights.has(w.key)) h += p.heights.get(w.key);
         else continue;
         if (!end || w !== list.at(-1)) h += w.gap;

@@ -28,7 +28,10 @@ export class Engine {
     this.redraw = () => cx.notify();
     this.calls = new Map();
     this.n = 0;
-    if (!checking()) cx.spawn(cx => this.stay(cx));
+    /** A word of the engine is being worked on. No other call can see it up, unless Herdr cut that one short. */
+    this.reading = false;
+    this.cuts = 0;
+    if (!checking()) { cx.spawn(cx => this.stay(cx)); cx.timer.every(1000, cx => this.revive(cx)); }
   }
 
   /** What other copies have heard already, for the first drawing. */
@@ -50,12 +53,30 @@ export class Engine {
       } catch (e) {
         this.error = String(e?.message ?? e);
       }
-      for (const { fail } of this.calls.values()) fail(new Error(GONE));
-      this.calls.clear();
-      this.ws = null;
+      this.lose();
       cx.notify();
       await sleep(cx, wait);
     }
+  }
+
+  /** The link is gone: whoever waits for an answer hears of it. */
+  lose() {
+    for (const { fail } of this.calls.values()) fail(new Error(GONE));
+    this.calls.clear();
+    this.ws = null;
+  }
+  /** Herdr cuts a call that runs past half a second, and nothing in it goes on after that, not even a `finally`: nobody would read this link again. So it is made anew; one that is cut again and again waits longer each time. */
+  revive(cx) {
+    if (!this.reading) return;
+    this.reading = false;
+    const { link } = this, now = Date.now();
+    this.cuts = now - (this.cutAt ?? 0) < 60_000 ? this.cuts + 1 : 0;
+    this.cutAt = now;
+    globalThis[LINKS]?.delete(link);
+    link?.ws.close().catch(() => {});
+    this.lose();
+    cx.notify();
+    cx.spawn(async cx => { await sleep(cx, Math.min(300 * 2 ** this.cuts, 10_000)); await this.stay(cx); });
   }
 
   /** At every drawing of the part this link is for. */
@@ -89,7 +110,7 @@ export class Engine {
     const { port, token } = this.known.at;
     const ws = await WebSocket.connect(`ws://127.0.0.1:${port}/`).catch(e => { this.known.at = null; throw e; });
     this.redraw = () => cx.notify();
-    const link = { build: BUILD, ws, engine: this };
+    const link = this.link = { build: BUILD, ws, engine: this };
     links.add(link);
     if (BUILD > (globalThis[NEWEST] ?? 0)) { globalThis[NEWEST] = BUILD; cx.spawn(cx => this.succeed(cx, links)); }
     try {
@@ -106,6 +127,7 @@ export class Engine {
       cx.notify();
       for (;;) {
         const m = await ws.read();
+        this.reading = true;
         // Before the work: the next message is already on its way.
         this.send(ACK).catch(() => {});
         let news = this.error !== null;
@@ -122,8 +144,10 @@ export class Engine {
         this.error = null;
         ok();
         if (news) cx.notify();
+        this.reading = false;
       }
     } finally {
+      this.reading = false;
       links.delete(link);
       ws.close().catch(() => {});
     }
