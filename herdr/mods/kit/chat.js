@@ -128,9 +128,11 @@ export class Chat {
     if (this.want !== at) return;
     if (this.tries?.at !== at) this.tries = { at, left: 4 };
     if (this.tries.left-- > 0) { this.want = null; return; }
+    const { id } = this.aimed?.at === at ? this.aimed : {};
+    if (id && this.at === id) return;
     // Not even on its way yet: what waits there is the page asked for before.
-    if (!this.next || this.nextOf !== at) { this.await(null); this.land(null); return; }
-    this.land(this.next);
+    if (!id || this.next !== id) { this.await(null); this.land(null); return; }
+    this.land(id);
     this.engine.call("chat.open", { chat: this.at, limit: PAGE }).catch(e => { this.failed = e; });
   }
   async follow(cx, o, wait) {
@@ -142,7 +144,7 @@ export class Chat {
       this.page(cx, "new", store.lastAgent(), project);
       if (project && !this.folders.checkouts(project)) await wait(Promise.race([soon, this.folders.trees(project)]));
       if (!mine()) return;
-      this.await(null); this.land("new");
+      this.await(null); this.aimed = { at: o.at, id: "new" }; this.land("new");
       cx.notify();
     } else {
       // The page on screen stays until the next one can be drawn whole. What takes longer than an eye forgives is waited for on an empty page: its name is on the bar.
@@ -166,7 +168,7 @@ export class Chat {
         }
         const p = this.page(cx, id, o.agent, o.cwd);
         p.from = null;
-        this.await(this.at === id ? null : id); this.nextOf = o.at;
+        this.await(this.at === id ? null : id); this.aimed = { at: o.at, id };
         if (p.stick) this.home(p);
         this.forget(p);
         const branch = this.branch(p);
@@ -770,23 +772,31 @@ export class Chat {
     else if (action === "diff") store.showPanel("changes", true);
     else {
       p.busy = true;
+      // `given`: the engine may have it. `copy`: made for a question on the side.
+      let given = false, copy = null;
       cx.spawn(cx => this.guard(cx, () => this.cuts.steps(async wait => {
+        const give = asked => { given = true; return wait(asked); };
         try {
           if (question) {
-            const copy = await wait(this.engine.call("chat.new", { of: p.id, fork: s.session, agent: p.agent, cwd: p.cwd, title: question.slice(0, 60), mode: s.mode, model: s.model, effort: s.effort }));
-            await wait(this.engine.once(cx, "chat.send", { chat: copy.chat, text: question, files: [] }));
+            copy = await wait(this.engine.call("chat.new", { of: p.id, fork: s.session, agent: p.agent, cwd: p.cwd, title: question.slice(0, 60), mode: s.mode, model: s.model, effort: s.effort }));
+            await give(this.engine.once(cx, "chat.send", { chat: copy.chat, text: question, files: [] }));
             if (this.now === p && store.chatShown()) { this.created = copy.chat; store.openChat(copy); }
-          } else if (instructions) await wait(this.engine.once(cx, "chat.send", { chat: p.id, text: "/compact " + instructions, files: [], later: true }));
-          else if (title) await wait(this.engine.call("chat.set", { chat: p.id, title }));
+          } else if (instructions) await give(this.engine.once(cx, "chat.send", { chat: p.id, text: "/compact " + instructions, files: [], later: true }));
+          else if (title) await give(this.engine.call("chat.set", { chat: p.id, title }));
           else {
-            await wait(this.engine.call("chat." + action, { chat: p.id }));
+            await give(this.engine.call("chat." + action, { chat: p.id }));
             if (action === "clear" && this.now === p) { this.home(p); this.settle(p); }
           }
         } catch (e) {
           if (!c.text) c.set(text);
           throw e;
         } finally { p.busy = false; this.keep(null, p); }
-      }, () => { p.busy = false; })));
+      }, () => {
+        p.busy = false;
+        if (given) return;
+        if (!c.text) c.set(text);
+        if (copy) this.engine.call("chat.close", { chat: copy.chat }).catch(() => {});
+      })));
     }
     this.keep(null, p);
     cx.notify();
@@ -818,11 +828,12 @@ export class Chat {
     if (ask && p.waits[0].of) swift = false;
     // Words instead of a button: an answer to a question, or why not. An earlier message said anew is neither, nor are words for the agent that goes on.
     else if (!beside && this.replies(p)) {
+      let back = () => { back = () => {}; p.composer.put(kept); };
       this.cuts.run(() => {
         p.composer.clear(); this.keep(null, p);
-        if (ask.kind === "question") this.reply(cx, p, [...p.asked.on, text], list, kept);
-        else this.answer(cx, p, { ask }, { choice: "deny", message: text }, list, kept);
-      }, () => p.composer.put(kept));
+        if (ask.kind === "question") this.reply(cx, p, [...p.asked.on, text], list, () => back());
+        else this.answer(cx, p, { ask }, { choice: "deny", message: text }, list, () => back());
+      }, () => back());
       return;
     }
     p.busy = true;
@@ -851,7 +862,7 @@ export class Chat {
         if (there) this.created = id;
         if (this.at === id) this.want = null;
         // Nobody has seen this one, and the next try makes another.
-        if (!there) { if (q?.composer.full) p.composer.put(q.composer.held); this.engine.call("chat.close", { chat: id }).catch(() => {}); }
+        if (!there && !given) { if (q?.composer.full) p.composer.put(q.composer.held); this.engine.call("chat.close", { chat: id }).catch(() => {}); }
       }
       if (!given) back(there && q ? q : p);
     };
@@ -871,8 +882,9 @@ export class Chat {
             await wait(this.engine.call("chat.open", { chat: q.id, limit: PAGE }).catch(e => { if (!unlinked(e.message)) throw e; }));
             for (let i = 0; i < 300 && !this.engine.ws; i++) await wait(cx.sleep(200));
           }
+          const sent = this.engine.once(cx, "chat.send", { chat: q.id, text, files, ...(edit && !apart ? { instead: edit.id } : swift ? {} : { later: true }) });
           given = true;
-          await wait(this.engine.once(cx, "chat.send", { chat: q.id, text, files, ...(edit && !apart ? { instead: edit.id } : swift ? {} : { later: true }) }));
+          await wait(sent);
           p.busy = false;
           if (list.length) store.markSent(list);
           if (shown && this.now === q) q.composer.focus();
@@ -921,18 +933,22 @@ export class Chat {
     this.want = store.opened().at; this.await(null); this.at = r.chat;
     this.branch(q);
   }
-  /** `of`: the child that asks, if it isn't this thread; `list`: comments said with it; `kept`: what was in the field, to put back if it doesn't get there. */
-  answer(cx, p, { ask, of }, a, list = [], kept = null, undo = () => {}) {
-    cx.spawn(cx => this.guard(cx, async () => {
-      try { await this.engine.once(cx, "chat.answer", { chat: of?.id ?? p.id, ask: ask.id, ...a }); }
-      catch (e) { undo(); if (kept) p.composer.put(kept); throw e; }
+  /** `of`: the child that asks, if it isn't this thread; `list`: comments said with it; `back`: puts back what was said, if it doesn't get there. */
+  answer(cx, p, { ask, of }, a, list = [], back = () => {}) {
+    let given = false;
+    cx.spawn(cx => this.guard(cx, () => this.cuts.steps(async wait => {
+      try {
+        const sent = this.engine.once(cx, "chat.answer", { chat: of?.id ?? p.id, ask: ask.id, ...a });
+        given = true;
+        await wait(sent);
+      } catch (e) { back(); throw e; }
       if (list.length) store.markSent(list);
-    }));
+    }, () => { if (!given) back(); })));
   }
   /** Goes to the next question, or sends the answers once all are there. */
-  reply(cx, p, words, list = [], kept = null) {
+  reply(cx, p, words, list = [], back = () => {}) {
     const x = p.waits[0], a = p.asked, notes = [...a.notes, ...list], answers = p.reply(words, list);
-    if (answers) this.answer(cx, p, x, { choice: "allow", answers }, notes, kept, () => p.unreply(x, a));
+    if (answers) this.answer(cx, p, x, { choice: "allow", answers }, notes, () => { p.unreply(x, a); back(); });
     cx.notify();
   }
 

@@ -40,9 +40,9 @@ test("a write nobody will ever hear of gives its place back", async () => {
 test("a message whose answer was lost is asked about by its mark, and only one the engine hasn't got comes back", async () => {
   let up = true, now = 0, sent: any[] = [], has = true;
   const go = (answer: (op: string, args: any) => Promise<any>) => once({ call: (op, args) => { sent.push([op, args]); return answer(op, args); }, linked: () => up, rest, clock: () => now }, "chat.send", { chat: "a", text: "go on" }, 5000);
-  // The long wait for an answer ends only when a test says so.
+  // The long wait for an answer ends only when a test says so. Herdr's timer gives something with it, and that is no answer.
   let silent = false;
-  const rest = async (ms: number) => { if (ms >= 10_000 && !silent) return new Promise<void>(() => {}); now += ms; await Bun.sleep(0); if (now >= 1000) up = true; };
+  const rest = async (ms: number) => { if (ms >= 10_000 && !silent) return new Promise<void>(() => {}); now += ms; await Bun.sleep(0); if (now >= 1000) up = true; return {}; };
   const gone = () => { up = false; return Promise.reject(new Error(GONE)); };
   // It got there: nothing comes back. The question waits for the link, and is asked again when that goes again.
   let n = 0;
@@ -67,6 +67,12 @@ test("a message whose answer was lost is asked about by its mark, and only one t
   let asked = 0, refuse = (_e: Error) => {};
   await expect(go(op => op === "chat.send" ? new Promise((_d, f) => { refuse = f; }) : new Promise(d => { asked++; refuse(new Error("Not sent")); d(false); }))).rejects.toThrow("Not sent");
   expect(asked).toBe(1);
+  // The question itself may get lost: it is asked again.
+  n = 0;
+  await go(op => op === "chat.send" || !n++ ? mute : Promise.resolve(true));
+  expect(n).toBe(2);
+  // An engine that knows no marks isn't asked without end.
+  await expect(go(op => op === "chat.send" ? mute : Promise.reject(new Error("unknown")))).rejects.toThrow("Look in the thread");
   // No link for good: the words come back all the same.
   silent = false;
   const never = once({ call: () => Promise.reject(new Error(GONE)), linked: () => false, rest: async ms => { if (ms >= 10_000) return new Promise<void>(() => {}); now += ms; }, clock: () => now }, "chat.send", { chat: "a" });

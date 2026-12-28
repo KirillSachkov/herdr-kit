@@ -28,7 +28,7 @@ Stop: `bench/bench down all`, with your `BENCH` set: without it the common build
 | An agent that runs `kit` or another command | A message `$ kit new --report --title 'Check' 'Look at it'` |
 | A long history, a thousand sessions | `bench/bench scroll`, `bench/bench speed` |
 | A blink or a jump | `film`, in [Filming transitions](../testing.md#filming-transitions) |
-| Russian texts | `bench/bench sh 'herdr-kitd lang ru'`, back with `lang en`; the open window follows |
+| Russian texts | `bench/bench sh 'herdr-kitd lang ru'`, back with `lang en`; the open window follows. `push` puts English back into the window |
 | A narrow window | In `do`: `for w in $(xdotool search --name Herdr); do xdotool windowsize $w 1200 1470; done`; `again` gives the whole width back |
 | The phone | [Below](#the-phone) |
 

@@ -45,24 +45,28 @@ export const missed = () => Object.assign(new Error(T("The link to the engine br
  *  `call(op, args)` asks the engine, `linked()`: whether the link is there, `rest(ms)` waits. */
 export async function once({ call, linked, rest, clock = Date.now }, op, args, long = 60_000) {
   const mark = `${clock()}-${Math.random().toString(36).slice(2, 10)}`, first = call(op, { ...args, mark }).then(data => ({ data }), error => ({ error }));
-  // true, false, or null: nobody could tell. `odd`: how often it answered something else.
+  // Herdr's timer comes with something in its hands: that isn't an answer.
+  const pause = ms => rest(ms).then(() => null);
+  // true, false, or null: nobody could tell. `odd`: how often the engine answered something else. The question may get lost, too.
   let odd = 0;
-  const has = () => linked() ? call("chat.sent", { chat: args.chat, mark }).catch(e => { if (!unlinked(e.message)) odd++; return null; }) : null;
+  const has = async () => {
+    const done = linked() ? await Promise.race([call("chat.sent", { chat: args.chat, mark }).catch(e => { if (!unlinked(e.message)) odd++; return null; }), pause(SILENT)]) : null;
+    if (odd > 5) throw Object.assign(new Error(T("The link to the engine broke. Look in the thread whether this got through before you send it again")), { said: true });
+    return done;
+  };
   let said;
-  while (!(said = await Promise.race([first, rest(SILENT)]))) {
+  while (!(said = await Promise.race([first, pause(SILENT)]))) {
     const done = await has();
     if (done) return;
     // Refused just now is another thing than never got there: its own words come first.
-    if (done === false) said = await Promise.race([first, rest(500)]) ?? { error: missed() };
-    if (said) break;
+    if (done === false) { said = await Promise.race([first, pause(500)]) ?? { error: missed() }; break; }
   }
   if (!said.error) return said.data;
   if (said.error.message !== GONE) throw said.error;
-  for (const from = clock(); clock() - from < long; await rest(200)) {
+  for (const from = clock(); clock() - from < long; await pause(200)) {
     const done = await has();
     if (done) return;
     if (done === false) throw missed();
-    if (odd > 5) throw Object.assign(new Error(T("The link to the engine broke. Look in the thread whether this got through before you send it again")), { said: true });
   }
   throw said.error;
 }
