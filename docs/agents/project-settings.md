@@ -43,7 +43,7 @@ Contracts other programs rely on are here the commands and options of `kit` and 
 - a new dependency on an outside service;
 - a change of the repository's settings;
 - deleting anything in `~/.local/state/herdr-kit` or `~/.config/herdr-app`;
-- which pull request of a contributor is taken up. It goes the full route, with every check run here on its branch merged with `main`, and is merged into `main` by hand like a task.
+- which pull request of a contributor is taken up. Read its whole diff before anything of it runs on this Mac. It goes the full route, with every check run here on its branch merged with `main`, and is merged into `main` by hand like a task.
 
 Installing and releasing by the section below need no question.
 
@@ -51,7 +51,7 @@ Installing and releasing by the section below need no question.
 
 A change that people will notice is done when it is released. The owner's standing word for it, “without a question to the owner”, is in [docs/decisions.md](../decisions.md#scope), 25.12.2026: once at the end of the assignment, for all its commits. So «Сделай» goes on through installing and releasing; «Сначала покажи» holds both back. A change nobody will notice ends on `main`.
 
-**Install** into the owner's Herdr first, with CI green: in your worktree, clean and at `origin/main`, `./install.sh`, then `herdr-app status` has empty `errors`. It refuses when it would cut off agents at work: wait for them; `--now` needs the owner's yes. The busy one is you when you run in a chat of Herdr → end your turn with the command for the owner.
+**Install** into the owner's Herdr first, with CI green: in your worktree, clean and at `origin/main`, `./install.sh`, then `herdr-app status` has empty `errors`. It refuses when it would cut off agents at work: wait for them; `--now` needs the owner's yes. The busy one is you when you run in a chat of Herdr → end your turn with the command for the owner. A branch the owner has agreed to try is installed the same way from its worktree; turned down → `./install.sh` in a worktree at `origin/main` takes it back.
 
 **Release**: a tag `vX.Y.Z` runs `Release`, which tests on three systems, builds six archives and publishes them. The install line and the updates in the window take the latest one.
 
