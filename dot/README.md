@@ -40,6 +40,8 @@ cd herdr-kit
 
 ## Rollback and updates
 
+With Snow installed, first follow [the combined removal steps](../docs/snow.md).
+
 Finish pending work, switch to another thread and run `./dot/Rollback.command`. This restores the backed-up files and moves the add-on into a local recovery folder. Later edits and a nonempty outbox block rollback. Review those changes before retrying. Roll back **before** updating Kit, then run `./dot/Install.command` again to recheck compatibility.
 
 To disconnect as well, run `"$HOME/Library/Application Support/HerdrKitDot/herdr-dot" disconnect` **before** rollback and revoke access in [Google Account](https://myaccount.google.com/connections). Removing the UI keeps email and local history.

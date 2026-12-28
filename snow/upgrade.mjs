@@ -5,24 +5,11 @@ import * as fs from "node:fs";
 import {join,resolve,dirname,basename} from "node:path";
 import {execFileSync} from "node:child_process";
 import {fileURLToPath} from "node:url";
-import {buildIce} from "./install.mjs";
+import {buildIce,validateSnow} from "./install.mjs";
 import {frame} from "../dot/kit.mjs";
 
 const read = p => fs.readFileSync(p,"utf8");
 const exists = p => !!fs.lstatSync(p,{throwIfNoEntry:false});
-function blocks(tree) {
-  const map = new Map();
-  function visit(node) {
-    if (node.id) {
-      assert.ok(!map.has(node.id),"Duplicate block: "+node.id);
-      map.set(node.id,node);
-    }
-    node.children?.forEach(visit);
-  }
-  visit(tree);
-  return map;
-}
-
 export function stageUpgrade(app,output,check) {
   app = fs.realpathSync(app);
   const parent = fs.realpathSync(dirname(resolve(output)));
@@ -35,27 +22,25 @@ export function stageUpgrade(app,output,check) {
   };
   const layout = JSON.parse(read(safe("layouts/snow.json")));
   const keys = JSON.parse(read(safe("keys.json")));
-  const nodes = blocks(layout);
+  const {nodes,dot} = validateSnow(layout,keys);
   const views = [...nodes.values()].filter(n=>n.content?.mod==="ice").map(n=>n.content.props?.view);
   assert.ok(["chat","files","changes"].every(v=>views.includes(v)),"Expected the Snow chat, Files and Changes");
   assert.ok(layout.link_handlers?.includes("ice") && layout.options?.snowfall,"Missing Snow links or settings");
-  assert.ok(keys["layout:snow"] && keys["mod:ice"],"Missing Snow shortcuts");
-  const dot = nodes.has("dot-pin");
   const source = read(safe("mods/kit/frame.js"));
   const patched = source.includes('c === "personal-dot"');
   if (dot) {
-    assert.ok(nodes.get("dot-pin").content?.mod==="snow-dot" && nodes.get("dot-view")?.content?.mod==="snow-dot","Incomplete Dot layout");
     assert.ok(read(safe("mods/snow-dot/main.js")).includes('run("ice.personal-dot")'),"Unsupported Dot command");
   } else {
-    assert.ok(!patched && !nodes.has("dot-view"),"Dot and Snow layouts disagree");
+    assert.ok(!patched,"Dot and Snow layouts disagree");
   }
-  const next = dot && !patched ? frame(source) : source;
   // Work in a private sibling directory. Publish only a complete, checked copy.
   const tmp = fs.mkdtempSync(join(parent,".snow-build-"));
   const ice = join(tmp,"ice");
   try {
     buildIce(app,ice);
-    if (next!==source) fs.writeFileSync(join(ice,"frame.js"),next);
+    // Keep Ice's own actions when only the old Snow layout had a Dot pin.
+    const bar = join(ice,"frame.js");
+    if (dot && !patched) fs.writeFileSync(bar,frame(read(bar)));
     const locale = read(safe("mods/ice/locale.js"));
     assert.match(locale,/export const locale = "(ru|en)";/);
     fs.writeFileSync(join(ice,"locale.js"),locale);

@@ -68,6 +68,16 @@ for (const dot of [false,true]) test(dot ? "Kit with Dot" : "Kit alone",t=>{
   assert.throws(()=>install(app,()=>{}), /already exist/);
 });
 
+test("Stale Dot keys cannot create a shortcut to an absent pane",t=>{
+  const {app,read,dst,write}=fixture(t,false);
+  const keys=JSON.parse(read("keys.json"));
+  keys["layout:kit"]["cmd-0"]="kit.personal-dot";
+  write("keys.json",JSON.stringify(keys));
+  assert.throws(()=>install(app,()=>{}),/Dot shortcut/);
+  assert.equal(read("keys.json"),JSON.stringify(keys));
+  assert.ok(!fs.existsSync(dst("mods/ice")));
+});
+
 test("Incompatible mods never replace shortcuts or install a partial layout",t=>{
   const {app,read,dst,write}=fixture(t,false);
   const before=read("keys.json");
@@ -108,6 +118,14 @@ for(const kind of ["plain","dot","legacy"]) test("stage an existing Snow without
   assert.throws(()=>stageUpgrade(app,out,()=>{throw Error("incompatible renderer")}),/incompatible renderer/);
   assert.ok(!fs.existsSync(out));
   assert.deepEqual(tracked.map(read),before);
+  if(kind!=="plain") {
+    const broken=JSON.parse(before[0]);
+    broken.children[1].children[1].id="other";
+    write("layouts/snow.json",JSON.stringify(broken));
+    assert.throws(()=>stageUpgrade(app,out,()=>{}),/Incomplete Dot/);
+    assert.ok(!fs.existsSync(out));
+    write("layouts/snow.json",before[0]);
+  }
   const built=stageUpgrade(app,out,dir=>{
     if(process.env.SNOW_CHECK)execFileSync("herdr-app",["check",dir],{env:{...process.env,HERDR_APP_HOME:app}});
   });
@@ -115,10 +133,18 @@ for(const kind of ["plain","dot","legacy"]) test("stage an existing Snow without
   assert.equal(built.dot,kind!=="plain");
   assert.equal(staged("feed.js"),read("mods/kit/feed.js"));
   assert.ok(staged("chat.js").includes("this.ring("));
+  assert.ok(staged("frame.js").includes('run("ice.paste")'));
+  assert.ok(!staged("frame.js").includes('run("kit.'));
   assert.equal(staged("frame.js").includes('c === "personal-dot"'),kind!=="plain");
   assert.deepEqual(tracked.map(read),before);
   assert.throws(()=>stageUpgrade(app,out,()=>{}),/unused destination/);
   assert.throws(()=>stageUpgrade(app,dst("new"),()=>{}),/outside the app/);
+  const keys=JSON.parse(read("keys.json"));
+  keys["layout:snow"]["cmd-n"]={command:"kit.new"};
+  write("keys.json",JSON.stringify(keys));
+  assert.throws(()=>stageUpgrade(app,join(root,"bad"),()=>{}),/Kit shortcut/);
+  assert.ok(!fs.existsSync(join(root,"bad")));
+  write("keys.json",before[1]);
   write("mods/kit/frame.js","// unknown source");
   write("mods/kit/chat.js","// unknown source");
   assert.throws(()=>stageUpgrade(app,join(root,"bad"),()=>{}),/Unsupported Kit|Incompatible Kit/);
