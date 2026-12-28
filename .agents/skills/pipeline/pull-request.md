@@ -4,7 +4,7 @@
 
 ## Open
 
-Full route: push after the review. Small: after the look. Open the PR with `pr`: the route, the result and "Closes #…". «Сначала покажи» → `--draft`: that is what holds the merge. Write the status and the reason of the owner gate into its Details. "Decision required" → `gh pr ready --undo`; after «вливай» `gh pr ready`.
+Full route: push after the review. Small: after the look. Open the PR with `pr`: the route, the result and "Closes #…". The merge is not allowed yet → `--draft`: that is what holds it, `land.py merge` refuses a draft. Write the status and the reason of the owner gate into its Details. "Decision required" → `gh pr ready --undo`. After «вливай»: `gh pr ready`, then `land.py merge`.
 
 A flaky check gets one rerun. A second failure is diagnosed from its log.
 

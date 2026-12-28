@@ -4,6 +4,8 @@ The `pipeline` skill holds the order of work. Here is what this project decides.
 
 | Question | Here |
 | --- | --- |
+| Merge | Waits for the owner's «вливай» |
+| After the merge | [Release](#release) at once |
 | Delivery | Main: a task branch, then `git push origin HEAD:main` as a fast-forward. The work goes on with [installing and releasing](#release) |
 | Workplace | A worktree `~/Worktrees/herdr-kit/<task>` from fresh `origin/main` |
 | Checks | [One line](#checks) for every change, more for some places |
@@ -49,9 +51,9 @@ Installing and releasing by the section below need no question.
 
 ## Release
 
-A change that people will notice is done when it is released. The owner's standing word for it, “without a question to the owner”, is in [docs/decisions.md](../decisions.md#scope), 25.12.2026: once at the end of the assignment, for all its commits. So «Сделай» goes on through installing and releasing; «Сначала покажи» holds both back. A change nobody will notice ends on `main`.
+A change that people will notice is done when it is released. It is released once at the end of the assignment, for all its commits, under the permission to merge ([decision](../decisions.md#scope)). A change nobody will notice ends on `main`.
 
-**Install** into the owner's Herdr first, with CI green: in your worktree, clean and at `origin/main`, `./install.sh`, then `herdr-app status` has empty `errors`. It refuses when it would cut off agents at work: wait for them; `--now` needs the owner's yes. The busy one is you when you run in a chat of Herdr → end your turn with the command for the owner. A branch the owner has agreed to try is installed the same way from its worktree; turned down → `./install.sh` in a worktree at `origin/main` takes it back.
+**Install** into the owner's Herdr first, with CI green: in your worktree, clean and at `origin/main`, `./install.sh`, then `herdr-app status` has empty `errors`. It refuses when it would cut off agents at work: wait for them; `--now` needs the owner's yes. The busy one is you when you run in a chat of Herdr → go on with the release and end the report with the install command for the owner. A branch the owner has agreed to try is installed the same way from its worktree; turned down → `./install.sh` in a worktree at `origin/main` takes it back.
 
 **Release**: a tag `vX.Y.Z` runs `Release`, which tests on Linux and Windows, builds six archives and publishes them. The install line and the updates in the window take the latest one.
 

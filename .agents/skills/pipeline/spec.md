@@ -24,7 +24,7 @@ Parts that have to reach people at different times are different specs.
 - **State**: a ticket is `in-progress` when its implementer starts and gets a comment with the commit when it is merged into the integration branch. A broken-off session goes on from these comments and the branch.
 - **Main branch**: merge it into the integration branch between tickets. The project delivers with a rebase → keep the branch linear, without merge commits.
 - **Close**: tickets and the spec close at step 10, after the verification, not at the end of `implement-spec`.
-- **PR**: opened after the review, by [pull-request.md](pull-request.md), one for the whole spec, "Closes" the spec and every ticket.
+- **PR**: opened after the review, by [pull-request.md](pull-request.md), one for the whole spec, "Closes" the spec and every ticket. It stays a draft until the merge is allowed, whatever `implement-spec` says.
 - **Look**, step 3: walk the main paths yourself when the last ticket is in, before `code-review`.
 
 ## 3. Deliver

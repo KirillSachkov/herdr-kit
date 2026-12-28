@@ -4,6 +4,8 @@ The `pipeline` skill holds the order of work. Here is what this project decides.
 
 | Question | Here |
 | --- | --- |
+| Merge | <Waits for the owner's «вливай» / By itself> |
+| After the merge | <[Release](#release) at once / Waits for «выпусти»> |
 | Delivery | <PR into `main` / Main: a task branch, then fast-forward> |
 | Workplace | <a worktree `~/Worktrees/<repo>/<task>` from fresh `origin/main`, or the checkout itself, and then `../<repo>-<ticket>` for implementers of a spec> |
 | Checks | <`command`, how long it takes; what else for which change> |

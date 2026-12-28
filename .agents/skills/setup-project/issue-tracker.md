@@ -1,5 +1,5 @@
 - An Issue to build has the heading «Что должно работать»: results a user can see or repeat, one per line. The review and the verification judge the change by them.
-- An Issue closes with the delivery of its change, by the merge of its PR, without a PR by hand after the push with the result. The owner's look comes before it only when the owner gate or the owner's words say so; a remark afterwards is a new Issue.
+- An Issue closes with the delivery of its change, by the merge of its PR, without a PR by hand after the push with the result. Ready work that waits for «вливай» is `waiting`; a remark after the delivery is a new Issue.
 - An assignment to build is the owner's word to file its Issue. Work split by `to-tickets` files its tickets the same way.
 - A wayfinder map carries a state like any task. Its tickets carry their `wayfinder:` label alone. A label that does not exist yet is made first: `gh label create`.
 
