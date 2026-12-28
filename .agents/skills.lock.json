@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "about": "Versions of the skills that Skill Library put here",
+  "skills": {
+    "code-review": { "from": "code-review", "version": "1c5f2e13244bbf86" },
+    "codebase-design": { "from": "codebase-design", "version": "264baddee12e6f8f" },
+    "diagnosing-bugs": { "from": "diagnosing-bugs", "version": "f45a38ca320a5185" },
+    "domain-modeling": { "from": "domain-modeling", "version": "997a923028b2d612" },
+    "grill-with-docs": { "from": "grill-with-docs", "version": "dd713ac7c93434c3" },
+    "grilling": { "from": "grilling", "version": "f668abdf1e3ccc4a" },
+    "implement": { "from": "implement", "version": "058d1a8c7d3d479e" },
+    "implement-spec": { "from": "implement-spec", "version": "1492d73ecbb3d2bb" },
+    "improve-codebase-architecture": { "from": "improve-codebase-architecture", "version": "cca0d4da0ecf1429" },
+    "owner-gate": { "from": "owner-gate", "version": "ad677fdaa3c27dfa" },
+    "pipeline": { "from": "pipeline", "version": "cbbd20846c965202" },
+    "pr": { "from": "pr", "version": "8b8f213bcea46a8d" },
+    "prototype": { "from": "prototype", "version": "5985e8c0bf1c0b28" },
+    "research": { "from": "research", "version": "04399d34d492f66c" },
+    "retro": { "from": "retro", "version": "136428a6559c4d56" },
+    "setup-project": { "from": "setup-project", "version": "6904224541a148fc" },
+    "tdd": { "from": "tdd", "version": "f586d738e2b7b4a1" },
+    "to-spec": { "from": "to-spec", "version": "b7095afb5bee73db" },
+    "to-tickets": { "from": "to-tickets", "version": "a8eca95475d4e838" },
+    "verify-app": { "from": "verify-app", "version": "5452ca92ae54320c" },
+    "wayfinder": { "from": "wayfinder", "version": "b1dc7962f3ad3df0" }
+  }
+}

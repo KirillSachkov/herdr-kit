@@ -1,0 +1,3 @@
+interface:
+  display_name: "Verify app"
+  short_description: "Prove a finished change in the running program"
