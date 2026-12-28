@@ -6,6 +6,15 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+### Added
+
+- **Agent steps** share one row. Click a failure to inspect the command. The summary also shows when a retry succeeded.
+- **Command output** scrolls separately. Copy the command or its saved output independently.
+
+### Fixed
+
+- **Long chats** reuse history measurements as the reply streams. Selecting text or opening a step pauses following. Returning to a recent thread keeps your reading position.
+
 ## [0.22.2] - 2026-12-28
 
 ### Fixed

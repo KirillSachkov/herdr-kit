@@ -41,7 +41,7 @@ export function atHit(rows, hit) {
     const n = y.group?.findIndex(i => i.id === hit);
     if (!(n > 0)) return [y];
     return [
-      { ...y, group: y.group.slice(0, n), expanded: true, header: y.expanded ? y.header : y.group.length > 4 ? y.group : null },
+      { ...y, group: y.group.slice(0, n), expanded: true, header: y.expanded ? y.header : y.group },
       { ...y, group: y.group.slice(n), expanded: true, id: `hit-${hit}`, header: null },
     ];
   });
@@ -143,20 +143,34 @@ function inherit(open, before, turns) {
  *  a reader, keep both edges of their window at the same messages. */
 export function blocks(p) {
   const turns = p.reading.turns, old = p.blocks;
-  if (old?.turns === turns && old.rev === p.open.rev) return old.list;
-  inherit(p.open, old?.turns[0], turns);
-  const list = [], starts = old?.starts ?? (turns[0]?.id === "start" ? new WeakSet() : null);
+  const last = turns.at(-1), patch = old?.turns === turns && old.rev === p.open.rev;
+  if (patch && old.last === last) return old.list;
+  if (!patch) inherit(p.open, old?.turns[0], turns);
+  const starts = old?.starts ?? (turns[0]?.id === "start" ? new WeakSet() : null);
   const cache = old && old.rev === p.open.rev ? old.cache : new WeakMap();
-  for (const x of turns) {
+  const length = old?.list.length ?? 0, { from, to } = span(length, p);
+  const first = old?.list[from], final = old?.list[to - 1];
+  const list = patch ? old.list : [], spans = patch ? old.spans : new Map();
+  let boundary = 0;
+  if (patch) {
+    // All earlier blocks, including the last finished turn, are unchanged.
+    list.length = old.boundary;
+    p.viewport = null;
+  }
+  for (let i = patch ? turns.length - 1 : 0; i < turns.length; i++) {
+    const x = turns[i];
+    boundary = list.length;
     if (!starts && x.rest.length <= PIECES) list.push(x);
     else {
       if (!cache.has(x)) cache.set(x, sections(x, p.open, starts));
       for (const part of cache.get(x)) list.push(part);
     }
   }
-  p.blocks = { turns, list, rev: p.open.rev, cache, starts };
+  if (patch && (length !== list.length || length - boundary > 1)) {
+    for (let i = boundary; i < length; i++) invalidate(spans, i, length);
+  }
+  p.blocks = { turns, list, rev: p.open.rev, cache, starts, last, boundary, spans };
   if (!old || !list.length) return list;
-  const { from, to } = span(old.list.length, p), first = old.list[from];
   const locate = (w, n) => {
     if (!w) return -1;
     // "start" names any incomplete turn at the top of a page. An
@@ -174,7 +188,7 @@ export function blocks(p) {
     p.tail = 0;
   } else if (start >= 0) {
     p.shown = list.length - start;
-    const end = locate(old.list[to - 1], to - 1);
+    const end = locate(final, to - 1);
     // Expanding a long turn at the top should not draw all of it at once.
     const cap = Math.max(TURNS, to - from);
     p.tail = Math.max(0, p.shown - Math.min(cap, end < start || !p.tail ? cap : end - start + 1));
@@ -196,6 +210,38 @@ export function edges({ off, vh, total, stick, tail, older, from }) {
     after: Boolean(tail && below <= vh * 1.6),
     follow: !tail && below <= 4,
   };
+}
+
+/** The last item can be marked over before the state becomes idle. By
+ *  then turns() may already end with an empty continuation. Use the
+ *  mounted reply, including when a snapshot arrives on the way back. */
+export function inspected(p, event) {
+  if (p.stick || p.past || !(event.item?.over || event.item?.kind === "user" || event.state?.status === "idle" || event.snapshot)) return;
+  for (const seat of p.seats.values()) {
+    const x = seat.x.root ?? seat.x;
+    if (x.live && x.rest.length) return x.id;
+  }
+}
+
+/** Save the measured block and the distance into it. Spacers carry the
+ *  first key of a run, so a spacer is never itself a reading position. */
+export function readingAt(page, offset, key) {
+  const rows = [...page.older, ...page.body].filter(w => w.skip === null);
+  const w = rows.find(r => r.key === key) ?? rows.findLast(r => r.top <= offset) ?? rows[0];
+  return w && { key: w.key, inset: offset - w.top };
+}
+
+/** A native scroll only reveals a point. Use the far edge when going down. */
+export function restoreTarget(page, place, off, vh, total) {
+  const w = [...page.older, ...page.body].find(r => r.key === place.key && r.skip === null);
+  if (!w) return null;
+  const y = Math.max(0, Math.min(total - vh, w.top + place.inset));
+  return Math.abs(y - off) <= 1 ? null : y > off ? y + vh : y;
+}
+
+/** Only a downward gesture can opt back into following a reply. */
+export function resume(edge, intent, now) {
+  return edge.follow && Boolean(intent && now <= intent);
 }
 
 /** Before revealing a thread, fill a short viewport from the local turns
@@ -244,9 +290,50 @@ export function nearby(r, top, h) {
  *  `hit`: the item a search found there; `y`: how far from the place to scroll to. */
 export const markAt = (turn, { y, hit = null }) => ({ id: turn.id, last: turn.rest.at(-1)?.id, hit, y });
 
+// Each aligned power-of-two interval is keyed by its unique midpoint.
+// Remember only fully measured spans. A height change invalidates its
+// ancestors, leaving the rest of the history available on the next frame.
+const LEAF = 8;
+function invalidate(spans, i, length) {
+  for (let n = LEAF; n <= length; n *= 2) spans.delete(i - i % n + n / 2);
+}
+
+export function recordHeight(p, row, h) {
+  p.heights.set(row.key, h);
+  const b = p.blocks;
+  if (b) {
+    if (b.list[row.index]?.id === row.key) invalidate(b.spans, row.index, b.list.length);
+    else b.spans.clear();
+  }
+  p.viewport = null;
+}
+
+function measuredSpan(all, i, n, height, spans) {
+  const key = i + n / 2;
+  if (spans.has(key)) return spans.get(key);
+  let size = 0, prompt;
+  if (n === LEAF) {
+    for (let j = i; j < i + n; j++) {
+      const x = all[j], h = height(x.id);
+      if (h === undefined) return null;
+      size += h + gap(x, all[j + 1]);
+      prompt = (x.root ?? x).user?.id ?? prompt;
+    }
+  } else {
+    const a = measuredSpan(all, i, n / 2, height, spans);
+    const b = a && measuredSpan(all, key, n / 2, height, spans);
+    if (!b) return null;
+    size = a.size + b.size;
+    prompt = b.prompt ?? a.prompt;
+  }
+  const span = { size, prompt };
+  spans.set(key, span);
+  return span;
+}
+
 /** Coalesce adjacent measured rows outside the viewport. The spacer carries
  *  the gap after its last row and the prompt just above the next real view. */
-export function plan(all, { shown, tail, older: unread = 0, mark, range, height, lifting = false }) {
+export function plan(all, { shown, tail, older: unread = 0, mark, range, height, spans, lifting = false }) {
   const { from, to } = span(all.length, { shown, tail }), more = from > 0 || unread > 0;
   let at = from;
   if (mark) {
@@ -262,7 +349,25 @@ export function plan(all, { shown, tail, older: unread = 0, mark, range, height,
   let y = more ? HEAD : PAD.top;
   const place = (a, b, above) => {
     const rows = [];
-    for (let i = a; i < b; i++) {
+    rowsLoop: for (let i = a; i < b; i++) {
+      // Never skip the split row or a batch that is still being lifted.
+      const limit = half && above ? b - 1 : b;
+      if (spans && range && !lifting && !(i % LEAF) && !(half && i === at) && (y < range.a || y > range.b)) {
+        let n = LEAF;
+        while (i + 2 * n <= limit && !(i % (2 * n))) n *= 2;
+        for (; n >= LEAF && i + n <= limit; n /= 2) {
+          const run = measuredSpan(all, i, n, height, spans);
+          if (!run || y <= range.b && y + run.size >= range.a) continue;
+          const x = all[i], space = gap(all[i + n - 1], all[i + n]), last = rows.at(-1);
+          if (last?.near === "-") {
+            last.skip += last.gap + run.size - space;
+            last.gap = space; last.prompt = run.prompt ?? last.prompt;
+          } else rows.push({ index: i, key: x.id, x, near: "-", top: y, prompt: run.prompt, gap: space, skip: run.size - space });
+          y += run.size;
+          i += n - 1;
+          continue rowsLoop;
+        }
+      }
       const x = all[i], next = all[i + 1], side = half && i === at ? above ? "before" : "after" : null;
       const key = side === "after" ? `${x.id}/after` : x.id, h = height(key), space = side === "before" ? PAD.cut : gap(x, next);
       const clip = lifting && above ? "" : nearby(range, y, h), user = (x.root ?? x).user;
@@ -274,7 +379,7 @@ export function plan(all, { shown, tail, older: unread = 0, mark, range, height,
         last.skip += last.gap + h; last.gap = space;
         if (user) last.prompt = user.id;
       } else {
-        rows.push({ key, x, last: i === all.length - 1, next: next?.user, side, near, top: y, prompt: user?.id, gap: space, skip: near === "-" ? h : null });
+        rows.push({ index: i, key, x, last: i === all.length - 1, next: next?.user, side, near, top: y, prompt: user?.id, gap: space, skip: near === "-" ? h : null });
       }
       y += (h ?? 0) + space;
     }
@@ -294,7 +399,7 @@ export function viewport(p) {
   const list = blocks(p), was = p.viewport, { shown, tail, mark, range, lift } = p, { older } = p.reading;
   if (was && was.list === list && was.shown === shown && was.tail === tail && was.mark === mark && was.range === range &&
       was.lift === lift && was.older === older) return was.plan;
-  const next = plan(list, { shown, tail, mark, range, older, lifting: Boolean(lift), height: key => p.heights.get(key) });
+  const next = plan(list, { shown, tail, mark, range, older, spans: p.blocks.spans, lifting: Boolean(lift), height: key => p.heights.get(key) });
   p.viewport = { list, shown, tail, mark, range, lift, older, plan: next };
   return next;
 }

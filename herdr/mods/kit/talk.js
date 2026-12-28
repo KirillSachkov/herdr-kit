@@ -105,14 +105,33 @@ export function stuck(state, now = Date.now()) {
 export const isAgent = i => i.kind === "tool" && Boolean(i.tool.sub);
 /** What a tool call has for the person to read: a plan. */
 const toRead = i => i.kind === "tool" && i.tool.md;
+// Turn item arrays are immutable. Reuse earlier runs when only the last
+// paragraph grows, including a long tool group just before that paragraph.
+const grouped = new WeakMap();
+export function streamingText(x, item) {
+  const last = x?.rest.at(-1);
+  if (!x?.live || !last || last.kind !== "text" || item?.kind !== "text" || last.id !== item.id || item.over || last.over) return null;
+  const rest = x.rest.slice(), at = ms(item.end ?? item.ts);
+  rest[rest.length - 1] = item;
+  const rows = grouped.get(x.rest);
+  if (rows) {
+    const next = rows.slice();
+    next[next.length - 1] = { id: item.id, item };
+    grouped.set(rest, next);
+  }
+  return { ...x, rest, answer: rest, at, ms: x.since ? Math.max(0, at - x.since) : 0 };
+}
+
 /** Neighbouring actions become one group; words, notes, errors, plans and sub-agents stand on their own. */
 export function parts(items) {
+  if (grouped.has(items)) return grouped.get(items);
   const out = [];
   for (const i of items) {
     if (i.kind !== "tool" && i.kind !== "think" || isAgent(i) || toRead(i)) out.push({ id: i.id, item: i });
     else if (out.at(-1)?.group) out.at(-1).group.push(i);
     else out.push({ id: `g-${i.id}`, group: [i] });
   }
+  grouped.set(items, out);
   return out;
 }
 
@@ -124,6 +143,51 @@ export function summary(items) {
   const s = [n.edit && Tn(n.edit, "{} edit", "{} edits"), n.terminal && Tn(n.terminal, "{} command", "{} commands"), n.file && Tn(n.file, "{} file read", "{} files read"), found && Tn(found, "{} search", "{} searches"),
     n.agent && Tn(n.agent, "{} subagent", "{} subagents"), rest && Tn(rest, "{} action", "{} actions")].filter(Boolean);
   return s.length ? s.join(", ") : T("Thinking");
+}
+
+/** Keep a supplied description. Only name commands whose purpose is clear
+ *  from the first words. The exact saved text stays in the disclosure. */
+export function stepTitle(i) {
+  if (i.kind === "think") return T("Thinking");
+  const x = i.tool, cmd = x.detail || x.title;
+  if (x.icon !== "terminal" || !cmd) return x.title;
+  if (x.title && x.title !== cmd.split("\n", 1)[0] && !(x.title.endsWith("…") && cmd.startsWith(x.title.slice(0, -1)))) return x.title;
+  if (/[;&|`$<>\n]/.test(cmd)) return x.title;
+  const name = cmd.trim().split(/\s+/).slice(0, 3).join(" ");
+  if (/^(?:(?:npm|bun|pnpm|yarn|cargo|go) (?:run )?test|pytest)(?: |$)/.test(name)) return T("Run tests");
+  if (/^(?:rg|grep) /.test(name)) return T("Search files");
+  if (/^git (?:diff|status)(?: |$)/.test(name)) return T("Check changes");
+  if (/^git log(?: |$)/.test(name)) return T("Read commit history");
+  if (/^(?:npm|bun|pnpm|yarn|cargo) (?:run )?build(?: |$)/.test(name)) return T("Build project");
+  return x.title;
+}
+
+/** Report failed calls even after a successful retry. Identical saved
+ *  commands are evidence of a retry, not proof the issue is resolved. */
+export function activity(items) {
+  let failed = 0, target, running, retried = true;
+  const passed = new Set();
+  for (let j = items.length - 1; j >= 0; j--) {
+    const i = items[j], x = i.tool;
+    if (!x) continue;
+    if (x.st === "run" && !x.back) running ??= i;
+    const cmd = x.icon === "terminal" && x.detail && !x.detail.endsWith("…") && x.detail;
+    if (x.st === "ok" && cmd) passed.add(cmd);
+    if (x.st !== "error") continue;
+    failed++;
+    if (!cmd || !passed.has(cmd)) {
+      if (retried) target = i;
+      retried = false;
+    }
+    target ??= i;
+  }
+  return { failed, target, running, retried: failed > 0 && retried };
+}
+
+const runs = new WeakMap();
+export function runInfo(items) {
+  if (!runs.has(items)) runs.set(items, { ...activity(items), label: summary(items) });
+  return runs.get(items);
 }
 
 /** What goes on in the background, in a few words: "1 subagent · 2 commands" */

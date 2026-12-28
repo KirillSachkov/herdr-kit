@@ -10,7 +10,7 @@ import { command } from "./commands.js";
 import { bindKeys, chip, Composer } from "./composer.js";
 import { asOfNow, Conversation, outgoing } from "./conversation.js";
 import { Engine } from "./engine.js";
-import { aim, around, batch, blocks, edges, HEAD, markAt, opening, PAD, PAGE, portion, PREFETCH, span, TURNS, viewport } from "./feed.js";
+import { aim, around, batch, blocks, edges, HEAD, inspected, markAt, opening, PAD, PAGE, portion, PREFETCH, readingAt, restoreTarget, resume, span, TURNS, viewport } from "./feed.js";
 import { Folders } from "./folders.js";
 import { fontKey } from "./font.js";
 import { ahead } from "./changes.js";
@@ -47,7 +47,7 @@ const PATIENCE = 220;
 /** How much of what is drawn lies under the view. */
 const under = s => s.content_size().height - s.offset().y - s.viewport_size().height;
 /** Whether a view shows this already. The things in a turn are replaced when they change, so it's enough to compare which they are. */
-const same = (s, w) => s.look === w.look && s.near === w.near && (s.x === w.x || s.x.user === w.x.user && s.x.rest.length === w.x.rest.length && s.x.rest.every((i, n) => i === w.x.rest[n]));
+const same = (s, w) => s.look === w.look && s.near === w.near && (s.x === w.x || s.x.user === w.x.user && s.x.rest.length === w.x.rest.length && s.x.rest.at(-1) === w.x.rest.at(-1) && s.x.rest.every((i, n) => i === w.x.rest[n]));
 
 /** What is unfolded on a page. `rev` moves with every change: one thing folded and another unfolded are as many as before. */
 class Open extends Set {
@@ -194,7 +194,10 @@ export class Chat {
         from, older: p.reading.older, retry: p.retry === "before", loading: p.loading,
         measured: p.whole && p.foot !== undefined && last.foot === p.foot && [...p.seats.values()].every(made),
       });
-      if (step === "show") return;
+      if (step === "show") {
+        if (this.restore(p)) { cx.notify(); continue; }
+        return;
+      }
       // Give the last batch time to reach the bottom, even if it arrived
       // just as the budget for requesting more history ran out.
       if (step === "read" || step === "more") {
@@ -241,6 +244,7 @@ export class Chat {
   leave() {
     if (this.at && this.at !== "new") this.unfollow(this.at);
     this.rail.close(); this.jumping = null;
+    if (this.now?.ready && !this.now.stick && !this.now.lift) this.remember(this.now);
     if (this.now) { this.now.loading = this.now.pageKey = null; this.now.selections?.clear(); }
     this.menus.now = this.big = this.found = null;
   }
@@ -272,14 +276,18 @@ export class Chat {
         p.loading = null;
       }
       if (p.stick && p === this.now && p.dragUntil > Date.now() && this.dragged(p)) p.stick = false;
+      const keep = inspected(p, d);
       const last = p.items.at(-1), { first, done } = p.hear(d);
       const news = !p.stick && !p.unseen && (d.item || d.snapshot && last && last.id !== p.items.at(-1)?.id);
       if (news) p.unseen = true;
       this.rail.update(p, d);
       p.agent = p.state?.agent ?? p.agent;
       // The way there folds itself when the answer is ready.
-      if (done && !p.stick && [...p.seats.values()].some(s => (s.x.root ?? s.x).id === done)) p.open.add(done);
-      else if (done && !p.open.has(done)) p.seats.get(done)?.motion.flip(done);
+      if (keep) {
+        p.open.add(keep);
+        (p.inspected ??= new Set()).add(keep);
+      }
+      if (done && !p.open.has(done)) p.seats.get(done)?.motion.flip(done);
       if (d.state) p.ticks++;
       if (d.item && !first && !p.stick && (p.past || p.tail && last?.id === d.item.id)) return Boolean(news);
       if (p.stick) p.scroll.scroll_to_item(END);
@@ -336,6 +344,7 @@ export class Chat {
     for (const w of all) {
       on.add(w.key);
       const s = p.seats.get(w.key);
+      if (s) s.index = w.index;
       if (!s && !now.has(w)) moved = true;
       else if (!s) { const seat = { chat: this, p, h: p.heights.get(w.key), ...w }; seat.view = this.cx.new(Turn, { seat }); p.seats.set(w.key, seat); moved = true; }
       else if (!same(s, w)) { Object.assign(s, w); s.view.set_props({ seat: s }); }
@@ -419,7 +428,25 @@ export class Chat {
       this.settle(p); cx.notify();
     });
   }
-  still(p) { p.stick = false; p.wheel = Date.now() + 450; this.again(); }
+  remember(p, key) {
+    if (p.lift || this.jumping || p.paging || p.framing) return;
+    p.place = readingAt(viewport(p), p.scroll.offset().y, key);
+  }
+  restore(p) {
+    if (!p.place || p.stick || p.lift || this.jumping || p.paging || p.framing) return false;
+    const s = p.scroll, place = p.place;
+    p.place = null;
+    const target = restoreTarget(viewport(p), place, s.offset().y, s.viewport_size().height, s.content_size().height);
+    if (target === null) return false;
+    p.target = target;
+    s.scroll_to_item(TARGET);
+    return true;
+  }
+  still(p, key) {
+    if (key) this.remember(p, key);
+    p.stick = false; p.downUntil = 0;
+    this.again();
+  }
   /** How much of the conversation is cut above because its place got lower. */
   cut(p) { return p.foot === undefined ? 0 : Math.max(0, Math.round(p.scroll.viewport_size().height - (this.height ?? 0) + p.foot)); }
   /** The scroll handle still reports the previous layout for a frame.
@@ -437,6 +464,7 @@ export class Chat {
   home(p) {
     this.jumping = p.lift = p.mark = p.loading = p.past = null;
     this.frame(p);
+    p.place = null; p.downUntil = 0;
     p.stick = true; p.unseen = false; p.lid = p.tail = 0;
     const list = blocks(p);
     p.shown = batch(list, list.length, -1) || TURNS;
@@ -456,7 +484,7 @@ export class Chat {
     const s = p.scroll, vh = s.viewport_size().height, down = key === "pagedown";
     if (down && p.stick) return true;
     const step = Math.max(1, vh - this.cut(p) - 48);
-    p.stick = false; p.wheel = Date.now();
+    p.stick = false; p.place = null; p.downUntil = down ? Date.now() + 500 : 0;
     p.target = down ? s.offset().y + vh + step : Math.max(0, s.offset().y - step);
     p.paging = true;
     s.scroll_to_item(TARGET); cx.notify();
@@ -464,7 +492,8 @@ export class Chat {
     return true;
   }
   wheel(e, cx, p) {
-    p.wheel = Date.now();
+    if (!e.delta.y) return;
+    p.place = null; p.downUntil = e.delta.y < 0 ? Date.now() + 400 : 0;
     const s = p.scroll;
     if (p.lift?.step === 2) cx.notify();
     if (e.delta.y > 0 && p.stick && (s.content_size().height > s.viewport_size().height + 1 || p.reading.older)) { p.stick = false; cx.notify(); }
@@ -505,7 +534,11 @@ export class Chat {
     if (!vh || !total || !p.ready || p.lift || p.paging || p.framing || this.jumping) return;
     if (p.pageKey) { const key = p.pageKey; p.pageKey = null; this.navigate(cx, p, key); return; }
     const size = `${total} ${vh}`, left = total - vh - off;
-    if (p.stick && this.dragged(p)) { p.stick = false; cx.notify(); }
+    if (p.dragUntil > Date.now() && off !== p.off) {
+      p.downUntil = off > p.off ? Date.now() + 400 : 0;
+      if (p.stick && this.dragged(p)) { p.stick = false; cx.notify(); }
+    }
+    if (this.restore(p)) { cx.notify(); return; }
     const resized = p.size !== size;
     p.size = size; p.off = off;
     if (this.watched(p) && this.settle(p)) cx.notify();
@@ -525,7 +558,7 @@ export class Chat {
     if (p.stick && left > 1 && resized) { s.scroll_to_item(END); cx.notify(); }
     // At the very top what was cut above comes down.
     else if (!p.stick && off <= 1 && Math.abs(this.cut(p) - (p.lid ?? 0)) > 1) { p.lid = this.cut(p); cx.notify(); }
-    else if (!p.stick && edge.follow && Date.now() - (p.wheel ?? 0) > 100) {
+    else if (!p.stick && resume(edge, p.downUntil, Date.now())) {
       p.stick = true; p.unseen = false; this.settle(p); cx.notify();
     }
   }
@@ -609,7 +642,7 @@ export class Chat {
     const token = this.jumping = {}, current = () => this.jumping === token && p === this.now;
     return new Promise(done => cx.spawn(async cx => {
       p.lift = p.loading = null;
-      p.stick = false; p.wheel = Date.now() + 800;
+      p.stick = false; p.place = null; p.downUntil = 0;
       const start = !id;
       if (start && !p.reading.older) id = p.reading.firstVisible;
       if (!p.reading.index.has(id)) {
@@ -908,7 +941,9 @@ export class Chat {
       cx.write_to_clipboard(text);
       cx.stop_propagation();
     };
-    const scrollKey = key => (_e, cx) => { if (!this.navigate(cx, p, key)) cx.propagate(); };
+    // These local actions have no command outside Kit. An empty thread
+    // consumes the key too, otherwise Herdr reports an unknown command.
+    const scrollKey = key => (_e, cx) => { this.navigate(cx, p, key); };
     const root = measured(hearRight(v_flex().id("kit-chat")).size_full().min_h(0).relative().bg(t.background).text_color(t.foreground).text_size(13).track_focus(this.focus)
       // A press on the text leaves the keyboard here: what is typed next still belongs in the field.
       .key_context("KitChat").on_action("kit_find", (_e, cx) => { this.look(cx); cx.notify(); })
@@ -928,7 +963,9 @@ export class Chat {
         else if (e.key_char) { p.composer.focus(); p.composer.ta.replace(e.key_char); }
         else return;
         cx.stop_propagation(); cx.notify();
-      }), (s, cx) => { const w = Math.floor(s.w), h = Math.floor(s.h); if (w !== this.width || h !== this.height) { this.width = w; this.height = h; cx.notify(); } })
+      }), (s, cx) => { const w = Math.floor(s.w), h = Math.floor(s.h); if (w !== this.width || h !== this.height) {
+        if (p?.ready && !p.stick && !p.place && this.width !== undefined) this.remember(p);
+        this.width = w; this.height = h; cx.notify(); } })
       .on_drop((e, cx) => { if (p) { p.composer.attach(e.paths); p.composer.focus(); cx.notify(); } });
     // The page that comes next is made ready where nobody sees it.
     const next = this.next && this.pages.get(this.next);
@@ -1090,7 +1127,7 @@ export class Chat {
         if (p !== this.now || e.pressed_button !== "left") return;
         const right = e.bounds.width - e.local_position.x;
         if (right < 0 || right > 24 * zoom()) return;
-        p.dragUntil = Date.now() + 100;
+        p.place = null; p.dragUntil = Date.now() + 100;
         this.sampleScroll(p);
       })
       .child(v_flex().id(`kit-feed-${p.id}`).w_full().flex_1().min_h(p.held ?? 0).overflow_y_scroll().track_scroll(p.scroll)
@@ -1101,7 +1138,7 @@ export class Chat {
       .child(Scrollbar.vertical(`kit-feed-${p.id}`).absolute().inset_0())
       .children(!this.found && p === this.now ? this.rail.render(t, p, Math.max(0, p.scroll.viewport_size().height - this.cut(p)), this.width ?? 800) : [])
       .children(this.found && p === this.now ? [this.motion.enter("finder", this.finder(t), { rise: -6, top: 8, how: FADE, place: x => x.absolute().right(16) })] : [])
-      .children(p !== this.now ? [] : this.motion.presence("end", !p.stick && (p.unseen || p.past || p.tail > 0 || under(p.scroll) > 40), () => h_flex().w_full().justify_center().child(h_flex().id("kit-end").h(30).when(!p.unseen, el => el.w(30)).when(p.unseen, el => el.px(11).gap(6).text_size(12).child(T("New messages"))).items_center().justify_center().rounded(15).border_1().border_color(t.border).bg(t.popover).shadow_lg().text_color(t.muted).cursor_pointer().hover(s => s.text_color(t.foreground))
+      .children(p !== this.now ? [] : this.motion.presence("end", !p.stick && (p.unseen || p.past || p.tail > 0 || p.working || under(p.scroll) > 40), () => h_flex().w_full().justify_center().child(h_flex().id("kit-end").h(30).when(!p.unseen, el => el.w(30)).when(p.unseen, el => el.px(11).gap(6).text_size(12).child(T("New messages"))).items_center().justify_center().rounded(15).border_1().border_color(t.border).bg(t.popover).shadow_lg().text_color(t.muted).cursor_pointer().hover(s => s.text_color(t.foreground))
         .tooltip(T("To the last message")).accessibility_label(T("To the last message")).on_click((_e, cx) => { this.home(p); this.settle(p); cx.notify(); }).child(icon("arrow-down", 15))), { rise: 0, how: FADE, place: x => x.absolute().left(0).right(0).bottom(8) }));
     // Out of sight it lies under the page before it, as large as that one: the same way from the root, so all it has made stays with it.
     const place = p === this.now ? x => x.flex_1().min_h(0).w_full() : x => x.absolute().top(0).left(0).right(0).bottom(p.foot ?? 0).opacity(0);
@@ -1191,10 +1228,10 @@ export class Chat {
     this.catalog = this.picker.catalog = { claude: { models: [{ id: "opus", name: "Opus 5.6", efforts: ["low", "high"], speeds: [{ id: "fast", name: "Fast" }] }], now: { model: "opus", mode: "full" } } };
     const p = this.page(cx, "s", "claude", "/a"), tool = (id, x) => ({ id, kind: "tool", tool: { icon: "terminal", title: id, st: "ok", ...x }, ts: 2000 });
     p.ready = true; p.branch = "main"; p.stick = false; p.older = 3;
-    p.items = [{ id: "u", kind: "user", text: "Hello\nworld", files: [{ path: "/a/x.rs", name: "x.rs" }], ts: 1000 }, { id: "th", kind: "think", text: "Thinking" }, tool("ls", { detail: "ls -la", out: "a" }),
+    p.items = [{ id: "u", kind: "user", text: "Hello\nworld", files: [{ path: "/a/x.rs", name: "x.rs" }], ts: 1000 }, { id: "th", kind: "think", text: "Thinking" }, tool("ls", { detail: "ls -la", out: "a", st: "error" }),
       tool("edit", { icon: "edit", path: "/a/b.js", diff: [{ k: "+", s: "1" }] }), { id: "a", kind: "text", text: "# Done\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```js\n1\n```", ts: 9000, end: 9000 },
       { id: "u2", kind: "user", text: "more", ts: 10_000 }, { id: "n", kind: "note", text: T("Context compacted") }, { id: "e", kind: "error", text: T("Error") }, tool("now", { st: "run", now: "x" })];
-    for (const id of ["u", "th", "ls", "edit"]) p.open.add(id);
+    for (const id of ["u", "g-th", "th", "ls", "edit"]) p.open.add(id);
     p.state = { status: "blocked", session: "s", ctx: [10, 100], asks: [{ id: "q", kind: "question", questions: [{ id: "0", text: "How?", multi: true, options: [{ label: "So", description: "here" }] }] }] };
     p.items.push({ id: "ag", kind: "tool", ts: 1, tool: { icon: "agent", title: "check", st: "run", steps: 2, now: "x", detail: "Check it", kids: [{ id: "k", icon: "terminal", title: "ls", st: "ok" }, { id: "k2", icon: "say", title: "Looking", st: "ok" }] } }, { id: "er", kind: "error", why: "limit", until: Date.now() + 9e6, text: "The limit is used up", ts: 1 });
     p.open.add("ag").add("plan"); p.peek = { id: "j", at: Date.now(), text: "a\nb" }; p.edit = { id: "u" };

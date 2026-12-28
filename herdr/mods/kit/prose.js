@@ -56,6 +56,7 @@ function selectable(view, menu, id, source) {
       if (selections.release(id)) cx.notify();
     });
   view.on_selection_change((selection, cx) => {
+    if (selection?.text) menu.pause?.();
     if (selections.report(id, item, selection, source) || s?.extended) cx.notify();
   });
   if (s?.extended) {

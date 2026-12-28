@@ -1,12 +1,12 @@
 // One turn of a conversation: the person's message and everything the agent did and said after it.
 // A view of its own, so a word that comes redraws this turn and not the whole conversation.
 import { div, View } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
+import { h_flex, v_flex, Scrollbar } from "gpui-base";
 import { theme } from "herdr";
 import { action } from "./comments.js";
 import { chip } from "./composer.js";
-import { atHit, bubbleWidth, FEW, laid, PAD } from "./feed.js";
-import { T } from "./lang.js";
+import { atHit, bubbleWidth, FEW, laid, PAD, recordHeight } from "./feed.js";
+import { T, Tn } from "./lang.js";
 import { base, only } from "./model.js";
 import { FADE, Motion } from "./motion.js";
 import { codeFont, fontKey } from "./font.js";
@@ -15,7 +15,7 @@ import { Selections } from "./selection.js";
 import { measured, zoom } from "./size.js";
 import * as store from "./store.js";
 import { loginOf, nameOf, other } from "./agents.js";
-import { agentsOf, isAgent, letter, parts, summary, took } from "./talk.js";
+import { agentsOf, isAgent, letter, parts, runInfo, stepTitle, took } from "./talk.js";
 import { thumbnail } from "./file-tools.js";
 import { blank, coming, copyButton, icon, iconButton, line, programIcon, shown, spinner, tone } from "./ui.js";
 import { Visual } from "./visual.js";
@@ -57,7 +57,7 @@ export class Turn extends View {
     this.motion.begin(cx, this.chat.at !== p.id); seat.waits = false;
     const draw = () => measured(div().w_full().child(this.exchange(theme(), p, x, last, next, side) ?? div().h(0)), ({ h }) => {
       if (seat.over || seat.h === h) return;
-      seat.h = h; p.heights.set(seat.key, h); p.viewport = null;
+      seat.h = h; recordHeight(p, seat, h);
     });
     return meter?.watching ? meter.time("turn", draw) : draw();
   }
@@ -83,16 +83,18 @@ export class Turn extends View {
   }
 
   /** What was pressed stays where it is: the view stops following the end. */
-  unfold(p, id) {
+  unfold(p, id, group = false) {
+    this.chat.still(p, this.seat.key);
     p.open.flip(id);
-    this.motion.flip(id);
-    this.chat.still(p);
+    p.inspected?.delete(id);
+    if (group && p.mark?.hit && !p.open.has(id)) p.mark = { ...p.mark, hit: null };
+    if (!group) this.motion.flip(id);
   }
   /** What came while the person looks on fades in; what was there before just is. */
   born(p, id, el) { return Date.now() - (p.fresh.get(id) ?? 0) < 900 ? this.motion.enter(`${p.id}-${id}`, el) : this.motion.box(`${p.id}-${id}`, el); }
   /** `next`: the message after this turn. `side`: only what's before the place a search found, or from it on. */
   exchange(t, p, block, last, next, side) {
-    const x = block.root ?? block, open = p.open.has(x.id), words = block.final === false ? "" : x.answer.filter(i => i.kind === "text").map(i => i.text).join("\n\n");
+    const x = block.root ?? block, open = p.open.has(x.id), words = x.live || block.final === false ? "" : x.answer.filter(i => i.kind === "text").map(i => i.text).join("\n\n");
     const flip = (_e, cx) => { this.unfold(p, x.id); cx.notify(); }, hit = p.mark?.hit, agent = agentsOf(p.state)[x.leg] ?? p.agent, over = Boolean(next) && (next.leg ?? 0) !== x.leg, at = over ? null : agent === "codex" ? next?.turn : next?.id;
     // A copy ends with this answer; the last one needs no end.
     const copy = p.state?.session && (last || over || at && !next.mid) ? () => store.openCopy({ chat: p.id, leg: x.leg, session: p.state.session, before: last ? undefined : at ?? undefined, agent, cwd: p.cwd, project: p.state.project, title: p.state.title }) : null;
@@ -113,21 +115,38 @@ export class Turn extends View {
   body(t, p, x, last, { open, words, flip, copy, piece, block }) {
     const row = (key, make) => ({ key, make }), first = block.first !== false, final = block.final !== false;
     const stepsHere = block.root ? block.steps : null, answer = atHit(block.root ? block.answer : parts(x.answer), p.mark?.hit);
-    const way = () => [...atHit(stepsHere ?? parts(x.steps), p.mark?.hit).map(y => piece(y)), block.rule !== false && row("rule", () => line(t).mx(0))].filter(Boolean);
+
     // "Worked for 2s" comes over the steps when they're done: they make way for it.
-    const head = `head-${x.id}`, done = first && x.steps.length > 0;
-    if (done && this.done === false && !this.motion.calm) this.motion.flip(head);
+    // A reply being read keeps its pieces in the same views, including
+    // selected text. Put the fold control below it until manually folded.
+    const held = open && p.inspected?.has(x.id);
+    const head = `head-${x.id}`, done = (held ? final : first) && x.steps.length > 0;
+    if (done && !held && this.done === false && !this.motion.calm) this.motion.flip(head);
     this.done = done;
-    const steps = done && row("steps", () => h_flex().id(`kit-steps-${x.id}`).h(26).ml(-6).px(6).gap(6).self_start().items_center().rounded(7).cursor_pointer().text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).on_click(flip)
-      .tooltip(summary(x.steps)).child(x.ms ? T`Worked for ${took(x.ms)}` : summary(x.steps)).child(icon(open ? "chevron-down" : "chevron-right", 12)));
+    const work = () => {
+      if (!(stepsHere ?? x.steps).length) return [];
+      const flat = held || stepsHere || p.mark?.hit;
+      if (!open && (flat || !this.motion.folds.has(x.id))) return [];
+      const rows = atHit(stepsHere ?? parts(x.steps), p.mark?.hit).map(y => piece(y));
+      if (!held && block.rule !== false) rows.push(row("rule", () => line(t).mx(0)));
+      return flat ? rows : [{ inner: rows, box: make => this.motion.fold(x.id, open, make, PAD.piece) }];
+    };
+    const steps = done && row("steps", () => {
+      const info = runInfo(x.steps), label = info.label;
+      return h_flex().w_full().items_center().gap(6)
+        .child(h_flex().id(`kit-steps-${x.id}`).h(26).ml(-6).px(6).min_w(0).gap(6).items_center().rounded(7).cursor_pointer().text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).on_click(flip)
+          .tooltip(label).child(div().min_w(0).truncate().child(x.ms ? T`Worked for ${took(x.ms)}` : label)).child(icon(open ? "chevron-down" : "chevron-right", 12)))
+        .children(this.failures(t, p, x.id, info));
+    });
     return [
       first && x.after !== null && x.user && agentsOf(p.state)[x.after] !== agentsOf(p.state)[x.leg] && row("swap", () => this.born(p, `swap-${x.user.id}`, this.swap(t, p, x))),
       first && x.user && row(`m-${x.user.id}`, () => this.born(p, x.user.id, this.mine(t, p, x.user))),
-      this.motion.folds.has(head) ? { inner: [steps], box: make => this.motion.fold(head, true, make, PAD.piece) } : steps,
+      held ? null : this.motion.folds.has(head) ? { inner: [steps], box: make => this.motion.fold(head, true, make, PAD.piece) } : steps,
       // Cut in two at a place a search found, it stays in pieces.
-      ...(stepsHere ? stepsHere.length ? way() : [] : !x.steps.length ? [] : p.mark?.hit ? open ? way() : [] : open || this.motion.folds.has(x.id) ? [{ inner: way(), box: make => this.motion.fold(x.id, open, make, PAD.piece) }] : []),
+      ...work(),
       first && !open && x.pics.length > 0 && row("pics", () => this.pics(t, p, x.id, x.pics, 420, x.at)),
       ...answer.map((y, i) => piece(y, x.live && final && i === answer.length - 1)),
+      held && steps,
       final && x.live && ["working", "blocked"].includes(p.state?.status) && row("status", () => status(t, p, x)),
       final && x.files.length > 0 && row("files", () => this.edited(t, p, x)),
       !x.live && words && row("tools", () => h_flex().ml(-5).mt(-4).gap(1).items_center().when(!last, el => el.opacity(0.55))
@@ -190,7 +209,7 @@ export class Turn extends View {
   messageMenu(p, item, message = item.text) {
     const selections = p.selections ??= new Selections();
     return {
-      selections, item: item.id, color: `${theme().accent}40`,
+      selections, pause: () => { if (p.stick) this.chat.still(p); }, item: item.id, color: `${theme().accent}40`,
       open: (cx, code) => this.chat.threadMenu(cx, p, {
         message, code, through: item.id, selection: selections.message(item.id),
       }),
@@ -218,36 +237,54 @@ export class Turn extends View {
       swap: next && { name: nameOf(next), run: cx => go(cx, () => this.chat.hire(p, next)) },
       terminal: () => store.start(p.state.project ?? p.cwd, loginOf(p.agent), p.cwd) });
   }
-  /** Actions in a row: a few are listed, of many only the last two while it goes on. One that leaves folds away. */
+  failures(t, p, key, { target, retried, failed }) {
+    if (!target) return [];
+    const label = Tn(failed, "{} failure", "{} failures");
+    return [h_flex().id(`kit-failure-${key}`).h(24).px(6).gap(4).rounded(6).items_center().flex_none()
+      .text_size(12).text_color(retried ? t.muted : tone(t, "failed")).cursor_pointer().hover(s => s.bg(t.hover))
+      .tooltip(T("Open failed step") + " · " + target.tool.title)
+      .on_click((_e, cx) => { p.open.add(target.id); this.chat.jump(this.chat.cx, p, target.id); cx.notify(); })
+      .child(icon(retried ? "check" : "is-failed", 12)).child(retried ? T("Retry passed") : label).child(icon("chevron-right", 11))];
+  }
+  /** One steady line throughout the run. Expanded chunks share a single header. */
   group(t, p, y, live) {
-    const g = y.group, many = g.length > 4, open = p.open.has(y.id), last = g.length - 2;
+    const g = y.group, header = y.expanded ? y.header : g, open = p.open.has(y.id);
     const step = i => {
-      const rows = this.step(t, p, i);
+      const rows = this.step(t, p, i, !y.expanded && g.length === 1 ? y.id : null);
       return this.chat.found?.hit === i.id ? [v_flex().w_full().gap(1).rounded(6).bg(t.hover).children(rows)] : rows;
     };
-    const all = () => g.flatMap(step);
-    if (y.expanded) return v_flex().w_full().gap(1).children([
-      y.header && this.quiet(t, `kit-${y.id}`, "chevron-down", summary(y.header), null, (_e, cx) => { this.unfold(p, y.id); cx.notify(); }),
-      ...all(),
-    ].filter(Boolean));
-    const row = (i, on) => this.motion.turned(`s-${i.id}`, on, () => v_flex().w_full().gap(1).children(step(i)));
+    if (!header || header.length === 1) return v_flex().w_full().gap(1).children(g.flatMap(step));
+    const state = runInfo(header), current = state.running ?? (live ? header.at(-1) : null);
+    const label = state.label, count = Tn(header.length, "{} step", "{} steps");
+    const title = current ? stepTitle(current) : label;
+    const toggle = h_flex().id(`kit-${y.id}`).h(26).ml(-6).px(6).flex_1().min_w(0).gap(7).items_center().rounded(7)
+      .cursor_pointer().text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
+      .tooltip(current?.tool?.title || label).on_click((_e, cx) => { this.unfold(p, y.id, true); cx.notify(); })
+      .child(icon(open ? "chevron-down" : "chevron-right", 12))
+      .children(state.running ? [spinner(12).text_color(tone(t, "working"))] : [])
+      .child(div().min_w(0).truncate().child(only(title)))
+      .children(current ? [div().flex_none().text_size(12).text_color(t.dim).child(count)] : []);
     return v_flex().w_full().gap(1).children([
-      many && this.quiet(t, `kit-${y.id}`, open ? "chevron-down" : "chevron-right", summary(g), null, (_e, cx) => { this.unfold(p, y.id); cx.notify(); }),
-      many && !live && this.motion.fold(y.id, open, () => v_flex().w_full().gap(1).children(all())),
-      ...(many && live && open ? all() : open && many ? [] : g.slice(-6).map(i => row(i, !many || Boolean(live) && g.indexOf(i) >= last))),
-    ].filter(Boolean));
+      h_flex().w_full().items_center().child(toggle).children(open ? [] : this.failures(t, p, y.id, state)),
+      ...(open || y.expanded ? g.flatMap(step) : []),
+    ]);
   }
   quiet(t, id, glyph, label, more, run, busy) {
     return h_flex().id(id).w_full().h(26).ml(-6).px(6).gap(8).flex_none().items_center().rounded(7).text_color(t.muted).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground)).on_click(run)
       .child(busy ? spinner(13).text_color(tone(t, "working")) : icon(glyph, 13).text_color(t.dim)).child(div().min_w(0).truncate().child(only(label))).children(more ?? []);
   }
-  step(t, p, i) {
-    const open = p.open.has(i.id), flip = (_e, cx) => { this.unfold(p, i.id); cx.notify(); };
+  step(t, p, i, single) {
+    const open = p.open.has(i.id), flip = (_e, cx) => {
+      this.unfold(p, i.id);
+      if (single) { if (open) p.open.delete(single); else p.open.add(single); }
+      cx.notify();
+    };
     if (i.kind === "think") return [this.quiet(t, `kit-step-${i.id}`, "think", T("Thinking"), null, flip), this.motion.fold(i.id, open, () => div().pl(21).pb(6).text_color(t.muted).child(prose(t, `kit-think-${i.id}`, i.text, url => this.chat.go(p, url), this.chat.wide - 21).text_size(13).line_height("20px").text_color(t.muted)))].filter(Boolean);
     const x = i.tool, bad = x.st === "error", sum = k => (x.files ?? []).reduce((n, f) => n + f[k], 0), add = sum("add"), del = sum("del");
     // Reading has nothing to unfold: the file itself is more use.
-    const read = x.icon === "file" && x.path;
-    return [this.born(p, i.id, this.quiet(t, `kit-step-${i.id}`, GLYPH[x.icon] ?? "tool", x.title, [
+    const read = x.icon === "file" && x.path && !bad, label = stepTitle(i);
+    return [this.born(p, i.id, this.quiet(t, `kit-step-${i.id}`, GLYPH[x.icon] ?? "tool", label, [
+      label !== x.title && div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(only(x.title)),
       add > 0 && div().flex_none().text_size(12).text_color(t.ansi2).child(`+${add}`), del > 0 && div().flex_none().text_size(12).text_color(t.ansi1).child(`−${del}`),
       x.now && x.st === "run" && div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(only(x.now)),
       x.back && div().flex_none().text_size(12).text_color(t.dim).child(T("in the background")),
@@ -256,10 +293,25 @@ export class Turn extends View {
   }
   detail(t, p, i) {
     const x = i.tool, rows = (x.diff ?? []).filter(r => r.k !== "h" || r.s);
+    const command = x.icon === "terminal" && (x.detail || x.title);
+    const pane = (key, el) => {
+      const id = `kit-log-${key}-${i.id}`, max = Math.min(240, Math.max(100, (p.scroll.viewport_size().height || 720) / 3));
+      // Consume the event outside the inner scroll. A handler on the scroll
+      // itself can intercept the event before native scrolling gets it.
+      return div().w_full().relative().on_scroll_wheel((e, cx) => {
+        if (e.bounds?.height / zoom() >= max - 1) cx.stop_propagation();
+      }).child(v_flex().id(id).w_full().max_h(max).overflow_y_scroll().child(el.flex_none().pr(10)))
+        .child(Scrollbar.vertical(id).absolute().inset_0());
+    };
+    const heading = (key, title, label, value) => h_flex().w_full().items_center().justify_between().text_color(t.dim).text_size(12)
+      .child(title).child(copyButton(t, `kit-copy-${key}-${i.id}`, label, value));
     return div().w_full().pl(21).pt(2).pb(8).child(v_flex().w_full().p(11).gap(9).rounded(10).border_1().border_color(t.border).children([
-      x.detail && x.detail !== x.title && (x.md ? prose(t, `kit-read-${i.id}`, x.detail, url => this.chat.go(p, url), this.chat.wide - 45) : output(t, x.detail).text_color(t.foreground)),
+      command && heading("cmd", T("Command"), T("Copy command"), command),
+      command && pane("cmd", output(t, command, Infinity).text_color(t.foreground)),
+      !command && x.detail && x.detail !== x.title && (x.md ? prose(t, `kit-read-${i.id}`, x.detail, url => this.chat.go(p, url), this.chat.wide - 45) : output(t, x.detail).text_color(t.foreground)),
       rows.length > 0 && changes(t, rows),
-      x.out && output(t, x.out),
+      x.out && heading("out", T("Output"), T("Copy output"), x.out),
+      x.out && pane("out", output(t, x.out, Infinity)),
       x.path && h_flex().child(action(t, `kit-open-${i.id}`, T("Open the file"), false, () => this.chat.open(p, x.path))),
       !x.detail && !rows.length && !x.out && !x.path && div().text_color(t.dim).child(x.st === "run" ? T("Still running") : T("No output")),
     ].filter(Boolean)));

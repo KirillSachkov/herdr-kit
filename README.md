@@ -17,6 +17,7 @@ The window speaks English and Russian. Runs on macOS, Linux and [Windows](docs/w
 - **Switch the agent or the model in the middle of a chat.** The next message goes to the one you picked, and it knows what was said before. One that comes back goes on with its own session. Out of Claude? One button continues with Codex.
 - **Agents hand out work.** Ask in plain words: “let Codex check this”. A child thread appears under yours, and its answer comes back by itself.
 - **Continuous chat history.** Scroll up through long sessions and expanded steps. While the agent writes, the conversation stays where you left it. Click **New messages** to catch up.
+- **Commands in one line.** Expand the summary to see each step. Click a failure to go straight to its output. Copy the command and its output separately.
 - **Everything from the keyboard.** ⌘1 … ⌘9 and ⌘⌥↓ move between threads, ⌘W closes one and shows its neighbour, ⌘/ lists the rest. Linux and Windows have a set of their own that leaves the terminal alone.
 - **A plain terminal.** ⌘T opens one where you are, the button at the top left in any project or folder. It stands in the list beside the threads. ⌘J opens one to the right of the conversation, in the folder of the thread; there can be several, and they go on when the panel is closed.
 - **Handoff.** The agent writes a short brief and a fresh one goes on from it, even when the first has hit its limit.

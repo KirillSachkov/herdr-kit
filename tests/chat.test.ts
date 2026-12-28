@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
+import { parts, runInfo } from "../herdr/mods/kit/talk.js";
 import { Chats } from "../herdr/mods/kit/chats.js";
 import { alike, asOfNow, Conversation, outgoing } from "../herdr/mods/kit/conversation.js";
-import { aim, around, atHit, batch, blocks, bubbleWidth, edges, laid, markAt, nearby, opening, PAD, plan, portion, sections, span, viewport } from "../herdr/mods/kit/feed.js";
+import { aim, around, atHit, batch, blocks, bubbleWidth, edges, inspected, laid, markAt, nearby, opening, PAD, plan, portion, readingAt, recordHeight, restoreTarget, resume, sections, span, viewport } from "../herdr/mods/kit/feed.js";
 const user = (id: string, ts = 1000) => ({ id, kind: "user", text: id, ts }), text = (id: string, more = {}) => ({ id, kind: "text", text: id, ts: 5000, ...more });
 const tool = (id: string, more = {}) => ({ id, kind: "tool", tool: { icon: "terminal", title: id, st: "ok", ...more }, ts: 3000 });
 
@@ -523,4 +524,91 @@ test("comments go out with the lines they are about now, and say so when the cod
   const l = await asOfNow(engine, [note("1"), note("2", { quote: "gone" }), note("3", { path: "b.js" }), note("4", { old: true })]);
   expect(l.map((n: any) => [n.a, n.lost])).toEqual([[2, false], [1, true], [1, undefined], [1, undefined]]);
   expect(outgoing("", l.slice(1, 2)).text).toContain("the numbers are old");
+});
+
+test("streaming past 100, 1000 and 5000 measured turns only reads nearby heights", () => {
+  for (const n of [100, 1000, 5000]) {
+    const items = Array.from({ length: n }, (_, i) => [user("u" + i), text("a" + i)]).flat();
+    let reads = 0;
+    class Heights extends Map<string, number> {
+      get(k: string) { reads++; return super.get(k); }
+    }
+    const heights = new Heights(Array.from({ length: n }, (_, i) => ["u" + i, 270]));
+    const p = Object.assign(new Conversation(), { shown: n, tail: 0, stick: true, open: new Set(), heights,
+      range: { a: PAD.top + (n - 10) * 300, b: PAD.top + n * 300 } });
+    p.hear({ snapshot: { items, older: 0, state: state("working") } });
+    const first = viewport(p), before = blocks(p);
+    expect(first.body.filter(w => w.skip === null)).toHaveLength(10);
+    reads = 0;
+    p.hear({ item: text("a" + (n - 1), { text: "More" }) });
+    const next = viewport(p);
+    expect(reads).toBeLessThan(20);
+    expect(blocks(p)).toBe(before);
+    expect(next.body.at(-1)?.x.answer[0].text).toBe("More");
+    expect(next.body.map(w => w.top)).toEqual(first.body.map(w => w.top));
+    recordHeight(p, { index: 1, key: "u1" }, 310);
+    expect(viewport(p).body.at(-1)?.top).toBe(first.body.at(-1)!.top + 40);
+  }
+});
+
+test("indexed and plain plans agree across edits, gaps, unmeasured rows and split hits", () => {
+  const turns = talk(512), heights = new Map(turns.map((t, i) => [t.id, (i * 73) % 310]));
+  heights.delete("t104");
+  const p: any = { reading: { turns, older: 0 }, shown: 512, tail: 0, heights, open: new Set() };
+  const geometry = (page: any) => [...page.older, ...page.body].map(({ key, top, gap, skip, near, prompt }: any) => [key, top, gap, skip, near, prompt]);
+  for (let k = 0; k < 42; k++) {
+    const a = (k * 9973) % 80000;
+    p.range = { a, b: a + 1400 };
+    p.mark = k % 2 ? markAt(turns[303], { y: 0, hit: "b303" }) : null;
+    p.shown = 512 - k;
+    p.tail = k;
+    const page = viewport(p);
+    const plain = plan(turns, { ...p, height: (key: string) => heights.get(key) });
+    expect(geometry(page)).toEqual(geometry(plain));
+    const i = (k * 47) % 512;
+    recordHeight(p, { index: i, key: "t" + i }, 571);
+  }
+});
+
+test("reading anchors retain the inset, including a clicked header below the first row", () => {
+  const turns = talk(5);
+  const page = (first: number) => plan(turns, { shown: 5, height: k => k === "t0" ? first : 200 });
+  const a = readingAt(page(200), 270);
+  expect(a).toEqual({ key: "t1", inset: 14 });
+  const b = readingAt(page(200), 270, "t2");
+  expect(b).toEqual({ key: "t2", inset: -216 });
+  expect(restoreTarget(page(200), b, 270, 500, 1400)).toBeNull();
+  expect(restoreTarget(page(300), b, 270, 500, 1400)).toBe(870);
+  expect(restoreTarget(page(120), a, 270, 500, 1400)).toBe(190);
+  expect(resume({ follow: true }, 0, 40)).toBe(false);
+  expect(resume({ follow: false }, 80, 40)).toBe(false);
+  expect(resume({ follow: true }, 80, 40)).toBe(true);
+  expect(resume({ follow: true }, 80, 100)).toBe(false);
+});
+
+test("an over marker before idle keeps the inspected reply, including a split turn", () => {
+  const x = { id: "request", live: true, rest: [tool("test")] };
+  const page = { seats: new Map([["block", { x: { root: x } }]]), stick: false };
+  expect(inspected(page, { item: text("answer", { over: true }) })).toBe("request");
+  expect(inspected(page, { state: state("idle") })).toBe("request");
+  expect(inspected(page, { item: text("answer") })).toBeUndefined();
+  expect(inspected({ ...page, stick: true }, { state: state("idle") })).toBeUndefined();
+});
+
+test("streaming text reuses a long run and its failure summary until the run changes", () => {
+  const c = new Conversation();
+  const steps = Array.from({ length: 5000 }, (_, i) => tool("step" + i, { st: i === 3 ? "error" : "ok" }));
+  c.hear({ snapshot: { items: [user("u"), ...steps, text("end")], older: 0, state: state("working") } });
+  const first = parts(c.turns[0].answer)[0].group, info = runInfo(first);
+  expect(info.failed).toBe(1);
+  c.hear({ item: text("end", { text: "new", end: 8000 }) });
+  const next = parts(c.turns[0].answer);
+  expect(next[0].group).toBe(first);
+  expect(runInfo(next[0].group)).toBe(info);
+  expect(next[1].item.text).toBe("new");
+  expect(c.turns[0].ms).toBe(7000);
+  c.hear({ item: tool("step3") });
+  expect(runInfo(parts(c.turns[0].answer)[0].group).failed).toBe(0);
+  c.hear({ item: text("end", { over: true }) });
+  expect(c.turns[0].steps).toHaveLength(5000);
 });
