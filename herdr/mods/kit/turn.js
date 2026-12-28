@@ -132,11 +132,10 @@ export class Turn extends View {
       return flat ? rows : [{ inner: rows, box: make => this.motion.fold(x.id, open, make, PAD.piece) }];
     };
     const steps = done && row("steps", () => {
-      const info = runInfo(x.steps), label = info.label;
+      const { label } = runInfo(x.steps);
       return h_flex().w_full().items_center().gap(6)
         .child(h_flex().id(`kit-steps-${x.id}`).h(26).ml(-6).px(6).min_w(0).gap(6).items_center().rounded(7).cursor_pointer().text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).on_click(flip)
-          .tooltip(label).child(div().min_w(0).truncate().child(x.ms ? T`Worked for ${took(x.ms)}` : label)).child(icon(open ? "chevron-down" : "chevron-right", 12)))
-        .children(this.failures(t, p, x.id, info));
+          .tooltip(label).child(div().min_w(0).truncate().child(x.ms ? T`Worked for ${took(x.ms)}` : label)).child(icon(open ? "chevron-down" : "chevron-right", 12)));
     });
     return [
       first && x.after !== null && x.user && agentsOf(p.state)[x.after] !== agentsOf(p.state)[x.leg] && row("swap", () => this.born(p, `swap-${x.user.id}`, this.swap(t, p, x))),
@@ -237,15 +236,6 @@ export class Turn extends View {
       swap: next && { name: nameOf(next), run: cx => go(cx, () => this.chat.hire(p, next)) },
       terminal: () => store.start(p.state.project ?? p.cwd, loginOf(p.agent), p.cwd) });
   }
-  failures(t, p, key, { target, retried, failed }) {
-    if (!target) return [];
-    const label = Tn(failed, "{} failure", "{} failures");
-    return [h_flex().id(`kit-failure-${key}`).h(24).px(6).gap(4).rounded(6).items_center().flex_none()
-      .text_size(12).text_color(retried ? t.muted : tone(t, "failed")).cursor_pointer().hover(s => s.bg(t.hover))
-      .tooltip(T("Open failed step") + " · " + target.tool.title)
-      .on_click((_e, cx) => { p.open.add(target.id); this.chat.jump(this.chat.cx, p, target.id); cx.notify(); })
-      .child(icon(retried ? "check" : "is-failed", 12)).child(retried ? T("Retry passed") : label).child(icon("chevron-right", 11))];
-  }
   /** One steady line throughout the run. Expanded chunks share a single header. */
   group(t, p, y, live) {
     const g = y.group, header = y.expanded ? y.header : g, open = p.open.has(y.id);
@@ -265,7 +255,7 @@ export class Turn extends View {
       .child(div().min_w(0).truncate().child(only(title)))
       .children(current ? [div().flex_none().text_size(12).text_color(t.dim).child(count)] : []);
     return v_flex().w_full().gap(1).children([
-      h_flex().w_full().items_center().child(toggle).children(open ? [] : this.failures(t, p, y.id, state)),
+      h_flex().w_full().items_center().child(toggle),
       ...(open || y.expanded ? g.flatMap(step) : []),
     ]);
   }
@@ -288,7 +278,8 @@ export class Turn extends View {
       add > 0 && div().flex_none().text_size(12).text_color(t.ansi2).child(`+${add}`), del > 0 && div().flex_none().text_size(12).text_color(t.ansi1).child(`−${del}`),
       x.now && x.st === "run" && div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(only(x.now)),
       x.back && div().flex_none().text_size(12).text_color(t.dim).child(T("in the background")),
-      bad && div().flex_none().text_size(12).text_color(t.blocked).child(T("failed")), x.st === "stopped" && div().flex_none().text_size(12).text_color(t.dim).child(T("stopped")),
+      // An agent tries and goes on: its failed step is a detail, not an alarm.
+      bad && div().flex_none().text_size(12).text_color(t.dim).child(T("failed")), x.st === "stopped" && div().flex_none().text_size(12).text_color(t.dim).child(T("stopped")),
     ].filter(Boolean), read && !x.pics ? () => this.chat.open(p, x.path) : flip, x.st === "run" && !x.back).when(Boolean(x.path), el => el.on_mouse_up("right", this.chat.fileMenu(p, x.path)))), x.pics?.length > 0 && div().pl(21).pt(3).pb(7).children([this.pics(t, p, i.id, x.pics, x.icon === "image" || open ? 420 : 96, i.end ?? i.ts)].filter(Boolean)), !(read && x.pics) && this.motion.fold(i.id, open, () => this.detail(t, p, i))].filter(Boolean);
   }
   detail(t, p, i) {

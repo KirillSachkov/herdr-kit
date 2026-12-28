@@ -6,6 +6,10 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+### Changed
+
+- **Failed steps** no longer put a red count in the chat. Expand the steps to see which one failed. Errors that stop the agent are shown as before.
+
 ## [0.23.0] - 2026-12-28
 
 ### Added

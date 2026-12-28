@@ -8,9 +8,6 @@ export default {
   "Copy command": "Скопировать команду",
   "Copy output": "Скопировать вывод",
   "Output": "Вывод",
-  "Open failed step": "Открыть шаг с ошибкой",
-  "Retry passed": "Повтор успешно прошёл",
-  "{} failure|{} failures": "{} ошибка|{} ошибки|{} ошибок",
 
   "Start over in this thread": "Начать заново в этом треде",
   "Choose a model": "Выбрать модель",

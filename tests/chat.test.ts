@@ -595,12 +595,12 @@ test("an over marker before idle keeps the inspected reply, including a split tu
   expect(inspected({ ...page, stick: true }, { state: state("idle") })).toBeUndefined();
 });
 
-test("streaming text reuses a long run and its failure summary until the run changes", () => {
+test("streaming text reuses a long run and its summary until the run changes", () => {
   const c = new Conversation();
-  const steps = Array.from({ length: 5000 }, (_, i) => tool("step" + i, { st: i === 3 ? "error" : "ok" }));
+  const steps = Array.from({ length: 5000 }, (_, i) => tool("step" + i, { st: i === 3 ? "run" : "ok" }));
   c.hear({ snapshot: { items: [user("u"), ...steps, text("end")], older: 0, state: state("working") } });
   const first = parts(c.turns[0].answer)[0].group, info = runInfo(first);
-  expect(info.failed).toBe(1);
+  expect(info.running?.id).toBe("step3");
   c.hear({ item: text("end", { text: "new", end: 8000 }) });
   const next = parts(c.turns[0].answer);
   expect(next[0].group).toBe(first);
@@ -608,7 +608,7 @@ test("streaming text reuses a long run and its failure summary until the run cha
   expect(next[1].item.text).toBe("new");
   expect(c.turns[0].ms).toBe(7000);
   c.hear({ item: tool("step3") });
-  expect(runInfo(parts(c.turns[0].answer)[0].group).failed).toBe(0);
+  expect(runInfo(parts(c.turns[0].answer)[0].group).running).toBeUndefined();
   c.hear({ item: text("end", { over: true }) });
   expect(c.turns[0].steps).toHaveLength(5000);
 });

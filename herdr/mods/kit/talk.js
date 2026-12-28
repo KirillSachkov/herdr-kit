@@ -162,31 +162,10 @@ export function stepTitle(i) {
   return x.title;
 }
 
-/** Report failed calls even after a successful retry. Identical saved
- *  commands are evidence of a retry, not proof the issue is resolved. */
-export function activity(items) {
-  let failed = 0, target, running, retried = true;
-  const passed = new Set();
-  for (let j = items.length - 1; j >= 0; j--) {
-    const i = items[j], x = i.tool;
-    if (!x) continue;
-    if (x.st === "run" && !x.back) running ??= i;
-    const cmd = x.icon === "terminal" && x.detail && !x.detail.endsWith("…") && x.detail;
-    if (x.st === "ok" && cmd) passed.add(cmd);
-    if (x.st !== "error") continue;
-    failed++;
-    if (!cmd || !passed.has(cmd)) {
-      if (retried) target = i;
-      retried = false;
-    }
-    target ??= i;
-  }
-  return { failed, target, running, retried: failed > 0 && retried };
-}
-
 const runs = new WeakMap();
+/** What a row of steps says: the one going on and the count of each kind. Failed ones are told only inside. */
 export function runInfo(items) {
-  if (!runs.has(items)) runs.set(items, { ...activity(items), label: summary(items) });
+  if (!runs.has(items)) runs.set(items, { running: items.findLast(i => i.tool?.st === "run" && !i.tool.back), label: summary(items) });
   return runs.get(items);
 }
 

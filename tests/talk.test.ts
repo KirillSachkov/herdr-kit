@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { activity, stepTitle, isPage, resolve, fullOf, agentsOf, behind, going, handover, upNext, leads, letter, opening, ago, changed, flags, speedsOf, suits, stuck, unlinked, wrong, modelName, parts, pasted, pick, place, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
+import { runInfo, stepTitle, isPage, resolve, fullOf, agentsOf, behind, going, handover, upNext, leads, letter, opening, ago, changed, flags, speedsOf, suits, stuck, unlinked, wrong, modelName, parts, pasted, pick, place, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
 const user = (id: string, ts = 1000) => ({ id, kind: "user", text: id, ts }), text = (id: string, more = {}) => ({ id, kind: "text", text: id, ts: 5000, ...more });
 const tool = (id: string, icon = "terminal", more = {}) => ({ id, kind: "tool", tool: { icon, title: id, st: "ok", ...more }, ts: 3000 });
 
@@ -155,21 +155,12 @@ test("Windows folders keep their drive or network share", () => {
   expect(fullOf("D:/shop", "C:/site")).toBe("C:/site");
 });
 
-test("one run keeps its identity, current step and earlier failure as the fifth command starts", () => {
-  const failed = tool("test", "terminal", { detail: "bun test", st: "error" });
-  const group = [tool("read", "file"), failed, tool("edit", "edit"), tool("check")];
-  const running = tool("retry", "terminal", { detail: "bun test", st: "run" });
-  const next = [...group, running];
+test("a run keeps its identity and says what goes on; a failed step stays inside it", () => {
+  const group = [tool("read", "file"), tool("test", "terminal", { st: "error" }), tool("server", "terminal", { st: "run", back: true }), tool("edit", "edit")];
+  const running = tool("again", "terminal", { st: "run" }), next = [...group, running];
   expect(parts(next)[0].id).toBe(parts(group)[0].id);
-  expect(activity(next)).toEqual({ failed: 1, target: failed, retried: false, running });
-  const ok = tool("pass", "terminal", { detail: "bun test" });
-  expect(activity([...group, ok]).retried).toBe(true);
-  expect(activity([ok, ...group]).retried).toBe(false);
-  expect(activity([...group, tool("different", "terminal", { detail: "bun test shop" })]).retried).toBe(false);
-  const missing = tool("missing", "terminal", { st: "error" });
-  expect(activity([missing, ...group, ok]).target).toBe(missing);
-  expect(activity([missing, ...group, ok]).failed).toBe(2);
-  expect(activity([tool("bad", "terminal", { st: "error", detail: "check…" }), tool("ok", "terminal", { detail: "check…" })]).retried).toBe(false);
+  expect(runInfo(next)).toEqual({ running, label: "1 edit, 3 commands, 1 file read" });
+  expect(runInfo(group)).toEqual({ running: undefined, label: "1 edit, 2 commands, 1 file read" });
 });
 
 test("command labels preserve descriptions and unfamiliar shell scripts", () => {

@@ -36,7 +36,7 @@ export function agentRow(t, p, i, { open, width, flip, stop, go, glyphs, motion 
         steps > l.length && dim(t, T`The last ${l.length} are shown`),
         ...l.map(k => k.icon === "say" ? div().w_full().py(3).text_size(12.5).line_height("18px").text_color(t.muted).child(k.title)
           : h_flex().id(`kit-kid-${i.id}-${k.id}`).w_full().h(24).gap(8).items_center().text_size(12.5).text_color(t.muted).when(Boolean(k.path), el => el.cursor_pointer().hover(s => s.text_color(t.foreground)).on_click(() => go(k.path)))
-            .child(k.st === "run" && run ? spin(t, 12) : icon(glyphs[k.icon] ?? "tool", 12).text_color(t.dim)).child(div().min_w(0).truncate().child(only(k.title))).children(k.st === "error" ? [div().flex_none().text_size(12).text_color(t.blocked).child(T("failed"))] : [])),
+            .child(k.st === "run" && run ? spin(t, 12) : icon(glyphs[k.icon] ?? "tool", 12).text_color(t.dim)).child(div().min_w(0).truncate().child(only(k.title))).children(k.st === "error" ? [div().flex_none().text_size(12).text_color(t.dim).child(T("failed"))] : [])),
       ].filter(Boolean)),
       !run && x.out && prose(t, `kit-report-${i.id}`, x.out, go, width - 26),
       !x.detail && !l.length && !x.out && dim(t, run ? T("Nothing done yet") : T("No report")),
