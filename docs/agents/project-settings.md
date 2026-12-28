@@ -58,7 +58,7 @@ A change that people will notice is done when it is released. It is released onc
 **Release**: a tag `vX.Y.Z` runs `Release`, which tests on Linux and Windows, builds six archives and publishes them. The install line and the updates in the window take the latest one.
 
 1. What will change: `git log --oneline $(gh release view --json tagName -q .tagName)..origin/main`
-2. The commit of the version: `Cargo.toml`, `cargo build --release` for `Cargo.lock`, and in `CHANGELOG.md` and `CHANGELOG.ru.md` Unreleased becomes `## [X.Y.Z] - date` with its link at the end. Fixes alone raise the last number, anything new the middle one. It is a commit of its own after the installation, on the documents route.
+2. The commit of the version: `Cargo.toml`, `cargo build --release` for `Cargo.lock`, and in `CHANGELOG.md` and `CHANGELOG.ru.md` Unreleased becomes `## [X.Y.Z] - date` with its link at the end. Fixes alone raise the last number, anything new the middle one. It is a commit of its own after the installation, or without it when the busy one is you, on the documents route.
 3. With CI green: `git tag vX.Y.Z <commit> && git push origin vX.Y.Z`, then `gh run watch --exit-status $(gh run list --workflow Release --branch vX.Y.Z --json databaseId -q '.[0].databaseId')`. “Not acquired by Runner” means GitHub had no free Mac: `gh run rerun <id> --failed`. Until it is green nothing is published and the tag stays: the next release carries what it had. No Mac after the third try → tell the owner.
 4. Check: `gh release view vX.Y.Z` lists six archives and `SHA256SUMS`, and the install line of the README puts that version on a clean Linux with Herdr: a bench by [verify.md](verify.md), then
 

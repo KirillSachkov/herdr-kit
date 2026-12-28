@@ -12,7 +12,7 @@
     "implement-spec": { "from": "implement-spec", "version": "1492d73ecbb3d2bb" },
     "improve-codebase-architecture": { "from": "improve-codebase-architecture", "version": "cca0d4da0ecf1429" },
     "owner-gate": { "from": "owner-gate", "version": "ad677fdaa3c27dfa" },
-    "pipeline": { "from": "pipeline", "version": "aed027e6c31488df" },
+    "pipeline": { "from": "pipeline", "version": "09a7c2dbca723a3a" },
     "pr": { "from": "pr", "version": "8b8f213bcea46a8d" },
     "prototype": { "from": "prototype", "version": "5985e8c0bf1c0b28" },
     "research": { "from": "research", "version": "04399d34d492f66c" },

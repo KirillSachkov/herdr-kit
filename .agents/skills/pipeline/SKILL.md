@@ -15,7 +15,7 @@ An assignment is worked to one of two ends. **Ready**: every step before the mer
 | --- | --- |
 | «Сделай …», «ок, реализуй» after a discussion: no word about merging | Ready |
 | «Сделай и вливай», «как сделаешь – вливай», «выпусти»; «вливай» about ready work | Live. This is the full permission: approve the PR, merge, release, without another question. Given in advance, only the [gate](owner-gate.md) of step 7 may stop it |
-| «Влей, но не выпускай» | On the main branch, its checks green. Its Issue stays open as `waiting`: «выпуск ждёт: …». Where a push is already live, say so before merging |
+| «Влей, но не выпускай» | On the main branch, its checks green. Its Issue is `waiting`, reopened if the merge closed it: «выпуск ждёт: …». Where a push is already live, say so before merging |
 | «Сначала покажи» | Ready, whatever the settings say |
 | «Проверять не нужно» | The end stays as it is: every step runs, and the merge still needs its word |
 | «Обсудим», «спланируй» | An answer. A spec or tickets when the owner asks for them. No code |
@@ -82,7 +82,7 @@ Choose by the whole diff and name the route in the report. In doubt take the ful
 
 | Route | Change | Steps |
 | --- | --- | --- |
-| Documents | Text that people read | No Issue, no subagents: read the diff yourself, then step 5, the wait unless the merge is allowed, step 8 and the clearing of 10 |
+| Documents | Text that people read | No subagents, and no Issue unless the work has to wait: read the diff yourself, then step 5, the wait unless the merge is allowed, step 8, the clearing of 10 and the end of that Issue |
 | Small | One contained place, without a new business rule: look, wording, order, showing what the program already knows, a fix whose test shows the fault, a pure revert | One subagent after step 5 replaces steps 4, 6 and the gate of 7: it reads the diff, tries the changed place by the verification skill, returns the verdict with its pictures but without a report file, and names anything [the conditions](owner-gate.md) call "Decision required" |
 | Full | Everything else | All |
 
@@ -92,7 +92,7 @@ Always full, however small: money and prices; legal wording; sign-in, roles and 
 
 Every merge that changes what people use goes on to its release in the same task; you start it, by the commands of the settings. A change no release carries, such as documents or tests, ends on the main branch. «Выпусти» about nothing in particular releases what the main branch holds already. Another session's release is at work → wait for it: it may have carried your commit, and then only the check of point 5 is left.
 
-1. The release needs a commit of its own, such as a version and a changelog → make it once the merge is allowed, just before step 8, with the next free number. The settings want it later → by itself on the documents route, under the same permission.
+1. The release needs a commit of its own, such as a version and a changelog → make it once the merge is allowed, just before step 8, with the next free number, and repeat step 5. The settings want it later → by itself on the documents route, under the same permission.
 2. Take the newest commit of the main branch that contains yours and has green CI, or passed the checks of the settings where there is no CI. A release carries every commit since the last one: name them in the report. An Issue of one says its release waits → ask before releasing it.
 3. See what the release will change where people use it. It removes, renames or overwrites their data, and the owner did not know it when allowing the merge → set the Issue to `waiting`, reopened if the merge closed it, ask and wait.
 4. Check what works there before the release: what fails already is not this release's fault.
