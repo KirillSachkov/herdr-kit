@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [0.23.1] - 2026-12-28
+
 ### Изменено
 
 - **Неудачные шаги** больше не выводят в чат красный счётчик ошибок. Какой шаг не удался, видно, если раскрыть шаги. Ошибки, которые останавливают агента, показываются как раньше.
@@ -290,7 +292,8 @@
 
 Тексты окна – на русском.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.0...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.1...HEAD
+[0.23.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.0...v0.23.1
 [0.23.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.22.2...v0.23.0
 [0.22.2]: https://github.com/KirillSachkov/herdr-kit/compare/v0.22.1...v0.22.2
 [0.22.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.22.0...v0.22.1
