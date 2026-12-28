@@ -2,6 +2,23 @@
 
 /** The folder of a draft; a new worktree isn't there yet, so it's the project. */
 export const folderOf = d => d.tree && d.tree !== "new" ? d.tree : d.project;
+/** Keep the engine's order within equal ranks, without sorting its shared array. */
+export const sidebarSpaces = spaces => spaces.slice().sort((a, b) =>
+  Number(a.archived) - Number(b.archived) || Number(b.pinned) - Number(a.pinned));
+
+/** Chats arrive newest first. The engine mutates the list in place, so group per render. */
+export function chatsBySpace(chats) {
+  const groups = new Map();
+  for (const chat of chats) {
+    const id = chat.workspace?.id;
+    if (id == null) continue;
+    const group = groups.get(id);
+    if (group) group.push(chat);
+    else groups.set(id, [chat]);
+  }
+  return groups;
+}
+
 export const reference = w => w ? { id: w.id, revision: w.revision, ...(w.excluded?.length ? { excluded: w.excluded } : {}) } : undefined;
 export const single = r => ["file", "document"].includes(r.kind);
 export const visibleRoots = (w, ref = w) => w.resources.filter(r => r.access !== "disabled" && !ref?.excluded?.includes(r.id));

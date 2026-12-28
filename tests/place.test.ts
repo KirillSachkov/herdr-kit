@@ -5,8 +5,8 @@ import { build, keyOf, names, noteHeight } from "../herdr/mods/kit/diff.js";
 import { Folders } from "../herdr/mods/kit/folders.js";
 import { inTurn, mail, talk } from "../herdr/mods/kit/mail.js";
 import { target } from "../herdr/mods/kit/markdown.js";
-import { blockOf, left, next, pick, room, runs, sides, SLOTS } from "../herdr/mods/kit/slots.js";
-import { inScope, reference, toggleRoot, spaceDraft, visibleRoots, resolveSpace, draftKey, folderOf, startOf, there, where } from "../herdr/mods/kit/where.js";
+import { blockOf, left, next, openingDelay, pick, room, runs, sides, SLOTS, terminalTarget } from "../herdr/mods/kit/slots.js";
+import { chatsBySpace, sidebarSpaces, inScope, reference, toggleRoot, spaceDraft, visibleRoots, resolveSpace, draftKey, folderOf, startOf, there, where } from "../herdr/mods/kit/where.js";
 
 // The link
 
@@ -197,6 +197,21 @@ test("a changed picture is shown, one of an old commit or a removed one isn't", 
 
 const term = (slot: number, root: string, more: any = {}) => ({ name: `kit-side-${slot}`, address: `t${slot}`, labels: { "kit.side": root }, state: "live", created_ms: slot, cwd: root, foreground: { name: "zsh", cwd: root }, ...more });
 const run = { foreground: { name: "node", cwd: "/r" } };
+test("a pending side terminal belongs only to the requested workspace folder", () => {
+  const w = { id: "shop", revision: 3 }, target = terminalTarget(w, "backend");
+  const request = { target, at: 1000 };
+  expect(openingDelay(request, target, 1100)).toBe(2900);
+  expect(openingDelay(request, terminalTarget(w, "bot"), 1100)).toBe(0);
+  expect(openingDelay(request, terminalTarget({ ...w, revision: 4 }, "backend"), 1100)).toBe(0);
+  expect(openingDelay(request, terminalTarget({ ...w, id: "site" }, "backend"), 1100)).toBe(0);
+  expect(openingDelay(request, terminalTarget({ ...w, excluded: ["bot"] }, "backend"), 1100)).toBe(0);
+  expect(openingDelay(request, target, 4000)).toBe(0);
+  expect(openingDelay(null, target, 1100)).toBe(0);
+  const folder = terminalTarget(null, "/shop");
+  expect(openingDelay({ at: 1000, target: folder }, folder, 2000)).toBe(2000);
+  expect(openingDelay({ at: 1000, target: folder }, terminalTarget(null, "/site"), 2000)).toBe(0);
+});
+
 test("only its own terminals stand in the panel, with what goes on in them", () => {
   const l = sides([term(2, "/r", run), term(1, "/r"), term(3, "/r", { title: "kit:over", foreground: { name: "sleep" } }), term(4, "/r", { state: "finished" }), { name: "api", address: "t9", labels: {} }, { address: "t8" }] as any);
   expect(l.map(x => [x.slot, x.busy, x.over, x.program])).toEqual([[1, false, false, "zsh"], [2, true, false, "node"], [3, false, true, "sleep"]]);
@@ -260,4 +275,16 @@ test("comments and unsent edits belong to one revision and resource selection", 
   }
   expect(inScope({ root: "/backend" }, undefined)).toBe(true);
   expect(inScope({ root: "/backend" }, workspace)).toBe(false);
+});
+
+test("sidebar groups in one pass, preserving ranks and fresh chat order", () => {
+  const spaces = ["a", "b", "c", "d"].map(id => ({ id, archived: id === "a", pinned: id === "b" }));
+  expect(sidebarSpaces(spaces).map(w => w.id)).toEqual(["b", "c", "d", "a"]);
+  expect(spaces.map(w => w.id)).toEqual(["a", "b", "c", "d"]);
+  const chats = ["c", null, "a", "c"].map((id, i) => ({ id: i, workspace: id ? { id } : null }));
+  const groups = chatsBySpace(chats);
+  expect([...groups.keys()]).toEqual(["c", "a"]);
+  expect(groups.get("c")).toEqual([chats[0], chats[3]]);
+  chats.splice(0, 1);
+  expect(chatsBySpace(chats).get("c")).toEqual([chats[2]]);
 });

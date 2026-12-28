@@ -1,7 +1,7 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { checking, run, setAgentOrder, window } from "herdr";
-import { spaceDraft } from "./where.js";
+import { chatsBySpace, sidebarSpaces, spaceDraft } from "./where.js";
 import { Chats } from "./chats.js";
 import { Engine } from "./engine.js";
 import { Folders } from "./folders.js";
@@ -44,7 +44,7 @@ export class Sidebar {
     this.chats = new Chats(["line"]);
     if (checking()) this.chats.hear(SAMPLE); else store.startVisits();
     this.spaces = [];
-    this.engine = new Engine(cx, ["sessions", "chats", "workspaces"], (topic, d) => { if (topic === "workspaces") { this.spaces = d; return true; } if (topic === "chats") return this.chats.hear(d).shown; this.sessions = d; this.folders.learn(d); });
+    this.engine = new Engine(cx, ["sessions", "chats", "workspaces"], (topic, d) => { if (topic === "workspaces") { this.spaces = sidebarSpaces(d); return true; } if (topic === "chats") return this.chats.hear(d).shown; this.sessions = d; this.folders.learn(d); });
     this.folders = new Folders(this.engine);
     this.hovered = null;
     this.motion = new Motion();
@@ -234,15 +234,15 @@ export class Sidebar {
   }
   adder(t) { return iconButton(t, "kit-add-project", "folder-plus", T("Add a project"), (_e, cx) => this.add(cx), 13); }
   spaceRows(t) {
-    const open = !store.folds().spaces;
+    const folds = store.folds(), open = !folds.spaces;
     const rows = [this.head(t, "spaces", T("Workspaces"), this.spaces.filter(w => !w.archived).length,
       { open, flip: () => store.setFold("spaces", open) },
       [iconButton(t, "kit-create-space", "plus", T("New workspace"), () => store.editSpace(), 14)])];
-    if (!open) return rows;
-    const groups = this.spaces.slice().sort((a,b) => Number(a.archived)-Number(b.archived) || Number(b.pinned)-Number(a.pinned));
-    for (const w of groups) {
-      const key = "workspace-" + w.id, expanded = Boolean(store.folds()[key]);
-      const chats = this.chats.list.filter(c => c.workspace?.id === w.id);
+    if (!open || !this.spaces.length) return rows;
+    const groups = chatsBySpace(this.chats.list), active = store.opened().chat;
+    for (const w of this.spaces) {
+      const key = "workspace-" + w.id, expanded = Boolean(folds[key]);
+      const chats = groups.get(w.id) ?? [];
       const tint = ({ green:t.done, blue:t.accent, red:t.danger, grey:t.muted })[w.color.toLowerCase()] ?? t.accent;
       const press = (id, run) => h_flex().id(key+id).h(27).min_w(0).items_center().gap(5).px(6).rounded(6)
         .cursor_pointer().hover(s => s.bg(t.hover)).on_click((_e,cx) => { run(); cx.notify(); });
@@ -256,7 +256,7 @@ export class Sidebar {
         .child(press("-edit", () => store.editSpace(w.id)).child("…").tooltip(T("Workspace settings"))));
       if (expanded) for (const c of chats)
         rows.push(press("-chat-"+c.id, () => store.goTo(c)).pl(26)
-          .when(store.opened().chat === c.id, el => el.bg(t.selected))
+          .when(active === c.id, el => el.bg(t.selected))
           .child(div().truncate().child(c.title || T("New thread"))));
     }
     return rows;

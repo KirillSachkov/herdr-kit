@@ -12,6 +12,7 @@ import { buildProjects, buildThreads, guestsOf, heir, LOOK, turned, UNREAD, used
 import { format } from "./code.js";
 import { mail, talk } from "./mail.js";
 import { leads, wrong } from "./talk.js";
+import { terminalTarget } from "./slots.js";
 import { draftKey, folderOf, inScope } from "./where.js";
 
 const PINNED_PROJECTS = "kit.pins.projects", PINNED_THREADS = "kit.pins.threads", ADDED = "kit.projects", HIDDEN = "kit.projects.gone", TOLD = "kit.projects.told", CHOSEN = "kit.project", LOOKED = "kit.look", FOCUS = "kit.focus", SHARE = "kit.share", ONE = "kit.one", FOLDS = "kit.folds", AGENT = "kit.agent", VISITS = "kit.visits";
@@ -381,9 +382,13 @@ export const tellHere = h => { if (JSON.stringify(h) !== JSON.stringify(shared("
 export const sideOf = root => shared(SIDE)?.[root] ?? null;
 export const setSide = (root, name) => { const { [root]: was, ...rest } = shared(SIDE) ?? {}; if ((was ?? null) !== name) setShared(SIDE, Object.fromEntries([...(name ? [[root, name]] : []), ...Object.entries(rest).slice(0, 49)])); };
 export const side = box("kit.side.ask");
-/** When one was last asked for. */
-export const sideAsked = () => shared("kit.side.ask")?.at ?? 0;
-export function askSide(fresh = false) { side.post({ fresh }); if (panelShown() !== "side") showPanel("side", true); }
+export const sideAsked = () => shared("kit.side.ask");
+export function sideTarget() {
+  const o = opened();
+  const w = chatShown() && (o.new ? draft().workspace : o.workspace ?? known().chats?.list.find(c => c.id === o.chat)?.workspace);
+  return terminalTarget(w, w ? spaceRoot(w) : here().folder);
+}
+export function askSide(fresh = false) { side.post({ fresh, target: sideTarget() }); if (panelShown() !== "side") showPanel("side", true); }
 /** The keyboard goes back to the thread. */
 export function backToThread() {
   if (chatShown()) return knowChat({ back: Date.now() });

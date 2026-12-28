@@ -231,6 +231,10 @@ export function readingAt(page, offset, key) {
   return w && { key: w.key, inset: offset - w.top };
 }
 
+/** Leave the top quarter for context when the row just opened was near the bottom.
+ *  A turn already above that point stays at the same height. */
+export const failurePlace = (place, height) => place && { ...place, inset: Math.max(place.inset, -height / 4) };
+
 /** A native scroll only reveals a point. Use the far edge when going down. */
 export function restoreTarget(page, place, off, vh, total) {
   const w = [...page.older, ...page.body].find(r => r.key === place.key && r.skip === null);

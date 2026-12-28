@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { parts, runInfo } from "../herdr/mods/kit/talk.js";
 import { Chats } from "../herdr/mods/kit/chats.js";
 import { alike, asOfNow, Conversation, outgoing } from "../herdr/mods/kit/conversation.js";
-import { aim, around, atHit, batch, blocks, bubbleWidth, edges, inspected, laid, markAt, nearby, opening, PAD, plan, portion, readingAt, recordHeight, restoreTarget, resume, sections, span, viewport } from "../herdr/mods/kit/feed.js";
+import { aim, around, atHit, batch, blocks, bubbleWidth, edges, failurePlace, inspected, laid, markAt, nearby, opening, PAD, plan, portion, readingAt, recordHeight, restoreTarget, resume, sections, span, viewport } from "../herdr/mods/kit/feed.js";
 const user = (id: string, ts = 1000) => ({ id, kind: "user", text: id, ts }), text = (id: string, more = {}) => ({ id, kind: "text", text: id, ts: 5000, ...more });
 const tool = (id: string, more = {}) => ({ id, kind: "tool", tool: { icon: "terminal", title: id, st: "ok", ...more }, ts: 3000 });
 
@@ -584,6 +584,17 @@ test("reading anchors retain the inset, including a clicked header below the fir
   expect(resume({ follow: false }, 80, 40)).toBe(false);
   expect(resume({ follow: true }, 80, 40)).toBe(true);
   expect(resume({ follow: true }, 80, 100)).toBe(false);
+});
+
+test("opening the first failed step reveals its output without paging away from a live turn", () => {
+  const place = { key: "t4", inset: -418 };
+  const page = plan(talk(5), { shown: 5, height: () => 200 });
+  const next = failurePlace(place, 500);
+  expect(next).toEqual({ key: "t4", inset: -125 });
+  expect(restoreTarget(page, next, 632, 500, 1632)).toBe(26 + 4 * (200 + PAD.gap) - 125 + 500);
+  expect(restoreTarget(page, next, 632, 500, 1280)).toBe(1280);
+  expect(failurePlace({ key: "t4", inset: 30 }, 500)).toEqual({ key: "t4", inset: 30 });
+  expect(failurePlace(null, 500)).toBeNull();
 });
 
 test("an over marker before idle keeps the inspected reply, including a split turn", () => {

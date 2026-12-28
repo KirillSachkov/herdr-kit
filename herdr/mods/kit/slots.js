@@ -3,6 +3,11 @@ import { nativeWindows, shell } from "./platform.js";
 // Herdr shows a terminal only in a block of the layout, and changing the layout redraws the whole window. So the blocks are there from the start, each waiting for a terminal of its own name.
 import { within } from "./talk.js";
 
+// A request to open a terminal can outlive the selection that made it.
+export const terminalTarget = (workspace, root) => JSON.stringify([workspace?.id, workspace?.revision, workspace?.excluded ?? [], root]);
+export const openingDelay = (request, target, now = Date.now()) =>
+  request && request.target === target ? Math.max(0, Math.min(3000, request.at + 3000 - now)) : 0;
+
 export const SLOTS = 12;
 const NAME = "kit-side-", LABEL = "kit.side", OVER = "kit:over";
 const SHELLS = new Set(["sh", "bash", "zsh", "fish", "nu", "dash", "ksh", "tcsh", "pwsh", "powershell", "powershell.exe", "pwsh.exe", "login"]);

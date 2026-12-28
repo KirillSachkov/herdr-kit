@@ -6,6 +6,9 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+- Group sidebar chats in one pass and sort workspaces when the list changes.
+- Open a failed first command directly under its group without losing the live reply.
+- Keep the Open button available when switching folders immediately after opening the terminal panel.
 - Test [workspaces](docs/workspaces.md) in an isolated macOS profile. Group repositories and documents, choose access per resource, search by alias and switch between Git diffs in Kit or Snow.
 - Build Snow from Kit 0.23.0 with an optional pinned Dot chat. Check an upgrade outside the installed profile.
 
