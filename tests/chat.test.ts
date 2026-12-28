@@ -110,6 +110,40 @@ test("opening fills the screen behind the previous chat before revealing the las
   expect(next({ stick: false, total: 1500, off: 120 })).toBe("show");
   expect(opening({ measured: true, stick: true, vh: 800, total: 800, off: 0, older: 0, from: 0 })).toBe("show");
 });
+test("live updates keep the earlier rows that filled a short batch of collapsed commands", () => {
+  const p = Object.assign(new Conversation(), { shown: 1, tail: 0, stick: true, open: new Set(), heights: new Map() });
+  const steps = Array.from({ length: 35 }, (_, i) => tool("step" + i));
+  const checks = Array.from({ length: 6 }, (_, i) => [text("check" + i), tool("run" + i)]).flat();
+  const items = [user("earlier"), text("previous"), user("review"), ...steps, ...checks];
+  p.hear({ snapshot: { items, older: 0, state: state("working") } });
+  const list = blocks(p);
+  expect(batch(list, list.length, -1)).toBe(1);
+  // The last batch alone was shorter than the window. Opening filled it.
+  const from = viewport(p).from;
+  p.shown += batch(list, from, -1);
+  const before = viewport(p).body.map(w => w.key);
+  expect(before).toContain("review");
+  for (let i = 0; i < 10; i++) {
+    p.hear({ item: tool("run5", { title: "Progress " + i }) });
+    expect(viewport(p).body.map(w => w.key)).toEqual(before);
+  }
+  for (let i = 0; i < 12; i++) p.hear({ item: text("next" + i) });
+  const after = viewport(p).body.map(w => w.key);
+  expect(after.slice(0, before.length)).toEqual(before);
+  expect(after.length).toBeGreaterThan(before.length);
+});
+
+test("reconnecting after a long gap limits the first layout to the newest batch", () => {
+  const p = Object.assign(new Conversation(), { shown: 1, tail: 0, stick: true, open: new Set(), heights: new Map() });
+  const items = [user("review"), text("first")];
+  p.hear({ snapshot: { items, older: 0, state: state("working") } });
+  expect(viewport(p).from).toBe(0);
+  const added = Array.from({ length: 420 }, (_, i) => text("result" + i));
+  p.hear({ snapshot: { items: [...items, ...added], older: 0, state: state("working") } });
+  const list = blocks(p);
+  expect(viewport(p).body).toHaveLength(batch(list, list.length, -1));
+});
+
 test("of a long conversation a few turns are drawn: the last ones, or those around a place", () => {
   expect(span(100, { shown: 10, tail: 0 })).toEqual({ from: 90, to: 100 });
   expect(around(100, 5, 10)).toEqual({ shown: 95, tail: 85 });

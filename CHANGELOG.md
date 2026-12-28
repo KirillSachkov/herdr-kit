@@ -6,6 +6,10 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+### Fixed
+
+- **Chat** no longer flickers or jumps as commands and subagents report progress during a long reply.
+
 ## [0.22.1] - 2026-12-28
 
 ### Fixed

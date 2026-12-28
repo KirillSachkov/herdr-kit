@@ -156,29 +156,31 @@ export function blocks(p) {
   }
   p.blocks = { turns, list, rev: p.open.rev, cache, starts };
   if (!old || !list.length) return list;
+  const { from, to } = span(old.list.length, p), first = old.list[from];
+  const locate = (w, n) => {
+    if (!w) return -1;
+    // "start" names any incomplete turn at the top of a page. An
+    // earlier page can start halfway through a different turn.
+    if (w.id === "start" && w.rest.length) return list.findIndex(x => x.rest.some(i => i.id === w.rest[0].id));
+    return list[n]?.id === w.id ? n : list.findIndex(x => x.id === w.id);
+  };
+  const start = locate(first, from);
   if (p.stick) {
-    p.shown = Math.max(1, batch(list, list.length, -1));
+    // A batch limits new work. Dropping rows already used to fill the
+    // window would make them disappear until the next scroll check.
+    // A snapshot on reconnect can add many unseen blocks in one go.
+    const n = batch(list, list.length, -1), keep = start < 0 ? 0 : list.length - start;
+    p.shown = keep > p.shown + n ? n : Math.max(n, keep);
     p.tail = 0;
+  } else if (start >= 0) {
+    p.shown = list.length - start;
+    const end = locate(old.list[to - 1], to - 1);
+    // Expanding a long turn at the top should not draw all of it at once.
+    const cap = Math.max(TURNS, to - from);
+    p.tail = Math.max(0, p.shown - Math.min(cap, end < start || !p.tail ? cap : end - start + 1));
   } else {
-    const { from, to } = span(old.list.length, p), first = old.list[from];
-    const locate = (w, n) => {
-      if (!w) return -1;
-      // "start" names any incomplete turn at the top of a page. An
-      // earlier page can start halfway through a different turn.
-      if (w.id === "start" && w.rest.length) return list.findIndex(x => x.rest.some(i => i.id === w.rest[0].id));
-      return list[n]?.id === w.id ? n : list.findIndex(x => x.id === w.id);
-    };
-    const start = locate(first, from);
-    if (start >= 0) {
-      p.shown = list.length - start;
-      const end = locate(old.list[to - 1], to - 1);
-      // Expanding a long turn at the top should not draw all of it at once.
-      const cap = Math.max(TURNS, to - from);
-      p.tail = Math.max(0, p.shown - Math.min(cap, end < start || !p.tail ? cap : end - start + 1));
-    } else {
-      p.shown = Math.max(1, Math.min(p.shown, list.length));
-      p.tail = Math.min(p.tail, p.shown - 1);
-    }
+    p.shown = Math.max(1, Math.min(p.shown, list.length));
+    p.tail = Math.min(p.tail, p.shown - 1);
   }
   return list;
 }
