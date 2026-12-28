@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [0.22.2] - 2026-12-28
+
 ### Исправлено
 
 - **Чат** больше не мерцает и не прыгает при обновлении статуса команды или субагента в длинном ответе.
@@ -273,7 +275,8 @@
 
 Тексты окна – на русском.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.22.1...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.22.2...HEAD
+[0.22.2]: https://github.com/KirillSachkov/herdr-kit/compare/v0.22.1...v0.22.2
 [0.22.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.22.0...v0.22.1
 [0.22.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.21.2...v0.22.0
 [0.21.2]: https://github.com/KirillSachkov/herdr-kit/compare/v0.21.1...v0.21.2
