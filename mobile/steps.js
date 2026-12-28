@@ -11,7 +11,7 @@ export function workGroups(items) {
     const steps=turn.slice(first,last+1), answer=turn.slice(Math.max(first,last+1));
     const end=turn.at(-1), start=turn[0];
     const elapsed=time(end?.end ?? end?.ts)-time(start?.ts);
-    groups.push({steps,answer,elapsed,errors:steps.filter(i=>i.tool?.st==="error").length});
+    groups.push({steps,answer,elapsed});
     turn=[];
   }
   for (const i of items) {

@@ -48,7 +48,6 @@ const paths = {
   shield:"M12 2l9 4v5q0 7-9 11Q3 18 3 11V6Z",
   plug:"M8 3v6m8-6v6M5 9h14v3a7 7 0 0 1-14 0ZM12 19v3",
   terminal:"M3 4h18v16H3ZM7 9l3 3-3 3m6 0h4",
-  alert:"M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 7v6m0 4v.1",
   file:"M5 3h10l4 4v14H5zM9 12h6m-6 4h5",
   logo:"M4 5v14M20 5v14M4 14l16-4M9 4v5m6 6v5",
   settings:"M3 7h3m4 0h11M3 17h11m4 0h3M10 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0m8 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
@@ -799,15 +798,13 @@ function renderRow(row,node) {
     if (!body && !i.mobilePictures?.length) return;
     if (x || i.kind==="think") {
       const row=el("details","","activity"), head=el("summary","");
-      const bad=x?.st==="error", running=x?.st==="run";
+      const running=x?.st==="run";
       const symbol=({terminal:"terminal",file:"file",edit:"file",search:"search"})[x?.icon] || (x?"plug":"eye");
       row.dataset.step="item-"+i.id;
       row.open=expanded.has(row.dataset.step);
-      head.append(icon(bad?"alert":running?"working":symbol,15),el("span",body));
-      if (bad) {
-        head.className="bad";
-        head.append(el("span",T("Error"),"error"));
-      }
+      head.append(icon(running?"working":symbol,15),el("span",body));
+      // An agent tries and goes on: its failed step is a detail, not an alarm.
+      if (x?.st==="error") head.append(el("span",T("failed"),"note"));
       if (running) head.className="running";
       row.append(head);
       const expand=()=>{
@@ -853,7 +850,6 @@ function renderRow(row,node) {
     const duration=[seconds>=60 && T`${Math.floor(seconds/60)}m`,T`${seconds%60}s`].filter(Boolean).join(" ");
     const head=el("button",seconds>0?T`Worked for ${duration}`:T("Work steps"),"work");
     head.setAttribute("aria-expanded",String(row.open));
-    if (row.errors) head.append(el("span"," · "+T`Errors: ${row.errors}`,"error"));
     head.onclick=()=>{
       stream.pause();
       if (row.open) foldedWork.add(key); else foldedWork.delete(key);

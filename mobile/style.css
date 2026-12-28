@@ -188,8 +188,8 @@ summary{padding:8px 0;cursor:pointer}
 .activity summary::-webkit-details-marker{display:none}
 .activity summary{display:flex;align-items:center;gap:8px;min-height:30px;padding:4px 0;line-height:1.45}
 .activity summary span:first-of-type{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
-.activity svg,.activity .error{flex:none}
-.activity .bad svg{color:var(--red)}
+.activity svg,.activity .note{flex:none}
+.activity .note{font-size:12px;color:var(--muted)}
 .activity .running svg{color:var(--accent);animation:activity 1.3s linear infinite}
 @keyframes activity{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.activity .running svg{animation:none}}

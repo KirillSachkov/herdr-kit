@@ -6,6 +6,10 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+### Changed
+
+- **On the phone** failed steps no longer add an error count or turn red. The step itself keeps a quiet mark. The relay needs an update for this.
+
 ## [0.23.1] - 2026-12-28
 
 ### Changed

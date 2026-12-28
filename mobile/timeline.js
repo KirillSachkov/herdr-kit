@@ -45,7 +45,7 @@ export function timeline(items,queue,folded) {
       const closed=folded.size && g.steps.find(i=>folded.has("work-"+i.id));
       const cursor=(closed||g.steps[0]).id, key="work-"+cursor, open=!closed;
       const seconds=g.answer.length?Math.round(g.elapsed/1000)||0:0;
-      rows.push({key,open,seconds,errors:g.errors,cursor});
+      rows.push({key,open,seconds,cursor});
       if (open) for (const item of g.steps) message(item,true);
     }
     for (const item of g.answer) message(item);
@@ -56,7 +56,7 @@ export function timeline(items,queue,folded) {
 
 export function unchanged(a,b) {
   return a.key===b.key && a.item===b.item && a.step===b.step && a.open===b.open &&
-    a.seconds===b.seconds && a.errors===b.errors && a.queued===b.queued;
+    a.seconds===b.seconds && a.queued===b.queued;
 }
 
 // Streaming another piece of an existing answer leaves the order, group

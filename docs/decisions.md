@@ -39,7 +39,7 @@ What the owner chose and why. A new decision goes at the end of its section with
 - **An HTML file goes to the browser by a right click** (27.12.2026), on any file or link: a page made for a browser is easier to look at there. A plain press still opens it on the right.
 - **Keys are comfortable and do not get in each other's way** (25.12.2026). ⌘W closes the thread, and if something is open over it, that first; the neighbour comes on screen. ⌘1–9 is a thread by its place in the list, ⌘⌥↓ and ⌘⌥↑ the neighbouring one. The sets for Mac and for Linux with Windows differ: we take nothing away from programs in the terminal or from the system. We do not touch the person's own keys.
 - **Work in the background is a pill with a list** (25.12.2026), as in Orca: a row for each command took too much room over the field. Subagents are counted and listed apart from commands: in one list they looked like just another command.
-- **A work summary in the chat** (28.12.2026). Adjacent commands share one row and output scrolls separately. The row says nothing of failed steps, as in Orca: an agent tries, fails and goes on by itself, so a red count only drew the eye. It was there for a few hours, and the owner had it removed the same day. The chat keeps the reading position so a long run of commands leaves the conversation readable.
+- **A work summary in the chat** (28.12.2026). Adjacent commands share one row and output scrolls separately. The row says nothing of failed steps, as in Orca: an agent tries, fails and goes on by itself, so a red count only drew the eye. It was there for a few hours, and the owner had it removed the same day, on the phone too. The chat keeps the reading position so a long run of commands leaves the conversation readable.
 
 ## Threads
 

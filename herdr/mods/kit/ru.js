@@ -150,7 +150,6 @@ export default {
   "Permissions": "Разрешения",
   "Context and limits": "Контекст и лимиты",
   "Context {0}%": "Контекст {0}%",
-  "Errors: {0}": "С ошибками: {0}",
   "No usage data yet": "Пока нет данных о лимитах",
   "Resets {0}": "Обновится {0}",
   "Last checked": "Проверено",
