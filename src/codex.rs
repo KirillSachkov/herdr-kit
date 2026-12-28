@@ -196,6 +196,11 @@ impl Codex {
     pub async fn limits(&self) -> Result<Value> {
         self.link().await?.call("account/rateLimits/read", json!({})).await
     }
+    /// Uses one of the resets the account has: "reset", "nothingToReset", "noCredit" or "alreadyRedeemed". The same `key` never takes a second one.
+    pub async fn reset(&self, key: &str) -> Result<String> {
+        let r = self.link().await?.call("account/rateLimitResetCredit/consume", json!({"idempotencyKey": key})).await?;
+        r["outcome"].as_str().map(str::to_owned).context(said!("Codex didn't say how the reset ended"))
+    }
 
     fn event(&self, method: &str, p: &Value) {
         let Some(thread) = p["threadId"].as_str() else { return };

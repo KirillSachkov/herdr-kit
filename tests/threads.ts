@@ -139,6 +139,14 @@ try {
   const past = await call("chat.new", { agent: "codex", cwd, session: old });
   check(past.chat !== chat && (await items(past.chat))[0].text === "hello", "the old session still opens");
 
+  const limits = async () => (await call("usage")).codex;
+  check((await limits()).resets?.count === 2 && (await limits()).windows[0].percent === 72, "Codex tells how many resets there are", JSON.stringify(await limits()));
+  writeFileSync(join(home, ".codex/deaf"), "");
+  await call("usage.reset").then(() => check(false, "a lost answer is told"), () => check(true, "a lost answer is told"));
+  check(await call("usage.reset") === "alreadyRedeemed" && (await limits()).resets.count === 1 && (await limits()).windows[0].percent === 0, "the next try doesn't use up a second reset", JSON.stringify(await limits()));
+  rmSync(join(home, ".codex/deaf"));
+  check(await call("usage.reset") === "nothingToReset" && (await limits()).resets.count === 1, "a full limit keeps the reset");
+
   const alone = Bun.spawnSync([join(state, "agent/bin/kit"), "threads"], { env }).stdout.toString(); check(alone.includes("Lead"), "a person may call it too");
   const lost = Bun.spawnSync([join(state, "agent/bin/kit"), "new", "x"], { env: { ...env, HERDR_KIT_CHAT: "gone" } }); check(lost.exitCode === 1 && lost.stderr.toString().includes("no thread in Herdr"), "a stranger may not");
 } finally {

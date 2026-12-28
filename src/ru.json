@@ -1,4 +1,6 @@
 {
+  "A reset is already being used": "Сброс уже выполняется",
+  "Codex didn't say how the reset ended": "Codex не сообщил, чем закончился сброс",
   "Enter a file name without a path": "Введите имя файла без пути",
   "Couldn't get the video frame": "Не удалось получить кадр видео",
   "Couldn't copy the file": "Не удалось скопировать файл",

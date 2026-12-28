@@ -31,6 +31,11 @@ export const segments = (t, id, now, items) => h_flex().relative().flex_none().p
   .text_color(x.id === now ? t.foreground : t.dim).hover(s => s.text_color(t.foreground)).tooltip(x.label).accessibility_label(x.label)
   .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => { cx.stop_propagation(); x.run(cx); cx.notify(); }).child(icon(x.glyph, 13))));
 
+/** On or off. Without `run` it can't be pressed now. */
+export const toggle = (t, id, on, label, run) => h_flex().id(id).w(36).h(21).p(3).flex_none().rounded(11).items_center().bg(on ? t.accent : t.selected).when(on, el => el.justify_end())
+  .when(Boolean(run), el => el.cursor_pointer().hover(s => s.opacity(0.86)).on_click((_e, cx) => { run(cx); cx.notify(); })).accessibility_label(label).tooltip(label)
+  .child(div().size(15).rounded(8).bg(on ? t.accent_foreground : t.muted));
+
 /** The "+" at the start of a line. Its place is up to whoever draws it. */
 export const plus = (t, id, run) => h_flex().id(id).size(18).flex_none().items_center().justify_center().rounded(5).bg(t.accent).text_color(t.accent_foreground).cursor_pointer()
   .hover(s => s.opacity(0.85)).tooltip(T("Comment on the line")).accessibility_label(T("Comment on the line")).on_click((_e, cx) => { cx.stop_propagation(); run(cx); cx.notify(); }).child(icon("plus", 12));

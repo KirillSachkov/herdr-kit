@@ -1,5 +1,5 @@
 // What the sidebar shows, worked out from plain data: no drawing and no Herdr here, so it can be tested.
-import { day, T } from "./lang.js";
+import { day, T, Tn } from "./lang.js";
 
 const HOME = /^(\/(Users|home)\/[^/]+|\/root)\/*$/;
 export const base = path => HOME.test(path ?? "") ? "~" : (path ?? "").replace(/\/+$/, "").split("/").pop() || "/";
@@ -429,6 +429,14 @@ export function weekOf(now) {
 }
 
 export const resetTime = value => typeof value === "string" ? Date.parse(value) : value;
+
+/** When a limit comes back: `near` in a few words, `exact` with the date. Both are empty when that isn't known or has passed. */
+export function resetWords(at, now) {
+  if (!at || at <= now) return { near: "", exact: "" };
+  const min = Math.ceil((at - now) / 60_000), h = Math.floor(min / 60), days = Math.floor(h / 24), d = new Date(at);
+  const near = days > 0 ? Tn(days, "in {} day", "in {} days") : h > 0 ? T`in ${h}h ${min % 60}m` : T`in ${min}m`;
+  return { near, exact: `${day(d)}, ${[d.getHours(), d.getMinutes()].map(n => String(n).padStart(2, "0")).join(":")}` };
+}
 
 // A manual read is throttled for 15 seconds. Only schedule resets not yet checked.
 export function nextReset(data) {

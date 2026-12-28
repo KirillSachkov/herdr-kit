@@ -6,6 +6,16 @@
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-28
+
+### Добавлено
+
+- **Сбросы лимитов Codex.** Окно под кнопкой **Осталось** показывает, сколько их и до какого числа они действуют, и тратит один после подтверждения. Если ответ потерялся, повтор второй сброс не потратит. Для Claude кнопка открывает страницу сбросов на claude.ai.
+
+### Изменено
+
+- **Окно лимитов** стало чище: полоса на каждый лимит, время до обновления, последние семь дней в одну строку и кнопка «Обновить».
+
 ## [0.23.3] - 2026-12-28
 
 ### Исправлено
@@ -305,7 +315,8 @@
 
 Тексты окна – на русском.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.3...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.3...v0.24.0
 [0.23.3]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.2...v0.23.3
 [0.23.2]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.1...v0.23.2
 [0.23.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.0...v0.23.1

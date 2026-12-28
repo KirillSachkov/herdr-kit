@@ -4,7 +4,7 @@ import { checking, exec, window } from "herdr";
 import { BIN } from "./engine.js";
 import { T } from "./lang.js";
 import { dismiss } from "./store.js";
-import { icon, iconButton, copyButton } from "./ui.js";
+import { icon, iconButton, copyButton, toggle } from "./ui.js";
 import { columns } from "./plot.js";
 import { modules, remaining, nextStep, created } from "./pairing.js";
 
@@ -79,12 +79,7 @@ export class Mobile {
     const center = (...kids) => v_flex().w_full().flex_none().items_center().gap(10).children(kids.filter(Boolean));
     const cancel = () => action("cancel", T("Cancel"), false, invite.id);
     const status = !s.enabled ? T("Mobile access is off") : s.online ? T("Online") : s.error ? T("Reconnecting…") : T("Connecting…");
-    const toggle = h_flex().id("phone-access").w(36).h(21).p(3).flex_none().rounded(11).items_center().bg(s.enabled ? t.accent : t.muted)
-      .when(s.enabled, e => e.justify_end()).when(!this.busy, e => e.cursor_pointer().hover(x => x.opacity(0.86))
-        .on_click((_, cx) => this.run(cx, s.enabled ? "off" : "on")))
-      .accessibility_label(s.enabled ? T("Turn off mobile access") : T("Turn on mobile access"))
-      .tooltip(s.enabled ? T("Turn off mobile access") : T("Turn on mobile access"))
-      .child(div().size(15).rounded(8).bg(s.enabled ? t.accent_foreground : t.popover));
+    const access = toggle(t, "phone-access", s.enabled, s.enabled ? T("Turn off mobile access") : T("Turn on mobile access"), this.busy ? null : cx => this.run(cx, s.enabled ? "off" : "on"));
     const label = name => name === "Browser" ? T("Web browser") : name;
     const devices = (s.devices || []).map(d => row(
       icon("phone", 17).text_color(d.connected ? t.accent : t.muted),
@@ -137,7 +132,7 @@ export class Mobile {
     };
     return v_flex().size_full().p(18).gap(14).bg(t.popover).text_color(t.foreground).text_size(13).children([
       row(icon("phone", 18), div().font_semibold().text_size(16).child(T("Mobile access")), gap(), iconButton(t, "phone-close", "x", T("Close"), dismiss)),
-      s.configured && row(div().size(7).rounded(4).bg(s.online ? t.accent : t.dim), div().child(status), gap(), muted(s.name).truncate().max_w(155), toggle),
+      s.configured && row(div().size(7).rounded(4).bg(s.online ? t.accent : t.dim), div().child(status), gap(), muted(s.name).truncate().max_w(155), access),
       v_flex().id("phone-body").flex_1().min_h(0).overflow_y_scroll().gap(15).children([
         this.error && div().text_color(t.blocked).child(this.error), main(),
         devices.length && !invite && div().pt(10).border_t(1).border_color(t.border).font_semibold().child(T("Paired phones")),

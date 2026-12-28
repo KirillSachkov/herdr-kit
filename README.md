@@ -96,7 +96,7 @@ They all get the same chat: models and effort, access rights, permission cards w
 - Editing an earlier message starts a new session that is told what was said before. Only Claude Code and Codex go back in their own.
 - Gemini doesn't open a session by its number in a terminal.
 - Gemini runs with the project folder trusted, so it also reads the project's own Gemini settings.
-- Click **Left** to see when Claude Code and Codex limits reset in local time. Each square shows one of the last seven days, including today. Hover for the token count from local session logs, including cached input. You can turn on automatic refresh at 0%. While the sidebar is open, Herdr checks the balance after the scheduled reset.
+- Click **Left** to see what is left of the Claude Code and Codex limits and when they reset; hover over the time for the date. Codex also shows how many resets you have: press the button and confirm to use one. If the answer is lost, trying again won't use up a second one. Claude's resets are seen and used only on [claude.ai](https://support.claude.com/en/articles/17007452-limit-resets), the button opens that page. Each bar shows one of the last seven days, including today. Hover for the token count from local session logs, including cached input. You can turn on automatic refresh at 0%. While the sidebar is open, Herdr checks the balance after the scheduled reset.
 
 ## What it touches
 

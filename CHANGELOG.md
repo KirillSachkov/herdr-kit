@@ -6,6 +6,16 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-28
+
+### Added
+
+- **Resets of Codex limits.** The window under **Left** shows how many you have and until when, and uses one after you confirm. Trying again after a lost answer doesn't use up a second one. For Claude a button opens its page of resets on claude.ai.
+
+### Changed
+
+- **The window of limits** is cleaner: a bar for each limit, the time left until it resets, the last seven days in one line and a button to refresh.
+
 ## [0.23.3] - 2026-12-28
 
 ### Fixed
@@ -305,7 +315,8 @@ The first release. Tested with Herdr 0.1.21 on macOS (Apple Silicon) and Linux.
 
 The texts of the window are in Russian.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.3...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.3...v0.24.0
 [0.23.3]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.2...v0.23.3
 [0.23.2]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.1...v0.23.2
 [0.23.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.0...v0.23.1

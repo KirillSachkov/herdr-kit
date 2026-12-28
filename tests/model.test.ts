@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { feedMenu, transfers, captionMode, ago, heir, step, badges, busy, buildProjects, checkouts, buildThreads, limitsOf, nextReset, weekOf, matches, folderRows, guestsOf, near, sessionOf, unfolded, neat, only, whereOf, base, sections, turned, usedOf, hueOf, lively, LOOK, LOOKS, lookId, loudest, nextUp, saying, tally, UNREAD } from "../herdr/mods/kit/model.js";
+import { feedMenu, transfers, captionMode, ago, heir, step, badges, busy, buildProjects, checkouts, buildThreads, limitsOf, nextReset, resetWords, weekOf, matches, folderRows, guestsOf, near, sessionOf, unfolded, neat, only, whereOf, base, sections, turned, usedOf, hueOf, lively, LOOK, LOOKS, lookId, loudest, nextUp, saying, tally, UNREAD } from "../herdr/mods/kit/model.js";
 const id = (n: number) => `0000000${n}-0000-4000-8000-000000000000`;
 const now = new Date(2026, 11, 23, 15, 0).getTime(), min = 60_000;
 const claude = { key: "claude", name: "Claude Code", agent: true }, zsh = { key: "shell", name: "zsh", shell: true };
@@ -281,6 +281,13 @@ test("the week starts six local midnights ago and ends tomorrow", () => {
   const days = weekOf(new Date(2026, 0, 3, 10).getTime());
   expect(days.map(d => d.getDate())).toEqual([28, 29, 30, 31, 1, 2, 3, 4]);
   expect(days.every(d => d.getHours() === 0)).toBe(true);
+});
+
+test("a reset is told by the time left, with its date beside", () => {
+  const at = new Date(2026, 0, 3, 10).getTime(), near = (min: number) => resetWords(at + min * 60_000, at).near;
+  expect([near(1), near(132), near(24 * 60), near(77 * 60)]).toEqual(["in 1m", "in 2h 12m", "in 1 day", "in 3 days"]);
+  expect(resetWords(at + 65 * 60_000, at).exact).toBe("3 Jan, 11:05");
+  for (const gone of [null, at, at - 1]) expect(resetWords(gone, at)).toEqual({ near: "", exact: "" });
 });
 
 test("refresh only exhausted plan windows and respect the engine cooldown", () => {
