@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-28
+
 ### Добавлено
 
 - **Шаги агента** собираются в одну строку. Нажми на ошибку, чтобы открыть команду. Если повтор прошёл успешно, это видно и в сводке.
@@ -284,7 +286,8 @@
 
 Тексты окна – на русском.
 
-[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.22.2...HEAD
+[Unreleased]: https://github.com/KirillSachkov/herdr-kit/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.22.2...v0.23.0
 [0.22.2]: https://github.com/KirillSachkov/herdr-kit/compare/v0.22.1...v0.22.2
 [0.22.1]: https://github.com/KirillSachkov/herdr-kit/compare/v0.22.0...v0.22.1
 [0.22.0]: https://github.com/KirillSachkov/herdr-kit/compare/v0.21.2...v0.22.0
