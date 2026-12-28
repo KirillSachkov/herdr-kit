@@ -8,6 +8,7 @@ import { Chats } from "./chats.js";
 import { action } from "./comments.js";
 import { command } from "./commands.js";
 import { bindKeys, chip, Composer } from "./composer.js";
+import { Cuts } from "./cuts.js";
 import { asOfNow, Conversation, outgoing } from "./conversation.js";
 import { Engine } from "./engine.js";
 import { aim, around, batch, blocks, edges, HEAD, inspected, markAt, opening, PAD, PAGE, portion, PREFETCH, readingAt, restoreTarget, resume, span, TURNS, viewport } from "./feed.js";
@@ -33,7 +34,6 @@ import { FADE, GLIDE, MOVE, Motion, pill } from "./motion.js";
 import { changes, drop, output, Turn } from "./turn.js";
 import { icon, iconButton, line, linked, mark, pictures, relinked, shown, programIcon, spinner } from "./ui.js";
 import { folderOf, startOf, there, where } from "./where.js";
-import { Whole } from "./whole.js";
 import { going, tray } from "./work.js";
 
 const WIDTH = 736;
@@ -45,6 +45,8 @@ const AHEAD = 300;
 const PAGES = 8;
 /** Time budget in milliseconds for the engine reply and for the layout after it. */
 const PATIENCE = 220;
+/** What a timer ends within a tenth of a second is over after so long, whether the timer came or not. */
+const STUCK = 1000;
 
 /** How much of what is drawn lies under the view. */
 const under = s => s.content_size().height - s.offset().y - s.viewport_size().height;
@@ -66,7 +68,7 @@ export class Chat {
     this.cx = cx;
     /** Everything known about a chat on this screen, by the engine's id; "new" is the one being written. */
     this.pages = new Map();
-    this.whole = new Whole();
+    this.cuts = new Cuts();
     this.motion = new Motion();
     this.menus = new Menus(this.motion, () => this.now?.composer.focus());
     this.engine = new Engine(cx, ["chats", "catalog", "sessions"], (topic, d) => this.hear(topic, d));
@@ -119,14 +121,24 @@ export class Chat {
   }
 
   /** Follows what the person opened. Runs outside of drawing: it makes fields and scrolls. */
-  async turn(cx, o) {
+  turn(cx, o) { return this.cuts.steps(wait => this.follow(cx, o, wait), () => this.reopen(o.at)); }
+  /** The way to a page was cut short: once more, but not without end. A page that is cut each time is shown as far as it got. */
+  reopen(at) {
+    if (this.want !== at) return;
+    if (this.tries?.at !== at) this.tries = { at, left: 4 };
+    if (this.tries.left-- > 0) { this.want = null; return; }
+    if (!this.next) return;
+    this.land(this.next);
+    this.engine.call("chat.open", { chat: this.at, limit: PAGE }).catch(e => { this.failed = e; });
+  }
+  async follow(cx, o, wait) {
     if (this.want !== o.at) return;
     this.failed = null;
     const mine = () => this.want === o.at, soon = cx.sleep(PATIENCE), keys = cx.sleep(40);
     if (o.new) {
       const { project } = store.draft();
       this.page(cx, "new", store.lastAgent(), project);
-      if (project && !this.folders.checkouts(project)) await Promise.race([soon, this.folders.trees(project)]);
+      if (project && !this.folders.checkouts(project)) await wait(Promise.race([soon, this.folders.trees(project)]));
       if (!mine()) return;
       this.await(null); this.land("new");
       cx.notify();
@@ -142,7 +154,7 @@ export class Chat {
         if (!id && !o.session && !o.fork) { waiting = false; return store.openNew(); }
         if (!id) {
           const known = o.session && this.chats.list.find(c => c.session === o.session);
-          const r = known ? { chat: known.id } : await this.engine.call("chat.new", { agent: o.agent, cwd: o.cwd, session: o.session, fork: o.fork, before: o.before, of: o.of, leg: o.leg, title: o.title, updated: 0, open: o.order });
+          const r = known ? { chat: known.id } : await wait(this.engine.call("chat.new", { agent: o.agent, cwd: o.cwd, session: o.session, fork: o.fork, before: o.before, of: o.of, leg: o.leg, title: o.title, updated: 0, open: o.order }));
           if (!mine()) return;
           id = r.chat;
           // What was written in it goes over to it.
@@ -156,10 +168,10 @@ export class Chat {
         if (p.stick) this.home(p);
         this.forget(p);
         const branch = this.branch(p);
-        await this.engine.call("chat.open", { chat: id, limit: PAGE, show: true });
+        await wait(this.engine.call("chat.open", { chat: id, limit: PAGE, show: true }));
         if (!mine()) return;
         waiting = false;
-        if (this.next === id) await Promise.all([p.branch ? null : Promise.race([soon, branch]), this.drawn(cx, p, mine)]);
+        if (this.next === id) await wait(Promise.all([p.branch ? null : Promise.race([soon, branch]), this.cuts.steps(wait => this.drawn(cx, p, mine, wait), () => this.reopen(o.at))]));
       } catch (e) {
         if (mine()) this.failed = e;
       }
@@ -169,7 +181,7 @@ export class Chat {
       cx.notify();
     }
     // The press that opened it gives the keyboard to what's under it; take it once that's over.
-    await keys;
+    await wait(keys);
     if (mine() && store.chatShown()) this.now?.composer.focus();
     cx.notify();
   }
@@ -180,13 +192,13 @@ export class Chat {
     this.ofKids();
   }
   /** Everything on a page has its size, its visuals and pictures, and it stands at its end. */
-  async drawn(cx, p, mine) {
+  async drawn(cx, p, mine, wait) {
     const s = p.scroll, fillUntil = Date.now() + PATIENCE;
     let until = fillUntil, last = p.layout;
     this.settle(p); cx.notify();
     const made = s => s.near === "-" || born(s) && s.h !== undefined && !s.waits && ![...s.visuals.values()].some(v => v.hold.waits?.());
     while (Date.now() < until) {
-      await cx.sleep(4);
+      await wait(cx.sleep(4));
       if (!mine() || this.next !== p.id) return;
       // ScrollHandle keeps the previous visit's measurements while hidden.
       if (last === p.layout) continue;
@@ -273,7 +285,7 @@ export class Chat {
     } else if (topic.startsWith("chat:")) {
       const p = this.pages.get(topic.slice(5));
       // One we left before it was opened: the request to follow it came last.
-      if (!p || p !== this.now && p.id !== this.next) { if (p?.sure && d.snapshot) p.hear(d); this.unfollow(topic.slice(5)); return false; }
+      if (!p || p !== this.now && p.id !== this.next) { this.unfollow(topic.slice(5)); return false; }
       // The agent shows something: beside its own conversation only, and the keyboard stays where it is.
       if (d.show) { if (p === this.now && store.chatShown()) this.present(p, d.show); return false; }
       if (d.snapshot) {
@@ -340,14 +352,7 @@ export class Chat {
   /** Brings the views in line with it; true when some came or went. Makes views, so never during a drawing. */
   settle(p) {
     const gone = p.gone.splice(0);
-    return this.whole.run(() => { for (const s of gone) drop(s); return this.arrange(p); }, () => { p.gone.push(...gone); this.free(p); });
-  }
-  /** Whoever was scrolling, loading or opening this page was cut short with it: nobody would ever say that it's over. */
-  free(p) {
-    p.lift = p.mark = p.loading = p.range = null;
-    if (p === this.now) this.jumping = null;
-    // The page was on its way to the screen: once more, but not without end.
-    if (this.next === p.id && this.twice !== this.want) { this.twice = this.want; this.want = null; }
+    return this.cuts.run(() => { for (const s of gone) drop(s); return this.arrange(p); }, () => { p.gone.push(...gone); p.range = null; });
   }
   arrange(p) {
     this.watched(p);
@@ -386,30 +391,36 @@ export class Chat {
     const view = p.reading, next = direction === "after", id = view.items[next ? view.items.length - 1 : 0]?.id;
     if (!id || p.loading || p.retry === direction || !(next ? p.past : view.older)) return;
     const token = p.loading = { direction };
-    cx.spawn(async cx => {
+    cx.spawn(cx => this.cuts.steps(async wait => {
       try {
         if (!p.paged) {
           token.before = id;
-          await this.extend(cx, p);
+          await wait(this.extend(cx, p));
           if (p.loading === token) p.retry = direction;
           return;
         }
-        const page = await this.engine.call("chat.history", { chat: p.id, [direction]: id, limit: PAGE });
+        const page = await wait(this.engine.call("chat.history", { chat: p.id, [direction]: id, limit: PAGE }));
         // Keep the measurements and their native target in one layout.
-        while (p.lift && p.loading === token && p === this.now) await cx.sleep(16);
+        while (p.lift && p.loading === token && p === this.now) await wait(cx.sleep(16));
         if (p.loading !== token || p !== this.now && p.id !== this.next || view !== p.reading) return;
         const count = p.items.length;
         if (next ? p.browse(page) : view.prepend(page)) {
           if (p.items.length !== count) this.rail.update(p, { added: p.items.length - count });
           if (p.stick) p.scroll.scroll_to_item(END);
           this.settle(p);
+          p.missed = 0;
         } else p.retry = direction;
       } catch {
         if (p.loading === token) p.retry = direction;
       } finally {
         if (p.loading === token) { p.loading = null; cx.notify(); }
       }
-    });
+    }, () => {
+      if (p.loading !== token) return;
+      // The place on the page asks for it again by itself, a few times.
+      p.loading = null; p.missed = (p.missed ?? 0) + 1;
+      if (p.missed > 3) { p.missed = 0; p.retry = direction; }
+    }));
   }
   /** First measure the new views out of sight. During the one layout that
    *  precedes a native scroll, offset both columns by their added height.
@@ -420,30 +431,31 @@ export class Chat {
     const mine = p.lift = { step: 0 };
     p.mark = markAt(list[from], { y: 0 });
     p.shown += n;
-    this.settle(p); cx.notify();
-    cx.spawn(async cx => {
+    const undo = () => { if (p.lift === mine) p.lift = p.mark = p.range = null; };
+    this.cuts.run(() => { this.settle(p); cx.notify(); }, undo);
+    cx.spawn(cx => this.cuts.steps(async wait => {
       for (let frame = 0; frame < 12; frame++) {
-        await cx.sleep(16);
+        await wait(cx.sleep(16));
         if (p.lift !== mine) return;
         const earlier = viewport(p).older;
         if (earlier.every(w => p.heights.has(w.key) && !p.seats.get(w.key)?.waits)) break;
       }
       mine.step = 1; cx.notify();
-      await cx.sleep(24);
+      await wait(cx.sleep(24));
       if (p.lift !== mine) return;
       mine.step = 2;
       p.scroll.scroll_to_item(MARK); cx.notify();
       // A slow frame can keep the old offset through another wheel event.
       // Never reuse the native target for a second prepend until it landed.
       for (let frame = 0; frame < 12; frame++) {
-        await cx.sleep(16);
+        await wait(cx.sleep(16));
         if (p.lift !== mine) return;
         if (mine.offset !== undefined && p.scroll.offset().y - mine.offset >= mine.up / 2) break;
       }
       p.lift = p.mark = null;
       p.range = null;
       this.settle(p); cx.notify();
-    });
+    }, undo));
   }
   remember(p, key) {
     if (p.lift || this.jumping || p.paging || p.framing) return;
@@ -470,7 +482,7 @@ export class Chat {
    *  Mount the destination before it can become visible. */
   frame(p) {
     p.range = p.size = null;
-    const token = p.framing = {};
+    const token = p.framing = { at: Date.now() };
     this.cx.timer.after(100, cx => {
       if (p.framing !== token) return;
       p.framing = null;
@@ -503,9 +515,9 @@ export class Chat {
     const step = Math.max(1, vh - this.cut(p) - 48);
     p.stick = false; p.place = null; p.downUntil = down ? Date.now() + 500 : 0;
     p.target = down ? s.offset().y + vh + step : Math.max(0, s.offset().y - step);
-    p.paging = true;
+    p.paging = { at: Date.now() };
     s.scroll_to_item(TARGET); cx.notify();
-    this.cx.timer.after(65, cx => { p.paging = false; if (p === this.now) this.watch(cx); });
+    this.cx.timer.after(65, cx => { p.paging = null; if (p === this.now) this.watch(cx); });
     return true;
   }
   wheel(e, cx, p) {
@@ -519,9 +531,9 @@ export class Chat {
   // Input precedes native layout. Coalesce events and sample once after it.
   sampleScroll(p) {
     if (p.checking) return;
-    p.checking = true;
+    p.checking = { at: Date.now() };
     this.cx.timer.after(16, cx => {
-      p.checking = false;
+      p.checking = null;
       if (p !== this.now) return;
       this.watch(cx);
       if (p.dragUntil > Date.now()) this.sampleScroll(p);
@@ -540,10 +552,12 @@ export class Chat {
   }
   /** Stays at the end while new text comes, until the person scrolls up. */
   watch(cx) {
-    if (this.whole.mend()) cx.notify();
+    if (this.cuts.mend()) cx.notify();
     if (this.stale) { this.stale = false; cx.notify(); }
     const p = this.now;
     if (!p || window()?.visible === false || !store.chatShown()) return;
+    // Each of them ends by a timer, and a call that was cut takes the timers it asked for with it.
+    for (const k of ["framing", "paging", "checking"]) if (p[k] && Date.now() - p[k].at > STUCK) p[k] = null;
     // The call that lost a view may have been cut short before it asked for a drawing.
     if (!this.late && [...p.seats.values()].some(x => !born(x))) cx.notify();
     // The clocks of what is going on, once a second.
@@ -660,7 +674,7 @@ export class Chat {
   /** Brings one item to the top of the view, loading and unfolding what hides it. */
   jump(cx, p, id) {
     const token = this.jumping = {}, current = () => this.jumping === token && p === this.now;
-    return new Promise(done => cx.spawn(async cx => {
+    return new Promise(done => cx.spawn(cx => this.cuts.steps(async wait => {
       p.lift = p.loading = null;
       p.stick = false; p.place = null; p.downUntil = 0;
       const start = !id;
@@ -671,12 +685,12 @@ export class Chat {
           const back = this.found?.hits.find(i => i.id === id)?.from_end;
           const saved = p.prompts?.find(i => i.id === id)?.back;
           const distance = start ? p.older : saved;
-          await this.extend(cx, p, back ?? (p.items.length + (distance ?? 0))).catch(() => {});
+          await wait(this.extend(cx, p, back ?? (p.items.length + (distance ?? 0))).catch(() => {}));
           // A cut journal only knows it has a prefix until the first read.
-          if (current() && start && p.older) await this.extend(cx, p, p.items.length + p.older).catch(() => {});
+          if (current() && start && p.older) await wait(this.extend(cx, p, p.items.length + p.older).catch(() => {}));
         } else {
           const where = start ? { first: true } : { around: id };
-          const page = await this.engine.call("chat.history", { chat: p.id, ...where, limit: PAGE }).catch(() => null);
+          const page = await wait(this.engine.call("chat.history", { chat: p.id, ...where, limit: PAGE }).catch(() => null));
           if (!current()) return done();
           const count = p.items.length;
           if (!page || !p.browse(page)) { this.failed = T("Could not load that message"); cx.notify(); return done(); }
@@ -700,16 +714,16 @@ export class Chat {
       // A scroll goes only as far as it takes to show a point. So first one a screen below the place, then one a little above it: from either side the place ends up near the top.
       const over = this.found ? 100 : 60, to = y => { p.mark = markAt(list[at], { y, hit: id }); if (this.settle(p)) cx.notify(); p.scroll.scroll_to_item(MARK); cx.notify(); };
       to(p.scroll.viewport_size().height - over);
-      await cx.sleep(120);
+      await wait(cx.sleep(120));
       if (!current()) return done();
       to(-over - this.cut(p));
       // Leave the marker in place through native layout before a prepend
       // can reuse it, including on a monitor drawing at 30 Hz.
-      await cx.sleep(75);
+      await wait(cx.sleep(75));
       if (!current()) return done();
       if (this.settle(p)) cx.notify();
       done();
-    })).finally(() => { if (current()) this.jumping = null; });
+    }, done))).finally(() => { if (current()) this.jumping = null; });
   }
 
   /** The checkout a page is in; outside git, and until it's known, its folder. */
@@ -758,13 +772,13 @@ export class Chat {
         try {
           if (question) {
             const copy = await this.engine.call("chat.new", { of: p.id, fork: s.session, agent: p.agent, cwd: p.cwd, title: question.slice(0, 60), mode: s.mode, model: s.model, effort: s.effort });
-            await this.engine.call("chat.send", { chat: copy.chat, text: question, files: [] });
+            await this.engine.once(cx, "chat.send", { chat: copy.chat, text: question, files: [] });
             if (this.now === p && store.chatShown()) { this.created = copy.chat; store.openChat(copy); }
-          } else if (instructions) await this.engine.call("chat.send", { chat: p.id, text: "/compact " + instructions, files: [], later: true });
+          } else if (instructions) await this.engine.once(cx, "chat.send", { chat: p.id, text: "/compact " + instructions, files: [], later: true });
           else if (title) await this.engine.call("chat.set", { chat: p.id, title });
           else {
             await this.engine.call("chat." + action, { chat: p.id });
-            if (action === "clear" && this.now === p) this.whole.run(() => { this.home(p); this.settle(p); }, () => { p.busy = false; });
+            if (action === "clear" && this.now === p) this.cuts.run(() => { this.home(p); this.settle(p); }, () => { p.busy = false; });
           }
         } catch (e) {
           if (!c.text) c.set(text);
@@ -813,78 +827,90 @@ export class Chat {
     // Without one the words stay until they stand in the conversation: a moment with neither would be a blink.
     let stays = p.id === "new" && store.draft().tree !== "new";
     const free = () => { if (stays) { stays = false; p.composer.less(kept); } };
-    if (!apart) { if (edit) this.unedit(null, p); else if (!stays) p.composer.clear(); }
-    cx.spawn(async cx => {
-      // `q`: the chat it goes to. Words that didn't get through come back into its field.
-      let q = p.id === "new" ? null : p, had = new Map();
-      const back = () => {
-        const to = q ?? p;
-        if (apart || stays) ; else if (edit) { const was = to.composer.held; to.composer.set(kept.text); to.composer.files = kept.files; to.edit = { ...edit, was }; } else to.composer.put(kept);
-        if (p.id === "new") q?.say(null);
-      };
-      try {
-        if (!q) q = await this.begin(cx, p, text, title, free);
-        const shown = this.now === q;
-        this.whole.run(() => { if (shown) this.home(q); this.settle(q); cx.notify(); }, () => { back(); p.busy = false; });
-        had = q.theirs;
-        if (p !== q && shown) await this.engine.call("chat.open", { chat: q.id, limit: PAGE });
-        await this.engine.call("chat.send", { chat: q.id, text, files, ...(edit && !apart ? { instead: edit.id } : swift ? {} : { later: true }) })
-          .catch(async e => { if (!unlinked(e.message) || !await this.arrived(cx, q, text, had)) throw e; });
-        if (list.length) store.markSent(list);
-        if (shown && this.now === q) q.composer.focus();
-      } catch (e) {
-        this.failed = e;
-        back();
+    // Words that didn't get through come back into the field, once.
+    let back = to => {
+      back = () => {};
+      if (apart || stays) return;
+      if (edit) { const was = to.composer.held; to.composer.set(kept.text); to.composer.files = kept.files; to.edit = { ...edit, was }; } else to.composer.put(kept);
+    };
+    // `q`: the chat it goes to. A call was cut: nothing more would come of this message, so the field is free for the next.
+    const undo = q => {
+      const there = q && store.opened().chat === q.id;
+      back(there ? q : p);
+      if (q && q !== p) {
+        q.say(null);
+        if (this.at === q.id) this.want = null;
+        // Nobody has seen this one, and the next try makes another.
+        if (!there) this.engine.call("chat.close", { chat: q.id }).catch(() => {});
       }
-      if (p.id === "new") q?.say(null);
       p.busy = false;
-      // Until now a message on its way was still a draft, in case the app went.
-      for (const x of new Set([p, q ?? p])) this.keep(null, x);
-      if (q && this.now === q) this.settle(q);
+    };
+    this.cuts.run(() => {
+      if (!apart) { if (edit) this.unedit(null, p); else if (!stays) p.composer.clear(); }
       cx.notify();
-    });
-    cx.notify();
-  }
-  /** The link went while a message was on its way. Once it's back the engine tells whether it has it: words that got there don't come back into the field to be sent twice. */
-  async arrived(cx, q, text, had) {
-    for (let i = 0; i < 100 && !this.engine.ws; i++) await cx.sleep(100);
-    // What it has comes before the answer. `sure`: `hear` takes it even for a page the person has left.
-    q.sure = true;
-    try { await this.engine.call("chat.open", { chat: q.id, limit: PAGE }); } finally { q.sure = false; }
-    return q.arrived(text, had);
+      cx.spawn(async cx => {
+        const link = this.engine.ws;
+        let q = p.id === "new" ? null : p;
+        try {
+          if (!q) q = await this.begin(cx, p, text, title, free, undo);
+          const shown = this.now === q;
+          this.cuts.run(() => { if (shown) this.home(q); this.settle(q); cx.notify(); }, () => undo(q));
+          if (p !== q && shown) await this.engine.call("chat.open", { chat: q.id, limit: PAGE });
+          await this.engine.once(cx, "chat.send", { chat: q.id, text, files, ...(edit && !apart ? { instead: edit.id } : swift ? {} : { later: true }) });
+          p.busy = false;
+          if (list.length) store.markSent(list);
+          if (shown && this.now === q) q.composer.focus();
+        } catch (e) {
+          p.busy = false;
+          this.failed = e;
+          // An engine that ended before a new thread got anywhere has forgotten it: the words stay on the page for a new one.
+          const forgotten = q && q !== p && this.engine.ws !== link && !this.chats.list.some(c => c.id === q.id);
+          back(q && !forgotten ? q : p);
+        }
+        if (p.id === "new") q?.say(null);
+        // Until now a message on its way was still a draft, in case the app went.
+        for (const x of new Set([p, q ?? p])) this.keep(null, x);
+        if (q && this.now === q) this.settle(q);
+        cx.notify();
+      });
+    }, () => undo());
   }
   /** Makes a chat for its first message and shows it, with the message in it already. A person who has gone elsewhere meanwhile stays there. */
-  async begin(cx, p, text, title, free) {
+  async begin(cx, p, text, title, free, undo) {
     let d = store.draft();
     const agent = store.lastAgent(), set = this.chosen(p);
     if (!d.project) throw new Error(T("Choose a project##ask"));
     // The checkout chosen last time may be gone by now: then it's the project's own, as the row under the field says.
     if (d.tree && d.tree !== "new") d = there(d, await this.folders.trees(d.project));
-    const r = await this.engine.call("chat.new", { agent, ...startOf(d), title, ...set }), q = this.page(cx, r.chat, agent, r.cwd);
-    if (d.tree === "new") this.folders.forget(d.project);
-    // The next one doesn't start in a new worktree by itself, nor in one that is gone.
-    if (store.draft().project === d.project && (d.tree === "new" || !d.tree)) store.setDraft({ tree: null, from: null });
-    q.ready = true; q.say(text); free();
-    // The field has just let go of these words: they are there at once.
-    q.fresh.clear();
-    // Known already, as a rule: the row under the field has it from the first moment.
-    const git = d.tree !== "new" && this.folders.checkouts(d.project);
-    if (git) q.branch = where(d, git).branch;
-    store.setFold(r.project, true);
-    if (this.at !== "new" || !store.chatShown()) return q;
-    // What was written while it was made goes on in it.
-    if (p.composer.full) { q.composer.put(p.composer.held); p.composer.clear(); }
-    // The field goes down from the middle to its place under the conversation.
-    q.from = { at: Date.now(), rise: this.fresh.rise(this.height) };
-    store.openChat({ chat: r.chat, agent, cwd: r.cwd, project: r.project, title });
-    this.want = store.opened().at; this.await(null); this.at = r.chat;
-    this.branch(q);
-    return q;
+    const r = await this.engine.call("chat.new", { agent, ...startOf(d), title, ...set });
+    let q = null;
+    return this.cuts.run(() => {
+      q = this.page(cx, r.chat, agent, r.cwd);
+      if (d.tree === "new") this.folders.forget(d.project);
+      // The next one doesn't start in a new worktree by itself, nor in one that is gone.
+      if (store.draft().project === d.project && (d.tree === "new" || !d.tree)) store.setDraft({ tree: null, from: null });
+      q.ready = true; q.say(text); free();
+      // The field has just let go of these words: they are there at once.
+      q.fresh.clear();
+      // Known already, as a rule: the row under the field has it from the first moment.
+      const git = d.tree !== "new" && this.folders.checkouts(d.project);
+      if (git) q.branch = where(d, git).branch;
+      store.setFold(r.project, true);
+      if (this.at !== "new" || !store.chatShown()) return q;
+      // What was written while it was made goes on in it.
+      if (p.composer.full) { q.composer.put(p.composer.held); p.composer.clear(); }
+      // The field goes down from the middle to its place under the conversation.
+      q.from = { at: Date.now(), rise: this.fresh.rise(this.height) };
+      store.openChat({ chat: r.chat, agent, cwd: r.cwd, project: r.project, title });
+      this.want = store.opened().at; this.await(null); this.at = r.chat;
+      this.branch(q);
+      return q;
+    }, () => undo(q));
   }
   /** `of`: the child that asks, if it isn't this thread; `list`: comments said with it; `kept`: what was in the field, to put back if it doesn't get there. */
   answer(cx, p, { ask, of }, a, list = [], kept = null) {
     cx.spawn(cx => this.guard(cx, async () => {
-      try { await this.engine.call("chat.answer", { chat: of?.id ?? p.id, ask: ask.id, ...a }); }
+      try { await this.engine.once(cx, "chat.answer", { chat: of?.id ?? p.id, ask: ask.id, ...a }); }
       catch (e) { if (kept) p.composer.put(kept); throw e; }
       if (list.length) store.markSent(list);
     }));

@@ -757,6 +757,7 @@ export default {
   "{} subagent|{} subagents": "{} субагент|{} субагента|{} субагентов",
   "{} action|{} actions": "{} действие|{} действия|{} действий",
   "The engine is restarting": "Движок перезапускается",
+  "The link to the engine broke, and this didn't get through. Send it again": "Связь с движком оборвалась, и это до него не дошло. Отправь ещё раз",
   "The engine isn't ready yet": "Движок ещё не готов",
   "in {} day|in {} days": "через {} день|через {} дня|через {} дней",
   "{} page|{} pages": "{} страница|{} страницы|{} страниц",

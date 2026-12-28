@@ -4,7 +4,7 @@ import { WebSocket } from "websocket";
 import { exec, home, checking } from "herdr";
 import { keep, known } from "./known.js";
 import { T } from "./lang.js";
-import { inTurn } from "./mail.js";
+import { inTurn, once } from "./mail.js";
 import { EARLY, GONE, unlinked } from "./talk.js";
 
 export const BIN = (nativeWindows ? slash(home()) : home()) + "/.local/bin/herdr-kitd" + (nativeWindows ? ".exe" : "");
@@ -164,6 +164,9 @@ export class Engine {
       this.send(JSON.stringify({ id, op, ...args }, nativeWindows ? paths : undefined)).catch(fail);
     });
   }
+
+  /** For what must not happen twice: see `once` in mail.js. */
+  once(cx, op, args) { return once({ call: (op, args) => this.call(op, args), linked: () => Boolean(this.ws), rest: ms => sleep(cx, ms) }, op, args); }
 
   /** Topics that change while the copy lives, such as the folder on screen. */
   follow(topic) { this.topics.push(topic); if (this.ws) this.sub(topic); }

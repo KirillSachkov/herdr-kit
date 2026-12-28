@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { again, born, letGo, sweep, tell } from "../herdr/mods/kit/seats.js";
-import { Whole } from "../herdr/mods/kit/whole.js";
+import { Cuts } from "../herdr/mods/kit/cuts.js";
+import { again, born, letGo, sought, sweep, tell } from "../herdr/mods/kit/seats.js";
 
 /** Herdr as far as views go: `new` only puts a view in a queue, a call cut short takes the queue with it, and a handle of a view that isn't there throws. */
 function herdr() {
@@ -63,7 +63,7 @@ test("a view that never gets made is asked for ever more rarely", () => {
 });
 
 test("work that was cut is undone from the next call, the inner first, and once", () => {
-  const w = new Whole(), said: string[] = [];
+  const w = new Cuts(), said: string[] = [];
   // What the next call would do, done while the work still stands in the middle: that is where a cut leaves it.
   w.run(() => w.run(() => { expect(w.mend()).toBe(true); }, () => said.push("inner")), () => said.push("outer"));
   expect(said).toEqual(["inner", "outer"]);
@@ -71,9 +71,54 @@ test("work that was cut is undone from the next call, the inner first, and once"
 });
 
 test("work that ended is left alone, also when it failed", () => {
-  const w = new Whole(), said: string[] = [];
+  const w = new Cuts(), said: string[] = [];
   expect(w.run(() => 7, () => said.push("a"))).toBe(7);
   expect(() => w.run(() => { throw new Error("no"); }, () => said.push("b"))).toThrow("no");
   expect(w.mend()).toBe(false);
   expect(said).toEqual([]);
+});
+
+test("work that waits is undone when it is cut between two waits, and left alone while it waits", async () => {
+  const w = new Cuts(), said: string[] = [], never = new Promise(() => {});
+  let go = () => {};
+  const work = w.steps(async wait => {
+    await wait(new Promise<void>(r => { go = r; }));
+    // Here a cut would leave it: the next call finds it in the middle.
+    expect(w.mend()).toBe(true);
+    await wait(never);
+  }, () => said.push("undone"));
+  void work;
+  await Bun.sleep(1);
+  expect(w.mend()).toBe(false);
+  go(); await Bun.sleep(1);
+  expect(said).toEqual(["undone"]);
+  expect(w.mend()).toBe(false);
+});
+
+test("work that waits ends as it would alone: with its answer, or with what went wrong", async () => {
+  const w = new Cuts();
+  expect(await w.steps(async wait => (await wait(Promise.resolve(3))) + 1, () => {})).toBe(4);
+  expect(await w.steps(async wait => { try { await wait(Promise.reject(new Error("no"))); } catch (e: any) { return e.message; } }, () => {})).toBe("no");
+  await expect(w.steps(async wait => { await wait(Promise.reject(new Error("gone"))); }, () => {})).rejects.toThrow("gone");
+  expect(w.mend()).toBe(false);
+});
+
+test("an undo that is cut itself leaves the others for the next call", () => {
+  const w = new Cuts(), said: string[] = [];
+  let first = true;
+  w.run(() => w.run(() => {
+    expect(() => w.mend()).toThrow("cut");
+    expect(said).toEqual([]);
+    expect(w.mend()).toBe(true);
+  }, () => { if (first) { first = false; throw new Error("cut"); } }), () => said.push("outer"));
+  expect(said).toEqual(["outer"]);
+});
+
+test("a visual that never came is asked for again, and given up after a few times in a row", () => {
+  expect(sought(undefined)).toEqual({ have: null, lost: 0, over: false });
+  const there = { hold: { made: true }, lost: 2 };
+  expect(sought(there)).toEqual({ have: there, lost: 0, over: false } as any);
+  let was: any, n = 0;
+  for (; n < 20; n++) { const { lost, over } = sought(was); if (over) break; was = { hold: {}, lost }; }
+  expect(n).toBe(4);
 });

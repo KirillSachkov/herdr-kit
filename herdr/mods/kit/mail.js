@@ -1,4 +1,6 @@
 // Requests from one part of the window to another: each part is a copy of the mod, and all they share are Herdr's shared values. No drawing here, tests/place.test.ts runs it.
+import { T } from "./lang.js";
+import { GONE, unlinked } from "./talk.js";
 
 /** One box: the newest letter is the only one. `get` and `set` reach the shared value; a letter older than `fresh` ms is nobody's. */
 export const mail = (get, set, fresh = 5000, clock = Date.now) => ({
@@ -33,6 +35,22 @@ export function inTurn(write, room = 4, clock = Date.now) {
   // A write belongs to the view it was asked from. When that view goes, Herdr never says that the write is through: its place would stay taken, and after `room` of them nothing more would be sent.
   send.free = ms => { for (const [k, at] of [...busy]) if (clock() - at > ms) busy.delete(k); next(); };
   return send;
+}
+
+/** For what must not happen twice, such as a message: it goes with a mark of its own. When the link goes before the answer, the engine is asked by the mark whether that was done, as soon as the link is back. No word for `long`, or an engine that knows no marks: it counts as not done.
+ *  `call(op, args)` asks the engine, `linked()`: whether the link is there, `rest(ms)` waits. */
+export async function once({ call, linked, rest, clock = Date.now }, op, args, long = 60_000) {
+  const mark = `${clock()}-${Math.random().toString(36).slice(2, 10)}`;
+  let gone;
+  try { return await call(op, { ...args, mark }); } catch (e) { if (e.message !== GONE) throw e; gone = e; }
+  for (const from = clock(); clock() - from < long; await rest(200)) {
+    if (!linked()) continue;
+    // null: the link went again.
+    const done = await call("chat.sent", { chat: args.chat, mark }).catch(e => unlinked(e.message) ? null : false);
+    if (done) return;
+    if (done === false) throw Object.assign(new Error(T("The link to the engine broke, and this didn't get through. Send it again")), { said: true });
+  }
+  throw gone;
 }
 
 /** The list of projects between the window and the engine. The window shows a press at once and tells the engine after; what the engine says counts once it knows of every press.

@@ -11,7 +11,7 @@ import { base, only } from "./model.js";
 import { FADE, Motion } from "./motion.js";
 import { codeFont, fontKey } from "./font.js";
 import { prose } from "./prose.js";
-import { again, letGo } from "./seats.js";
+import { again, letGo, sought } from "./seats.js";
 import { Selections } from "./selection.js";
 import { measured, zoom } from "./size.js";
 import * as store from "./store.js";
@@ -63,12 +63,11 @@ export class Turn extends View {
     return meter?.watching ? meter.time("turn", draw) : draw();
   }
 
-  /** The view of one visual; null while it's being made, false when it can't be. What the person set there stays with the page. */
+  /** The view of one visual; null while it's being made, "none" when it can't be. What the person set there stays with the page. */
   visual(p, key, source, width) {
-    const seat = this.seat, all = seat.visuals, type = fontKey(), was = all.get(key), have = was?.hold.free ? was : null, lost = was && !have ? was.lost + 1 : 0, kept = p.set.get(key) ?? p.set.set(key, {}).get(key), props = { key, source, width, kept, host: seat.host ??= { get engine() { return seat.chat.engine; }, go: url => this.chat.go(p, url), say: text => this.chat.say(p, text), still: () => this.chat.still(p) } };
+    const seat = this.seat, all = seat.visuals, type = fontKey(), { have, lost, over } = sought(all.get(key)), kept = p.set.get(key) ?? p.set.set(key, {}).get(key), props = { key, source, width, kept, host: seat.host ??= { get engine() { return seat.chat.engine; }, go: url => this.chat.go(p, url), say: text => this.chat.say(p, text), still: () => this.chat.still(p) } };
     if (have?.source === source && have.width === width && have.type === type) return have.view;
-    // Its `init` gives `free`: without it Herdr never made the view. Asked for again, but not for ever: a block that can't be made would stop the window each time.
-    if (lost < 4 && !this.drawing.has(key)) {
+    if (!over && !this.drawing.has(key)) {
       this.drawing.add(key);
       this.motion.cx.spawn(async cx => {
         // Until the first wait it's still the drawing.
@@ -80,8 +79,8 @@ export class Turn extends View {
         cx.notify();
       });
     }
-    seat.waits ||= !have && lost < 4;
-    return have?.view ?? (lost < 4 ? null : false);
+    seat.waits ||= !have && !over;
+    return have?.view ?? (over ? "none" : null);
   }
 
   /** What was pressed stays where it is: the view stops following the end. */
@@ -229,7 +228,7 @@ export class Turn extends View {
   fault(t, p, i) {
     const x = p.turns.at(-1), last = p.items.at(-1) === i, fresh = Boolean(x?.user) && !x.user.mid && x.rest.every(r => r.kind === "error");
     const words = fresh ? { text: x.user.text, files: (x.user.files ?? []).map(f => f.path), instead: x.user.id } : { text: T("Go on from where you stopped"), files: [] };
-    const next = other(p.agent), go = (cx, before) => { p.stick = true; cx.spawn(cx => this.chat.guard(cx, async () => { await before?.(); await this.chat.engine.call("chat.send", { chat: p.id, ...words }); })); };
+    const next = other(p.agent), go = (cx, before) => { p.stick = true; cx.spawn(cx => this.chat.guard(cx, async () => { await before?.(); await this.chat.engine.once(cx, "chat.send", { chat: p.id, ...words }); })); };
     return trouble(t, p, i, last, { fresh, again: cx => go(cx),
       handoff: () => {
         const row = this.chat.threads().find(r => r.kind === "past" && r.chat === p.id && r.active);

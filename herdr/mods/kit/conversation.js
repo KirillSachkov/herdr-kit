@@ -130,11 +130,6 @@ export class Conversation {
     return true;
   }
 
-  /** The messages of the person the engine has, those in the queue too, by id. */
-  get theirs() { return new Map([...this.items.filter(i => i.kind === "user"), ...(this.state?.queue ?? [])].map(i => [i.id, i.text])); }
-  /** Whether a message got there though its answer didn't: `had` is `theirs` from before it was sent. */
-  arrived(text, had) { return [...this.theirs].some(([id, said]) => !had.has(id) && (said ?? "").trim() === text.trim()); }
-
   /** What the engine tells of this chat. `first`: its first words; `done`: the turn that has just ended. */
   hear(d) {
     const said = { first: false, done: null };

@@ -121,6 +121,11 @@ try {
   await g.call("chat.send", { chat: gc, text: "never arrived", files: [] }); await g.call("chat.stop", { chat: gc }); await until(6000, () => g.st.status === "idle"); await sleep(300);
   check(g.st.status === "idle" && g.st.queue.length === 1 && g.st.queue[0].text === "never arrived" && ![...g.items.values()].some(i => i.text === "never arrived" && i.kind === "user"), "a message the agent didn't take waits after Stop", JSON.stringify(g.st.queue));
 
+  // The link goes while a message is on its way: the next one asks after it, and waits for its end.
+  const lone = await Link.open(), nc = await start(lone, "hello"), other = await Link.open(); await until(8000, () => lone.st.status === "idle");
+  lone.call("chat.send", { chat: nc, text: "said once", files: [], mark: "s1" }).catch(() => {}); await sleep(5); lone.ws.close();
+  check(await other.call("chat.sent", { chat: nc, mark: "s1" }) === true, "a message whose sender lost the link is known by its mark");
+
   // Of the agents started ahead of time only the last one is kept.
   for (const effort of ["low", "medium", "high"]) await g.call("chat.prepare", { agent: "claude", cwd, mode: "ask", effort });
   const spares = () => x("ps", ["-axo", "command="]).toString().split("\n").filter(l => l.includes(root) && /--effort (low|medium|high)/.test(l) && l.includes("--permission-mode default")).length;
@@ -130,7 +135,7 @@ try {
   const ask = await Link.open(), ac = await start(ask, "ask");
   await until(5000, () => ask.st.asks?.length);
   const question = ask.st.asks[0].id, host = a.host;
-  await ask.call("chat.send", { chat: ac, text: "once only", later: true });
+  await ask.call("chat.send", { chat: ac, text: "once only", later: true, mark: "m1" });
   process.kill(a.pid, "SIGKILL"); await until(3000, () => gone);
   rmSync(join(root, "state/daemon.json"), { force: true });
   serve(); a = await info();
@@ -138,6 +143,7 @@ try {
   await until(3000, () => back.st.asks?.length);
   check(a.host === host && back.st.asks[0].id === question && back.st.queue.length === 1,
     "after a crash the same agent still waits for the same answer");
+  check(await back.call("chat.sent", { chat: ac, mark: "m1" }) === true && await back.call("chat.sent", { chat: ac, mark: "m2" }) === false, "and a window whose link went learns which of its messages got there");
   await back.call("chat.answer", { chat: ac, ask: question, choice: "deny" });
   await until(8000, () => back.st.status === "idle" && [...back.items.values()].at(-1)?.text?.includes("once only"));
   check([...back.items.values()].filter(i => i.kind === "user" && i.text === "once only").length === 1 && !back.st.queue.length,

@@ -19,9 +19,9 @@ const STATE = { done: "ansi2", now: "working", bad: "blocked", todo: "dim" };
 const sum = l => l.reduce((a, b) => a + b, 0), md = v => String(v ?? "").replaceAll("|", "\\|");
 const asTable = (columns, rows) => [columns, columns.map(() => "---"), ...rows].map(r => `| ${r.map(md).join(" | ")} |`).join("\n");
 
-/** props: { key, source, width, host, kept, hold }. `host`: { go(url), say(text), still(), engine }; `kept`: what the person set, it outlives the view; `hold`: gets `free`, for what has to be let go of, at the end of `init`: by it the turn knows the view is there. */
+/** props: { key, source, width, host, kept, hold }. `host`: { go(url), say(text), still(), engine }; `kept`: what the person set, it outlives the view; `hold`: gets `free`, for what has to be let go of, and last `made`: by it the turn knows the view is there. */
 export class Visual extends View {
-  init(props, cx) { this.cx = cx; this.sliders = new Map(); this.made = new Map(); this.firm = new Map(); this.past = new Map(); props.hold.waits = () => this.waits; this.take(props); props.hold.free = () => { for (const s of this.sliders.values()) s.release(); this.sliders.clear(); }; }
+  init(props, cx) { this.cx = cx; this.sliders = new Map(); this.made = new Map(); this.firm = new Map(); this.past = new Map(); props.hold.waits = () => this.waits; props.hold.free = () => { for (const s of this.sliders.values()) s.release(); this.sliders.clear(); }; this.take(props); props.hold.made = true; }
   update(props) { this.take(props); }
   take({ key, source, width, host, kept }) {
     Object.assign(this, { key, width, host, kept });

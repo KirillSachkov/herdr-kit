@@ -3,8 +3,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { build, keyOf, names, noteHeight } from "../herdr/mods/kit/diff.js";
 import { Folders } from "../herdr/mods/kit/folders.js";
-import { inTurn, mail, talk } from "../herdr/mods/kit/mail.js";
+import { inTurn, mail, once, talk } from "../herdr/mods/kit/mail.js";
 import { target } from "../herdr/mods/kit/markdown.js";
+import { EARLY, GONE } from "../herdr/mods/kit/talk.js";
 import { blockOf, left, next, pick, room, runs, sides, SLOTS } from "../herdr/mods/kit/slots.js";
 import { folderOf, startOf, there, where } from "../herdr/mods/kit/where.js";
 
@@ -34,6 +35,29 @@ test("a write nobody will ever hear of gives its place back", async () => {
   expect(sent.length).toBe(4);
   ends[2](); await Bun.sleep(1);
   expect(sent.length).toBe(5);
+});
+
+test("a message whose answer was lost is asked about by its mark, and only one the engine hasn't got comes back", async () => {
+  let up = true, now = 0, sent: any[] = [], has = true;
+  const go = (answer: (op: string, args: any) => Promise<any>) => once({ call: (op, args) => { sent.push([op, args]); return answer(op, args); }, linked: () => up, rest: async ms => { now += ms; if (now >= 1000) up = true; }, clock: () => now }, "chat.send", { chat: "a", text: "go on" }, 5000);
+  const gone = () => { up = false; return Promise.reject(new Error(GONE)); };
+  // It got there: nothing comes back. The question waits for the link, and is asked again when that goes again.
+  let n = 0;
+  await go(op => op === "chat.send" ? gone() : n++ ? Promise.resolve(has) : (up = false, now = 0, Promise.reject(new Error(GONE))));
+  expect(sent.map(x => x[0])).toEqual(["chat.send", "chat.sent", "chat.sent"]);
+  expect(sent[0][1].mark).toBe(sent[1][1].mark);
+  // It didn't, and an engine that knows no marks can't tell.
+  has = false; now = 0;
+  await expect(go(op => op === "chat.send" ? gone() : Promise.resolve(has))).rejects.toThrow("didn't get through");
+  now = 0;
+  await expect(go(op => op === "chat.send" ? gone() : Promise.reject(new Error("unknown")))).rejects.toThrow("didn't get through");
+  // Refused, or never on its way: no question.
+  sent = [];
+  for (const why of ["The chat is busy", EARLY]) await expect(go(() => Promise.reject(new Error(why)))).rejects.toThrow(why);
+  expect(sent.length).toBe(2);
+  // No link for good: the words come back all the same.
+  const never = once({ call: () => Promise.reject(new Error(GONE)), linked: () => false, rest: async ms => { now += ms; }, clock: () => now }, "chat.send", { chat: "a" });
+  await expect(never).rejects.toThrow(GONE);
 });
 
 test("the list of projects follows the engine, and no press is lost on the way", async () => {

@@ -19,5 +19,13 @@ export function sweep(seats) {
 /** Lets go of a view. One that was never made has nothing to let go of. */
 export function letGo(view) { try { view.release(); } catch { /* not there */ } }
 
+/** After so many in a row that never came a view is given up: one that can't be made would stop the window each time. */
+const TRIES = 4;
+/** The same for the view of a visual, whose `init` says `made` in its `hold`. `was`: what is known of it; `have`: the same, once the view is there; `lost`: how many in a row never came. */
+export function sought(was) {
+  const have = was?.hold.made ? was : null, lost = was && !have ? was.lost + 1 : 0;
+  return { have, lost, over: lost >= TRIES };
+}
+
 /** Milliseconds until the chat looks at its views again, after so many passes in a row that lost some. */
 export const again = lost => lost ? Math.min(1000, 20 * 2 ** Math.min(lost, 10)) : 1;

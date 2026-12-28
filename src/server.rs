@@ -283,8 +283,10 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
         }
         "chat.send" => {
             let c = chats.get(s("chat"))?;
-            if v["later"] == true { chats.later(&c, s("text"), &list("files")).await } else { chats.send(&c, s("text"), &list("files"), v["instead"].as_str()).await }.map(|_| Value::Null)
+            let job = async { if v["later"] == true { chats.later(&c, s("text"), &list("files")).await } else { chats.send(&c, s("text"), &list("files"), v["instead"].as_str()).await } };
+            chats.once(&c, s("mark"), job).await.map(|_| Value::Null)
         }
+        "chat.sent" => Ok(chats.get(s("chat"))?.sent(s("mark")).await.into()),
         "chat.queue" => match s("do") {
             "now" => chats.now(&chats.get(s("chat"))?, s("of")).await,
             _ => chats.queued(&chats.get(s("chat"))?, s("of"), false).await,
@@ -296,7 +298,7 @@ async fn handle(app: &Arc<App>, client: &Arc<Client>, mut v: Value) -> Result<Va
         "chat.outline" => chats.outline(&chats.get(s("chat"))?).await,
         "chat.find" => chats.find(&chats.get(s("chat"))?, s("q")).await,
         "chat.stop" => chats.stop(&chats.get(s("chat"))?).await.map(|_| Value::Null),
-        "chat.answer" => chats.answer(&chats.get(s("chat"))?, &v).await.map(|_| Value::Null),
+        "chat.answer" => { let c = chats.get(s("chat"))?; chats.once(&c, s("mark"), chats.answer(&c, &v)).await.map(|_| Value::Null) }
         "chat.set" => chats.set(&chats.get(s("chat"))?, &v).map(|_| Value::Null),
         // A terminal's thread may have no chat yet: it gets one, so that it can be opened again.
         "chat.close" => {

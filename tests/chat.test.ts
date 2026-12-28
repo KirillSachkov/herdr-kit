@@ -612,16 +612,3 @@ test("streaming text reuses a long run and its summary until the run changes", (
   c.hear({ item: text("end", { over: true }) });
   expect(c.turns[0].steps).toHaveLength(5000);
 });
-
-test("a message whose answer was lost is known by what the engine has, not by its words alone", () => {
-  const c = new Conversation(), state = (queue: any[] = []) => ({ status: "working", queue });
-  c.hear({ snapshot: { items: [user("go on"), text("t")], older: 0, state: state() } });
-  const had = c.theirs;
-  // The same words from before are another message.
-  expect(c.arrived("go on", had)).toBe(false);
-  c.hear({ snapshot: { items: [user("go on"), text("t"), { ...user("u2"), text: "go on" }], older: 0, state: state() } });
-  expect(c.arrived("go on ", had)).toBe(true);
-  expect(c.arrived("stop", had)).toBe(false);
-  c.hear({ state: state([{ id: "q1", text: "stop", files: [] }]) });
-  expect(c.arrived("stop", had)).toBe(true);
-});

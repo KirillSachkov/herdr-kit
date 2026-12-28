@@ -8,7 +8,7 @@ mod outline;
 mod threads;
 pub use legs::{Leg, Next};
 pub use threads::plain;
-use std::{collections::{HashMap, HashSet}, path::PathBuf, sync::{Arc, Mutex, MutexGuard, RwLock, atomic::{AtomicBool, AtomicU64, Ordering}}, time::{Duration, Instant}};
+use std::{collections::{HashMap, HashSet}, future::Future, path::PathBuf, sync::{Arc, Mutex, MutexGuard, RwLock, atomic::{AtomicBool, AtomicU64, Ordering}}, time::{Duration, Instant}};
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Meta {
@@ -85,6 +85,9 @@ pub struct Meta {
     pub from: Option<String>,
     #[serde(default)]
     pub handoff: bool,
+    /// The last things views asked for and that were done, by the marks they gave them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<String>,
     /// What waits in `Talk`, as it was when this was written.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     queue: Vec<Value>,
@@ -129,6 +132,8 @@ pub struct Inner {
     undone: Option<String>,
     /// Changed items are on their way to the views.
     scheduled: bool,
+    /// Marks of what views asked for and what isn't over yet.
+    doing: Vec<String>,
 }
 
 impl Inner {
@@ -151,7 +156,17 @@ pub struct Chat {
     all: std::sync::Weak<Chats>,
 }
 
+/// How many marks a chat remembers: a view asks about one within a minute.
+const MARKS: usize = 16;
+
 impl Chat {
+    /// Whether what a view asked for under this mark was done. What is still going on is waited for.
+    pub async fn sent(&self, mark: &str) -> bool {
+        loop {
+            { let i = self.lock(); if !i.doing.iter().any(|m| m == mark) { return i.meta.marks.iter().any(|m| m == mark) } }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
     pub fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap()
     }
@@ -375,7 +390,7 @@ impl Chats {
         if loaded && !meta.past.is_empty() { talk.load(vec![cleared()], vec![]); }
         Ok(Arc::new(Chat {
             id: meta.id.clone(), agent: RwLock::new(self.agent(&meta.agent)?), claude: Default::default(), acp: Default::default(), op: Default::default(), hub: self.hub.clone(), all: self.me.clone(),
-            inner: Mutex::new(Inner { talk, meta, loaded, cut: false, history: Arc::new(()), used: Instant::now(), limit: 200, told: None, undone: None, scheduled: false }),
+            inner: Mutex::new(Inner { talk, meta, loaded, cut: false, history: Arc::new(()), used: Instant::now(), limit: 200, told: None, undone: None, scheduled: false, doing: vec![] }),
         }))
     }
     fn each(&self) -> Vec<Arc<Chat>> {
@@ -569,6 +584,24 @@ impl Chats {
         c.agent().ready(c).await
     }
 
+    /// Does what a view asked for under a mark of its own. A view whose link went before the answer asks by the mark whether that was done: `Chat::sent`.
+    pub async fn once(&self, c: &Arc<Chat>, mark: &str, job: impl Future<Output = Result<()>>) -> Result<()> {
+        if mark.is_empty() { return job.await }
+        c.lock().doing.push(mark.into());
+        let done = job.await;
+        {
+            let mut i = c.lock();
+            i.doing.retain(|m| m != mark);
+            if done.is_ok() {
+                i.meta.marks.push(mark.into());
+                let old = i.meta.marks.len().saturating_sub(MARKS);
+                i.meta.marks.drain(..old);
+            }
+        }
+        // The next engine is asked too.
+        if done.is_ok() { self.save(); }
+        done
+    }
     /// `instead`: the person went back to this message of theirs and wrote it anew.
     pub async fn send(&self, c: &Arc<Chat>, text: &str, files: &[String], instead: Option<&str>) -> Result<()> {
         if text.trim().is_empty() && files.is_empty() { return Ok(()) }

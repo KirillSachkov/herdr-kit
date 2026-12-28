@@ -8,8 +8,8 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ### Fixed
 
-- **A message sent while the link to the engine broke** no longer comes back into the field if the agent has it: before, it was easy to send it twice.
-- **The chat on a busy computer** also recovers when Herdr stops it while it sends, scrolls or opens a thread. Words that weren't sent come back into the field.
+- **A message or an answer sent while the link to the engine broke** goes only once: the window asks the engine whether it has it. The words come back into the field only if it hasn't, or if the engine doesn't come back within a minute.
+- **The chat on a busy computer** also recovers when Herdr stops it while it sends, scrolls, opens a thread or begins a new one. Words that weren't sent come back into the field.
 - **An interactive block in a reply** that couldn't be made is made again. If that doesn't help, its code is shown and the rest of the reply stays readable.
 - **The window** no longer stops talking to the engine after messages have been scrolled away while they were loading something.
 
