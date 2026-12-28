@@ -36,12 +36,8 @@ jobs:
           $env:Path += ";$env:LOCALAPPDATA\Programs\herdr-app"
           node tests/native-windows.cjs target/debug/herdr-kitd.exe out/herdr-kit-windows-x64.zip
   test:
-    strategy:
-      fail-fast: false
-      matrix:
-        # GitHub often has no free Mac for a quarter of an hour and then fails the run: a push to main goes without, a pull request and a release don't.
-        os: ${{ fromJSON(github.event_name == 'push' && github.ref_type == 'branch' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
-    runs-on: ${{ matrix.os }}
+    # No Mac here: GitHub often has none free and then fails the run. The same tests run on the owner's Mac, docs/decisions.md.
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -59,4 +55,3 @@ jobs:
       - run: bun tests/load.ts
       - run: bun tests/install.ts
       - run: shellcheck install.sh .github/pack.sh
-        if: runner.os == 'Linux'

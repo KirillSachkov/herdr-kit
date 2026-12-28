@@ -7,7 +7,7 @@ The `pipeline` skill holds the order of work. Here is what this project decides.
 | Delivery | Main: a task branch, then `git push origin HEAD:main` as a fast-forward. The work goes on with [installing and releasing](#release) |
 | Workplace | A worktree `~/Worktrees/herdr-kit/<task>` from fresh `origin/main` |
 | Checks | [One line](#checks) for every change, more for some places |
-| CI | `Test`, 5–7 minutes: a push to `main` runs `test (ubuntu-latest)` and `native-windows`. The Mac is tested only on a PR and before a release, so run the checks on one when you can. `Mobile` runs when `mobile/`, `ru.js` or `choice.js` changes. Follow it: `gh run watch --exit-status $(gh run list --workflow Test --commit $(git rev-parse HEAD) --json databaseId -q '.[0].databaseId')` |
+| CI | `Test`, 5–7 minutes: `test` on Linux and `native-windows`. macOS is tested only by you: run the checks on this Mac before every push to `main`, a contributor's PR included. `Mobile` runs when `mobile/`, `ru.js` or `choice.js` changes. Follow it: `gh run watch --exit-status $(gh run list --workflow Test --commit $(git rev-parse HEAD) --json databaseId -q '.[0].databaseId')` |
 | Verification | `verify-app` with [verify.md](verify.md) |
 | Tests | [testing.md](testing.md) |
 | Shared between sessions | The installed Herdr and herdr-kit, with `~/.config/herdr-app` and `~/.local/state/herdr-kit`, are the owner's and run all day, often with you inside: they change only by [installing](#release). The bench without a name of its own is one for all, and `up` throws away what runs there: take `BENCH=kit-<task>` |
@@ -53,7 +53,7 @@ A change that people will notice is done when it is released. The owner's standi
 
 **Install** into the owner's Herdr first, with CI green: in your worktree, clean and at `origin/main`, `./install.sh`, then `herdr-app status` has empty `errors`. It refuses when it would cut off agents at work: wait for them; `--now` needs the owner's yes. The busy one is you when you run in a chat of Herdr → end your turn with the command for the owner. A branch the owner has agreed to try is installed the same way from its worktree; turned down → `./install.sh` in a worktree at `origin/main` takes it back.
 
-**Release**: a tag `vX.Y.Z` runs `Release`, which tests on three systems, builds six archives and publishes them. The install line and the updates in the window take the latest one.
+**Release**: a tag `vX.Y.Z` runs `Release`, which tests on Linux and Windows, builds six archives and publishes them. The install line and the updates in the window take the latest one.
 
 1. What will change: `git log --oneline $(gh release view --json tagName -q .tagName)..origin/main`
 2. The commit of the version: `Cargo.toml`, `cargo build --release` for `Cargo.lock`, and in `CHANGELOG.md` and `CHANGELOG.ru.md` Unreleased becomes `## [X.Y.Z] - date` with its link at the end. Fixes alone raise the last number, anything new the middle one. It is a commit of its own after the installation, on the documents route.
