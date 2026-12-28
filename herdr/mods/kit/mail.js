@@ -20,17 +20,19 @@ export const mail = (get, set, fresh = 5000, clock = Date.now) => ({
 
 /** `write` in order, no more than `room` on their way: the next starts once one of them is through, whether it went well or not. Each caller hears of its own.
  *  Herdr takes eight at a time and says that one is through only with the next frame: one by one, three questions in a row took as many frames. */
-export function inTurn(write, room = 4) {
-  const line = [];
-  let busy = 0;
+export function inTurn(write, room = 4, clock = Date.now) {
+  const line = [], busy = new Map();
   const next = () => {
-    while (busy < room && line.length) {
-      const { x, done, fail } = line.shift(), over = () => { busy--; next(); };
-      busy++;
+    while (busy.size < room && line.length) {
+      const { x, done, fail } = line.shift(), mine = {}, over = () => { if (busy.delete(mine)) next(); };
+      busy.set(mine, clock());
       Promise.resolve().then(() => write(x)).then(done, fail).then(over);
     }
   };
-  return x => new Promise((done, fail) => { line.push({ x, done, fail }); next(); });
+  const send = x => new Promise((done, fail) => { line.push({ x, done, fail }); next(); });
+  // A write belongs to the view it was asked from. When that view goes, Herdr never says that the write is through: its place would stay taken, and after `room` of them nothing more would be sent.
+  send.free = ms => { for (const [k, at] of [...busy]) if (clock() - at > ms) busy.delete(k); next(); };
+  return send;
 }
 
 /** The list of projects between the window and the engine. The window shows a press at once and tells the engine after; what the engine says counts once it knows of every press.

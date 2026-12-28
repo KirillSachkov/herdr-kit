@@ -11,7 +11,7 @@ import { base, only } from "./model.js";
 import { FADE, Motion } from "./motion.js";
 import { codeFont, fontKey } from "./font.js";
 import { prose } from "./prose.js";
-import { letGo } from "./seats.js";
+import { again, letGo } from "./seats.js";
 import { Selections } from "./selection.js";
 import { measured, zoom } from "./size.js";
 import * as store from "./store.js";
@@ -63,24 +63,25 @@ export class Turn extends View {
     return meter?.watching ? meter.time("turn", draw) : draw();
   }
 
-  /** The view of one visual; null while it's being made. What the person set there stays with the page. */
+  /** The view of one visual; null while it's being made, false when it can't be. What the person set there stays with the page. */
   visual(p, key, source, width) {
-    const seat = this.seat, all = seat.visuals, type = fontKey(), have = all.get(key), kept = p.set.get(key) ?? p.set.set(key, {}).get(key), props = { key, source, width, kept, host: seat.host ??= { get engine() { return seat.chat.engine; }, go: url => this.chat.go(p, url), say: text => this.chat.say(p, text), still: () => this.chat.still(p) } };
+    const seat = this.seat, all = seat.visuals, type = fontKey(), was = all.get(key), have = was?.hold.free ? was : null, lost = was && !have ? was.lost + 1 : 0, kept = p.set.get(key) ?? p.set.set(key, {}).get(key), props = { key, source, width, kept, host: seat.host ??= { get engine() { return seat.chat.engine; }, go: url => this.chat.go(p, url), say: text => this.chat.say(p, text), still: () => this.chat.still(p) } };
     if (have?.source === source && have.width === width && have.type === type) return have.view;
-    if (!this.drawing.has(key)) {
+    // Its `init` gives `free`: without it Herdr never made the view. Asked for again, but not for ever: a block that can't be made would stop the window each time.
+    if (lost < 4 && !this.drawing.has(key)) {
       this.drawing.add(key);
       this.motion.cx.spawn(async cx => {
         // Until the first wait it's still the drawing.
-        await cx.sleep(1);
+        await cx.sleep(again(lost));
         this.drawing.delete(key);
         if (seat.over) return;
-        if (have) { Object.assign(have, { source, width, type }); have.view.set_props({ ...props, hold: have.hold }); }
-        else { const hold = {}; all.set(key, { source, width, type, hold, view: cx.new(Visual, { ...props, hold }) }); }
+        if (have) { Object.assign(have, { source, width, type }); try { have.view.set_props({ ...props, hold: have.hold }); } catch { all.delete(key); } }
+        else { const hold = {}; all.set(key, { source, width, type, hold, lost, view: cx.new(Visual, { ...props, hold }) }); }
         cx.notify();
       });
     }
-    seat.waits ||= !have;
-    return have?.view ?? null;
+    seat.waits ||= !have && lost < 4;
+    return have?.view ?? (lost < 4 ? null : false);
   }
 
   /** What was pressed stays where it is: the view stops following the end. */

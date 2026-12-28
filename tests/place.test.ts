@@ -18,6 +18,24 @@ test("a burst of questions goes in order, a few at a time, and one refused doesn
   expect([sent, most, l.map(x => x.status)]).toEqual([["a", "bad", "b", "c", "d"], 2, ["fulfilled", "rejected", "fulfilled", "fulfilled", "fulfilled"]]);
 });
 
+test("a write nobody will ever hear of gives its place back", async () => {
+  // Herdr drops a write with the view it was asked from: the promise stays as it is.
+  let now = 0; const sent: string[] = [], ends: (() => void)[] = [];
+  const send = inTurn((x: string) => { sent.push(x); return new Promise<void>(r => { ends.push(r); }); }, 2, () => now);
+  for (const x of ["a", "b", "c", "d", "e"]) send(x);
+  await Bun.sleep(1);
+  expect(sent).toEqual(["a", "b"]);
+  now = 2000; send.free(3000); await Bun.sleep(1);
+  expect(sent).toEqual(["a", "b"]);
+  now = 4000; send.free(3000); await Bun.sleep(1);
+  expect(sent).toEqual(["a", "b", "c", "d"]);
+  // One that comes back after all doesn't give away a second place.
+  ends[0](); await Bun.sleep(1);
+  expect(sent.length).toBe(4);
+  ends[2](); await Bun.sleep(1);
+  expect(sent.length).toBe(5);
+});
+
 test("the list of projects follows the engine, and no press is lost on the way", async () => {
   let queue: any[] = [], shown: any = null, engine = { added: [] as string[], hidden: [] as string[], fresh: true }, down = false; const said: string[] = [];
   const t = talk({ untold: () => queue, told: () => { queue = queue.slice(1); }, had: () => ["/a"], set: (d: any) => { shown = d.added.join(); } });

@@ -16,6 +16,8 @@ const BUILD = (globalThis[NEWEST] ?? 0) + 1;
 const ACK = '{"ack":1}';
 /** How long a copy has to show that it's on screen: it is asked to draw itself, and what nobody sees isn't drawn. */
 const PROOF = 500;
+/** After so long a write isn't heard of any more: it takes a frame. */
+const LOST = 3000;
 const sleep = (cx, ms) => new Promise(done => cx.timer.after(ms, done));
 
 export class Engine {
@@ -31,7 +33,7 @@ export class Engine {
     /** A word of the engine is being worked on. No other call can see it up, unless Herdr cut that one short. */
     this.reading = false;
     this.cuts = 0;
-    if (!checking()) { cx.spawn(cx => this.stay(cx)); cx.timer.every(1000, cx => this.revive(cx)); }
+    if (!checking()) { cx.spawn(cx => this.stay(cx)); cx.timer.every(1000, cx => { this.revive(cx); if (this.ws) this.send.free(LOST); }); }
   }
 
   /** What other copies have heard already, for the first drawing. */

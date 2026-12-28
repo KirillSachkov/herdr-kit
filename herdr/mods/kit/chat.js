@@ -33,6 +33,7 @@ import { FADE, GLIDE, MOVE, Motion, pill } from "./motion.js";
 import { changes, drop, output, Turn } from "./turn.js";
 import { icon, iconButton, line, linked, mark, pictures, relinked, shown, programIcon, spinner } from "./ui.js";
 import { folderOf, startOf, there, where } from "./where.js";
+import { Whole } from "./whole.js";
 import { going, tray } from "./work.js";
 
 const WIDTH = 736;
@@ -65,6 +66,7 @@ export class Chat {
     this.cx = cx;
     /** Everything known about a chat on this screen, by the engine's id; "new" is the one being written. */
     this.pages = new Map();
+    this.whole = new Whole();
     this.motion = new Motion();
     this.menus = new Menus(this.motion, () => this.now?.composer.focus());
     this.engine = new Engine(cx, ["chats", "catalog", "sessions"], (topic, d) => this.hear(topic, d));
@@ -264,12 +266,14 @@ export class Chat {
         // One the engine has forgotten is made again from what it was.
         if (this.at && this.at !== "new" && !this.chats.list.some(c => c.id === this.at)) this.want = null;
         else if (this.now && this.at !== "new") this.engine.call("chat.open", { chat: this.at, limit: PAGE }).catch(e => { this.failed = e; });
+        // The question about it may have gone with the old link.
+        if (this.now && this.at !== "new" && this.now.branch === undefined) this.branch(this.now);
       }
       return this.ofKids() || back || this.at === "new" && shown;
     } else if (topic.startsWith("chat:")) {
       const p = this.pages.get(topic.slice(5));
       // One we left before it was opened: the request to follow it came last.
-      if (!p || p !== this.now && p.id !== this.next) { this.unfollow(topic.slice(5)); return false; }
+      if (!p || p !== this.now && p.id !== this.next) { if (p?.sure && d.snapshot) p.hear(d); this.unfollow(topic.slice(5)); return false; }
       // The agent shows something: beside its own conversation only, and the keyboard stays where it is.
       if (d.show) { if (p === this.now && store.chatShown()) this.present(p, d.show); return false; }
       if (d.snapshot) {
@@ -335,7 +339,17 @@ export class Chat {
   }
   /** Brings the views in line with it; true when some came or went. Makes views, so never during a drawing. */
   settle(p) {
-    for (const s of p.gone.splice(0)) drop(s);
+    const gone = p.gone.splice(0);
+    return this.whole.run(() => { for (const s of gone) drop(s); return this.arrange(p); }, () => { p.gone.push(...gone); this.free(p); });
+  }
+  /** Whoever was scrolling, loading or opening this page was cut short with it: nobody would ever say that it's over. */
+  free(p) {
+    p.lift = p.mark = p.loading = p.range = null;
+    if (p === this.now) this.jumping = null;
+    // The page was on its way to the screen: once more, but not without end.
+    if (this.next === p.id && this.twice !== this.want) { this.twice = this.want; this.want = null; }
+  }
+  arrange(p) {
     this.watched(p);
     // Views asked for in a call that was cut short never came: they are asked for again, a few at a time, so that this call ends in time.
     p.lost = sweep(p.seats) ? (p.lost ?? 0) + 1 : 0;
@@ -526,6 +540,7 @@ export class Chat {
   }
   /** Stays at the end while new text comes, until the person scrolls up. */
   watch(cx) {
+    if (this.whole.mend()) cx.notify();
     if (this.stale) { this.stale = false; cx.notify(); }
     const p = this.now;
     if (!p || window()?.visible === false || !store.chatShown()) return;
@@ -749,7 +764,7 @@ export class Chat {
           else if (title) await this.engine.call("chat.set", { chat: p.id, title });
           else {
             await this.engine.call("chat." + action, { chat: p.id });
-            if (action === "clear" && this.now === p) { this.home(p); this.settle(p); }
+            if (action === "clear" && this.now === p) this.whole.run(() => { this.home(p); this.settle(p); }, () => { p.busy = false; });
           }
         } catch (e) {
           if (!c.text) c.set(text);
@@ -801,21 +816,25 @@ export class Chat {
     if (!apart) { if (edit) this.unedit(null, p); else if (!stays) p.composer.clear(); }
     cx.spawn(async cx => {
       // `q`: the chat it goes to. Words that didn't get through come back into its field.
-      let q = p.id === "new" ? null : p;
+      let q = p.id === "new" ? null : p, had = new Map();
+      const back = () => {
+        const to = q ?? p;
+        if (apart || stays) ; else if (edit) { const was = to.composer.held; to.composer.set(kept.text); to.composer.files = kept.files; to.edit = { ...edit, was }; } else to.composer.put(kept);
+        if (p.id === "new") q?.say(null);
+      };
       try {
         if (!q) q = await this.begin(cx, p, text, title, free);
         const shown = this.now === q;
-        if (shown) this.home(q);
-        this.settle(q);
-        cx.notify();
+        this.whole.run(() => { if (shown) this.home(q); this.settle(q); cx.notify(); }, () => { back(); p.busy = false; });
+        had = q.theirs;
         if (p !== q && shown) await this.engine.call("chat.open", { chat: q.id, limit: PAGE });
-        await this.engine.call("chat.send", { chat: q.id, text, files, ...(edit && !apart ? { instead: edit.id } : swift ? {} : { later: true }) });
+        await this.engine.call("chat.send", { chat: q.id, text, files, ...(edit && !apart ? { instead: edit.id } : swift ? {} : { later: true }) })
+          .catch(async e => { if (!unlinked(e.message) || !await this.arrived(cx, q, text, had)) throw e; });
         if (list.length) store.markSent(list);
         if (shown && this.now === q) q.composer.focus();
       } catch (e) {
         this.failed = e;
-        const back = q ?? p;
-        if (apart || stays) ; else if (edit) { const was = back.composer.held; back.composer.set(kept.text); back.composer.files = kept.files; back.edit = { ...edit, was }; } else back.composer.put(kept);
+        back();
       }
       if (p.id === "new") q?.say(null);
       p.busy = false;
@@ -825,6 +844,14 @@ export class Chat {
       cx.notify();
     });
     cx.notify();
+  }
+  /** The link went while a message was on its way. Once it's back the engine tells whether it has it: words that got there don't come back into the field to be sent twice. */
+  async arrived(cx, q, text, had) {
+    for (let i = 0; i < 100 && !this.engine.ws; i++) await cx.sleep(100);
+    // What it has comes before the answer. `sure`: `hear` takes it even for a page the person has left.
+    q.sure = true;
+    try { await this.engine.call("chat.open", { chat: q.id, limit: PAGE }); } finally { q.sure = false; }
+    return q.arrived(text, had);
   }
   /** Makes a chat for its first message and shows it, with the message in it already. A person who has gone elsewhere meanwhile stays there. */
   async begin(cx, p, text, title, free) {

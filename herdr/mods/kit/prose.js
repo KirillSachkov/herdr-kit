@@ -173,6 +173,7 @@ function visual(t, key, source, width, look) {
   const r = read(source);
   if (r.error) return v_flex().w_full().gap(6).child(code(t, key, source, width)).child(h_flex().gap(8).items_center().text_size(12.5).text_color(t.dim).child(T`Couldn't draw it: ${r.error}`).child(action(t, `${key}-fix`, T("Ask to fix it"), false, () => look.say(T`The visual block couldn't be drawn: ${r.error}. Fix it.`)).h(24)));
   const view = r.spec && look.visual(key, source, width);
+  if (view === false) return code(t, key, source, width);
   if (view) return div().id(`${key}-visual`).w_full().child(view);
   return div().id(`${key}-wait`).w_full().h(120).relative().child(blank(t, `${key}-blank`, width, 120)).child(h_flex().absolute().inset_0().items_center().justify_center().text_size(13).text_color(t.muted).child(r.growing ? T`Drawing: ${r.growing}` : T("Drawing…")));
 }

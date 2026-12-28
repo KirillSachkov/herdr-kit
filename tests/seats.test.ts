@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { again, born, letGo, sweep, tell } from "../herdr/mods/kit/seats.js";
+import { Whole } from "../herdr/mods/kit/whole.js";
 
 /** Herdr as far as views go: `new` only puts a view in a queue, a call cut short takes the queue with it, and a handle of a view that isn't there throws. */
 function herdr() {
@@ -59,4 +60,20 @@ test("a view that never gets made is asked for ever more rarely", () => {
   expect(waits).toEqual([...waits].sort((a, b) => a - b));
   expect(again(1)).toBeLessThan(100);
   expect(again(500)).toBe(1000);
+});
+
+test("work that was cut is undone from the next call, the inner first, and once", () => {
+  const w = new Whole(), said: string[] = [];
+  // What the next call would do, done while the work still stands in the middle: that is where a cut leaves it.
+  w.run(() => w.run(() => { expect(w.mend()).toBe(true); }, () => said.push("inner")), () => said.push("outer"));
+  expect(said).toEqual(["inner", "outer"]);
+  expect(w.mend()).toBe(false);
+});
+
+test("work that ended is left alone, also when it failed", () => {
+  const w = new Whole(), said: string[] = [];
+  expect(w.run(() => 7, () => said.push("a"))).toBe(7);
+  expect(() => w.run(() => { throw new Error("no"); }, () => said.push("b"))).toThrow("no");
+  expect(w.mend()).toBe(false);
+  expect(said).toEqual([]);
 });
