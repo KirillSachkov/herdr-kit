@@ -612,7 +612,7 @@ export class Files {
     if (b.kind === "code" ? /^\s*(`{3,}|~{3,})\s*mermaid\b/.test(source) : pictures(source)) d.tall.loose.add(i);
     if (b.kind === "rule") return el.py(12).child(div().h(1).w_full().bg(t.border));
     return this.line(t, d, `kit-text-${i}`, b.a, b.b, el.child(b.kind === "front"
-      ? div().w_full().p(10).rounded(8).bg(t.hover).font_family(codeFont().family).text_size(12).line_height("18px").text_color(t.muted).child(source.replace(/^---\n|\n?---$/g, ""))
+      ? div().w_full().p(10).rounded(8).bg(t.hover).font_family(codeFont().family).text_size(12).line_height("18px").text_color(t.muted).child(b.content)
       : b.kind === "code" && /^\s*(`{3,}|~{3,})\s*mermaid\b/.test(source) ? diagram(t, `kit-draw-${i}`, source, wide, look)
         : this.drawn(t, d, `${i}`, b.start, b.kind === "code" ? null : source, placed, wide, 600, look) ?? this.text(t, d, `${i}`, b.start, source, placed)), 10, pad + (head === "1" ? 6 : 2));
   }

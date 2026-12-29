@@ -12,9 +12,14 @@ export function blocks(text) {
   for (const l of lines) starts.push(starts[starts.length - 1] + l.length + 1);
   const put = (kind, i, j) => out.push({ kind, start: starts[i], end: starts[j] - 1, a: i + 1, b: j });
   let i = 0;
-  if (lines[0] === "---") {
-    const end = lines.indexOf("---", 1);
-    if (end > 0) { put("front", 0, end + 1); i = end + 1; }
+  // Keep the original offsets for comments. Only the displayed metadata uses LF.
+  if (/^\uFEFF?---[ \t]*\r?$/.test(lines[0])) {
+    const end = lines.findIndex((line, n) => n > 0 && /^---[ \t]*\r?$/.test(line));
+    if (end > 0) {
+      put("front", 0, end + 1);
+      out[0].content = lines.slice(1, end).join("\n").replace(/\r$/gm, "");
+      i = end + 1;
+    }
   }
   while (i < lines.length) {
     const l = lines[i];
