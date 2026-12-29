@@ -31,8 +31,8 @@ jobs:
     strategy:
       matrix:
         include:
-          - { name: macos-arm64, os: macos-15 }
-          - { name: macos-x64, os: macos-15 }
+          # Both on one machine: free Macs of GitHub are few, and a release waits for each it asks for.
+          - { name: macos-arm64-x64, os: macos-15 }
           - { name: windows-x64, os: windows-2025, target: x86_64-pc-windows-msvc, arch: x64 }
           - { name: windows-arm64, os: windows-2025, target: aarch64-pc-windows-msvc, arch: arm64 }
           # The oldest Ubuntu there is: a program built on a newer one doesn't start on older systems.
@@ -63,9 +63,10 @@ jobs:
       - name: Build and pack
         if: runner.os != 'Windows'
         run: |
-          if [ "${{ matrix.name }}" = macos-x64 ]; then
-            rustup target add x86_64-apple-darwin
-            cargo build --release --locked --target x86_64-apple-darwin
+          if [ "$RUNNER_OS" = macOS ]; then
+            rustup target add aarch64-apple-darwin x86_64-apple-darwin
+            cargo build --release --locked --target aarch64-apple-darwin --target x86_64-apple-darwin
+            sh .github/pack.sh macos-arm64 target/aarch64-apple-darwin/release/herdr-kitd out
             sh .github/pack.sh macos-x64 target/x86_64-apple-darwin/release/herdr-kitd out
           else
             cargo build --release --locked
