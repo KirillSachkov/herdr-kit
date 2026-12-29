@@ -126,8 +126,8 @@ def inspect(number):
     return pull, found
 
 
-def record(step, judged, text, state):
-    head = read_pull(None)["headRefOid"]
+def record(step, judged, text, state, number=None):
+    head = read_pull(number)["headRefOid"]
     if len(judged) < 8 or not head.startswith(judged):
         raise SystemExit(f"Проверен коммит {judged[:8]}, а последний коммит PR – {head[:8]}. Проверь новый коммит")
     if len(text) > 140:
@@ -157,9 +157,10 @@ if __name__ == "__main__":
     note.add_argument("commit", help="коммит, который проверяли: его называет отчёт проверяющего")
     note.add_argument("text", help="кто и что проверил, до 140 знаков")
     note.add_argument("--failed", dest="state", action="store_const", const="failure", default="success", help="шаг не пройден")
+    note.add_argument("--pr", dest="number", help="номер PR, по умолчанию PR этой ветки")
     args = parser.parse_args()
     if args.action == "record":
-        record(args.step, args.commit, args.text, args.state)
+        record(args.step, args.commit, args.text, args.state, args.number)
     elif args.action == "merge":
         merge(args.number)
     elif inspect(args.number)[1]:

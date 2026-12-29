@@ -12,16 +12,16 @@
     "implement-spec": { "from": "implement-spec", "version": "1492d73ecbb3d2bb" },
     "improve-codebase-architecture": { "from": "improve-codebase-architecture", "version": "cca0d4da0ecf1429" },
     "owner-gate": { "from": "owner-gate", "version": "ad677fdaa3c27dfa" },
-    "pipeline": { "from": "pipeline", "version": "09a7c2dbca723a3a" },
+    "pipeline": { "from": "pipeline", "version": "4847a2468e16696e" },
     "pr": { "from": "pr", "version": "8b8f213bcea46a8d" },
     "prototype": { "from": "prototype", "version": "5985e8c0bf1c0b28" },
     "research": { "from": "research", "version": "04399d34d492f66c" },
     "retro": { "from": "retro", "version": "136428a6559c4d56" },
-    "setup-project": { "from": "setup-project", "version": "93265f83e82319c3" },
+    "setup-project": { "from": "setup-project", "version": "d16608a7ace9f408" },
     "tdd": { "from": "tdd", "version": "f586d738e2b7b4a1" },
     "to-spec": { "from": "to-spec", "version": "b7095afb5bee73db" },
     "to-tickets": { "from": "to-tickets", "version": "a8eca95475d4e838" },
-    "verify-app": { "from": "verify-app", "version": "5452ca92ae54320c" },
+    "verify-app": { "from": "verify-app", "version": "a3a3e68b82bde78b" },
     "wayfinder": { "from": "wayfinder", "version": "b1dc7962f3ad3df0" }
   }
 }
