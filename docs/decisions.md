@@ -19,6 +19,7 @@ What the owner chose and why. A new decision goes at the end of its section with
 - **A phone goes through the person's own VPS** (25.12.2026, [#5](https://github.com/KirillSachkov/herdr-kit/pull/5)): there is no server of ours, the engine listens on `127.0.0.1` as before, and nothing of it runs until the person sets it up.
 - **A tool of another program lives with that program** (25.12.2026). The Skills tab is for those who have the skill library, so its project ships, installs and removes it; the general build knows nothing about skills. The kit only gives a place in the panel, see [architecture](architecture.md#tabs-of-other-mods).
 - **GitHub tests on Linux and Windows, macOS is tested on the owner's Mac** (28.12.2026). GitHub often has no free Mac, and releases waited for one for over an hour; Linux covers nearly the same code. The two archives for macOS are still built on Macs of GitHub, so a release may still have to wait for them.
+- **Few tests, each for a fault nobody would notice otherwise** (29.12.2026). The owner found that there were too many. What is seen in the window at once, such as wording, colours and spacing, is judged by the eye, and one fault is caught in one place. Lost messages, files, permissions, pairing, installing and stored data stay covered.
 
 ## Window
 

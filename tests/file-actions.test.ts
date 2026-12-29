@@ -1,52 +1,14 @@
 // File actions, names, live pages and picture geometry need no window.
 import { expect, test } from "bun:test";
-import { downloadName, fileActions, fileOf, fileURL, imageName, isPicture, linkActions, quickActions, validName } from "../herdr/mods/kit/actions.js";
+import { downloadName, fileActions, fileURL, imageName, linkActions, validName } from "../herdr/mods/kit/actions.js";
 import { target, pictures } from "../herdr/mods/kit/markdown.js";
 import { leads, place } from "../herdr/mods/kit/talk.js";
 import { pan, viewport, zoomAt } from "../herdr/mods/kit/viewport.js";
-import { locationOf, playerBox, put, roomForPage, Sizing } from "../herdr/mods/kit/preview.js";
+import { locationOf, put, roomForPage, Sizing } from "../herdr/mods/kit/preview.js";
 
 const rows = (file: object) => fileActions(file, "Show in folder");
 const ids = (file: object) => rows(file).map(x => x.id);
-const image = { root: "/shop", path: "/shop/cover #1.png" };
 
-test("the header is always a subset of the menu, with room for More and Reload", () => {
-  for (const f of [image, { path: "/shop", dir: true }, { path: "/shop/index.html" }, { path: "/shop/movie.webm" }, { path: "/shop/no.exe", gone: true }]) {
-    for (const room of [-30, 0, 40, 100, 500]) for (const live of [true, false]) {
-      const buttons = quickActions(f, room, live);
-      if (f.gone) { expect(buttons).toEqual([]); continue; }
-      expect(buttons.at(-1)).toBe("more");
-      expect(buttons.includes("reload")).toBe(live);
-      expect(buttons.filter(id => !ids(f).includes(id) && !["reload", "more"].includes(id))).toEqual([]);
-      expect(buttons.length).toBeLessThanOrEqual(Math.max(Math.floor(room / 28), live ? 2 : 1));
-    }
-  }
-  expect(quickActions(image, 300, false)).toEqual(["outside", "reveal", "image", "download", "more"]);
-  expect(quickActions({ path: "page.html" }, 80, true)).toEqual(["reload", "more"]);
-});
-test("copying the file, the image, its address and its path are distinct", () => {
-  const file = { ...image, link: "https://example.com/item?i=2#sku" };
-  expect(ids(file)).toEqual(["follow", "choose-link", "linked", "here", "browser", "outside", "with", "reveal", "image", "file", "path", "relative", "download", "save"]);
-  expect(rows(file).find(a => a.id === "relative")?.value).toBe("cover #1.png");
-  expect(rows(file).find(a => a.id === "linked")?.value).toBe(file.link);
-  expect(ids({ ...image, link: "javascript:alert(1)" })).not.toContain("follow");
-  for (const ext of ["PNG", "jpeg", "Gif", "webp", "svg", "avif", "heic", "TIFF", "bmp", "ico"]) expect(isPicture("site." + ext)).toBe(true);
-  for (const ext of ["pdf", "txt", "zip", "mp4", "wav", "db", "bin", "psd", "sheet.csv"]) {
-    const all = ids({ path: "site." + ext });
-    for (const id of ["here", "outside", "with", "reveal", "file", "path", "download", "save"]) expect(all).toContain(id);
-    expect(all).not.toContain("image");
-  }
-  expect(ids({ ...image, dir: true })).toEqual(["here", "outside", "reveal", "file", "path", "relative"]);
-  expect(ids({ ...image, gone: true })).toEqual(["path", "relative"]);
-  for (const action of ["copy-frame", "save-frame"]) {
-    expect(ids({ path: "/shop/demo.webm", frame: 0 })).toContain(action);
-    expect(ids({ path: "/shop/demo.webm", frame: null })).not.toContain(action);
-  }
-  const text = fileOf({ full: "/site/a.txt", kind: "text", root: "/shop" });
-  expect(ids(text)).toContain("text");
-  for (const forbidden of ["here", "relative", "image"]) expect(ids(text)).not.toContain(forbidden);
-  expect(ids({ ...text, part: true })).not.toContain("text");
-});
 test("the browser choice applies to pages and HTTP, including localhost, not mail or active content", () => {
   const choices = (url: string) => linkActions(url).map(x => x.id);
   for (const s of ["localhost:3000", "www.example.com/a", "https://example.com?a&b#c"]) expect(choices(s)).toEqual(["outside", "with", "link"]);
@@ -84,12 +46,6 @@ test("a chosen name stays in the destination folder", () => {
   for (const name of ["cover #1.png", ".env", "сайт.html", "shop.txt"]) expect(validName(name)).toBe(true);
 });
 
-test("Fit preserves aspect ratio, doesn't enlarge tiny pictures, and follows a resize", () => {
-  const room = { w: 600, h: 400 };
-  expect(viewport({ w: 60, h: 40 }, room, null)).toMatchObject({ k: 1, left: 270, top: 180, pans: false });
-  expect(viewport({ w: 300, h: 800 }, room)).toMatchObject({ k: 0.5, width: 150, height: 400, left: 225 });
-  expect(viewport({ w: 300, h: 800 }, { w: 300, h: 800 })).toMatchObject({ k: 1, width: 300, height: 800 });
-});
 test("zoom stays under the pointer, panning cannot lose a picture, and scale is bounded", () => {
   const pic = { w: 1200, h: 800 }, room = { w: 600, h: 400 };
   const zoom = zoomAt(pic, room, null, 2, { x: 120, y: 80 });
@@ -113,13 +69,6 @@ test("a live view belongs to its document, not its timestamp, and the oldest hid
   expect(roomForPage(slots, { ...doc, version: 3 })).toBe(a);
   expect(roomForPage(slots, {})).toBe(b);
   expect(slots.length).toBe(3);
-});
-test("media casts the player area, HTML keeps the whole panel", () => {
-  expect(playerBox("video", [480, 270], 560, 900)).toEqual({ w: 560, h: 315 });
-  expect(playerBox("video", [270, 480], 720, 800)).toEqual({ w: 450, h: 800 });
-  expect(playerBox("video", null, 200, 400)).toEqual({ w: 200, h: 160 });
-  expect(playerBox("audio", null, 900, 600)).toEqual({ w: 628, h: 128 });
-  expect(playerBox("text", null, 800, 900)).toEqual({ w: 800, h: 900 });
 });
 
 test("only the last resize is sent, and a pending one cannot reach the next page", () => {

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { formula } from "../herdr/mods/kit/formula.js";
-import { data, fewer, fill, graph, num, read, scale, scope, short, thin, val } from "../herdr/mods/kit/spec.js";
+import { data, fewer, fill, graph, read, scale, scope, val } from "../herdr/mods/kit/spec.js";
 const calc = (s: string, v = {}) => formula(s)(Object.assign(Object.create(null), v));
 const fence = (v: any) => "```visual\n" + (typeof v === "string" ? v : JSON.stringify(v)) + "\n```";
 
@@ -57,22 +57,6 @@ test("a scale has round steps, and zero where bars stand on it", () => {
   const flat = scale([5, 5]);
   expect(flat.hi).toBeGreaterThan(flat.lo);
   expect(scale([0.1, 0.3], { zero: true }).ticks.every((v: number) => String(v).length < 6)).toBe(true);
-});
-test("numbers read as numbers", () => {
-  expect(num(1234567.8)).toBe("1,234,568");
-  expect(num(12.345)).toBe("12.35");
-  expect(num(0.01234)).toBe("0.0123");
-  expect(num(-3, "%")).toBe("−3 %");
-  expect(num(20, "$")).toBe("$20");
-  expect(num(null)).toBe("–");
-  expect(num("yes")).toBe("yes");
-  expect([short(950), short(12_500), short(3_400_000)]).toEqual(["950", "12.5K", "3.4M"]);
-});
-test("labels that don't fit give way evenly", () => {
-  expect(thin(["a", "b", "c"], 300)).toEqual([0, 1, 2]);
-  const l = thin(Array.from({ length: 30 }, (_, i) => `день ${i}`), 300);
-  expect(l.length).toBeLessThan(8);
-  expect(l[0]).toBe(0);
 });
 test("a map goes in layers, circles don't stop it, nothing overlaps or sticks out", () => {
   const nodes = ["a", "b", "c", "d", "e"].map(id => ({ id, title: id })), g = graph(nodes, [{ from: "a", to: "b" }, { from: "b", to: "c" }, { from: "c", to: "a" }, { from: "a", to: "d" }, { from: "d", to: "e" }, { from: "a", to: "e" }], 700);

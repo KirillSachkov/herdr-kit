@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { runInfo, stepTitle, isPage, resolve, fullOf, agentsOf, behind, going, handover, upNext, leads, letter, opening, ago, changed, flags, speedsOf, suits, stuck, unlinked, wrong, modelName, parts, pasted, pick, place, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
+import { runInfo, resolve, fullOf, agentsOf, handover, upNext, leads, letter, opening, changed, flags, speedsOf, suits, parts, pasted, pick, summary, took, turns, wanted } from "../herdr/mods/kit/talk.js";
 const user = (id: string, ts = 1000) => ({ id, kind: "user", text: id, ts }), text = (id: string, more = {}) => ({ id, kind: "text", text: id, ts: 5000, ...more });
 const tool = (id: string, icon = "terminal", more = {}) => ({ id, kind: "tool", tool: { icon, title: id, st: "ok", ...more }, ts: 3000 });
 
@@ -45,7 +45,6 @@ test("a long paste is told from typing", () => {
   expect(pasted("aa", "aaaaa", 3)).toEqual([2, 5]);
   expect(pasted("a", "ab", 3)).toBeNull();
 });
-test("clocks", () => { expect([ago(-5), ago(9_900), ago(65_000), ago(900_000), ago(3_700_000)]).toEqual(["0s", "9s", "1m 5s", "15m", "1h 1m"]); });
 test("edits add up by file, refused ones don't count", () => {
   const files = [{ path: "/r/a", add: 2, del: 1 }];
   expect(changed([tool("a", "edit", { files }), tool("b", "edit", { files: [...files, { path: "/r/c", add: 1, del: 0 }] }), tool("c", "edit", { files, st: "error" })])).toEqual([{ path: "/r/a", add: 4, del: 2 }, { path: "/r/c", add: 1, del: 0 }]);
@@ -60,30 +59,6 @@ test("what is being typed", () => {
   expect(wanted("глянь @src/ap и", 13, "claude")).toMatchObject({ kind: "file", q: "src/ap", start: 6, end: 13 });
   expect(wanted("a@b.com", 7, "claude")).toBeNull();
   expect(pick([{ name: "code-review" }, { name: "review" }, { name: "preview" }, { name: "x" }], "rev").map((x: any) => x.name)).toEqual(["review", "code-review", "preview"]);
-});
-test("names and places", () => {
-  expect(modelName("claude-opus-5-6[1m]")).toBe("Opus 5.6");
-  expect(modelName("claude-haiku-4-5-20251001")).toBe("Haiku 4.5");
-  expect(modelName("claude-opus-5")).toBe("Opus 5");
-  expect(modelName("opus", [{ id: "opus", name: "Opus 5.6" }])).toBe("Opus 5.6");
-  expect(modelName("gpt-6.2-sol", [{ id: "gpt-6.2-sol", name: "GPT-6.2-Sol" }])).toBe("6.2-Sol");
-  expect(place("/a/b.js:12")).toEqual({ path: "/a/b.js", line: 12 });
-  expect(place("b%20c.js#L3-L9")).toEqual({ path: "b c.js", line: 3 });
-  expect(took(125_000)).toBe("2m 5s");
-});
-test("words stand under a turn only when something keeps it from going on", () => {
-  const now = 1000, retry = (more = {}) => ({ status: "working", doing: { k: "retry", until: 4000, why: "Overloaded", ...more } });
-  expect([stuck({ status: "working" }, now), stuck({ status: "blocked" }, now), stuck({ status: "working", doing: { k: "compact" } }, now), stuck(null, now)]).toEqual([null, null, null, null]);
-  expect(stuck(retry({ n: 2, max: 10 }), now)?.text).toBe("Overloaded. Attempt 2 of 10 in 3s");
-  expect(stuck(retry({ until: null }), now)).toEqual({ text: "No connection. Trying again", why: "Overloaded" });
-});
-test("what goes on in the background is told in one line", () => {
-  const shell = { kind: "shell" }, agent = { kind: "agent" };
-  expect([[shell, shell], [agent, agent], [agent, shell, shell]].map(behind)).toEqual(["2 commands in the background", "2 subagents", "1 subagent · 2 commands"]);
-});
-test("a list names what goes on in the background, if it's one", () => {
-  const one = { kind: "shell", title: "Start the server", back: true };
-  expect([undefined, [{ ...one, back: false }], [one], [one, one]].map(going)).toEqual([null, null, "Start the server", "2 commands in the background"]);
 });
 test("work left in the background is known: its clock runs after the turn", () => {
   const back = tool("d", "agent", { title: "x", sub: true, st: "run", back: true });
@@ -104,22 +79,12 @@ test("a model without the chosen speed goes at the usual one, and it stays so", 
   expect(suits(sol, { speed: "ultrafast" })).toEqual({ model: "sol", speed: "default" });
   expect(suits(small, { speed: "default" })).toEqual({ model: "small" });
 });
-test("what others say in their own words is only the detail of an error", () => {
-  expect(wrong(Object.assign(new Error("The folder /a is gone"), { said: true })).text).toBe("The folder /a is gone");
-  const e = wrong(new Error("ZBus Error: x"), "Couldn't save the file");
-  expect([/ZBus/.test(e.text), e.text.startsWith("Couldn't save the file"), e.why]).toEqual([false, true, "ZBus Error: x"]);
-  expect(["The engine is restarting", "The engine isn't ready yet", "The engine is broken", null].map(unlinked)).toEqual([true, true, false, false]);
-});
 test("a message of another thread is told from the person's own words", () => {
   const text = `<thread kind="report" id="a1" agent="codex" title="Проверка входа" project="blog" end="ok">\n## Итог\n\nВсё **хорошо**\n<note>The answer.</note>\n</thread>`, l = letter(text);
   expect([l.id, l.agent, l.title, l.text, l.says, opening(l.text)]).toEqual(["a1", "codex", "Проверка входа", "## Итог\n\nВсё **хорошо**", "Reply from", "Итог"]);
   expect([letter(text.replace('"ok"', '"error"')).says, letter("просто <thread kind="), letter(`Смотри: ${text}`), letter(undefined)]).toEqual(["Broke off", null, null, null]);
 });
 
-test("a page is an HTML file, whatever its name looks like", () => {
-  expect(["/w/shop/out/report.html", "a.HTM", "b.xhtml"].map(isPage)).toEqual([true, true, true]);
-  expect(["/w/shop/report.html.ts", "html", "a.md", "/w/site.html/app.js"].map(isPage)).toEqual([false, false, false, false]);
-});
 test("every link leads into the window, but for what belongs to another program", () => {
   const page = (url: string) => ({ page: url });
   expect(leads("https://x.y/a")).toEqual(page("https://x.y/a"));
@@ -161,12 +126,4 @@ test("a run keeps its identity and says what goes on; a failed step stays inside
   expect(parts(next)[0].id).toBe(parts(group)[0].id);
   expect(runInfo(next)).toEqual({ running, label: "1 edit, 3 commands, 1 file read" });
   expect(runInfo(group)).toEqual({ running: undefined, label: "1 edit, 2 commands, 1 file read" });
-});
-
-test("command labels preserve descriptions and unfamiliar shell scripts", () => {
-  expect(stepTitle(tool("bun test src/shop.ts"))).toBe("Run tests");
-  expect(stepTitle(tool("Read shop", "terminal", { detail: "rg shop" }))).toBe("Read shop");
-  expect(stepTitle(tool("git diff --stat"))).toBe("Check changes");
-  expect(stepTitle(tool("npm test && npm run build"))).toBe("npm test && npm run build");
-  expect(stepTitle(tool("git status --short | head"))).toBe("git status --short | head");
 });

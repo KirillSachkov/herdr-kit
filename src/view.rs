@@ -357,13 +357,6 @@ mod tests {
         assert_eq!((v["w"].as_f64(), v["h"].as_f64()), (Some(400.0), Some(600.0)));
         assert!(leaf(&p, 2, 400.0, &d.path().join("c")).is_err() && pdf(&file(&d, "b.pdf", "нет")).is_err());
     }
-    #[test]
-    fn a_font_shows_itself() {
-        let d = tempfile::tempdir().unwrap();
-        let p = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/herdr/mods/kit/fonts")).unwrap().flatten().map(|e| e.path()).find(|p| kind(p) == Some("font")).unwrap();
-        assert_eq!(font(&p, d.path()).unwrap()["shots"][0]["w"], 720.0);
-        assert!(font(&file(&d, "x.ttf", "нет"), d.path()).is_err());
-    }
     #[tokio::test]
     async fn a_video_frame_keeps_its_size_and_time() {
         let d = tempfile::tempdir().unwrap();

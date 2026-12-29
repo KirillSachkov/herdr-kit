@@ -754,16 +754,6 @@ mod tests {
     fn st<'a>(t: &'a Talk, id: &str) -> &'a str { t.item(id).unwrap()["tool"]["st"].as_str().unwrap() }
 
     #[test]
-    fn fast_mode_is_offered_where_it_works_and_says_why_it_does_not() {
-        assert_eq!([json!({"value": "fable", "supportsFastMode": true}), json!({"value": "claude-opus-4-8", "supportsFastMode": true}), json!({"value": "sonnet"})].map(|m| speeds(&m).as_array().unwrap().len()), [1, 0, 0]);
-        let (mut t, mut m) = begun();
-        let state = |st: &str, why: Value| json!({"fast_mode_state": st, "fast_mode_disabled_reason": why});
-        hear(&mut t, &mut m, &[sys("init", state("off", json!("sdk_opt_in_required"))), sys("init", state("on", Value::Null)), sys("init", state("off", Value::Null))]);
-        assert!(!t.items().iter().any(|i| i["kind"] == "note"));
-        hear(&mut t, &mut m, &[sys("init", state("off", json!("extra_usage_disabled"))), sys("init", state("off", json!("extra_usage_disabled"))), sys("init", state("cooldown", Value::Null))]);
-        assert_eq!(t.items().iter().filter(|i| i["kind"] == "note").count(), 2);
-    }
-    #[test]
     fn modes_read_back_as_they_were_given() {
         for (m, _) in MODES { assert_eq!(set_in(&json!({"permissions": {"defaultMode": mode(m)}}))["mode"], m); }
         assert_eq!(set_in(&json!({"model": "opus"})), json!({"model": "opus", "effort": null, "mode": "ask"}));
@@ -908,14 +898,6 @@ mod tests {
             assert_eq!((e["kind"].as_str(), e["why"].as_str()), (Some("error"), Some(why)));
             if why == "limit" { assert_eq!(e["until"], 7000) }
         }
-    }
-    #[test]
-    fn a_retry_is_told_until_the_answer_goes_on() {
-        let (mut t, mut m) = begun();
-        hear(&mut t, &mut m, &[sys("api_retry", json!({"attempt": 2, "max_retries": 10, "error_status": 529}))]);
-        assert_eq!(t.state()["doing"]["why"], "The server is overloaded");
-        hear(&mut t, &mut m, &[json!({"type": "stream_event", "event": {"type": "message_start", "message": {"id": "a"}}})]);
-        assert_eq!(t.state()["doing"], Value::Null);
     }
     #[test]
     fn what_nobody_can_answer_is_refused_and_a_question_waits() {

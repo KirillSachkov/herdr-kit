@@ -1,4 +1,4 @@
-// The table of keys: what it may take on each system, and how a key is called.
+// The table of keys: what it may take on each system.
 import { expect, mock, test } from "bun:test";
 import { readFileSync } from "fs";
 import bindings from "../herdr/mods/kit/bindings.js";
@@ -8,10 +8,6 @@ mock.module("herdr", () => ({ keys: () => [], window: () => ({ platform: "macos"
 const keys = await import("../herdr/mods/kit/keys.js");
 const all = (os: "mac" | "other") => Object.entries(bindings[os]).flatMap(([section, l]) => Object.entries(l).map(([k, action]) => ({ section, keys: k, action })));
 
-test("a key is called as on the keyboard of the system", () => {
-  expect(["cmd-shift-t", "cmd-alt-down", "ctrl-shift-tab", "cmd-1", "f2", "cmd-shift-backspace", "secondary-enter", "cmd--"].map(k => keys.label(k, true))).toEqual(["⇧⌘T", "⌥⌘↓", "⌃⇧Tab", "⌘1", "F2", "⇧⌘⌫", "⌘↵", "⌘-"]);
-  expect(["ctrl-shift-t", "alt-down", "ctrl-pagedown", "secondary-enter", "ctrl-shift-backspace", "ctrl-?"].map(k => keys.label(k, false))).toEqual(["Ctrl+Shift+T", "Alt+↓", "Ctrl+PgDn", "Ctrl+↵", "Ctrl+Shift+Backspace", "Ctrl+?"]);
-});
 test("both tables do the same, and the window knows every command in them", () => {
   const of = (os: "mac" | "other") => [...new Set(all(os).map(k => k.action))].filter(a => !["kit.above", "kit.below"].includes(a)).sort(), code = readFileSync(`${import.meta.dir}/../herdr/mods/kit/frame.js`, "utf8");
   expect(of("mac")).toEqual(of("other"));

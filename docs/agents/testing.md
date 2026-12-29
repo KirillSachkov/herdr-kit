@@ -9,7 +9,7 @@ These seams are agreed; ask the owner only about a new kind of seam:
 - **The logic of the window**: a pure module of `herdr/mods/kit/`, without drawing, `tests/<module>.test.ts`.
 - **A pure function of the engine** whose cases the socket reaches only with difficulty: `mod tests` in its own file in `src/`.
 - **The phone and its relay**: `mobile/*.test.js`.
-- **Drawing, the mouse and motion** have no tests: they are looked at on the bench by [verify.md](verify.md), the state before the change included.
+- **Drawing, wording, colours, spacing, the mouse and motion** get no test: they are looked at on the bench by [verify.md](verify.md), the state before the change included.
 
 One test covers one risk. While building run what the change touches; the checks of [the settings](project-settings.md#checks) once at the end.
 

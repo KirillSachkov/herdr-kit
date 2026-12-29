@@ -321,11 +321,6 @@ mod tests {
         assert_eq!(p, [json!({"id": "0", "text": "x", "st": "done"})]);
     }
     #[test]
-    fn a_report_loses_its_frame() {
-        assert_eq!(report("  <x>\n[Subagent hand-back] … The report follows:\n  a\n    b\nagentId: 1 (use)\n<usage>"), "a\n  b");
-        assert_eq!(report("plain"), "plain");
-    }
-    #[test]
     fn codex_wrapper_is_not_the_command() {
         let v = codex(&json!({"type": "commandExecution", "command": "/bin/zsh -lc 'ls -la'", "status": "completed", "aggregatedOutput": "a\n"}), "/r").unwrap();
         assert_eq!((v["title"].as_str(), v["st"].as_str(), v["out"].as_str()), (Some("ls -la"), Some("ok"), Some("a")));

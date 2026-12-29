@@ -355,12 +355,3 @@ async fn kit(app: &Arc<App>, v: &Value) -> Result<Value> {
     let known = app.projects.view()["added"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(str::to_owned)).chain(app.sessions.projects()).collect();
     app.chats.kit(by, v, known, &trees_dir()).await.map(Value::from)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn any_agent_that_isnt_here_can_be_installed() {
-        for (id, about) in about() { let a = about(); assert!(a["name"].is_string() && a["install"].as_str().is_some_and(|s| !s.is_empty()), "{id}"); }
-    }
-}

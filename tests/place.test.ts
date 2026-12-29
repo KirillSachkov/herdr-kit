@@ -1,12 +1,10 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { build, keyOf, names, noteHeight } from "../herdr/mods/kit/diff.js";
+import { build } from "../herdr/mods/kit/diff.js";
 import { Folders } from "../herdr/mods/kit/folders.js";
 import { inTurn, mail, once, talk } from "../herdr/mods/kit/mail.js";
 import { target } from "../herdr/mods/kit/markdown.js";
 import { EARLY, GONE } from "../herdr/mods/kit/talk.js";
-import { blockOf, left, next, pick, room, runs, sides, SLOTS } from "../herdr/mods/kit/slots.js";
+import { left, next, pick, room, sides } from "../herdr/mods/kit/slots.js";
 import { folderOf, startOf, there, where } from "../herdr/mods/kit/where.js";
 
 // The link
@@ -111,13 +109,6 @@ test("a folder is asked about once, by whoever comes first", async () => {
   const [a, b] = await Promise.all([f.find("/r/web"), f.find("/r/web")]);
   expect([a.top, b.project, f.at("/r/web")!.top, e.asked]).toEqual(["/r", "/r", "/r", ["/r/web"]]);
 });
-test("a list draws a folder nobody knows yet as itself, an act waits for the answer", async () => {
-  const f = new Folders(engine(REPO));
-  expect(f.project("/trees/x")).toBe("/trees/x");
-  expect((await f.find("/trees/x")).project).toBe("/r");
-  expect(f.project("/trees/x")).toBe("/r");
-  expect(f.project(null)).toBeNull();
-});
 test("sessions tell the projects, not the checkouts", async () => {
   const e = engine(REPO), f = new Folders(e);
   f.learn([{ cwd: "/trees/x", project: "/r" }]);
@@ -184,21 +175,6 @@ test("a comment being changed is a field in place of its card, a new one stands 
   expect(kinds(show({ draft: draft({ a: 2, b: 2, old: true }) }))).toEqual(["pad", " a", "-old", "draft", "+new", " c"]);
   expect(kinds(show({ draft: { ...draft({ a: 1, b: 1 }), at: "branch:x.js" } }))).not.toContain("draft");
 });
-test("a diff that isn't there says why, a folded file is only its name", () => {
-  expect(show({ diffs: new Map() })[1]).toMatchObject({ k: "say", text: "Loading…" });
-  expect(show({ diffs: new Map(), error: "нет связи" })[1].text).toBe("нет связи");
-  expect(show({ diffs: new Map([["work:x.js", { rows: [], binary: true }]]) })[1].text).toBe("This isn't text");
-  expect(kinds(show({ all: true, folds: new Map([["work:x.js", true]]) }))).toEqual(["file"]);
-  // Long lines are taller, and a card has room for its words.
-  expect(show({ cols: 2, diffs: new Map([["work:x.js", { rows: [row(" ", 1, 1, "abcdef")] }]]) })[1].h).toBeGreaterThan(20);
-  expect(noteHeight(say("n", 1, "x", { text: "а\nб" }), {}, 500)).toBe(noteHeight(say("n", 1, "x"), {}, 500) + 20);
-});
-test("the names go by parts, or as a tree", () => {
-  const s = [{ id: "work", title: "Not committed", files: [file("src/a.js"), file("b.js")] }, { id: "branch", title: "В коммитах", files: [file("src/a.js")] }];
-  expect(names(s, false).map((x: any) => x.name ?? x.title)).toEqual(["Not committed", "a.js", "b.js", "В коммитах", "a.js"]);
-  expect(names(s, true, new Set(["work:src"])).map((x: any) => x.name ?? x.title)).toEqual(["Not committed", "src", "b.js", "В коммитах", "src", "a.js"]);
-  expect(keyOf("work", { path: "a" })).toBe("work:a");
-});
 
 // Where a new chat works
 
@@ -252,11 +228,6 @@ test("a chat doesn't start in a worktree that is gone", () => {
   const d = { project: "/r", tree: "/t/x", from: null }, trees = [{ path: "/r" }, { path: "/t/x" }];
   expect([startOf(there(d, trees)).cwd, startOf(there(d, trees.slice(0, 1))).cwd, there({ ...d, tree: "new" }, [])]).toEqual(["/t/x", "/r", { ...d, tree: "new" }]);
 });
-test("a changed picture is shown, one of an old commit or a removed one isn't", () => {
-  const f = { path: "a.png", m: "M" }, of = (id: string, f: any) => build({ sections: [{ id, files: [f] }], diffs: new Map([[keyOf(id, f), { rows: [], binary: true }]]), folds: new Map(), notes: [], all: false, active: null, cols: 80, line: 20, room: 428, pic: () => ({ w: 800, h: 400 }) } as any).at(-1) as any;
-  expect([of("work", f).k, of("work", f).h, of("branch", f).k]).toEqual(["pic", 224, "pic"]);
-  expect([of("abc123", f).text, of("work", { ...f, m: "D" }).text, of("work", { path: "a.bin", m: "M" }).text]).toEqual(["This isn't text", "This isn't text", "This isn't text"]);
-});
 
 // Terminals of the panel
 
@@ -282,8 +253,4 @@ test("a new terminal takes a free place, then that of a quiet one nobody looks a
 test("with the last thread of a folder go its quiet terminals", () => {
   const l = sides([term(1, "/r"), term(2, "/r", run), term(3, "/r2"), term(4, "/x")] as any), slots = (closed: string[], open: string[], seen = 0) => left(l, closed, open, seen).map(x => x.slot);
   expect([slots(["/r/web"], []), slots(["/r"], ["/r/api"]), slots(["/r"], [], 1), slots(["/r", "/x"], ["/r2"])]).toEqual([[1], [], [], [1, 4]]);
-});
-test("a terminal is started with the name its block in the layout waits for", () => {
-  const l = runs(3, "/r", "/r/web");
-  expect([blockOf(3), l[l.indexOf("--name") + 1], SLOTS]).toEqual(["side-3", "kit-side-3", 12]);
 });

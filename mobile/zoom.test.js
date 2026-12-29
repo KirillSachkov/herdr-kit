@@ -6,14 +6,6 @@ const box={width:400,height:600,imageWidth:1600,imageHeight:900};
 const origin={x:0,y:0};
 const fit={...origin,scale:1};
 
-test("a pinch holds its focal point and keeps a short axis centered",()=>{
-  const focal={x:50,y:30};
-  assert.deepEqual(transform(fit,2,focal,focal,box),{x:-50,y:0,scale:2});
-  const zoomed=transform(fit,4,focal,{x:65,y:85},box);
-  assert.deepEqual(zoomed,{x:-135,y:-35,scale:4});
-  assert.deepEqual(transform(zoomed,0.5,origin,focal,box),fit);
-});
-
 test("dragging stops at actual image edges, including after rotation",()=>{
   const view=transform(fit,9,origin,{x:4000,y:-8000},box);
   assert.deepEqual(view,{scale:6,x:1000,y:-375});

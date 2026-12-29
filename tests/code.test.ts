@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { breaks, editorLanguage, format, linesOf, quoteOf, locate, locateInDiff, paint, spanOf, startsFolded, untab, wrap, layers } from "../herdr/mods/kit/code.js";
+import { breaks, editorLanguage, format, quoteOf, locate, locateInDiff, paint, wrap, layers } from "../herdr/mods/kit/code.js";
 
 test("large or minified files stay editable without expensive syntax layout", () => {
   expect(editorLanguage("src/app.ts", "const total = 4;")).not.toBe("plain");
@@ -19,14 +19,6 @@ test("a comment quotes just the words selected, or the whole lines around them",
 });
 
 const text = "one\ntwo\nthree\nfour";
-test("a selection becomes whole lines and back", () => {
-  expect(linesOf(text, { start: 5, end: 10 })).toEqual({ a: 2, b: 3 });
-  expect(linesOf(text, { start: 4, end: 8 })).toEqual({ a: 2, b: 2 });
-  expect(linesOf(text, { start: 4, end: 4 })).toEqual({ a: 2, b: 2 });
-  const s = spanOf(text, 2, 3);
-  expect(text.slice(s.start, s.end)).toBe("two\nthree");
-  expect(spanOf(text, 9, 9)).toEqual({ start: 14, end: 18 });
-});
 test("a comment follows its lines and says when they are gone", () => {
   const note = { a: 2, b: 3, quote: "two\nthree" };
   expect(locate(["new", "new", "one", "two", "three"], note)).toEqual({ a: 4, b: 5, lost: false });
@@ -59,12 +51,6 @@ test("colors and changed words never lose text", () => {
   expect([breaks("", 5), breaks("abcdefgh", 3)]).toEqual([[0], [3, 6, 8]]);
   expect(paint("", "js")).toEqual([]);
 });
-test("tabs become spaces and marks move with them", () => {
-  expect(untab("\ta\tb", [[1, 2]])).toEqual(["    a   b", [[4, 5]]]);
-});
-test("lock files start folded", () => {
-  expect([startsFolded({ path: "a/Cargo.lock", add: 1, del: 0 }, 0), startsFolded({ path: "a.rs", add: 1, del: 0 }, 0)]).toEqual([true, false]);
-});
 
 test("a painted block is a few texts laid over each other, not a box per word", () => {
   const src = ['const a = "x"; // да', "", "  return 1", "let 漢 = 1"];
@@ -85,10 +71,4 @@ test("a painted block is a few texts laid over each other, not a box per word", 
 test("layers break long lines and fill tabs", () => {
   expect(layers(["\ta"], "txt", 80)).toEqual([{ kind: null, text: "    a" }]);
   expect(layers(["aaaa bbbb cccc"], "txt", 10)[0].text).toBe("aaaa bbbb\ncccc");
-});
-test("a long painted line costs in proportion to its length", () => {
-  const line = 'a("b",1);'.repeat(210).slice(0, 1990), at = performance.now();
-  const p = paint(line, "js");
-  expect(p.map(x => x[0]).join("")).toBe(line);
-  expect(performance.now() - at).toBeLessThan(20);
 });

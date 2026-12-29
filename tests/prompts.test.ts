@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { arc, matching, prefix, preview, prompts, snippet, ticks } from "../herdr/mods/kit/prompts.js";
+import { matching, prefix, preview, prompts, snippet } from "../herdr/mods/kit/prompts.js";
 
 test("the rail skips thread cards and previews only the reply to its prompt", () => {
   const items = [
@@ -20,17 +20,4 @@ test("the rail skips thread cards and previews only the reply to its prompt", ()
   expect(matching(list, " FIRST ").length).toBe(2);
   expect(snippet("a".repeat(90) + " Cart", "cart", 40)).toBe("…" + "a".repeat(12) + " Cart");
   expect(prefix({ last: "gone", items: older }, index)).toEqual([]);
-});
-
-test("bounded ticks keep both ends and the reader, then travel one by one", () => {
-  const all = Array.from({ length: 300 }, (_, id) => ({ id }));
-  const shown = ticks(all, 800, 115);
-  expect(shown.length).toBe(20);
-  expect(shown[0].id).toBe(0);
-  expect(shown.at(-1).id).toBe(299);
-  expect(shown).toContain(all[115]);
-  expect(ticks(all, 800, 116, 5)[4]).toBe(all[115]);
-  expect(ticks(all, 800, 0, 5)[4]).toBeUndefined();
-  expect(ticks(all, 100, 8).length).toBe(6);
-  expect(shown.reduce((sum, _, n) => sum + arc(n, shown.length).height, 0)).toBeCloseTo(220);
 });

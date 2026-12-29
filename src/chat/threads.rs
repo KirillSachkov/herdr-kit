@@ -743,14 +743,6 @@ mod tests {
         assert!(s.lines().count() == AT_WORK + 2 && s.lines().next().unwrap().contains("Сам по себе") && s.contains("this thread"), "{s}");
     }
     #[tokio::test]
-    async fn a_thread_that_did_not_start_leaves_nothing() {
-        let b = bench();
-        let p = b.done().await;
-        b.agent.broken.store(true, Ordering::Relaxed);
-        assert!(b.kit(Some(&p), json!({"do": "new", "report": true, "text": "x"})).await.is_err());
-        assert_eq!(b.all.each().len(), 1);
-    }
-    #[tokio::test]
     async fn a_handoff_takes_over_the_debt_and_the_children() {
         let b = bench();
         let p = b.done().await;
@@ -820,20 +812,6 @@ mod tests {
         assert!(b.all.transfer(&p, &a, trees).await.is_err());
     }
     #[tokio::test]
-    async fn the_button_asks_the_agent_for_a_brief_or_makes_one_after_a_break() {
-        let b = bench();
-        assert!(b.all.hand_off(&b.chat(), "claude").await.is_err());
-        let p = b.done().await;
-        assert_eq!(b.all.hand_off(&p, "claude").await.unwrap(), None);
-        assert!(b.said().last().unwrap().contains("kit new --handoff --agent claude"));
-        assert!(b.all.hand_off(&p, "claude").await.is_err());
-        p.with(|t| { t.put(json!({"id": "x", "kind": "text", "text": "половина готова"})); t.done(Some(problem("Лимит исчерпан"))) });
-        let id = b.all.hand_off(&p, "claude").await.unwrap().unwrap();
-        let said = b.said().last().unwrap().clone();
-        assert!(said.contains("kind=\"handoff\"") && said.contains("половина готова") && said.contains("Лимит исчерпан"), "{said}");
-        assert!(b.all.get(&id).unwrap().lock().meta.from.as_deref() == Some(&p.id) && open(&p));
-    }
-    #[tokio::test]
     async fn a_conversation_is_read_by_its_last_turns() {
         let b = bench();
         *b.agent.disk.lock().unwrap() = (0..6).map(|n| json!({"id": format!("o{n}"), "kind": if n % 2 == 0 { "user" } else { "text" }, "text": format!("слово {n}")})).collect();
@@ -841,24 +819,6 @@ mod tests {
         let s = b.kit(None, json!({"do": "read", "thread": "claude:there", "turns": 1})).await.unwrap();
         assert!(s.contains("## User\n\nслово 4") && s.contains("## Agent\n\nслово 5") && !s.contains("слово 3") && s.contains("closed"), "{s}");
         assert!(b.kit(None, json!({"do": "read", "thread": c.id, "all": true})).await.unwrap().contains("слово 0") && !open(&c));
-    }
-    #[tokio::test]
-    async fn a_broken_child_tells_of_it_once_and_still_owes_the_answer() {
-        let b = bench();
-        let p = b.done().await;
-        let c = b.child(&p, &[&p]).await;
-        c.with(|t| t.done(Some(problem("Лимит исчерпан"))));
-        soon(|| b.said().len() == 3).await;
-        assert!(b.said()[2].contains("end=\"error\"") && b.said()[2].contains("Лимит исчерпан"));
-        // Changes of its state are no news of it.
-        c.with(|t| t.changed());
-        while_().await;
-        assert_eq!((b.said().len(), queue(&p), c.lock().meta.owes), (3, 0, true));
-        // The person helps it on: that is the answer the parent waits for.
-        b.all.send(&c, "продолжай", &[], None).await.unwrap();
-        says(&c, "доделал");
-        soon(|| b.said().len() == 5).await;
-        assert!(b.said()[4].contains("end=\"ok\"") && b.said()[4].contains("доделал") && !c.lock().meta.owes);
     }
     #[tokio::test]
     async fn one_that_takes_over_after_a_break_answers_the_parent() {

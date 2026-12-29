@@ -337,19 +337,6 @@ mod tests {
         assert_eq!(again.sessions().len(), 2);
     }
     #[tokio::test]
-    async fn a_default_model_is_still_the_agents_choice_after_a_switch() {
-        let b = two();
-        let c = b.chat();
-        b.turn(&c, "one").await;
-        c.with(|t| t.model = Some("large[1m]".into()));
-        b.choose(&c, "codex");
-        b.turn(&c, "two").await;
-        b.all.set(&c, &json!({"agent": "claude"})).unwrap();
-        assert_eq!(meta(&c).to.unwrap().model, None);
-        b.turn(&c, "three").await;
-        assert_eq!(meta(&c).model, None);
-    }
-    #[tokio::test]
     async fn one_that_comes_back_works_as_it_did_here() {
         let b = two();
         let c = b.chat();

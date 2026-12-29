@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { cited, blocks, definitions, table, linkPaths, placedLinks, literalPath, paths, pictures, spaceUnder } from "../herdr/mods/kit/markdown.js";
+import { cited, blocks, table, linkPaths, placedLinks, literalPath, paths, pictures } from "../herdr/mods/kit/markdown.js";
 
 const text = `---
 title: x
@@ -44,7 +44,6 @@ test("an unclosed fence and an empty file don't break it", () => {
   expect(blocks("```\nx").map(b => [b.kind, b.end])).toEqual([["code", 5]]);
   expect(blocks("")).toEqual([]);
 });
-test("link targets travel with the blocks", () => { expect(definitions(text)).toBe("[дом]: https://x.y"); });
 test("list items stand alone with what is nested in them", () => {
   const s = "1. раз\n   - внутри\n2. два\n\n   хвост\n3. три";
   expect(blocks(s).map(b => s.slice(b.start, b.end))).toEqual(["1. раз\n   - внутри", "2. два\n\n   хвост", "3. три"]);
@@ -61,10 +60,6 @@ test("a source Codex names is a link", () => {
   expect(cited('Готово :codex-file-citation{path="/a b/speed.csv" purpose="source"}.')).toBe("Готово [speed.csv](</a%20b/speed.csv>).");
   expect(cited(':codex-file-citation{path="/shop/Cover #2.png"}')).toBe("[Cover #2.png](</shop/Cover%20%232.png>)");
   expect(cited("просто текст")).toBe("просто текст");
-});
-
-test("paragraphs apart stand where they'll stand together", () => {
-  expect([spaceUnder("Абзац.\n\n", "Ещё."), spaceUnder("Абзац.\n\n", "## Два"), spaceUnder("## Два\n\n", "Абзац."), spaceUnder("Абзац.\n\n# Раз\n", "## Два"), spaceUnder("- #1", "#тег")]).toEqual([10, 30, 6.7, 8.7 + 4.7, 10]);
 });
 
 test("pictures are taken out of the words around them", () => {

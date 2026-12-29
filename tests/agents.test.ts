@@ -1,5 +1,5 @@
 import { beforeEach, expect, test } from "bun:test";
-import { absent, here, inShell, loginOf, modesOf, nameOf, other, ready, resumeOf, startOf } from "../herdr/mods/kit/agents.js";
+import { absent, here, inShell, loginOf, modesOf, other, ready, resumeOf, startOf } from "../herdr/mods/kit/agents.js";
 import { known } from "../herdr/mods/kit/known.js";
 const row = (name: string, n: number, more = {}) => ({ name, n, installed: true, acp: true, modes: [{ id: "ask" }, { id: "full" }], run: [name.toLowerCase()], again: null, ...more });
 beforeEach(() => known().topics.set("catalog", {
@@ -19,11 +19,6 @@ test("a new thread begins with an agent that is here", () => {
   expect(ready("claude")).toBe("kimi");
   known().topics.set("catalog", { claude: { name: "Claude", installed: false, n: 0 }, codex: { name: "Codex", installed: false, n: 1 } });
   expect([ready("claude"), here().length]).toEqual(["claude", 0]);
-});
-test("before the engine has said a word there are the first two", () => {
-  known().topics.delete("catalog");
-  expect(here().map((a: any) => a.name)).toEqual(["Claude", "Codex"]);
-  expect([nameOf("opencode"), nameOf(undefined)]).toEqual(["opencode", ""]);
 });
 test("an agent has its own modes, in our words where it has none", () => {
   expect(modesOf("claude").map((m: any) => m.id)).toEqual(["ask", "edits", "plan", "full"]);

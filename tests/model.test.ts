@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { feedMenu, transfers, captionMode, ago, heir, step, badges, busy, buildProjects, checkouts, buildThreads, limitsOf, nextReset, resetWords, weekOf, matches, folderRows, guestsOf, near, sessionOf, unfolded, neat, only, whereOf, base, sections, turned, usedOf, hueOf, lively, LOOK, LOOKS, lookId, loudest, nextUp, saying, tally, UNREAD } from "../herdr/mods/kit/model.js";
+import { feedMenu, transfers, captionMode, heir, step, busy, buildProjects, checkouts, buildThreads, limitsOf, nextReset, matches, folderRows, guestsOf, near, sessionOf, neat, only, sections, turned, lively, loudest, nextUp, saying, tally, UNREAD } from "../herdr/mods/kit/model.js";
 const id = (n: number) => `0000000${n}-0000-4000-8000-000000000000`;
 const now = new Date(2026, 11, 23, 15, 0).getTime(), min = 60_000;
 const claude = { key: "claude", name: "Claude Code", agent: true }, zsh = { key: "shell", name: "zsh", shell: true };
@@ -50,13 +50,6 @@ test("a plain terminal keeps a row, a shell beside an agent doesn't", () => {
   const rows = build({ panes: [pane(1, claude), { ...pane(3, zsh), tab: "tab1" }, pane(2, zsh)], spaces: [space([tab(1), tab(2)])] });
   expect(rows.map((r: any) => [r.kind, r.title])).toEqual([["agent", "New thread"], ["shell", "Terminal"]]);
 });
-test("a terminal says where it has gone and on which branch", () => {
-  const at = (cwd: string) => { const [r] = build({ panes: [pane(1, zsh, { cwd, branch: "fix" })], spaces: [space([tab(1)])], projectOf: () => "/w/app" }); return [whereOf(r), r.branch]; };
-  expect([at("/w/app"), at("/w/app/src"), at("/w/app/src/a/kit"), at("/t/app-fix")]).toEqual([["app", "fix"], ["app/src", "fix"], ["app/…/kit", "fix"], ["app", "fix"]]);
-  // The thread of an agent belongs to its project, wherever in it it works.
-  expect(whereOf({ kind: "past", project: "/w/app", cwd: "/w/app/src" })).toBe("app");
-  expect(["/Users/ann", "/home/ann/", "/root", "/Users/ann/shop", "/"].map(base)).toEqual(["~", "~", "~", "shop", "/"]);
-});
 test("Codex asking to trust a folder is waiting, and its tab's own name is no title", () => {
   const [r] = build({ panes: [pane(1, { key: "codex", name: "Codex", agent: true })], spaces: [space([tab(1, { named: true, name: "Codex" })])],
     terminals: [{ address: "t1", argv: ["codex"], records: { "startup/trust": { state: "blocked" } } }] });
@@ -96,26 +89,12 @@ test("the person's own list of projects keeps its order and leaves the rest out"
   // Nothing in it yet: the recent ones.
   expect(names({ pins: [], extra: [] }).sort()).toEqual(["b", "quiet", "stray"]);
 });
-test("letters and colours tell projects apart", () => {
-  const own = ["/w/home", "/w/app-products", "/w/simple-posts", "/w/blue-stage", "/w/vector-kit", "/w/app-notes-bot", "/w/style-list"], b = badges(own, [...own, "/w/app-platform", "/w/app-studio"]);
-  expect([...b.values()].map((x: any) => x.text)).toEqual(["HO", "PR", "SP", "BS", "VK", "AN", "SL", "PL", "AS"]);
-  expect(new Set(own.map(p => b.get(p).hue)).size).toBe(own.length);
-  expect([...badges([], ["/a/home", "/b/home"]).values()].map((x: any) => x.text)).toEqual(["HO", "HO"]);
-});
 test("a project shows its main checkout and the worktrees with open threads", () => {
   const r = (id: string, cwd: string, more = {}) => ({ id, cwd, kind: "past", status: "idle", ...more });
   const rows = [r("busy", "/t/fix/src", { status: "working" }), r("term", "/w/app", { kind: "agent" }), r("quiet", "/w/app", { branch: "dev" })];
   const show = (l: any[]) => l.map(c => [c.path, c.main, c.branch, c.rows.map((x: any) => x.id)]);
   expect(show(checkouts("/w/app", rows, (d: string) => d === "/t/fix/src" ? "/t/fix" : null, { trees: [{ path: "/w/app", branch: "main" }, { path: "/t/fix", branch: "fix" }] }))).toEqual([["/w/app", true, "main", ["term", "quiet"]], ["/t/fix", false, "fix", ["busy"]]]);
   expect(show(checkouts("/w/app", [rows[2]], () => null, null))).toEqual([["/w/app", true, "dev", ["quiet"]]]);
-});
-test("projects with one name say where they are", () => {
-  const l = buildProjects({ threads: [], pins: ["/a/x/home", "/a/y/home", "/a/app"], now });
-  expect(l.map((p: any) => p.hint)).toEqual(["x", "y", null]);
-});
-test("ages read like speech", () => {
-  expect([now - 1000, now - 5 * min, now - 3 * 60 * min, now - 16 * 60 * min, now - 3 * 86_400_000, new Date(2026, 10, 12).getTime()].map((a) => ago(a, now)))
-    .toEqual(["now", "5m", "3h", "yesterday", "3d", "12 Nov"]);
 });
 test("search takes words in any order", () => {
   expect([matches({ title: "Починить вход", project: "/w/app" }, "app вход"), matches({ title: "Починить вход", project: "/w/app" }, "выход")]).toEqual([true, false]);
@@ -124,10 +103,6 @@ test("limits show what's left of the tightest plan window; no data is not zero",
   const w = (name: string, percent: number) => ({ name, percent, plan: name !== "Fable" });
   expect(limitsOf({ windows: [w("5h", 21), w("Week", 24), w("Fable", 99)] }).left).toBe(76);
   expect([limitsOf({ windows: [w("Week", 104)] }).left, limitsOf(null).left]).toEqual([0, null]);
-});
-test("a busy project unfolds itself until the person folds it", () => {
-  const p = { path: "/a", open: true, marks: [] };
-  expect([unfolded(p, {}), unfolded(p, { "/a": false }), unfolded({ ...p, open: false }, {})]).toEqual([true, false, false]);
 });
 test("a long list draws what is on screen and a bit around", () => {
   const h = [10, 10, 30, 10, 10, 10];
@@ -152,19 +127,6 @@ test("the list is cut by what it wants from the person, by time or not at all", 
   // Just opened, it has nothing more to say and stays where it was; at work it moves on.
   expect(ids({ group: "status", held: { id: "eve", status: "failed" } }).waits).toEqual(["ask", "broke", "eve"]);
   expect(ids({ group: "status", held: { id: "busy", status: "done" } }).works).toEqual(["busy"]);
-});
-test("every starting look is known by its choices", () => {
-  expect(LOOKS.map(({ id, name, about, ...x }) => lookId({ ...LOOK, scale: 1.2, ...x }))).toEqual(LOOKS.map(x => x.id));
-  expect([lookId(LOOK), lookId({ ...LOOK, icon: "none" })]).toEqual(["t3", null]);
-});
-test("the lower part has only what goes on", () => {
-  const r = (id: string, more = {}) => ({ id, key: id, kind: "past", status: "idle", at: 1e12, ...more });
-  const all = [r("old"), r("busy", { status: "working" }), r("ask", { status: "blocked" }), r("term", { kind: "agent" }), r("pin", { pinned: true }), r("here", { active: true }), r("seen"), r("family", { kids: [r("kid", { status: "blocked" })] })];
-  expect(lively(all, { id: "seen", status: "done" }).map((x: any) => x.id)).toEqual(["busy", "ask", "term", "pin", "here", "seen", "family"]);
-});
-test("a project has its own colour and a title no noise", () => {
-  expect(hueOf("/x/shop")).toBe(hueOf("/y/shop"));
-  expect(["[Image #1] Какой-то", "https://t.me/data/1", "[Image #2]"].map(neat)).toEqual(["Какой-то", "t.me/data/1", "Picture"]);
 });
 
 const chat = (n: number, more = {}) => ({ id: `c${n}`, agent: "claude", session: id(n), title: `t${n}`, status: "idle", fork: false, live: false, updated: now - n * min, end: "ok", line: "", project: "/w/app", cwd: "/w/app", open: 100 - n, closed: 0, parent: null, ...more });
@@ -208,13 +170,6 @@ test("children stand under their parent, the first one first, and only their que
   expect([old(now + 5000), old(now + 10 * min)]).toEqual(["idle", "done"]);
   // Pinned it stands on its own.
   expect(build({ chats: [chat(1), chat(2, { parent: "c1" })], pins: [session(2)] }).map((r: any) => [r.title, r.under])).toEqual([["t2", undefined], ["t1", undefined]]);
-});
-test("a row says what goes on, a folded project how many of each", () => {
-  const rows = build({ chats: [chat(1, { status: "working", live: true, line: "Чтение a.rs" }), chat(2, { status: "blocked", live: true })] });
-  // That it works or waits the mark tells: words are the agent's own.
-  expect(rows.map(saying)).toEqual([null, null]);
-  expect([{ status: "blocked", line: "Какой?" }, { status: "done", line: "Готов отчёт" }, { status: "working", line: "x" }, { status: "idle", line: "x" }].map(saying)).toEqual(["Какой?", "Готов отчёт", null, null]);
-  expect(tally(["working", "done", "blocked", "done"])).toEqual([["blocked", 1], ["done", 2], ["working", 1]]);
 });
 test("the next one that wants the person", () => {
   const r = (key: string, status: string, more = {}) => ({ id: key, key, kind: "past", status, at: 5, active: false, ...more });
@@ -262,32 +217,11 @@ test("the buttons of the window leave room for the title and never duplicate sys
   expect(captionMode(null, 480)).toBeNull();
 });
 
-test("of many sessions a drawing asks only for their projects, with the latest day of each", () => {
-  const all = [session(3), session(1, { project: "/w/site" }), session(2)];
-  expect(usedOf(all)).toEqual([{ project: "/w/app", updated: now - 2 * min }, { project: "/w/site", updated: now - min }]);
-  expect(usedOf(all)).toBe(usedOf(all));
-  const names = (used: any) => buildProjects({ threads: [], used, pins: [], now }).map((p: any) => [p.path, p.at]);
-  expect(names(usedOf(all))).toEqual(names(all));
-});
-
 test("a tab of another mod has its name in the language of the window", () => {
   const tab = (id: string, tab: any, mod = id) => ({ id, content: { mod, props: { tab } } });
   const panel = { children: [{ id: "files", content: { mod: "kit", props: { view: "files" } } }, tab("notes", { title: { en: "Notes", ru: "Zametki" }, icon: "mods/notes/n.svg", width: 380 }), tab("plain", { title: "Plain" }), tab("bare", {}), tab("own", { title: "x" }, "kit"), { id: "side", children: [] }] };
   expect(guestsOf(panel, "ru")).toEqual([{ id: "notes", title: "Zametki", icon: "mods/notes/n.svg", width: 380 }, { id: "plain", title: "Plain", icon: "mods/workspace-chrome/layers.svg", width: 420 }, { id: "bare", title: "bare", icon: "mods/workspace-chrome/layers.svg", width: 420 }]);
   expect([guestsOf(panel, "en")[0].title, guestsOf(null, "en")]).toEqual(["Notes", []]);
-});
-
-test("the week starts six local midnights ago and ends tomorrow", () => {
-  const days = weekOf(new Date(2026, 0, 3, 10).getTime());
-  expect(days.map(d => d.getDate())).toEqual([28, 29, 30, 31, 1, 2, 3, 4]);
-  expect(days.every(d => d.getHours() === 0)).toBe(true);
-});
-
-test("a reset is told by the time left, with its date beside", () => {
-  const at = new Date(2026, 0, 3, 10).getTime(), near = (min: number) => resetWords(at + min * 60_000, at).near;
-  expect([near(1), near(132), near(24 * 60), near(77 * 60)]).toEqual(["in 1m", "in 2h 12m", "in 1 day", "in 3 days"]);
-  expect(resetWords(at + 65 * 60_000, at).exact).toBe("3 Jan, 11:05");
-  for (const gone of [null, at, at - 1]) expect(resetWords(gone, at)).toEqual({ near: "", exact: "" });
 });
 
 test("refresh only exhausted plan windows and respect the engine cooldown", () => {

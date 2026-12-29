@@ -404,12 +404,6 @@ mod tests {
         }
     }
     #[test]
-    fn a_new_message_of_the_agent_is_a_new_paragraph() {
-        let (mut t, mut m) = begun();
-        for (id, s) in [("a", "раз"), ("b", "два")] { m.on(&mut t, &text("agent_message_chunk", Some(id), s)); }
-        assert_eq!(told(&t).len(), 3);
-    }
-    #[test]
     fn a_conversation_told_anew_has_the_words_of_the_person_and_not_ours() {
         let (mut t, mut m) = (Talk::new(0), Mapper::new("/r"));
         m.at = "2026-01-01T00:00:00Z".into();

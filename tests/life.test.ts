@@ -180,10 +180,6 @@ test("a closed terminal gives its place back to the chat it was opened from", ()
   press(row("t1")); store.showTerminals(); chats[0].open = 0;
   expect([store.backToChat(chats), centre]).toEqual([false, "main"]);
 });
-test("a chat keeps its place when it goes on in a terminal", () => {
-  sessions = [session(1), session(2)]; chats = [chat(1), chat(2)]; terminal(1, "working");
-  expect([list().all, row("t1").kind]).toEqual([["t2", "t1"], "agent"]);
-});
 test("a pinned thread that is closed is not pinned any more", async () => {
   sessions = [session(1)]; chats = [chat(1)];
   store.togglePinnedThread(row("t1")); await store.putAway(row("t1"), engine);

@@ -2,31 +2,11 @@ import { expect, test } from "bun:test";
 import { parts, runInfo } from "../herdr/mods/kit/talk.js";
 import { Chats } from "../herdr/mods/kit/chats.js";
 import { alike, asOfNow, Conversation, outgoing } from "../herdr/mods/kit/conversation.js";
-import { aim, around, atHit, batch, blocks, bubbleWidth, edges, inspected, laid, markAt, nearby, opening, PAD, plan, portion, readingAt, recordHeight, restoreTarget, resume, sections, span, viewport } from "../herdr/mods/kit/feed.js";
+import { aim, around, atHit, batch, blocks, edges, inspected, laid, markAt, nearby, opening, PAD, plan, portion, readingAt, recordHeight, restoreTarget, resume, sections, span, viewport } from "../herdr/mods/kit/feed.js";
 const user = (id: string, ts = 1000) => ({ id, kind: "user", text: id, ts }), text = (id: string, more = {}) => ({ id, kind: "text", text: id, ts: 5000, ...more });
 const tool = (id: string, more = {}) => ({ id, kind: "tool", tool: { icon: "terminal", title: id, st: "ok", ...more }, ts: 3000 });
 
 // What is drawn, and where it stands
-
-test("a wrapped message fills its allowance again when the conversation widens", () => {
-  const words = "Check the product page and the delivery options. ".repeat(10);
-  const narrow = bubbleWidth(313, words), wide = bubbleWidth(736, words);
-  expect(narrow.min).toBe(narrow.max);
-  expect(wide.min).toBe(wide.max);
-  expect(wide.min).toBeGreaterThan(narrow.max * 2);
-  expect(wide.inside + 2 * wide.pad).toBe(wide.max);
-  expect(bubbleWidth(736, "Title\n" + words)).toEqual(wide);
-  expect(bubbleWidth(313, words)).toEqual(narrow);
-});
-
-test("short messages stay compact and the controls still fit in a narrow chat", () => {
-  const short = bubbleWidth(736, "OK");
-  expect(short.min).toBeLessThan(50);
-  expect(bubbleWidth(736, "OK\n".repeat(12))).toEqual(short);
-  const small = bubbleWidth(220, "word ".repeat(50));
-  expect(small.max + 55).toBeLessThanOrEqual(220);
-  expect(bubbleWidth(0, "OK").inside).toBe(0);
-});
 
 test("a long answer and an open group both read straight through in bounded views", () => {
   const c = new Conversation(), group = Array.from({ length: 545 }, (_, i) => tool("step" + i)), answer = Array.from({ length: 565 }, (_, i) => text("a" + i));
@@ -236,17 +216,6 @@ test("the turns of a new page are made a few in a frame, from the end", () => {
 });
 
 const state = (status: string, more = {}) => ({ status, asks: [], ...more });
-test("Home skips hidden work and has no target in an empty conversation", () => {
-  const c = new Conversation();
-  c.hear({ snapshot: { items: [], older: 0, state: state("idle") } });
-  expect(c.firstVisible).toBeUndefined();
-  c.hear({ item: tool("quiet", { quiet: true }) });
-  expect(c.firstVisible).toBeUndefined();
-  c.hear({ item: text("first") });
-  expect(c.firstVisible).toBe("first");
-  c.hear({ snapshot: { items: [user("u"), text("first")], older: 0, state: state("idle") } });
-  expect(c.firstVisible).toBe("u");
-});
 test("successive snapshots on an older host can each start halfway through different turns", () => {
   const items = Array.from({ length: 330 }, (_, i) => [user("u" + i), text("a" + i)]).flat();
   const p = Object.assign(new Conversation(), { shown: 230, tail: 200, open: new Set(), stick: false, heights: new Map() });
