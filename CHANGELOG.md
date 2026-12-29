@@ -6,6 +6,8 @@ What changes for the people who use herdr-kit. The format is [Keep a Changelog](
 
 ## [Unreleased]
 
+- Page view now shows Markdown front matter as a compact block even with Windows line endings. Descriptions no longer look like headings.
+
 ## [0.24.2] - 2026-12-28
 
 ### Fixed

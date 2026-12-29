@@ -1,6 +1,18 @@
 import { expect, test } from "bun:test";
 import { cited, blocks, table, linkPaths, placedLinks, literalPath, paths, pictures } from "../herdr/mods/kit/markdown.js";
 
+test("Windows skill metadata stays compact and preserves source positions", () => {
+  const text = "\uFEFF---\r\nname: shop\r\ndescription: |\r\n  Read **this**.\r\n---  \r\n# Shop\r\n";
+  const [front, title] = blocks(text);
+  expect(front.kind).toBe("front");
+  expect(front.content).toBe("name: shop\ndescription: |\n  Read **this**.");
+  expect([front.a, front.b, title.a]).toEqual([1, 5, 6]);
+  expect(text.slice(title.start, title.end).trim()).toBe("# Shop");
+  expect(blocks("---\r\nname: shop\r\n---")[0].kind).toBe("front");
+  expect(blocks("---\r\n# Shop")[0].kind).toBe("rule");
+  expect(blocks("Title\r\n---")[0].kind).toBe("text");
+});
+
 const text = `---
 title: x
 ---
