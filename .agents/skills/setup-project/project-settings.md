@@ -4,8 +4,10 @@ The `pipeline` skill holds the order of work. Here is what this project decides.
 
 | Question | Here |
 | --- | --- |
-| Merge | <Waits for the owner's «вливай» / By itself> |
+| Stage | <Draft: nobody depends on it yet / In use> |
+| Merge | <Live: merge and release by itself / Show: wait for «вливай»> |
 | After the merge | <[Release](#release) at once / Waits for «выпусти»> |
+| Goal and principles | [compass.md](compass.md) |
 | Delivery | <PR into `main` / Main: a task branch, then fast-forward> |
 | Workplace | <a worktree `~/Worktrees/<repo>/<task>` from fresh `origin/main`, or the checkout itself, and then `../<repo>-<ticket>` for implementers of a spec> |
 | Checks | <`command`, how long it takes; what else for which change> |
@@ -21,7 +23,7 @@ The `pipeline` skill holds the order of work. Here is what this project decides.
 
 ## The owner decides also
 
-<Conditions besides those of the owner gate. Omit the section when there are none>
+<Conditions besides those under "Ask" of `pipeline`. Omit the section when there are none>
 
 ## Release
 

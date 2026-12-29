@@ -41,8 +41,8 @@ Write `.evidence/verify-<SHA>/report.md` in Russian, outside Git, with the pictu
 | Verdict | When |
 | --- | --- |
 | PASS | Every item holds |
-| PASS+NOTES | Every item holds, and you saw something else worth an Issue |
-| FAIL | An item does not hold. Give the steps that repeat it |
+| PASS+NOTES | Every item holds but those only time or a real service can prove, or one that fails the same on the base; or you saw something else worth an Issue |
+| FAIL | An item does not hold because of this change. Give the steps that repeat it |
 | BLOCKED | The program or a tool kept you from deciding. Name the cause |
 
 Return the verdict, the table, the path of the report, and what in `verify.md` was wrong or missing. Tokens, cookies and personal data stay out of the evidence.

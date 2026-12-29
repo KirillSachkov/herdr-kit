@@ -1,20 +1,37 @@
-# From a discussion to a new thread
+# New threads
 
-The new agent knows only what is written down. This thread writes, launches, and receives the result.
+A new agent knows only what is written down. These launches are part of the task: they need no word from the owner.
 
-1. **Write.** A single task → its Issue; larger → part 1 of [spec.md](spec.md). Then go through the discussion once more: every decision with its reason, every variant turned down and why, the owner's words about how it should look, the files, prototypes and links. Each stands in the Issue or in a file it names. In a public repository what is private goes into the brief instead.
-2. **Save** what the discussion changed on the disk, such as the glossary, a decision or a prototype: on a pushed branch the Issue names, from which the task starts; delivered only when the merge is allowed.
-3. **Show** the owner «О чём договорились», five to ten lines with the link, and go on without waiting. A correction later → change the Issue and tell the thread.
-4. **Launch.** In Herdr:
+## From a discussion
 
-   ```sh
-   kit new --report --project <folder of the project> --title "<what will work>" - <<'TASK'
-   <The owner's words that say where the work ends, «Сделай» or «Сделай и вливай»: never more than the owner has said>: <link to the Issue or the spec>.
-   Follow the skill `pipeline`. The discussion is over and written down in the Issue: do the work in this thread.
-   <Only what the Issue could not hold>
-   TASK
-   ```
+1. **Write** the Issue with [the goal](SKILL.md#goal), or the spec by [spec.md](spec.md): every decision with its reason, every variant turned down and why, the owner's words about the look, files, prototypes and links. In a public repository what is private goes into the brief. Files the discussion changed go to a pushed branch the Issue names.
+2. **Show** the owner «О чём договорились», five to ten lines with the link, and go on. A correction later → change the Issue and tell the thread.
+3. **Launch** as [below](#launch).
+4. **See it start** and tell the owner its title. The building is no longer yours; the talk with the owner is.
+5. **Receive** the report. A question → to the owner and back. Ready → compare with «Что должно работать», show it, pass «вливай» on. Live → tell the owner, close the thread.
 
-   In another app launch with `agent-sessions`. Nothing can launch → give the owner this text for a new chat.
-5. **See it start**: the thread is at work in `kit threads`. Tell the owner its title in one line. Its work is no longer yours; this thread is free to talk.
-6. **Receive.** The report wakes this thread. A question → pass it to the owner, the answer back with `kit send`. Ready work → compare it with «Что должно работать», show it to the owner, send «вливай» back with `kit send` when they say it. Live → tell the owner, `kit close`.
+## Go on in a fresh thread
+
+For a task that outgrew its thread, and for the next step of a goal. One writer at a time.
+
+1. **Stop at a safe place**: the line in hand is finished or undone, everything is committed on the task branch and pushed, your subagents and commands have ended.
+2. **Bring the Issue up to date**: results ticked, one comment with what was decided, what failed, the branch and the next step. A step on Show keeps its thread and folder until «вливай».
+3. **Launch** as [below](#launch), in the same folder when the task goes on.
+4. **See it start**, tell the owner its title in one line and write nothing more in this folder. It did not start → go on here.
+
+## The word for another thread
+
+«Вливай» or a remark about work another thread shows → pass it to that thread. It is closed or does not answer → see that nobody writes in its folder, then take over from the Issue at "deliver". Several are on Show and the words fit more than one → ask which.
+
+## Launch
+
+In Herdr, where `kit` is a command; `--report` after a discussion, `--handoff` in its place to go on or for the next of a queue, so that the new thread also takes over the children and the answer you owe:
+
+```sh
+kit new --report --project <folder> --title "<what will work>" - <<'TASK'
+<The owner's words that say where the work ends, never more than was said>: <link to the Issue>.
+Follow the skill `pipeline`. <The discussion is over: do the work in this thread. / Go on from the last comment of the Issue. / It is a step of the goal <link>: when it is live, choose and launch the next one.>
+TASK
+```
+
+`kit threads` shows whether it works, `kit send` answers it, `kit close` ends it. Elsewhere use `agent-sessions`, with the same agent and model. Nothing can launch → give the owner this text for a new chat.

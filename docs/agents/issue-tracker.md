@@ -21,10 +21,9 @@ A task or an idea is an Issue of this repository. One label says where it stands
 Other labels, like `bug`, say what kind of task it is and stay beside these.
 <!-- /tasks -->
 
-- An Issue to build has the heading «Что должно работать»: results a user can see or repeat, one per line. The review and the verification judge the change by them.
+- An Issue to build names the goal, what the owner will have in the end, and has the heading «Что должно работать»: results a user can see or repeat, one per line. The review and the verification judge the change by them.
 - An Issue closes with the delivery of its change, by the merge of its PR, without a PR by hand after the push with the result. Ready work that waits for «вливай» is `waiting`; a remark after the delivery is a new Issue.
 - An assignment to build is the owner's word to file its Issue. Work split by `to-tickets` files its tickets the same way.
-- A wayfinder map carries a state like any task. Its tickets carry their `wayfinder:` label alone. A label that does not exist yet is made first: `gh label create`.
 - Work that breaks off leaves its state and the next step in a comment.
 
 Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all operations.
@@ -54,14 +53,3 @@ Create a GitHub issue.
 ## When a skill says "fetch the relevant ticket"
 
 Read it as in **Read an issue** above.
-
-## Wayfinding operations
-
-Used by `/wayfinder`. The **map** is a single issue with **child** issues as tickets.
-
-- **Map**: a single issue labelled `wayfinder:map`, holding the Notes / Decisions-so-far / Fog body. `gh issue create --label wayfinder:map`.
-- **Child ticket**: an issue linked to the map as a GitHub sub-issue (see **Make an issue a sub-issue of a parent**). Where sub-issues aren't enabled, add the child to a task list in the map body and put `Part of #<map>` at the top of the child body. Labels: `wayfinder:<type>` (`research`/`prototype`/`grilling`/`task`). Once claimed, the ticket is assigned to the driving dev.
-- **Blocking**: see **Blocking** under Conventions.
-- **Frontier query**: list the map's open children (`gh issue list --state open`, scoped to the map's sub-issues / task list), drop any with an open blocker (see **Count open blockers**, or an open issue in the `Blocked by` line) or an assignee; first in map order wins.
-- **Claim**: `gh issue edit <n> --add-assignee @me`, the session's first write.
-- **Resolve**: `gh issue comment <n> --body "<answer>"`, then `gh issue close <n>`, then append a context pointer (gist + link) to the map's Decisions-so-far.
