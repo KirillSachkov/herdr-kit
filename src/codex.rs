@@ -768,17 +768,20 @@ mod tests {
         assert!(refused(&json!({"message": "x", "data": {"codexErrorInfo": {"activeTurnNotSteerable": {"turnKind": "compact"}}}})).is::<NotNow>() && !refused(&json!({"message": "x"})).is::<NotNow>());
     }
     /// A server that answers at once, and writes down what it was asked; what `deaf` matches gets no answer.
-    fn server(deaf: &str) -> (Arc<Codex>, Arc<Chat>, tempfile::TempDir) {
+    /// It says when it is there: on Windows a shell may start for longer than the tests wait for an answer.
+    async fn server(deaf: &str) -> (Arc<Codex>, Arc<Chat>, tempfile::TempDir) {
         let d = tempfile::tempdir().unwrap();
         let hub = Arc::new(crate::hub::Hub::default());
         let catalog = Catalog::new(hub.clone(), d.path().join("c"), vec![]);
         let codex = Codex::new(catalog.clone());
         let mut cmd = Command::new("sh");
-        cmd.args(["-c", r#"while read -r l; do echo "$l" >> "$0"; case "$l" in *"$1"*) ;; *) id=${l#*\"id\":}; echo "{\"id\":${id%%[,\}]*},\"result\":{\"data\":[],\"turn\":{\"id\":\"new\"}}}";; esac; done"#]).arg(d.path().join("log")).arg(deaf);
+        cmd.args(["-c", r#"echo '{"id":0}'; while read -r l; do echo "$l" >> "$0"; case "$l" in *"$1"*) ;; *) id=${l#*\"id\":}; echo "{\"id\":${id%%[,\}]*},\"result\":{\"data\":[],\"turn\":{\"id\":\"new\"}}}";; esac; done"#]).arg(d.path().join("log")).arg(deaf);
         let waiting = Arc::new(Waiting::default());
-        let w = waiting.clone();
+        let (w, (here, ready)) = (waiting.clone(), oneshot::channel());
+        waiting.lock().unwrap().insert(0, here);
         let proc = Proc::start(cmd, move |v, _| if let Some(tx) = v["id"].as_u64().and_then(|id| w.lock().unwrap().remove(&id)) { let _ = tx.send(Ok(v["result"].clone())); }, |_, _| {}).unwrap();
         *codex.now.lock().unwrap() = Some(Arc::new(Link { proc, next: AtomicU64::new(1), waiting }));
+        tokio::time::timeout(Duration::from_secs(20), ready).await.expect("the stand-in didn't start").unwrap().unwrap();
         let all = crate::chat::Chats::new(hub, d.path().into(), catalog, vec![("codex", codex.clone())]);
         let c = all.create(&json!({"agent": "codex", "cwd": "/", "session": "th"})).unwrap();
         codex.threads.lock().unwrap().insert("th".into(), Arc::downgrade(&c));
@@ -790,13 +793,13 @@ mod tests {
     #[tokio::test]
     async fn a_message_that_may_have_come_is_not_sent_again() {
         for (deaf, asks) in [("turn/steer", vec!["turn/steer"]), ("none", vec!["turn/steer"])] {
-            let (codex, c, d) = server(deaf);
+            let (codex, c, d) = server(deaf).await;
             c.with(|t| { t.said("a", &json!({})); t.turn = Some("1".into()); t.said("b", &json!({})) });
             codex.send(&c, Message { id: "b", text: "x", files: &[], mid: true, before: None }).await.unwrap();
             assert_eq!(asked(&d), asks);
             assert_eq!(c.lock().talk.items().last().unwrap()["kind"] == "note", deaf == "turn/steer");
         }
-        let (codex, c, d) = server("turn/start");
+        let (codex, c, d) = server("turn/start").await;
         c.with(|t| t.said("a", &json!({})));
         codex.send(&c, Message { id: "a", text: "x", files: &[], mid: false, before: None }).await.unwrap();
         assert_eq!((asked(&d), c.lock().talk.idle()), (vec!["turn/start".to_owned()], true));
@@ -804,7 +807,7 @@ mod tests {
     }
     #[tokio::test]
     async fn a_thread_let_go_of_leaves_nothing_at_work() {
-        let (codex, c, d) = server("none");
+        let (codex, c, d) = server("none").await;
         codex.kids.lock().unwrap().insert("kid".into(), (c.clone(), Kid { item: "x".into(), first: true, turn: Some("7".into()), said: String::new() }));
         codex.leave(&c).await.unwrap();
         assert_eq!(asked(&d), ["turn/interrupt", "thread/backgroundTerminals/clean", "thread/unsubscribe", "thread/loaded/list"]);
