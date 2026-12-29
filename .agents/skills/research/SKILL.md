@@ -1,12 +1,16 @@
 ---
 name: research
-description: Investigate a question against high-trust primary sources and capture the findings as a Markdown file in the repo. Use when the user wants a topic researched, docs or API facts gathered, or reading legwork delegated to a background agent.
+description: Investigate a question using primary sources. Use for evidence reviews, API behavior or documentation checks.
 ---
 
-Spin up a **background agent** to do the research, so you keep working while it reads. Start it with a fresh context window.
+Identify what would answer the question and which version or date matters.
+Check the relevant implementation, specification or first-party documentation.
+Trace secondary claims to their source. If sources disagree, explain which
+applies and what remains uncertain.
 
-Its job:
+Answer in the conversation with the conclusion first. Link each material
+claim to its evidence. Distinguish observations from recommendations.
 
-1. Investigate the question against **primary sources** (official docs, source code, specs, first-party APIs), not a secondary write-up of them. Follow every claim back to the source that owns it.
-2. Write the findings to a single Markdown file, citing each claim's source.
-3. Save it where the repo already keeps such notes; match the existing convention, and if there is none, put it somewhere sensible and say where.
+Write a file only when requested or required as a project deliverable.
+Use the project's existing location and format. Save to personal records
+only on explicit request. Delegate only when authorized for this task.

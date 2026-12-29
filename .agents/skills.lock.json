@@ -14,7 +14,7 @@
     "pipeline": { "from": "pipeline", "version": "f5f1b54226cdb76a" },
     "pr": { "from": "pr", "version": "c6b2ed8723047f09" },
     "prototype": { "from": "prototype", "version": "5985e8c0bf1c0b28" },
-    "research": { "from": "research", "version": "04399d34d492f66c" },
+    "research": { "from": "research", "version": "db096a7c4b983fb4" },
     "retro": { "from": "retro", "version": "136428a6559c4d56" },
     "setup-project": { "from": "setup-project", "version": "14121d6113cdff7c" },
     "tdd": { "from": "tdd", "version": "f586d738e2b7b4a1" },
