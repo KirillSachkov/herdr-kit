@@ -1,6 +1,6 @@
 # Compass
 
-What an agent decides by when a task leaves a choice open. The owner approves this page once; an agent proposes a change and never makes one alone.
+Use these agreed principles for open choices. Change them only with owner approval.
 
 ## Goal
 

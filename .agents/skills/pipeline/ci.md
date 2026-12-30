@@ -1,17 +1,7 @@
-# When the checks run
+# Changing CI
 
-Read it before you change CI, split a slow set or move a check.
+Preserve required jobs, branch protection and release gates. Measure bottlenecks before cutting work. Reuse proof only when project rules permit and the tested tree, commands, inputs and environment still match. Check what actually ran – PR builds may test a merge revision.
 
-| When | What | Aim |
-| --- | --- | --- |
-| While working | The files you touch | A minute |
-| Before the merge | Everything fast, plus the slow tests of the changed area | Ten minutes, better five |
-| After the merge | The release and a check of the live program | Two minutes |
-| At night, if commits came | The whole set, other browsers and systems | – |
+When filtering by paths include shared config, schema and lockfile changes. Keep required checks reachable even on skipped paths. An aggregate job must detect missing, failed and cancelled jobs. Cancel superseded PR runs only where safe. Never interrupt an active release just to save time.
 
-- **One tree, one proof.** Checks belong to the tree of the commit (`git rev-parse HEAD^{tree}`). The same tree and the same commands need no second run, neither before landing nor on the main branch. In CI compare the tree it checked out: on `pull_request` that is the merge with the main branch, unless the workflow names the head.
-- **Choosing by changed files misses things**: a changed lock file, config or schema runs everything, and the night run catches the rest. A set that fits the aim needs no choosing.
-- **A red night run**: the workflow itself opens an Issue, and nothing of that area is released until it is explained.
-- **Red means a fault.** A job that is often red for other reasons is repaired or leaves the push: agents stop reading a light that lies.
-- In GitHub Actions choose at the level of jobs, with one last job that always runs and fails unless each job it needs succeeded or was skipped by choice: a cancelled one is a failure. Only this last job is required for the merge; a workflow skipped whole leaves a required check waiting. A new commit cancels the run of its PR, a release is never cancelled.
-- Measure before you cut: `gh run view <id> --json jobs`. The longest chain of jobs is the time people wait, the sum is what it costs.
+Diagnose a red run before relying on its result. Follow project rules for retries and release holds.

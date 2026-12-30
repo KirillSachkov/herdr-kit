@@ -12,7 +12,7 @@ bench/bench up             # five minutes the first time: run it in the backgrou
 bench/bench demo           # five threads in the projects shop and site
 ```
 
-After a new commit: `bench/bench push` for `herdr/` and `tests/`, `bench/bench engine` for `src/`. The container sees the checkout itself, so its `git rev-parse HEAD` is the revision; `herdr-kitd version` names only the number of the release. The base to compare with is a second worktree with a `BENCH` of its own.
+After a new commit: `bench/bench push` for `herdr/` and `tests/`, `bench/bench engine` for `src/`. Record `git rev-parse HEAD` in the clean host worktree before `up` or either refresh. The worktree’s Git metadata stays outside the mount. `herdr-kitd version` gives only the release number. The base to compare with is a second worktree with a `BENCH` of its own.
 
 Stop: `bench/bench down all`, with your `BENCH` set: without it the common build cache goes.
 

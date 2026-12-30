@@ -1,96 +1,40 @@
 ---
 name: setup-project
-description: "Set a software project up for the `dev` pack: facts, delivery, checks, verification, entry in AGENTS.md. Use after the pack is added («настрой проект», «подключи пак разработки») and to change one of these decisions later."
+description: "Configure a software project for dev or change its delivery, checks or verification settings. Use for «настрой проект». Missing settings alone allow advice."
 ---
 
-# Set a project up for development
+# Set up a project
 
-The `pipeline` skill holds the order of work for every project. This skill writes down what this project decides, so that an agent takes a task from the owner's words to delivery without asking how things are done here.
+Keep project decisions recoverable without repeating `pipeline`. Change only requested settings, preserve existing rules and link to their sources. If called for a missing fact, identify it and continue safe work without changing configuration.
 
-A pack not installed yet → first `skl add <project> dev` with the `skill-library` skill. A new project with nothing in it, or a harness that needs rebuilding → `project-harness` first.
+## Discover
 
-**A rerun**: `docs/agents/project-settings.md` exists. Read it, change what was asked and what the change makes untrue, go to step 4.
+Read the relevant root instructions, docs, tooling, CI and release scripts. Distinguish observed practice and automatic effects from permission. Check existing tracker, verification and workspace rules. Use the project's optional setup tools (such as `project-harness`) only where installed and assigned. An empty project needs no bootstrap service.
 
-## 1. Look
+Resolve routine details from evidence. Summarize material changes and ask only about unresolved owner choices. Keep required protections while resolving conflicts.
 
-Read, change nothing: the root instructions and what they point to, README, `docs/`, the check commands, CI workflows, release and deploy scripts, the last twenty commits and PRs, `git remote -v`, the skills installed. Fill this list; each line has a fact with its source, or "none":
+## Configure
 
-- what the program is, who runs it and how it reaches them;
-- how changes reached the main branch lately, whatever the rules say;
-- the commands that check it, how long they take, what CI runs and on which events;
-- how to start it here, with which data, and what several sessions would fight over;
-- how a release happens, how it is taken back, what stored data it touches;
-- each rule about review, checks, delivery and release, with file and line.
+For a new project start with an entry in the root instructions and [project settings](project-settings.md) under `docs/agents/`. Link existing equivalents. For a rerun edit only what changed. Omit irrelevant rows and placeholders. Distinguish facts still untested.
 
-## 2. Decide
+- **Entry** – route recording to `to-spec`, implementation, resume, merge and release to `pipeline` with these settings. Point to existing tracker, design and verification guidance where present. Keep client links and machine-readable rules intact.
+- **Delivery** – identify the base, allowed workspace and shared resources. Preserve PR, review and CI rules even for a Draft. Default to local work and Show. Record Merge and After the merge separately, including path conditions, automatic effects and release holds. Without authority leave manual release pending.
+- **Proof** – record actual check commands and how to try the result safely. Keep the project's verifier when present. Otherwise use `verify-app`. Add [verify.md](verify.md) or [testing.md](testing.md) for details that need a separate page. For an empty repo mark missing checks and runtime explicitly. Use [code-rules.md](code-rules.md) for requested mechanical checks.
+- **Tracker** – keep the existing system. For projects on a shared board apply its documented setup command first when authorized. Preserve managed sections. [Tracker options](issue-tracker.md) and [label examples](triage-labels.md) apply only where needed. A private brief or agreed local file suffices without a tracker.
+- **Decisions** – link existing goals, business rules and decisions where they live. Use [compass.md](compass.md) for approved principles and [domain.md](domain.md) for navigation when useful.
 
-Preserve existing owner decisions. Use evidence to identify automatic effects such as deployment on merge. Prior actions alone grant no standing authority.
+## Optional GitHub merge gate
 
-| Decision | Default |
-| --- | --- |
-| Stage | **Draft** while nobody depends on the program, **In use** from its first real user or the first data that cannot be made again. A draft takes Main delivery, one local check command and no CI, whatever the rows below say |
-| Merge | Record whether to merge automatically or show the result first. Default to Show when unspecified. |
-| After the merge | Record automatic deployment, an authorized release procedure, a separate owner decision or no release. If unclear, leave manual release pending. |
-| Delivery | **PR** when changes already come through PRs, or when a merge or a release reaches other people and a mistake there is costly. **Main** otherwise, and wherever there is no CI and none may be added: the merge gate needs at least one job. The checks run here before the push |
-| Workplace | A worktree of the task, `~/Worktrees/<repo>/<task>`. A project whose rules keep every session in one checkout stays so |
-| Checks | One command that runs all that is fast and needs no network. Several commands today → one line that joins them, a script when it does not fit a line |
-| CI | The same command on GitHub, by [the rules of CI](../pipeline/ci.md): up to ten minutes, no second run of the same tree, red only for a fault. None yet: propose a workflow for a PR project, leave a local tool without |
-| Verification | `verify-app` with `docs/agents/verify.md`. A `verify-<project>` skill that exists stays |
-| Routes | Small, except the list of `pipeline` and the places here where a mistake is costly or cannot be taken back |
-| Release | The way that exists. None → «выпуска нет: main и есть рабочая версия» |
-
-Keep project-specific owner decisions in the settings once. Link to existing domain rules where they live. Preserve checks and access restrictions. Flag conflicting instructions or automatic effects before changing a boundary.
-
-## 3. Propose
-
-Summarize material changes and their consequences. Ask only about unresolved owner choices that affect the outcome, with a recommendation for each. Continue independent setup. Apply decisions already given without asking again.
-
-## 4. Write
-
-Work the way this project delivers changes. Take the shape from the templates beside this page and leave no placeholder, no empty section.
-
-| File | From | Notes |
-| --- | --- | --- |
-| `docs/agents/project-settings.md` | [project-settings.md](project-settings.md) | Only what this project decides. What `pipeline` already says stays there. Release commands you could not run are named in the report |
-| `docs/agents/compass.md` | [compass.md](compass.md) | The goal from the owner's words. Five to ten principles, each from a decision already recorded; none recorded → leave the section out. Show it whole in step 3 |
-| `docs/agents/verify.md` | [verify.md](verify.md) | Every command in it has been run by you, and one state of its table seen in the program. What could not run goes under "Cannot be shown here" |
-| `docs/agents/testing.md` | [testing.md](testing.md) | From the tests that exist; what the rules of tests call worthless goes into the proposal, not into the page. A project document that says it already → point there instead |
-| `docs/agents/issue-tracker.md` | [issue-tracker.md](issue-tracker.md) | Apply shared tracker rules using the project’s documented setup command first. Append the GitHub template only for GitHub. Otherwise document the configured tracker’s operations and labels. |
-| `docs/agents/triage-labels.md` | [triage-labels.md](triage-labels.md) | As is |
-| `docs/agents/domain.md` | [domain.md](domain.md) | With the places where this project keeps its words and decisions |
-| `docs/agents/pipeline.json` | below | PR delivery only |
-| Root instructions | below | Edit the file that other clients' files point to |
-
-`pipeline.json` holds the rules of the merge gate; what each key means is in the head of `land.py` of the `pipeline` skill:
+For projects using `pipeline/land.py`, record actual required GitHub Actions job names, product paths and base in `docs/agents/pipeline.json`. Include user-facing text and installed instructions that affect behaviour. A minimal example follows.
 
 ```json
-{ "checks": ["test"], "product": ["src/*", "package*.json", "!*.md"] }
+{ "base": "main", "checks": ["test"], "product": ["src/*", "package*.json"] }
 ```
 
-Copy the names of checks from `gh pr checks <PR>`: a matrix job carries its value, `test (ubuntu-latest)`. A last job gathers the others → list only that one. Text that is part of the program, such as a skill it installs, belongs to `product`.
+This gate uses Git, Python 3.9+, authenticated `gh`, commit statuses and merge commits. Confirm compatibility. Preserve other hosts and project gates.
 
-**Root instructions** are an entry: what the project is, where to start for each kind of task, and the few rules that always hold. Add these rows to its table, or make one; a rule that now lives in the settings leaves the root file:
+## Check the setup
 
-```markdown
-| Task | Start here |
-| --- | --- |
-| Build, fix or change anything, merge, release | The `pipeline` skill with [the settings](docs/agents/project-settings.md); read both and the Issue again after a compaction |
-| Discuss or plan a change | [Glossary and decisions](docs/agents/domain.md) |
-| Record a task or an idea, take the next one | [Issue tracker](docs/agents/issue-tracker.md). A skill names a label such as `ready-for-agent` → [its label here](docs/agents/triage-labels.md) |
-| Change these instructions or a skill | `writing-for-agents`. Skills are copies from the library: change them with `skill-library` |
-```
+Try the safe local checks and a representative scenario from a clean workspace when available. Stop only your processes. For the configured GitHub gate compare `land.py check <PR>` with actual jobs and files on a relevant PR when accessible. Report untested paths.
 
-`.evidence/` goes into `.gitignore`. A project with Main delivery whose tasks are started by a tool of the owner's own keeps the line that tool reads, such as `Session mode: main`.
-
-**Habits of code** the owner names, such as "no `any`": a fixed shape becomes a check of the linter by [code-rules.md](code-rules.md), a judgement becomes a line in `CODING_STANDARDS.md`, which the reviewer reads.
-
-## 5. Try
-
-1. Run the check command in a fresh worktree: ignored files of the primary checkout are missing there. Break something it should catch, see it fail, undo, see it pass.
-2. Start the program by `verify.md` and stop it the same way.
-3. PR delivery: `land.py check <a recent PR>` names the right needs for its files, and every name in `checks` is a job that ran there. No PRs yet → the gate is untried: say so, and check it on the first one.
-4. Trace «сделай», «сначала покажи», «вливай» and «влей, но не выпускай» against the settings without side effects. Check where each stops, including automatic deployment. If authorized, have a fresh reader repeat the exercise. Resolve inconsistent answers before delivery.
-
-## 6. Finish
-
-Deliver by the project's rules. Report in Russian: what was decided, what was dropped, what the tries showed, what is still missing, and the phrases the owner uses from now on. New skills appear in a new chat.
+Trace recording, implementation after discussion, Show, merge, deferred release and automatic effects against these settings without performing delivery. Report where each stops, any missing proof and how to start. Follow project rules for the setup change itself.

@@ -9,7 +9,7 @@ metadata:
     url: "https://github.com/humanlayer/skills/blob/main/plugins/show-me/skills/show-me/SKILL.md"
 ---
 
-Use the project's PR template when it has one. Otherwise use this template for writing the PR body, with its headings in the project's language:
+Draft the description for the agreed change. Publish or update it only with authority. Use the project's PR template when it has one. Otherwise use this template for writing the PR body, with its headings in the project's language:
 
 ```markdown
 ## Decision needed
@@ -44,20 +44,22 @@ Not verified: <what was left unchecked and why>
 
 </details>
 
-Closes #<issue>
+Refs #<issue>
 ```
+
+Omit the reference if there is no ticket. Follow the project’s closure rule. If merge closes the Issue, use its closing reference and record any deferred release with the revision and remaining checks. Otherwise keep a non-closing reference until acceptance.
 
 The title names the change in the user's words and nothing else: no author, agent, client, model or ticket label.
 
 ## Sections
 
-The owner reads everything outside **Details** and nothing inside it. Keep the owner's text under 70 words, headings aside: it should read in a minute. Omit a section that has nothing to say. Keep commit hashes and check logs inside Details.
+The owner reads everything outside **Details** and nothing inside it. Keep the summary brief. Omit a section that has nothing to say. Keep commit hashes and check logs inside Details.
 
 Name no person in a heading or in the body: write "Decision needed", not "<name>'s decision", and address the reader as "you". Name no agent, client or model either, and add no authorship prefix. Skip all preambles and keep prose brief. Use the user's domain language from `GLOSSARY.md`.
 
 ### Decision needed
 
-One concrete question or action per line, with what the answer decides. When the change adds, alters or removes a rule in the coding standards, give it a line of its own here with the rule quoted: the owner accepts each rule the reviewer will hold code to. Omit the section when the owner has nothing to do.
+One concrete question or action per line, with what the answer decides. Surface changes to review standards that need an owner decision. Respect decisions already given. Omit the section when the owner has nothing to do.
 
 ### What changed
 
@@ -180,15 +182,7 @@ You may use one of these, you may use several, it is unlikely you will use all o
 
 ### Verified
 
-One line and one piece of evidence per scenario. Take both from the verification report: a verifier in another session leaves `report.md` in the folder the project settings name. Without a report, show a before and after.
-
-Screenshots are S-tier - when the environment is set up for it and the change is visual.
-
-Execution-based evidence is A-tier. Test results, console output. Show the exact test that now fails and passes, using pseudocode.
-
-Store evidence files the way the project says. On GitHub with no project rule, attach them with `gh pr create --attach` or `gh pr edit --attach` and reference each as `![what it shows](./file.png)`. An attachment is public and permanent: attach test data only, and when in doubt describe the result in words.
-
-The host rewrites a relative reference only in the command that uploads the file. When you rewrite a body later, keep the uploaded URLs it already has. After every write, read the body back from the host: an image whose link is not an absolute URL is broken for the owner.
+For each scenario summarize what was tried, what happened and what remains unverified. Link evidence only when authorized and safe for its audience. Use synthetic data for shared examples. Preserve existing links and verify the host renders any attachments you added.
 
 ### Merge Danger
 
@@ -200,7 +194,7 @@ The blast radius is the potential impact or scope of the changes introduced by t
 
 Include it when the change adds or alters behaviour; omit it for a change of settings, text or dependencies. It stays collapsed, below Merge Danger, for an owner who wants the mechanism.
 
-Start with a Mermaid diagram of one request or action from the entry point to the stored result: what calls what, where the decision is made, what is saved. Under it list the three to six places in the code that carry the behaviour, each a link to the line at the PR head with one sentence on what it does. Name no helper that only passes data on.
+When helpful, trace one action from entry to result and link the code that controls it at the reviewed revision.
 
 ### Details
 

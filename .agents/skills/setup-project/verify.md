@@ -1,6 +1,6 @@
 # Verify here
 
-Facts for `verify-app`.
+Safe local verification for <project>.
 
 ## Start
 

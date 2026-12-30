@@ -1,12 +1,11 @@
-# Triage labels
+# Example tracker states
 
-Skills name five roles. Here they are the labels of [the tracker](issue-tracker.md):
+Use only states that exist here. Keep the project's own names and conditions.
 
-| Role in a skill | Label here |
+| Meaning | Example |
 | --- | --- |
-| `needs-triage` | `idea` |
-| `needs-info`, `ready-for-human` | `waiting`, with a comment that says what is needed |
-| `ready-for-agent` | `todo` |
-| `wontfix` | none: close as "not planned", with the reason |
-
-Taking a task means the label `in-progress`; a skill that says nothing of it means it too. Wayfinder decisions carry their own labels.
+| Undecided | `idea` |
+| Agreed, awaiting assignment | `todo` |
+| Started by the assigned worker | `in-progress` |
+| Needs an owner decision or acceptance | `waiting` with the question and link |
+| Accepted or no longer planned | Closed with the outcome and reason |

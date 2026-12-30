@@ -1,39 +1,18 @@
 # Project settings
 
-The `pipeline` skill holds the order of work. Here is what this project decides.
-
 | Question | Here |
 | --- | --- |
-| Stage | <Draft: nobody depends on it yet / In use> |
-| Merge | <Show by default, or automatic merge when authorized> |
-| After the merge | <Automatic deployment, authorized [release](#release), wait for the owner, or no release> |
-| Goal and principles | [compass.md](compass.md) |
-| Delivery | <PR into `main` / Main: a task branch, then fast-forward> |
-| Workplace | <a worktree `~/Worktrees/<repo>/<task>` from fresh `origin/main`, or the checkout itself, and then `../<repo>-<ticket>` for implementers of a spec> |
-| Checks | <`command`, how long it takes; what else for which change> |
-| CI | <the jobs and when they run, or none> |
-| Verification | <`verify-app` with [verify.md](verify.md)> |
-| Tests | <[testing.md](testing.md)> |
-| Shared between sessions | <a port, a database, a device: how to see who holds it and how to free it. Omit when nothing is shared> |
-
-## Routes
-
-- Always full here, besides the common list: <the costly places>.
-- <Small here, or what a line of the common list means here: only when it differs>
-
-## The owner decides also
-
-<Conditions besides those under "Ask" of `pipeline`. Omit the section when there are none>
+| Stage | <Draft / In use, who relies on this> |
+| Merge | <Show by default / standing permission and limits> |
+| After the merge | <automatic effects, authorized release, wait for a decision or no release> |
+| Delivery | <base, local / Main / PR and required gates> |
+| Workplace | <how to confirm ownership, choose a workspace and protect shared resources> |
+| Checks | <commands, required CI jobs and when to run them> |
+| Verification | <project verifier or verify-app, safe start, demonstration and cleanup> |
+| Routes | <additional risks, independent reviews and who may delegate> |
+| Tracker | <existing rules, local file or private brief> |
+| Owner decisions | <reserved decisions and links to business rules> |
 
 ## Release
 
-<What a release is here and where it can be seen.>
-
-1. What will change: <command>
-2. Release: <command>
-3. Check: <command and what to open>
-4. Previous version back: <command, and what it does not bring back>
-
-## Clean up
-
-<Commands for what a task leaves here: processes, containers, worktree, branches, `.evidence/`>
+<What goes live, automatic triggers, impact on stored data, authorized commands, proof of version and behaviour, rollback and its limits.>

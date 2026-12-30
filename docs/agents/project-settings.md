@@ -9,7 +9,7 @@ The `pipeline` skill holds the order of work. Here is what this project decides.
 | Delivery | Main: a task branch, then `git push origin HEAD:main` as a fast-forward |
 | Workplace | A worktree `~/Worktrees/herdr-kit/<task>` from fresh `origin/main` |
 | Checks | [One line](#checks) for every change, more for some places |
-| CI | `Test`, 5–7 minutes: `test` on Linux and `native-windows`. macOS is tested only by you: run the checks on this Mac before every push to `main`, a contributor's PR included. `Mobile` runs when `mobile/`, `ru.js` or `choice.js` changes. Follow it: `gh run watch --exit-status $(gh run list --workflow Test --commit $(git rev-parse HEAD) --json databaseId -q '.[0].databaseId')` |
+| CI | `Test`, 5–7 minutes: `test` on Linux and `native-windows`. macOS is tested only by you: run the checks on this Mac before every push to `main`, a contributor's PR included. Follow `Test` with `gh run watch --exit-status $(gh run list --workflow Test --commit $(git rev-parse HEAD) --json databaseId -q '.[0].databaseId')`. For changes to `mobile/`, `ru.js`, `choice.js` or [the Mobile workflow](../../.github/workflows/mobile.yml), repeat with `--workflow Mobile`. |
 | Verification | `verify-app` with [verify.md](verify.md) |
 | Tests | [testing.md](testing.md) |
 | Shared between sessions | The installed Herdr and herdr-kit, with `~/.config/herdr-app` and `~/.local/state/herdr-kit`, are the owner's and run all day, often with you inside: they change only by [installing](#release). The bench without a name of its own is one for all, and `up` throws away what runs there: take `BENCH=kit-<task>` |

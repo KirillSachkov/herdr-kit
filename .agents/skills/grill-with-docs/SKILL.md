@@ -1,6 +1,6 @@
 ---
 name: grill-with-docs
-description: A relentless interview to sharpen a plan or design, which also creates docs (ADR's and glossary) as we go.
+description: "Interview the user about a design and document agreed terms and decisions when requested."
 ---
 
-Call the Skill tool twice, for "grilling" and "domain-modeling".
+Use `grilling` for the interview and `domain-modeling` for the agreed terminology and lasting decisions. Keep changes within the requested documents.

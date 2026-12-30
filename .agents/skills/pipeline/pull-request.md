@@ -1,22 +1,16 @@
-# Delivery through a PR
+# PR delivery
 
-`land.py` lies beside this page; run it from the project's folder. Its rules are in `docs/agents/pipeline.json`.
+Use the project's host, template and checks. Use `pr` for the description. Prepare a draft for Show where supported and authorized. If posting is outside scope, return the draft privately. Follow the tracker’s closure rule. Where merge closes the Issue, record an outstanding release in the agreed place and report it separately. Closing an Issue never proves a release. Mark ready only when allowed.
 
-**Open** with `pr` once you have used it yourself, before others prove it. The end is Show → `--draft`, and `land.py merge` refuses it; after «вливай» → `gh pr ready`. The release will wait → the PR says `Refs #n` in place of `Closes #n`. A flaky check gets one rerun, a second failure is diagnosed from its log.
+## GitHub projects using land.py
 
-**Record** each judgement on the exact commit it judged, because GitHub cannot see it:
+Use the script beside this page from the project root with Python 3.9+, Git, authenticated `gh` and the project's `docs/agents/pipeline.json`. Check the repository, base, head and project approvals separately. A green check cannot authorize merging.
 
 ```sh
-python3 .agents/skills/pipeline/land.py record review <SHA> "Два ревьюера, 3 замечания исправлены"
-python3 .agents/skills/pipeline/land.py record verify <SHA> "PASS, 6 пунктов"    # --failed for FAIL; --pr <number> from another branch
-python3 .agents/skills/pipeline/land.py check    # what this PR still needs
-python3 .agents/skills/pipeline/land.py merge    # refuses while something is missing
+python3 .agents/skills/pipeline/land.py check <PR>
+python3 .agents/skills/pipeline/land.py record review <SHA> "<review result>" --pr <PR>
+python3 .agents/skills/pipeline/land.py record verify <SHA> "<verification result>" --pr <PR>
+python3 .agents/skills/pipeline/land.py merge <PR>
 ```
 
-- A new commit starts without records. Repeat the text with «перенесено с <SHA>» when it only merged the main branch without conflicts, or changed only the verification instructions; for a change of only tests or CI carry over `verify` alone.
-- The small route records its one result as both `review` and `verify`.
-- Nothing a user can notice → `verify` with «не нужна: <причина>».
-
-**Evidence** stays outside Git: up to four pictures with `gh pr edit --attach`, the table of results in the body. In a public repository use synthetic data only.
-
-**Stacked PRs**: land the prerequisite first; after a new base close and open the PR, its old CI and records do not count.
+Record only completed judgements on that head, separately even with one reader. Use `--failed` for a failure. Leave missing or blocked proof pending. Statuses are visible on the host. A new head or changed base needs current evidence. Recheck affected behaviour and follow project rerun rules. Check draft state, CI and release effects again before merge. Confirm the resulting commit.

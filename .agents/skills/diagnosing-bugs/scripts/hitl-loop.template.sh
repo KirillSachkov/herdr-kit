@@ -35,7 +35,7 @@ step "Open the app at http://localhost:3000 and sign in."
 
 capture ERRORED "Click the 'Export' button. Did it throw an error? (y/n)"
 
-capture ERROR_MSG "Paste the error message (or 'none'):"
+capture ERROR_MSG "Describe the error without credentials or personal data (or 'none'):"
 
 # --- edit above ---------------------------------------------------------
 
