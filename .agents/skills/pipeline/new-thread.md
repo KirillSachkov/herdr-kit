@@ -1,6 +1,6 @@
 # New threads
 
-A new agent knows only what is written down. These launches are part of the task: they need no word from the owner.
+Use a separate worker only when authorized. Pass the goal, target, permissions already given, limits and stopping point in the private brief. Keep private details out of public Issues. If delegation is optional and unavailable, continue here.
 
 ## From a discussion
 
@@ -8,7 +8,7 @@ A new agent knows only what is written down. These launches are part of the task
 2. **Show** the owner «О чём договорились», five to ten lines with the link, and go on. A correction later → change the Issue and tell the thread.
 3. **Launch** as [below](#launch).
 4. **See it start** and tell the owner its title. The building is no longer yours; the talk with the owner is.
-5. **Receive** the report. A question → to the owner and back. Ready → compare with «Что должно работать», show it, pass «вливай» on. Live → tell the owner, close the thread.
+5. **Receive** the report and compare it with «Что должно работать». Resolve questions from the assignment first. Relay missing owner decisions once and return the answer to the same worker. Verify the agreed stopping point before closing.
 
 ## Go on in a fresh thread
 

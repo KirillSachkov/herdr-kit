@@ -1,6 +1,6 @@
 # Release
 
-You start it, by the commands of the settings, under the permission to merge. «Выпусти» about nothing in particular releases what the main branch holds. Another session is releasing → wait: it may carry your commit, and then only step 4 is left.
+Check the release target and After the merge setting against the assignment. Use the project's release commands only for an authorized release. If the target is ambiguous, clarify it first. Another session is releasing → wait and check whether it delivered your commit before starting another release.
 
 1. **Choose** the newest commit of the main branch that contains yours and has passed its checks. It carries every commit since the last release: name them in the report. One of them has an Issue whose release waits → ask first. A red night run touches this area → explain it first.
 2. **See what it will change** in stored data, every line a release script stops at. People's data is removed, renamed or overwritten and the owner did not know, or you cannot tell → set `waiting` and ask. The data stays whole, as with a lifted constraint → pass the script's key yourself and report what was lifted and whether the previous version works without it.

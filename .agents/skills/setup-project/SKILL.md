@@ -24,13 +24,13 @@ Read, change nothing: the root instructions and what they point to, README, `doc
 
 ## 2. Decide
 
-Take the default unless a fact speaks against it.
+Preserve existing owner decisions. Use evidence to identify automatic effects such as deployment on merge. Prior actions alone grant no standing authority.
 
 | Decision | Default |
 | --- | --- |
 | Stage | **Draft** while nobody depends on the program, **In use** from its first real user or the first data that cannot be made again. A draft takes Main delivery, one local check command and no CI, whatever the rows below say |
-| Merge | Live or Show, by the owner's words; not said → Show |
-| After the merge | Release at once. The agent starts it: a key of the live server stays out of GitHub. A project whose CI deploys by itself keeps that, and the agent follows the run |
+| Merge | Record whether to merge automatically or show the result first. Default to Show when unspecified. |
+| After the merge | Record automatic deployment, an authorized release procedure, a separate owner decision or no release. If unclear, leave manual release pending. |
 | Delivery | **PR** when changes already come through PRs, or when a merge or a release reaches other people and a mistake there is costly. **Main** otherwise, and wherever there is no CI and none may be added: the merge gate needs at least one job. The checks run here before the push |
 | Workplace | A worktree of the task, `~/Worktrees/<repo>/<task>`. A project whose rules keep every session in one checkout stays so |
 | Checks | One command that runs all that is fast and needs no network. Several commands today → one line that joins them, a script when it does not fit a line |
@@ -39,11 +39,11 @@ Take the default unless a fact speaks against it.
 | Routes | Small, except the list of `pipeline` and the places here where a mistake is costly or cannot be taken back |
 | Release | The way that exists. None → «выпуска нет: main и есть рабочая версия» |
 
-An existing rule that differs from `pipeline`: keep it when a fact of this project stands behind it, drop it when it only repeats or contradicts without a reason.
+Keep project-specific owner decisions in the settings once. Link to existing domain rules where they live. Preserve checks and access restrictions. Flag conflicting instructions or automatic effects before changing a boundary.
 
 ## 3. Propose
 
-One message to the owner in Russian: the decisions as a table «Решение – Почему», the existing rules that go or change with a reason for each, the files to be written, and the questions, each with your recommendation. Ask only what facts cannot settle and a wrong guess would cost: what is costly here, a missing CI. Then wait for the answer. The owner said to set it up without questions → take the recommendations and name them in the report.
+Summarize material changes and their consequences. Ask only about unresolved owner choices that affect the outcome, with a recommendation for each. Continue independent setup. Apply decisions already given without asking again.
 
 ## 4. Write
 
@@ -89,7 +89,7 @@ Copy the names of checks from `gh pr checks <PR>`: a matrix job carries its valu
 1. Run the check command in a fresh worktree: ignored files of the primary checkout are missing there. Break something it should catch, see it fail, undo, see it pass.
 2. Start the program by `verify.md` and stop it the same way.
 3. PR delivery: `land.py check <a recent PR>` names the right needs for its files, and every name in `checks` is a job that ran there. No PRs yet → the gate is untried: say so, and check it on the first one.
-4. Start a fresh agent in the folder and ask, without letting it change anything: which steps and commands would it take for «Сделай …», «Сделай и вливай …» and «вливай» on a real change of this project; which route each of three recent commits would take; what it may not do without the owner. A wrong or hesitant answer is mended in the text, then asked again. You cannot start one → answer from the written files alone and say so in the report.
+4. Trace «сделай», «сначала покажи», «вливай» and «влей, но не выпускай» against the settings without side effects. Check where each stops, including automatic deployment. If authorized, have a fresh reader repeat the exercise. Resolve inconsistent answers before delivery.
 
 ## 6. Finish
 

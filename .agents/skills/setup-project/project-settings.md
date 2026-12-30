@@ -5,8 +5,8 @@ The `pipeline` skill holds the order of work. Here is what this project decides.
 | Question | Here |
 | --- | --- |
 | Stage | <Draft: nobody depends on it yet / In use> |
-| Merge | <Live: merge and release by itself / Show: wait for «вливай»> |
-| After the merge | <[Release](#release) at once / Waits for «выпусти»> |
+| Merge | <Show by default, or automatic merge when authorized> |
+| After the merge | <Automatic deployment, authorized [release](#release), wait for the owner, or no release> |
 | Goal and principles | [compass.md](compass.md) |
 | Delivery | <PR into `main` / Main: a task branch, then fast-forward> |
 | Workplace | <a worktree `~/Worktrees/<repo>/<task>` from fresh `origin/main`, or the checkout itself, and then `../<repo>-<ticket>` for implementers of a spec> |
