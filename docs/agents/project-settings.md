@@ -4,8 +4,8 @@ The `pipeline` skill holds the order of work. Here is what this project decides.
 
 | Question | Here |
 | --- | --- |
-| Merge | Show by default. Wait for the owner's «вливай» |
-| After the merge | For user-visible changes, [install and release](#release) once after green CI unless the assignment excludes it ([decision](../decisions.md#scope)). Other changes end on `main` |
+| Merge | By default show the checked result and evidence, set [`waiting` with a comment](issue-tracker.md) and stop before merging. An explicit merge request authorizes the checked change without another question |
+| After the merge | Follow CI on `main` and stop there by default. [Installation, release and deployment](#release) each need an explicit request for the target ([decision](../decisions.md#scope)) |
 | Delivery | Main: a task branch, then `git push origin HEAD:main` as a fast-forward |
 | Workplace | A worktree `~/Worktrees/herdr-kit/<task>` from fresh `origin/main` |
 | Checks | [One line](#checks) for every change, more for some places |
@@ -31,7 +31,7 @@ No accounts and no network; two to five minutes once the engine is built. `bun` 
 
 Always full here, besides the common list:
 
-- `install.sh`, `install.ps1`, `INSTALL.md`, `docs/windows.md`: people and their agents read them from `main`, so the push is their release;
+- `install.sh`, `install.ps1`, `INSTALL.md`, `docs/windows.md` and their translations. People read these directly from `main`. The push publishes them immediately. If release is excluded, stop before pushing.
 - `src/setup.rs`, `src/update.rs`: they write and delete files in a person's home;
 - `src/relay.rs`, `src/proc.rs` and what decides when an engine or an agent stops: a mistake cuts off or repeats somebody's running work;
 - what the engine keeps in its state folder and the window in `shared.json`: threads, queues, `src/acp/journal.rs`. Folders of older versions stay readable;
@@ -49,12 +49,12 @@ Contracts other programs rely on are here the commands and options of `kit` and 
 
 ## Release
 
-**Install** into the owner's Herdr first, with CI green: in your worktree, clean and at `origin/main`, `./install.sh`, then `herdr-app status` has empty `errors`. It refuses when it would cut off agents at work: wait for them; `--now` needs the owner's yes. The busy one is you when you run in a chat of Herdr → go on with the release and end the report with the install command for the owner. A branch the owner has agreed to try is installed the same way from its worktree; turned down → `./install.sh` in a worktree at `origin/main` takes it back.
+**Install** into the owner's Herdr when requested, with CI green. In your clean worktree at `origin/main`, run `./install.sh` and check for empty `errors` in `herdr-app status`. If installation would interrupt other agents, wait. `--now` needs the owner's yes. If your own Herdr chat blocks installation, leave the install command for the owner. Continue with a release only if requested. A branch the owner has agreed to try is installed the same way from its worktree. If rejected, `./install.sh` in a worktree at `origin/main` takes it back.
 
-**Release**: a tag `vX.Y.Z` runs `Release`, which tests on Linux and Windows, builds six archives and publishes them. The install line and the updates in the window take the latest one.
+**Release**. Pushing `vX.Y.Z` runs `Release`, which tests on Linux and Windows, builds six archives and publishes them. The install line and the updates in the window take the latest one. A manual run on a branch publishes a prerelease for that channel.
 
 1. What will change: `git log --oneline $(gh release view --json tagName -q .tagName)..origin/main`
-2. The commit of the version: `Cargo.toml`, `cargo build --release` for `Cargo.lock`, and in `CHANGELOG.md` and `CHANGELOG.ru.md` Unreleased becomes `## [X.Y.Z] - date` with its link at the end. Fixes alone raise the last number, anything new the middle one. It is a commit of its own after the installation, or without it when the busy one is you, on the documents route.
+2. Make a separate version commit on the documents route. If installation was also requested, do it first unless your own Herdr chat blocks it. Update `Cargo.toml`, run `cargo build --release` for `Cargo.lock`, and replace Unreleased with `## [X.Y.Z] - date` in `CHANGELOG.md` and `CHANGELOG.ru.md`, adding its link at the end. Fixes alone raise the last number, anything new the middle one.
 3. With CI green: `git tag vX.Y.Z <commit> && git push origin vX.Y.Z`, then `gh run watch --exit-status $(gh run list --workflow Release --branch vX.Y.Z --json databaseId -q '.[0].databaseId')`. “Not acquired by Runner” means GitHub had no free Mac: `gh run rerun <id> --failed`. Until it is green nothing is published and the tag stays: the next release carries what it had. No Mac after the third try → tell the owner.
 4. Check: `gh release view vX.Y.Z` lists six archives and `SHA256SUMS`, and the install line of the README puts that version on a clean Linux with Herdr: a bench by [verify.md](verify.md), then
 

@@ -19,7 +19,7 @@ English · [Русский](testing.ru.md)
 
 All but the first two and `check` take the engine from `target/release/herdr-kitd`. `cargo test` doesn't rebuild it: run `cargo build --release` first.
 
-The first six rows run in CI: on Linux after every push, in a pull request and before a release. On macOS they run on the owner's Mac before the push. The `live-*` checks spend the limits of a person: run them when the talk with agents has changed, and pass words to take a part: `bun tests/live-agents.ts threads`.
+The first six rows run on Linux on pushes to `main`, in pull requests and before a release. Run the [full local checks](agents/project-settings.md#checks) on the owner's Mac before each push to `main`. The `live-*` checks spend the limits of a person: run them when the talk with agents has changed, and pass words to take a part: `bun tests/live-agents.ts threads`.
 
 `tests/lang.test.ts` and the tests of `lang.rs` check the dictionaries: every text has a Russian one, none is left over, Cyrillic stands in them only. They also compare the English and Russian documents: the same number of headings, table rows and code blocks.
 

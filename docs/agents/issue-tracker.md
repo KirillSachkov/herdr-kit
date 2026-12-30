@@ -30,7 +30,7 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 
 ## Conventions
 
-- **Create an issue**: `gh issue create --title "..." --body "..."`. Use a heredoc for multi-line bodies.
+- **Create an issue**: `gh issue create --label "<state>" --title "..." --body "..."`. Use a heredoc for multi-line bodies.
 - **Read an issue**: `gh issue view <number> --json number,title,body,labels,comments`.
 - **List issues**: `gh issue list --state open --json number,title,body,labels,comments --jq '[.[] | {number, title, body, labels: [.labels[].name], comments: [.comments[].body]}]'` with appropriate `--label` and `--state` filters.
 - **Make an issue a sub-issue of a parent**: `gh issue create --parent <parent> ...`, or `gh issue edit <parent> --add-sub-issue <child>` afterwards. Without sub-issues, put `Part of #<parent>` at the top of the child body.
@@ -48,7 +48,7 @@ Name no person, agent, client or model in a title, heading, body or comment, and
 
 ## When a skill says "publish to the issue tracker"
 
-Create a GitHub issue.
+Use `to-spec` to find and update the matching GitHub Issue. Create one only for a new goal. Recording a task or expanding its spec stops before implementation.
 
 ## When a skill says "fetch the relevant ticket"
 
