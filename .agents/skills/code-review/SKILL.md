@@ -10,7 +10,7 @@ Two-axis review of the changes since a fixed point the user supplies:
 
 Both axes run as **parallel sub-agents** so they don't pollute each other's context, then this skill aggregates their findings. Start every sub-agent with a fresh context window.
 
-The issue tracker should have been provided to you. If not, tell the user to run `/setup-matt-pocock-skills`.
+Use the project’s tracker instructions, usually `docs/agents/issue-tracker.md`. If a required setting is missing, use `setup-project` to identify the gap. Change project settings only when asked.
 
 ## Process
 

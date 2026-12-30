@@ -55,7 +55,7 @@ Work the way this project delivers changes. Take the shape from the templates be
 | `docs/agents/compass.md` | [compass.md](compass.md) | The goal from the owner's words. Five to ten principles, each from a decision already recorded; none recorded → leave the section out. Show it whole in step 3 |
 | `docs/agents/verify.md` | [verify.md](verify.md) | Every command in it has been run by you, and one state of its table seen in the program. What could not run goes under "Cannot be shown here" |
 | `docs/agents/testing.md` | [testing.md](testing.md) | From the tests that exist; what the rules of tests call worthless goes into the proposal, not into the page. A project document that says it already → point there instead |
-| `docs/agents/issue-tracker.md` | [issue-tracker.md](issue-tracker.md) | Common rules come from `task-kit rules put <project>`; put the template's text below them. Another tracker than GitHub: templates in [`setup-matt-pocock-skills`](https://github.com/mattpocock/skills/tree/main/skills/engineering/setup-matt-pocock-skills) of the author |
+| `docs/agents/issue-tracker.md` | [issue-tracker.md](issue-tracker.md) | Apply shared tracker rules using the project’s documented setup command first. Append the GitHub template only for GitHub. Otherwise document the configured tracker’s operations and labels. |
 | `docs/agents/triage-labels.md` | [triage-labels.md](triage-labels.md) | As is |
 | `docs/agents/domain.md` | [domain.md](domain.md) | With the places where this project keeps its words and decisions |
 | `docs/agents/pipeline.json` | below | PR delivery only |

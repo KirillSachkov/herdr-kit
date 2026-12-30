@@ -5,7 +5,7 @@ description: "Implement the result of /to-spec and /to-tickets in code."
 
 You have been provided a spec. This spec should have tickets associated with it, describing how to implement the spec.
 
-The issue tracker should have been provided to you. If not, tell the user to run `/setup-matt-pocock-skills`.
+Use the project’s tracker instructions, usually `docs/agents/issue-tracker.md`. If a required setting is missing, use `setup-project` to identify the gap. Change project settings only when asked.
 
 The goal is the entire spec implemented on a single **integration branch**, with every ticket resolved the way the issue tracker closes work.
 
