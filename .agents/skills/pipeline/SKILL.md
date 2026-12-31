@@ -1,24 +1,24 @@
 ---
 name: pipeline
-description: "Deliver a software change, resume it or act on reviewed work. Use for «сделай», «исправь», «реализуй», «сначала покажи», «вливай», «выпусти». For recording alone use to-spec."
+description: "DevPipeline – deliver a software change, resume it or act on reviewed work. Use for «делай», «сделай», «исправь», «реализуй», «сначала покажи», «вливай», «выпусти». For recording alone use define-task."
 ---
 
-# Pipeline
+# DevPipeline
 
 Reach the owner's goal within the assignment and project rules. Choose the method and the smallest change that meets the goal. Check the project's instructions and `docs/agents/project-settings.md` where present. Use its compass for trade-offs. Missing settings? Use `setup-project` for guidance, write settings only on request.
 
 ## Goal
 
-- Discussion or plan → answer. «Создай задачу» or «создай спеку» → `to-spec`, one card at the requested depth, stop. [Split work](spec.md) only where useful.
-- «Реализуй» after discussion → [hand off once](new-thread.md). If the handoff cannot start, return the brief and mark execution pending. A worker already given the agreed brief executes here and returns to the caller. A direct assignment can start here.
+- Discussion → answer without writes. Plan alone → `plan` and stop. «Создай задачу» or «сделай спеку» → `define-task`, one card at the requested depth, stop.
+- «Делай» or «реализуй» after discussion → establish the agreement below, then [hand off once](new-thread.md). If the handoff cannot start, return the brief and mark execution pending. A worker already given the agreed brief executes here and returns to the caller. A direct assignment can start here.
 - «Вливай» or «выпусти» about existing work → [find its owner](new-thread.md#resume), continue at the agreed gate.
 
-Resolve the target project, goal, observable acceptance criteria («Что должно работать»), exclusions, agreed revision and stopping point from the assignment and relevant decisions. Use the latest agreed version of the card and comments. Reuse the matching card. If the project requires one, follow its tracker rules and use `to-spec` for the content. Without a tracker a private brief suffices. Keep private details out of shared records. If already satisfied, show proof at the requested destination.
+Resolve the target project, goal, observable acceptance criteria («Что должно работать»), exclusions, agreed revision and stopping point from the assignment and relevant decisions. Use the latest agreed version of the card and comments. For a build without a prepared task use `define-task` automatically. Find and update the matching card or create the missing one where authorized by tracker rules. Use the existing record keeper once. Without a tracker use a private brief. Carry the reference into execution. Check ownership before claiming work. A worker resumes the same record. Keep private details out of shared records. If already satisfied, show proof at the requested destination.
 
 ## Work
 
 1. Confirm ownership and base before writing. One writer per checkout and shared output. Preserve others' work. Resolve competing ownership first. Claim only assigned work by local rules.
-2. For plain text, edit and reread the result. For code, build with `implement`, or [integrate several parts](spec.md). Choose tests that [catch real failures](tests.md). For CI changes see [ci.md](ci.md).
+2. For plain text, edit and reread the result. For software [choose the build path](spec.md) automatically. One lead owns the result and all delivery decisions within the assignment. Choose tests that [catch real failures](tests.md). For CI changes see [ci.md](ci.md).
 3. Try the result as its user. Follow [PR delivery](pull-request.md) where applicable. Ensure all required checks run on the final revision. If verification includes the same check, assign it once to the verifier and use its recorded result where the project permits. Repeat on a relevant change or as required. Review with `code-review` against both the assignment and project standards. For observable changes use the named project verifier, otherwise `verify-app`. If neither is installed, demonstrate each criterion safely via the public interface and report limitations. A missing required verifier blocks that gate. Prove each result on the actual revision. Fix defects and recheck affected evidence.
 4. [Deliver](#delivery) only when required checks, independent reviews and owner decisions are satisfied. If blocked, report the exact gap and continue independent work.
 
@@ -46,6 +46,6 @@ Use existing decisions. Ask once about unresolved product choices, scope changes
 
 ## Resume
 
-Keep the current agreement, revision, evidence, remaining work and owner recoverable in the authorized record. After interruption, check actual state before repeating an action. A correction supersedes the affected criteria and proof. Flag unrelated findings separately. Stop dangerous effects on data, recipients, access or money.
+Keep the current agreement, revision, evidence, remaining work and owner recoverable in the authorized record. After interruption, check actual state before repeating an action. For repeats, corrections or changed ownership follow [Resume](new-thread.md#resume). A correction supersedes the affected criteria and proof. Flag unrelated findings separately. Stop dangerous effects on data, recipients, access or money.
 
 Report to the originating conversation what works, where, how proved and what remains. Mark waiting or close only by tracker rules at the agreed point. Clean up only your own resources when no longer needed.

@@ -1,6 +1,6 @@
 # Task records
 
-Keep one card per goal. Record the observable results, limits and stopping point. A spec expands the same card. Read existing comments and extend the matching record under local rules. Preserve other changes. Recording ends before execution.
+Use the dev pack’s define-task for content where installed. Keep one card per goal. Record the observable results, limits and stopping point. A spec expands the same card. Read existing comments and extend the matching record under local rules. Preserve other changes. Keep progress, dependencies and proof there. State when separate records are required. Recording alone ends before execution.
 
 Document only the project's chosen route, who may write and when to claim, wait and close. Avoid public disclosure of private context.
 

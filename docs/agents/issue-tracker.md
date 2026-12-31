@@ -23,7 +23,7 @@ Other labels, like `bug`, say what kind of task it is and stay beside these.
 
 - An Issue to build names the goal, what the owner will have in the end, and has the heading «Что должно работать»: results a user can see or repeat, one per line. The review and the verification judge the change by them.
 - An Issue closes with the delivery of its change, by the merge of its PR, without a PR by hand after the push with the result. Ready work that waits for «вливай» is `waiting`; a remark after the delivery is a new Issue.
-- An assignment to build is the owner's word to file its Issue. Work split by `to-tickets` files its tickets the same way.
+- A build assignment authorizes filing the missing Issue. Keep the steps from `plan`, dependencies and evidence on that Issue. Here only an explicit request to track an independent outcome separately calls for a sub-issue.
 - Work that breaks off leaves its state and the next step in a comment.
 
 Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all operations.
@@ -48,7 +48,7 @@ Name no person, agent, client or model in a title, heading, body or comment, and
 
 ## When a skill says "publish to the issue tracker"
 
-Use `to-spec` to find and update the matching GitHub Issue. Create one only for a new goal. Recording a task or expanding its spec stops before implementation.
+Use `define-task` for the content. Add the task or spec to the matching GitHub Issue by comment. Create an Issue only for a new goal.
 
 ## When a skill says "fetch the relevant ticket"
 

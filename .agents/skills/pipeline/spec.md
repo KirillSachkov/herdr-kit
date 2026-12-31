@@ -1,7 +1,5 @@
-# Work in parts
+# Choose the build path
 
-Use `to-spec` for a task or a detailed spec on the same card. A spec can describe a single change. Recording ends there.
+Use `plan` inside the current assignment. One cohesive result → `implement` directly. Several independently checkable results → `implement-plan` with `implement` for each part. A spec, a large diff or a requirement for extra review alone changes none of these decisions.
 
-For independently demonstrable outcomes use `to-tickets` to identify useful slices, their acceptance and blockers. Keep a single result together. Track steps on the card unless separate tickets are requested or required. Splitting grants no permission to start.
-
-On an implementation assignment, use `implement` for a single change or `implement-spec` to integrate related parts. Start with the smallest meaningful path. For a staged delivery check each stage against its own stopping point. For one delivery verify the whole integrated result. Resume [Work](SKILL.md#work) at verification. Stay within the assigned scope even if another ticket is ready.
+For staged delivery respect each agreed stopping point. Return to [Work](SKILL.md#work) for verification of the **combined** result on its final revision. Stay within the assigned scope even if another ticket is ready.

@@ -1,3 +1,3 @@
 interface:
-  display_name: "To Spec"
+  display_name: "Define Task"
   short_description: "Record a task or expand the same card into a spec"

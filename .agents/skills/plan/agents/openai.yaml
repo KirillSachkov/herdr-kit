@@ -1,0 +1,3 @@
+interface:
+  display_name: "Plan"
+  short_description: "Choose one build path or plan independent outcomes"

@@ -10,7 +10,7 @@
 | Checks | <commands, required CI jobs and when to run them> |
 | Verification | <project verifier or verify-app, safe start, demonstration and cleanup> |
 | Routes | <additional risks, independent reviews and who may delegate> |
-| Tracker | <existing rules, local file or private brief> |
+| Tracker | <record keeper, creation rights, separate ticket rules, local file or private brief> |
 | Owner decisions | <reserved decisions and links to business rules> |
 
 ## Release

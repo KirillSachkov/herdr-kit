@@ -1,18 +1,18 @@
 # From discussion to execution
 
-Keep owner communication in the original conversation. One worker owns execution. A delegated brief, a resumed task and a correction all stay with that worker.
+Keep owner communication in the original conversation. One worker owns execution. A delegated brief, a resumed task and a correction all stay with that worker while responsible. Check the destination and current project rules again at handoff and resume.
 
 ## Start
 
-After discussion, «реализуй» starts a fresh session even for a small change, unless the owner explicitly chooses this one. First check [existing work](#resume). Give the worker a private brief it can execute without the transcript.
+After discussion, «делай» or «реализуй» starts a fresh session even for a small change, unless the owner explicitly chooses this one. First check [existing work](#resume). Give the worker a private brief it can execute without the transcript.
 
 > Execute here. Project and permitted workspace, base and task reference. Agreed result and criteria. Decisions and reasons, important rejected options, examples and artifacts with their versions. Exclusions, permissions and prohibitions, required checks and stopping point. Existing progress and ownership. Return questions, blockers and proof to the originating conversation. Keep ownership through the agreed stopping point. Delegate only authorized parts or independent checks.
 
-Show the agreement briefly and proceed on existing approval. Use the authorized project coordinator or native session mechanism, such as `agent-sessions` or Herdr Kit when configured. Respect the assigned client and model. Keep the task, origin and worker ID linked privately. Confirm receipt and start before announcing it. Without an authorized launcher, provide the brief for a fresh chat and say it has not started. If automatic return is unavailable, state how to return the result.
+Show the agreement briefly and proceed on existing approval. Use the authorized project coordinator or native session mechanism, configured for the project. Respect the assigned client and model. Keep the task, origin and worker ID linked privately. Confirm receipt and start before announcing it. Without an authorized launcher, provide the brief for a fresh chat and say it has not started. If automatic return is unavailable, state how to return the result.
 
 ## Resume
 
-Look up the task, worker, revision and latest evidence before dispatch or retry. Repeated commands reuse the same execution. Uncertain launch or silent worker → reconcile status and workspace ownership before any replacement. If the worker has ended, confirm what was delivered. Resume only unfinished work from the last verified state with exclusive ownership. Never pick another item from a queue.
+Look up the task, worker, revision and latest evidence before dispatch or retry. Repeated commands reuse the same execution. Uncertain launch or silent worker → reconcile status and workspace ownership before any replacement. If the worker has ended, confirm what was delivered. If overloaded or stalled, preserve the current diff, decisions, checks and next step. Transfer only after confirming the former writer has stopped and the replacement is authorized. Resume only unfinished work from the last verified state with exclusive ownership. Never pick another item from a queue.
 
 Pass a correction, «вливай» or «выпусти» to the same worker for the identified change. If several fit, clarify which. Pause affected actions until changed requirements are acknowledged and checked. Preserve limits and replace stale acceptance evidence.
 

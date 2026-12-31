@@ -1,3 +1,3 @@
 interface:
-  display_name: "Pipeline"
-  short_description: "Deliver a change to the agreed stopping point"
+  display_name: "DevPipeline"
+  short_description: "Deliver one checked result to the agreed stopping point"
