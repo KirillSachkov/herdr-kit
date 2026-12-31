@@ -8,18 +8,18 @@
     "domain-modeling": { "from": "domain-modeling", "version": "92b478b5a2b7eecb" },
     "grill-with-docs": { "from": "grill-with-docs", "version": "0c866e4d2adab88c" },
     "grilling": { "from": "grilling", "version": "e682b3caf5b7a729" },
-    "implement": { "from": "implement", "version": "2669545eaffafbcf" },
+    "implement": { "from": "implement", "version": "be44cf656479bc76" },
     "implement-spec": { "from": "implement-spec", "version": "c8871f67b487b6da" },
     "improve-codebase-architecture": { "from": "improve-codebase-architecture", "version": "2e6cf40546de986a" },
-    "pipeline": { "from": "pipeline", "version": "8ab808bef52e624a" },
+    "pipeline": { "from": "pipeline", "version": "5c824108d5446f32" },
     "pr": { "from": "pr", "version": "df6fa9c018c68794" },
     "prototype": { "from": "prototype", "version": "f53194a164229baa" },
     "research": { "from": "research", "version": "db096a7c4b983fb4" },
-    "retro": { "from": "retro", "version": "85c7fad4ae6a6031" },
+    "retro": { "from": "retro", "version": "afeca9ef9f7ac39a" },
     "setup-project": { "from": "setup-project", "version": "16a6baba60994014" },
     "tdd": { "from": "tdd", "version": "e85dfb8ffdb97e41" },
     "to-spec": { "from": "to-spec", "version": "80a16f4267de14f7" },
     "to-tickets": { "from": "to-tickets", "version": "d3748cc69c61d6a5" },
-    "verify-app": { "from": "verify-app", "version": "2dcd56e7525ea20c" }
+    "verify-app": { "from": "verify-app", "version": "1247713112dd7a98" }
   }
 }

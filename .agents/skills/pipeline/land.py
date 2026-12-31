@@ -52,6 +52,8 @@ def refusals(pull, paths, runs, statuses, rules, retargeted=""):
         found.append(f"PR направлен не в {base}")
     if pull["mergeable"] == "CONFLICTING":
         found.append(f"Есть конфликт с {base}")
+    elif pull["mergeable"] != "MERGEABLE":
+        found.append("GitHub ещё не подтвердил возможность слияния")
     for name in rules["checks"]:
         # One job may run for a push and for the pull request, and in two workflows: each newest run counts.
         newest = {}
@@ -98,16 +100,19 @@ def read_rules():
 
 
 def read_pull(number):
-    fields = "number,state,isDraft,baseRefName,headRefOid,mergeable"
+    fields = "number,state,isDraft,baseRefName,baseRefOid,headRefOid,mergeable"
     return json.loads(output("gh", "pr", "view", *([number] if number else []), "--json", fields))
 
 
 def inspect(number):
     rules, pull = read_rules(), read_pull(number)
-    commit = "commits/" + pull["headRefOid"]
+    base, head = pull["baseRefOid"], pull["headRefOid"]
+    # A same-branch advance creates no retarget event. Require the checked head to include the base.
+    relation = output("gh", "api", f"repos/{{owner}}/{{repo}}/compare/{base}...{head}?per_page=1", "--jq", ".status")
+    commit = "commits/" + head
     paths = rows(f"pulls/{pull['number']}/files?per_page=100", ".[] | .filename, (.previous_filename // empty) | tojson")
     # A run judges the base it was created with, and a repeated run keeps it. Its jobs may start much later.
-    origin = {run["suite"]: run for run in rows(f"actions/runs?head_sha={pull['headRefOid']}&per_page=100",
+    origin = {run["suite"]: run for run in rows(f"actions/runs?head_sha={head}&per_page=100",
               ".workflow_runs[] | {suite: .check_suite_id, workflow: .workflow_id, event, created_at} | tojson")}
     runs = [{**run, **origin[run["suite"]]} for run in rows(commit + "/check-runs?per_page=100",
             f".check_runs[] | select(.app.id == {ACTIONS_APP}) | {{id, name, status, conclusion, suite: .check_suite.id}} | tojson")
@@ -116,11 +121,16 @@ def inspect(number):
     changes = rows(f"issues/{pull['number']}/events?per_page=100",
                    '.[] | select(.event | IN("base_ref_changed", "automatic_base_change_succeeded")) | .created_at | tojson')
     found = refusals(pull, paths, runs, statuses, rules, max(changes, default=""))
-    print(f"PR #{pull['number']}, коммит {pull['headRefOid'][:8]}. Кроме CI нужны: "
+    if relation != "ahead":
+        found.append(f"Сверь ветку PR с {pull['baseRefName']} {base[:8]}. Включи текущую базу в PR "
+                     "и проверь совместный результат на новом коммите")
+    print(f"PR #{pull['number']}, коммит {head[:8]}, база {base[:8]}. Кроме CI нужны: "
           + (", ".join(STEPS[step] for step in needs(paths, rules)) or "ничего"))
     for status in statuses:
         if status["context"] in STEPS:
             print(f"  {STEPS[status['context']]}: {status['state']} – {status['description']}")
+    if not found and read_pull(str(pull["number"])) != pull:
+        found.append("PR изменился во время проверки. Сверь новую базу и результат")
     for reason in found:
         print("Отказ: " + reason, file=sys.stderr)
     return pull, found
@@ -141,10 +151,28 @@ def merge(number):
     if found:
         raise SystemExit(1)
     output("gh", "pr", "merge", str(pull["number"]), "--merge", "--match-head-commit", pull["headRefOid"])
-    done = json.loads(output("gh", "pr", "view", str(pull["number"]), "--json", "state,mergeCommit"))
+    confirm_merge(pull)
+
+
+def confirm_merge(pull):
+    """The host can still move the base after our last read. Verify the merge before any separate release."""
+    done = json.loads(output("gh", "pr", "view", str(pull["number"]), "--json", "state,mergeCommit,baseRefName"))
     if done["state"] != "MERGED":
         raise SystemExit("GitHub не подтвердил слияние: " + done["state"])
-    print("Влито: " + done["mergeCommit"]["oid"])
+    oid = done["mergeCommit"]["oid"]
+    commits = "repos/{owner}/{repo}/git/commits/"
+    try:
+        actual = json.loads(output("gh", "api", commits + oid))
+        judged = json.loads(output("gh", "api", commits + pull["headRefOid"]))
+        parents = [parent["sha"] for parent in actual["parents"]]
+        tree = judged["tree"]["sha"]
+        matches_head = tree and actual["tree"]["sha"] == tree
+    except (SystemExit, ValueError, KeyError, TypeError) as error:
+        raise SystemExit(f"Слияние {oid} уже прошло. Останови выпуск – результат не подтверждён: {error}") from None
+    if (done["baseRefName"] != pull["baseRefName"] or parents != [pull["baseRefOid"], pull["headRefOid"]]
+            or not matches_head):
+        raise SystemExit(f"Слияние {oid} уже прошло. Останови выпуск – ветка, родители или дерево отличаются от проверенных")
+    print("Влито: " + oid)
 
 
 if __name__ == "__main__":

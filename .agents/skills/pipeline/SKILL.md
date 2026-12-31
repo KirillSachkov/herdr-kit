@@ -36,6 +36,8 @@ Respect explicit task instructions first, then project defaults, subject to mand
 - **Merge** the identified change on «вливай» or standing merge permission. Follow project delivery rules. Confirm the resulting revision. A merge alone grants no release permission.
 - **Release** only by standing authorization or «выпусти» for the agreed target. Apply path, environment and version limits. Check [release and live version](release.md). A release request alone cannot bypass a pending merge decision.
 
+If the base advances, compare incoming changes with affected contracts, callers and checks. Judge the combined revision even after a clean merge. Repeat affected checks and review, including when impact is uncertain. Explain any reuse for independent changes under project rules. Reconfirm both tips before delivery.
+
 Before any operation check automatic effects, including a push or checkout update that puts code into use. «Влей без выпуска» defers release. If inseparable, stop **before** the operation. If authority is unclear, hold the affected step. Confirm the latest agreed revision and permissions again before any irreversible action. Distinguish built artifacts, deployed code and verified live behaviour.
 
 ## Ask

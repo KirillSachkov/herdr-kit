@@ -14,10 +14,9 @@ Reply to the owner, write issues and commits in Russian. Everything else has Eng
 
 | Task | Start here |
 | --- | --- |
-| Change the project, merge, install, release or resume work | `pipeline` and [project settings](docs/agents/project-settings.md) |
+| Project changes, delivery and installation | [Project settings](docs/agents/project-settings.md) |
 | Discuss or plan a change; a choice of behaviour or looks | [Decisions and documents](docs/agents/domain.md) |
-| Record a task, idea or spec | `to-spec` and the [issue tracker](docs/agents/issue-tracker.md) |
-| Take the next task | [Issue tracker](docs/agents/issue-tracker.md) and [label names](docs/agents/triage-labels.md), then `pipeline` |
+| Tasks, specs and ideas | [Issue tracker](docs/agents/issue-tracker.md) and [local labels](docs/agents/triage-labels.md) |
 | Run a check, look at the window on the bench | [docs/testing.md](docs/testing.md) |
 | Change these instructions or a skill | `writing-for-agents`. Skills in `.agents/skills` are copies from the library: change them with `skill-library`. `herdr/agent/skills/` is a part of this program and is changed here |
 

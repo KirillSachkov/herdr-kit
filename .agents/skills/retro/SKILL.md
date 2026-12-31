@@ -1,10 +1,10 @@
 ---
 name: retro
-description: "Review a coding session and suggest improvements to the agent's environment."
+description: "Review a session or prevent recurrence of a confirmed mistake."
 ---
 
-Use the requested session or the current one and its relevant artifacts. Stay within authorized records. Connect each proposed change to an observed problem and rank by impact.
+Trace the reported failure in authorized evidence. Separate fact, impact and cause from hypotheses. Check what already protects the path and why it missed. For analysis alone rank recommendations and say how to test each. Stop there.
 
-Look for missing navigation, redundant instructions, slow tools and blind spots in checks. Inspect existing checks before proposing another. Prefer a deterministic check for mechanical rules. Leave judgement calls to documented review standards. Use `writing-for-agents` to shape suggested guidance.
+When asked to prevent recurrence, follow the project’s change process. Prefer making the mistake impossible in the design or types, then an enforced invariant or regression test. Use a skill or instruction for a proven guidance gap with explicit permission and `writing-for-agents`. Keep memory and standing rules unchanged unless requested.
 
-Return the recommendations and how to tell whether each helped. Save or apply them only on request.
+Replay the past error against the safeguard and show it fails for the right reason. Demonstrate a valid neighbour still passes. Report gaps if safe replay is unavailable.
