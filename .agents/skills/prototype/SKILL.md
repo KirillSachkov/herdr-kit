@@ -1,7 +1,9 @@
 ---
 name: prototype
-description: "Build a throwaway prototype to test a design question about behaviour or UI."
+description: "Use when a design choice needs a throwaway experiment. Build a small working model of the logic or compare UI alternatives with synthetic data."
 ---
+
+# Prototype a design
 
 Choose the question and the least costly way to answer it. For state or logic use [LOGIC.md](LOGIC.md). For alternative layouts use [UI.md](UI.md).
 

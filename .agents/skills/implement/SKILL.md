@@ -1,7 +1,9 @@
 ---
 name: implement
-description: "Build an assigned change from a brief, task or spec. In the dev pack this is the build step of pipeline."
+description: "Use when assigned the build step for one agreed outcome. Implement and test that change, then return the diff and evidence to the lead."
 ---
+
+# Build one change
 
 Work from the agreed result, constraints and acceptance criteria. In the dev pack, the owner of the whole assignment follows `pipeline` through acceptance and the agreed delivery point. This includes a fresh worker receiving the task after discussion. Keep execution here once assigned.
 

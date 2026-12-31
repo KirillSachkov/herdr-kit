@@ -1,6 +1,6 @@
 ---
 name: pr
-description: "Use when writing a PR body."
+description: "Use when drafting or revising a pull request description. Explain the decision, user impact, verification and rollback risk for the reviewer."
 metadata:
   credits:
     skill: show-me
@@ -8,6 +8,8 @@ metadata:
     organisation: Humanlayer
     url: "https://github.com/humanlayer/skills/blob/main/plugins/show-me/skills/show-me/SKILL.md"
 ---
+
+# Write a pull request description
 
 Draft the description for the agreed change. Publish or update it only with authority. Use the project's PR template when it has one. Otherwise use this template for writing the PR body, with its headings in the project's language:
 

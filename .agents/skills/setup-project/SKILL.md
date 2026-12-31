@@ -1,9 +1,9 @@
 ---
 name: setup-project
-description: "Configure a software project for dev or change its delivery, checks or verification settings. Use for «настрой проект». Missing settings alone allow advice."
+description: "Use when onboarding a repository or changing its standing rules for tracking work, verification, merge or release. Preserve local tools and safeguards."
 ---
 
-# Set up a project
+# Configure a project
 
 Keep project decisions recoverable without repeating `pipeline`. Change only requested settings, preserve existing rules and link to their sources. If called for a missing fact, identify it and continue safe work without changing configuration.
 

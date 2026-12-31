@@ -1,9 +1,9 @@
 ---
 name: tdd
-description: Test-driven development. Use when the user wants to build features or fix bugs test-first, mentions "red-green-refactor", or wants integration tests.
+description: "Use when building or fixing behaviour test-first, practising red–green–refactor or adding integration tests. Drive one observable result at a time through a public interface."
 ---
 
-# Test-Driven Development
+# Test-driven development
 
 Build one observable behaviour at a time.
 

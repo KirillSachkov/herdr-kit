@@ -1,9 +1,9 @@
 ---
 name: diagnosing-bugs
-description: "Diagnose a hard bug or performance regression. Use for a failure, incorrect result or slowdown."
+description: "Use when investigating incorrect results, intermittent failures or performance regressions. Reproduce the symptom and isolate the cause."
 ---
 
-# Diagnosing bugs
+# Diagnose a failure
 
 Find a repeatable signal for the exact symptom. Keep secrets and personal data out of commands, fixtures and evidence. Use isolated resources and synthetic or sanitized inputs. Limit probes to authorized environments.
 

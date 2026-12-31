@@ -1,6 +1,8 @@
 ---
 name: grill-with-docs
-description: "Interview the user about a design and document agreed terms and decisions when requested."
+description: "Use when a design interview should also update project documentation. Question the user and capture agreed terminology and lasting decisions as they emerge."
 ---
 
-Use `grilling` for the interview and `domain-modeling` for the agreed terminology and lasting decisions. Keep changes within the requested documents.
+# Interview and document
+
+Use `grilling` for the interview and `domain-modeling` for the agreed terminology and lasting decisions. Keep changes within the requested documents. Leave unresolved choices open. Return the updated references and remaining questions.

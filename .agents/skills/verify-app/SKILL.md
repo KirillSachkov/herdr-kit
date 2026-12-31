@@ -1,9 +1,9 @@
 ---
 name: verify-app
-description: "Check promised behaviour in the running program at a known revision. Use for verification unless the project names its own verifier."
+description: "Use when asked to prove that a change works in a running app, CLI or bot. Check the agreed behaviour at a known revision unless the project names its own verifier."
 ---
 
-# Verify the result
+# Verify the running application
 
 Follow project verification rules, usually the Verification setting and `docs/agents/verify.md`. Preserve required thresholds and negative controls. A named project verifier takes precedence. If required tools or instructions are missing, report the gap. Otherwise use the documented start command or a minimal local run. A verifier reports to the caller and leaves fixes to the implementer. Disclose self-verification.
 

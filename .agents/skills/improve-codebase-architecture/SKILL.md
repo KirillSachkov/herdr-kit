@@ -1,9 +1,9 @@
 ---
 name: improve-codebase-architecture
-description: "Find costly seams in a codebase and recommend where deeper modules would improve testability and maintenance."
+description: "Use when surveying a codebase for structural problems or deciding where to refactor first. Trace recurring changes across modules and rank opportunities to simplify them."
 ---
 
-# Improve codebase architecture
+# Assess the architecture
 
 Use `codebase-design` and the project's terms and decisions. Start with the requested pain point, otherwise look for recurring changes and bugs. Trace real callers. Where does one change spread across files? Which tests miss the way modules work together? Apply the deletion test to shallow modules.
 

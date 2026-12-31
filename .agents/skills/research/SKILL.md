@@ -1,7 +1,9 @@
 ---
 name: research
-description: Investigate a question using primary sources. Use for evidence reviews, API behavior or documentation checks.
+description: "Use when a question needs evidence from primary sources, such as a version-specific API claim or a discrepancy between docs and code. Cite the evidence and explain uncertainty."
 ---
+
+# Research a question
 
 Identify what would answer the question and which version or date matters.
 Check the relevant implementation, specification or first-party documentation.

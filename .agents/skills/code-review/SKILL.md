@@ -1,11 +1,11 @@
 ---
 name: code-review
-description: "Review a branch, PR or working changes against both project standards and the agreed result. Use for a full review or an assigned axis."
+description: "Use when reviewing a branch, pull request or local diff for defects, missed requirements or violations of project standards. Cover both axes unless assigned one."
 ---
 
-# Review
+# Review a change
 
-Review read-only. Cover both axes unless assigned one. An assigned reader performs the review directly. Delegate only when authorized. Identify any missing independent review.
+Work read-only. If assigned one axis, report on that axis and identify who still needs to check the other. Otherwise review both. Perform your assigned checks directly. Delegate only when authorized. Flag any missing independent review.
 
 Resolve the requested base and revision from the brief, PR or project. For committed work review `git diff <base>...<head>` and the relevant commits. For local work include staged, unstaged and relevant new files. Confirm the scope, report an empty diff or unresolved base. Keep unrelated work out.
 

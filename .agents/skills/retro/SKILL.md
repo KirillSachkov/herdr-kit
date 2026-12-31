@@ -1,7 +1,9 @@
 ---
 name: retro
-description: "Review a session or prevent recurrence of a confirmed mistake."
+description: "Use when reviewing a past session or preventing a confirmed process mistake from recurring. Explain what went wrong and which safeguard would catch it."
 ---
+
+# Review a session
 
 Trace the reported failure in authorized evidence. Separate fact, impact and cause from hypotheses. Check what already protects the path and why it missed. For analysis alone rank recommendations and say how to test each. Stop there.
 
