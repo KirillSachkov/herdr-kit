@@ -12,7 +12,7 @@
     "implement": { "from": "implement", "version": "78a6d66aff65cb25" },
     "implement-plan": { "from": "implement-plan", "version": "8ccedc310de53cec" },
     "improve-codebase-architecture": { "from": "improve-codebase-architecture", "version": "c250e49973873c3f" },
-    "pipeline": { "from": "pipeline", "version": "b85878b7e1997ac7" },
+    "pipeline": { "from": "pipeline", "version": "61287cd27f4df1e9" },
     "plan": { "from": "plan", "version": "4370f86d9efb0656" },
     "pr": { "from": "pr", "version": "0e1d74584b646963" },
     "prototype": { "from": "prototype", "version": "81d48d261b5735c9" },
