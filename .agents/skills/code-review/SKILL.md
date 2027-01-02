@@ -7,7 +7,7 @@ description: "Use when reviewing a branch, pull request or local diff for defect
 
 Work read-only. If assigned one axis, report on that axis and identify who still needs to check the other. Otherwise review both. Perform your assigned checks directly. Delegate only when authorized. Flag any missing independent review.
 
-Resolve the requested base and revision from the brief, PR or project. For committed work review `git diff <base>...<head>` and the relevant commits. For local work include staged, unstaged and relevant new files. Confirm the scope, report an empty diff or unresolved base. Keep unrelated work out.
+Resolve the requested base and revision from the brief, PR or project. For committed work review `git diff <base>...<head>` and the relevant commits. For local work include staged, unstaged and relevant new files. Confirm the scope, report an empty diff or unresolved base. Keep unrelated work out. On a recheck read the listed findings and the diff since the revision you reviewed.
 
 - **Spec** – compare the change with the latest assignment, task, comments and acceptance criteria. Look for missing or incorrect behaviour, regressions, unintended effects and scope creep. If the agreement is unavailable, identify what remains unreviewed.
 - **Standards** – apply relevant project rules, including coding standards and contribution guides. Distinguish violations from judgement calls. Use the heuristics below only where they expose a concrete problem and project rules permit.
