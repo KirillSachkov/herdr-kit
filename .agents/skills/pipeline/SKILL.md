@@ -11,7 +11,7 @@ Use the owner's language in conversation. Follow the assignment and project rule
 
 - For discussion, answer in chat and stop. For planning alone use `plan` in chat and stop. Leave files and trackers untouched.
 - To record a task or spec, use `define-task` for one card and stop.
-- When asked to implement after discussion, establish the agreement below and execute here. [Hand off](new-thread.md) only in the cases listed there. If such a handoff cannot start, return the brief and mark execution pending. A worker already given the agreed brief executes here and returns to the caller. A direct assignment can start here.
+- When asked to implement after discussion, establish the agreement below and execute here. [Hand off](new-thread.md) only in the cases listed there. If such a handoff cannot start, return the brief and mark execution pending. A session already given the agreed brief executes here. A separate one answers the owner here, a watched one returns to its caller. A direct assignment can start here.
 - For a merge or release of existing work, [find its owner](new-thread.md#resume) and continue at the agreed gate.
 
 Resolve the target project, goal, observable acceptance criteria, exclusions, agreed revision and stopping point from the assignment and relevant decisions. Use the latest agreed version of the card and comments. For a build without a prepared task use `define-task` automatically. Find and update the matching card or create the missing one where authorized by tracker rules. Use the existing record keeper once. Without a tracker use a private brief. Carry the reference into execution. Check ownership before claiming work. A worker resumes the same record. Keep private details out of shared records. If already satisfied, show proof at the requested destination.
@@ -66,4 +66,4 @@ Keep the current agreement, revision, evidence, remaining work and owner recover
 
 At each stop [reconcile resources](#resources). On cancellation or failure preserve unmerged work and the means to resume. After accepted delivery, verify writer exit, captured results, ownership, consumers and merge evidence before retiring a checkout under project rules. An idle or archived session cannot prove exit.
 
-Report to the originating conversation what works, where, how proved and what remains. Mark waiting or close only by tracker rules at the agreed point.
+Report to the owner here, or to the caller that watches this session, what works, where, how proved and what remains. Mark waiting or close only by tracker rules at the agreed point.

@@ -12,13 +12,13 @@
     "implement": { "from": "implement", "version": "78a6d66aff65cb25" },
     "implement-plan": { "from": "implement-plan", "version": "93feb7dc99351032" },
     "improve-codebase-architecture": { "from": "improve-codebase-architecture", "version": "c250e49973873c3f" },
-    "pipeline": { "from": "pipeline", "version": "f44847e69871f1c3" },
+    "pipeline": { "from": "pipeline", "version": "42c53d94c5d45e31" },
     "plan": { "from": "plan", "version": "4370f86d9efb0656" },
     "pr": { "from": "pr", "version": "0e1d74584b646963" },
     "prototype": { "from": "prototype", "version": "81d48d261b5735c9" },
     "research": { "from": "research", "version": "4eeabfb859982887" },
     "retro": { "from": "retro", "version": "c38090debc97fe97" },
-    "setup-project": { "from": "setup-project", "version": "9c1b32eee0bb26fe" },
+    "setup-project": { "from": "setup-project", "version": "965c1cd4a9567e8c" },
     "tdd": { "from": "tdd", "version": "3d3730896882d917" },
     "verify-app": { "from": "verify-app", "version": "371e3ac65f8268c4" }
   }
